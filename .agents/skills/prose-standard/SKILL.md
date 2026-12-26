@@ -1,6 +1,6 @@
 ---
 name: prose-standard
-description: Use when writing, reviewing, restoring, trimming, or auditing prose in this repository, including deciding where documentation or comments are required across Markdown, JSDoc, code and test comments, prompts, descriptions, diagnostics, and CLI or UI strings.
+description: Use when writing, reviewing, restoring, trimming, or auditing prose in comments, JSDoc, prompts, descriptions, diagnostics, CLI or UI strings, or Markdown — including text written or edited alongside a code change — and deciding what contract a passage must state or whether it is required.
 ---
 
 # Prose standard

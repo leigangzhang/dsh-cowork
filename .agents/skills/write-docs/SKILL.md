@@ -1,6 +1,6 @@
 ---
 name: write-docs
-description: Use when creating, restructuring, auditing, or reviewing documentation, READMEs, generated references, or comments — including before publishing a page, giving a document a kind, or claiming that a documented command, default, or error behaves as written.
+description: Use when creating, restructuring, auditing, or reviewing a README, guide, generated reference, or Markdown document — including editing one alongside a code change — or deciding its structure, placement, kind, budget, or publication, or before claiming a documented command, default, or error behaves as written.
 ---
 
 # Write documentation
