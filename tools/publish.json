@@ -187,6 +187,18 @@
       "reason": "prose-standard calibration examples loaded by the writing skill; internal guidance for contributors, not a user-facing guide"
     },
     {
+      "pattern": ".agents/skills/trim-cot-leakage/references/recall-batteries.md",
+      "reason": "grep recall patterns loaded by the trim-cot-leakage skill; internal guidance for contributors, not a user-facing guide"
+    },
+    {
+      "pattern": ".agents/skills/trim-cot-leakage/references/examples.md",
+      "reason": "calibration examples and overcorrection traps loaded by the trim-cot-leakage skill; internal guidance for contributors, not a user-facing guide"
+    },
+    {
+      "pattern": ".agents/skills/write-docs/references/structure-and-style.md",
+      "reason": "page-order, progression, and controlled-English reference loaded by the write-docs skill; internal guidance for contributors, not a user-facing guide"
+    },
+    {
       "pattern": "docs/KNOWN_ISSUES.md",
       "reason": "deferred and planned-away issue list for contributors: current status, ownership, and re-evaluation triggers; not a user-facing guide"
     },
