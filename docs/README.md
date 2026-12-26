@@ -17,6 +17,7 @@ This page routes; it states no rule and no fact of its own. Every answer lives i
 | How the check system is defined: gate, mode, job, lane, naming, and evidence rules | [checks.md](checks.md) |
 | Which contracts prose must keep, and which narration to cut | [prose-standard](../.agents/skills/prose-standard/SKILL.md) and [trim-cot-leakage](../.agents/skills/trim-cot-leakage/SKILL.md) |
 | How to review a change, or judge whether a finding is fixed | [code-review](../.agents/skills/code-review/SKILL.md) |
+| How to keep tests reliable under concurrent processes and shared host resources | [test-reliability](../.agents/skills/test-reliability/SKILL.md) |
 | Which checks to run before pushing, and how to confirm `lib/` is current | [pre-push-checks](../.agents/skills/pre-push-checks/SKILL.md) |
 | How to write a PR's motivation, changes, tests, and evidence | [pr-description](../.agents/skills/pr-description/SKILL.md) |
 | What can be deleted safely, and which obligations remain | [find-simplifications](../.agents/skills/find-simplifications/SKILL.md) |

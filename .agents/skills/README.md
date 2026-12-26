@@ -23,6 +23,7 @@ An agent loads a skill by name once its `description` matches the work. Skills a
 | How do I handle responsive, touch, truncation or focus changes? | [`responsive-ui`](responsive-ui/SKILL.md) | 390px baseline, space allocation, truncation, icon-only controls, hover capabilities, tooltips and width-change focus |
 | A check, lane, or gate failed without an explanation in the diff | [`failure-triage`](failure-triage/SKILL.md) | freeze the evidence, assign one of the eight failure classes, reproduce on the smallest topology, and choose fix, known issue, or postmortem |
 | A coverage gap, surviving mutant, or mutation timeout must be closed | [`test-gaps`](test-gaps/SKILL.md) | the order test, delete, categorized exception, stop; the timeout recheck; and floors set from the final ledger |
+| How do I keep a test reliable under concurrency and shared host resources? | [`test-reliability`](test-reliability/SKILL.md) | execution topology, atomic allocation, global-state restoration, timeout budgets, quiescent teardown, and flake-masking rejection |
 | How do I keep, archive, or delete Agent Notes? | [`archive-agent-notes`](archive-agent-notes/SKILL.md) | supersession checks, future-value classification, deletion, and the frozen archive manifest workflow |
 
 ## Related
