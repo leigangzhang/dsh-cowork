@@ -53,8 +53,8 @@ M4 的插件已经能在真实宿主上运行，但两次真实使用暴露了�
 
 ## Testing
 
-- [A1] 一个主题只对应一个普通 DSH 会话；`cowork_topic_create` 创建、`cowork_route` 复用或新建，旧 `cowork_thread_*` 名称只作为别名返回同样结果 — `tests`：`tests/topic-tools.test.mjs`、`tests/route-tools.test.mjs`
-- [A2] `cowork-master` preset 不再挂载 fs/search/bash/jobs/present；宿主全局工具按需用 per-agent `restrict` 掩蔽；master 调用 `cowork_review_request` 被拒绝 — `source`；`tests`：`tests/presets.test.mjs`、`tests/tool-model.test.mjs`
-- [A3] 主题完成或阻塞只调用 `cowork_handoff`；评审由主题调用 `cowork_review_request`；master 不再逐条接收交接或评审全文 — `tests`：`tests/topic-tools.test.mjs`、`tests/review-request.test.mjs`
-- [A4] 旧 thread 数据与会话可迁移为一个主题；`cowork-thread` preset 别名可用，新会话默认 `cowork-topic` — `tests`：`tests/store-v2.test.mjs`、`tests/presets.test.mjs`
+- [A1] 一个主题只对应一个普通 DSH 会话；`cowork_topic_create` 创建、`cowork_route` 复用或新建，旧 `cowork_thread_*` 名称只作为别名返回同样结果 — `tests`：`tests/tools/topic.test.mjs`、`tests/tools/route.test.mjs`
+- [A2] `cowork-master` preset 不再挂载 fs/search/bash/jobs/present；宿主全局工具按需用 per-agent `restrict` 掩蔽；master 调用 `cowork_review_request` 被拒绝 — `source`；`tests`：`tests/platform/presets.test.mjs`、`tests/platform/tool-model.test.mjs`
+- [A3] 主题完成或阻塞只调用 `cowork_handoff`；评审由主题调用 `cowork_review_request`；master 不再逐条接收交接或评审全文 — `tests`：`tests/tools/topic.test.mjs`、`tests/domains/review/review-request-gate.test.mjs`
+- [A4] 旧 thread 数据与会话可迁移为一个主题；`cowork-thread` preset 别名可用，新会话默认 `cowork-topic` — `tests`：`tests/store/store-v2.test.mjs`、`tests/platform/presets.test.mjs`
 - [A5] 本记录与 `docs/plan/v0.2/PLAN.md` 的角色、边界、阶段一致；不新增第二份架构计划 — `decisions`：本记录、[PLAN-V0.2](../../../../docs/plan/v0.2/PLAN.md) §2.2/§5.3/§6

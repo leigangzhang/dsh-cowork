@@ -19,7 +19,7 @@ Class: testing
 
 ## Decision
 
-通道结果与证据组装现在是两个契约，由 `scripts/evidence/lane-result.mjs` 和
+通道结果与证据组装现在是两个契约，由 `scripts/lib/lane-result.mjs` 和
 `scripts/evidence/evidence-compose.mjs` 分别拥有。
 
 ### 1. 通道结果文件

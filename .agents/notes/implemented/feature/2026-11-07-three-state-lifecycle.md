@@ -12,9 +12,9 @@ Class: feature
 
 ## Decision
 
-**状态与标记。** v2 topic 的 `status` 只有 `active`、`idle`、`resolved`（`src/store-schema.ts` 的 `TOPIC_STATUSES`），`awaitingReview` 与 `blocked` 是两个标记，不占生命周期。
+**状态与标记。** v2 topic 的 `status` 只有 `active`、`idle`、`resolved`（`src/store/schema.ts` 的 `TOPIC_STATUSES`），`awaitingReview` 与 `blocked` 是两个标记，不占生命周期。
 
-**规则实现（`src/topic.ts`，纯函数、无 I/O、不读时钟）。** 模块只导出两个常量、三个函数和一个上下文类型：
+**规则实现（`src/domains/topic/topic.ts`，纯函数、无 I/O、不读时钟）。** 模块只导出两个常量、三个函数和一个上下文类型：
 
 - `DEFAULT_IDLE_AFTER_MS = 2 * 60 * 60 * 1000`（2 小时）与 `DEFAULT_RESOLVE_AFTER_MS = 3 * 24 * 60 * 60 * 1000`（3 天）。`TopicLifecycleContext` 注入 `nowMs`、`idleAfterMs`、`resolveAfterMs`、`activeWorkItems`。
 - `evaluateTopicLifecycle(topic, context)` 逐条判定：已是 `resolved` → `{kind:'none'}`；五条件同时成立且 `nowMs - Date.parse(lastActiveAt) >= resolveAfterMs`（恰好满足）→ `resolved`，写 `status='resolved'`、`resolvedAt`/`updatedAt=ISO(nowMs)`、`resolvedBy='master'`，`lastActiveAt` 不变；resolved 判定优先于 idle；`idle` 且（`awaitingReview` 或 `blocked` 或静默 `<= idleAfterMs`）→ `active`（`updatedAt=ISO(nowMs)`）；`active` 且无标记且静默严格 `> idleAfterMs`（恰好不算）→ `idle`；其余 `none`。五个已解决条件是：`awaitingReview===false`、`blocked===false`、`activeWorkItems===0`、`lastDeliveryConfirmedAt!==null`、`digest.trim()!==''`。
@@ -22,7 +22,7 @@ Class: feature
 - `reopenResolvedTopic(topic, nowMs)`：非 `resolved` → `null`；`resolved` → `status='active'`、`resolvedAt=null`、`resolvedBy=null`、`lastActiveAt`/`updatedAt=ISO(nowMs)`，其余字段（`digest`、`lastDeliveryConfirmedAt` 等）保留。
 - 不提供撤销 API：模块没有 undo/unresolve/revert 导出。
 
-**评估时机与写入。** M8 只在 `session/event` 的 `turn/end` 与 `user/message` 上惰性评估：`src/topic-events.ts` 先经端口解析项目根与 store，再在 `mutateIndexDocument` 的锁内重读、重查 topic，期间被其他写者改变就放弃（自动标记无撤销，必须锁内确认）。`cowork_project_status`、`cowork_route` 与面板 overview 的读取点评估留给 M9/M11，M8 不改 `src/tools.ts`/`src/api.ts`/panel。写入路径与端口见 [M8 执行记录](../architecture/2026-11-07-m8-lifecycle-activity-inbox-plan.md)。
+**评估时机与写入。** M8 只在 `session/event` 的 `turn/end` 与 `user/message` 上惰性评估：`src/platform/topic-events.ts` 先经端口解析项目根与 store，再在 `mutateIndexDocument` 的锁内重读、重查 topic，期间被其他写者改变就放弃（自动标记无撤销，必须锁内确认）。`cowork_project_status`、`cowork_route` 与面板 overview 的读取点评估留给 M9/M11，M8 不改 `src/app/tools.ts`/`src/panel/api.ts`/panel。写入路径与端口见 [M8 执行记录](../architecture/2026-11-07-m8-lifecycle-activity-inbox-plan.md)。
 
 **重开是用户动作。** `user/message` 命中 `resolved` topic 时重开并追加一条 `topic-reopened` 活动事件；已解决主题不再被 `turn/end` 刷新。面板的手动「标记已解决」（`resolvedBy='user'`）与重开入口归 M11，M8 只实现规则与事件路径。
 
@@ -57,8 +57,8 @@ Class: feature
 
 ## Testing
 
-- [A1] `active ↔ idle` 只由 `lastActiveAt` 与 `idleAfterMs` 决定（-1ms/恰好/严格超过），两标记抑制 idle 且能把 idle 拉回 active — `tests`：`tests/topic.test.mjs`（`an active topic turns idle only after the two-hour window`、`awaitingReview and blocked suppress idle and pull an idle topic back to active`、`new activity moves an idle topic back to active`）
-- [A2] 五个已解决条件逐条缺失都不标记，全部满足写 `resolvedBy='master'`/`resolvedAt`，且模块无撤销导出 — `tests`：`tests/topic.test.mjs`（`a topic is resolved only when all five conditions hold`、`the module exposes no undo path`）
-- [A3] 3 天边界用注入时钟（-1ms/恰好/+1ms），锁内重读到新状态时放弃标记 — `tests`：`tests/topic.test.mjs`（`the three-day threshold is inclusive and wins over idle`）与 `tests/topic-events.test.mjs`（`a reopen abandoned under the lock writes nothing and records no event`）
-- [A4] 重开清空 `resolvedAt`/`resolvedBy`、回 `active` 并写一条 `topic-reopened`；`resolved` 不再被评估或新活动改变 — `tests`：`tests/topic.test.mjs`（`reopening clears the resolution fields and returns to active`、`a resolved topic never changes through evaluation or new activity`）与 `tests/topic-events.test.mjs`（`user/message reopens a resolved topic and records one topic-reopened event`）
+- [A1] `active ↔ idle` 只由 `lastActiveAt` 与 `idleAfterMs` 决定（-1ms/恰好/严格超过），两标记抑制 idle 且能把 idle 拉回 active — `tests`：`tests/domains/topic/topic.test.mjs`（`an active topic turns idle only after the two-hour window`、`awaitingReview and blocked suppress idle and pull an idle topic back to active`、`new activity moves an idle topic back to active`）
+- [A2] 五个已解决条件逐条缺失都不标记，全部满足写 `resolvedBy='master'`/`resolvedAt`，且模块无撤销导出 — `tests`：`tests/domains/topic/topic.test.mjs`（`a topic is resolved only when all five conditions hold`、`the module exposes no undo path`）
+- [A3] 3 天边界用注入时钟（-1ms/恰好/+1ms），锁内重读到新状态时放弃标记 — `tests`：`tests/domains/topic/topic.test.mjs`（`the three-day threshold is inclusive and wins over idle`）与 `tests/platform/topic-events.test.mjs`（`a reopen abandoned under the lock writes nothing and records no event`）
+- [A4] 重开清空 `resolvedAt`/`resolvedBy`、回 `active` 并写一条 `topic-reopened`；`resolved` 不再被评估或新活动改变 — `tests`：`tests/domains/topic/topic.test.mjs`（`reopening clears the resolution fields and returns to active`、`a resolved topic never changes through evaluation or new activity`）与 `tests/platform/topic-events.test.mjs`（`user/message reopens a resolved topic and records one topic-reopened event`）
 - [A5] 状态、标记与迁移兼容性写入交付记录 — `decisions`：本记录、[M8 执行记录](../architecture/2026-11-07-m8-lifecycle-activity-inbox-plan.md)、[M8 交付结果](../../../../docs/plan/v0.2/handoff/M8_RESULT.md)、[KNOWN_ISSUES](../../../../docs/KNOWN_ISSUES.md)

@@ -574,7 +574,7 @@
       "linkPathPrefixes": [
         "docs/plan/"
       ],
-      "why": "A skill states process, facts, and rules; referencing a frozen plan file makes the skill stale when a version closes. Both literal path text and normalized, decoded local link targets are checked."
+      "why": "A skill states process, facts, and rules; referencing a frozen plan file makes the skill stale when a version closes. Every line is scanned regardless of Markdown syntax or fences: literal text plus each split, decoded, normalized path fragment is checked."
     },
     {
       "id": "contract-sections",

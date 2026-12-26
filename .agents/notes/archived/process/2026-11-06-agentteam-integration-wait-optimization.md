@@ -1,6 +1,7 @@
 # Decision: 集成后台等待优化（AgentTeams 集成与 E2E）
 
 Status: implemented
+Archived: 2026-12-25
 Date: 2026-11-06
 Class: process
 

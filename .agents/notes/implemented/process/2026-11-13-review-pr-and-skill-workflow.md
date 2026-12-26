@@ -56,8 +56,8 @@ Class: process
 
 ## Testing
 
-- [A1] `npm run change-scope -- --base <ref>` 输出 base/head/merge-base 与四组路径；未知 base 非零退出 — `tests`：`tests/change-scope.test.mjs`
-- [A2] `code-review` 具备加载触发器、四段结构、finding 格式和独立 verdict 规则（四段式技能骨架部分已由 [2026-12-25 记录生命周期与技能规则](2026-12-25-record-lifecycle-and-skill-rules.md) 取代，其余决定不变） — `agent-skills`：`npm run check`、`tests/workflow.test.mjs`
-- [A3] `pr-description` 自身声明 PR 四段结构，独立 `.github/pull_request_template.md` 不存在 — `publication`：`tests/workflow.test.mjs`、`npm run check`
-- [A4] 技能目录无 `dsh-` 前缀，`merging-stacked-prs` 不存在，docs/README 与技能索引可达 — `agent-skills`：`tests/workflow.test.mjs`、`npm run check`
+- [A1] `npm run change-scope -- --base <ref>` 输出 base/head/merge-base 与四组路径；未知 base 非零退出 — `tests`：`tests/guards/change-scope.test.mjs`
+- [A2] `code-review` 具备加载触发器、四段结构、finding 格式和独立 verdict 规则（四段式技能骨架部分已由 [2026-12-25 记录生命周期与技能规则](2026-12-25-record-lifecycle-and-skill-rules.md) 取代，其余决定不变） — `agent-skills`：`npm run check`、`tests/guards/workflow.test.mjs`
+- [A3] `pr-description` 自身声明 PR 四段结构，独立 `.github/pull_request_template.md` 不存在 — `publication`：`tests/guards/workflow.test.mjs`、`npm run check`
+- [A4] 技能目录无 `dsh-` 前缀，`merging-stacked-prs` 不存在，docs/README 与技能索引可达 — `agent-skills`：`tests/guards/workflow.test.mjs`、`npm run check`
 - [A5] 审查、PR、技能相关改动使用同一 `agent/project-skills` 分支；AGENTS 和 notes README 写明记录/分支粒度规则 — `workflow`：`npm run check`、`npm run check:self-test`

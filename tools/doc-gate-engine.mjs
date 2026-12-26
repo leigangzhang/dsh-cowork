@@ -34,7 +34,7 @@ export const SUPPORTED_KINDS = [
   'kind-manifest',
 ]
 
-const MAX_FILE_BYTES = 2 * 1024 * 1024
+export const MAX_FILE_BYTES = 2 * 1024 * 1024
 const TRIGGER_PREFIX = /^Use (?:when|before|after|during)\b/
 const SKIP_DIRECTORIES = new Set([
   '.git', '.hg', '.svn', '.venv', 'venv', '__pycache__', 'node_modules',
@@ -233,12 +233,116 @@ function forbiddenLineErrors(rel, text, compiled) {
   return violations
 }
 
-function forbiddenLinkErrors(rel, text, prefixes) {
+const FRAGMENT_DELIMITERS = /[\s<>()[\]"'`]+/
+const ESCAPED_PUNCTUATION = /\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g
+const NUMERIC_ENTITY = /&#(?:(\d+)|[xX]([0-9a-fA-F]+));/g
+const PERCENT_RUN = /(?:%[0-9A-Fa-f]{2})+/g
+const PATH_LOCATION_START = /[#?]/
+
+/** Decode each valid run of percent-encoded bytes; malformed escapes stay literal. */
+function decodePercent(fragment) {
+  return fragment.replace(PERCENT_RUN, (run) => {
+    try {
+      return decodeURIComponent(run)
+    } catch {
+      return run
+    }
+  })
+}
+
+/** One decoding pass: percent escapes, numeric entities, `&sol;`, escaped punctuation. */
+function decodeFragmentPass(fragment) {
+  let decoded = decodePercent(fragment)
+  decoded = decoded.replace(NUMERIC_ENTITY, (entity, decimal, hex) => {
+    const code = decimal !== undefined ? Number(decimal) : Number.parseInt(hex, 16)
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity
+  })
+  decoded = decoded.replace(/&sol;/g, '/')
+  return decoded.replace(ESCAPED_PUNCTUATION, '$1')
+}
+
+/** Decode percent escapes, numeric entities, `&sol;`, and escaped punctuation. */
+function decodeFragment(fragment) {
+  let current = fragment
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = decodeFragmentPass(current)
+    if (next === current) return current
+    current = next
+  }
+  return current
+}
+
+/** Path-looking pieces of one line, decoded once and split on delimiters. */
+function pathFragments(line) {
+  return decodeFragment(line)
+    .split(FRAGMENT_DELIMITERS)
+    .map((piece) => piece.split(PATH_LOCATION_START)[0])
+    .filter((pathPart) => pathPart !== '')
+}
+
+/** Repo-relative forms of a fragment: from the repository root and its own directory. */
+function fragmentPaths(fragment, fromRel) {
+  return [
+    normalize(fragment.replace(/^\/+/, '')),
+    normalize(join(dirname(fromRel), fragment)),
+  ]
+}
+
+/** Escape a literal prefix for use inside a regular expression. */
+function escapeLiteral(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** Segment-boundary matchers for each forbidden prefix. */
+function forbiddenSegmentMatchers(prefixes) {
+  return prefixes.map((prefix) => {
+    const base = prefix.endsWith('/') ? prefix.slice(0, -1) : prefix
+    return { prefix, pattern: new RegExp(`(?:^|[^A-Za-z0-9_-])${escapeLiteral(base)}(?:/|$)`) }
+  })
+}
+
+/** The first forbidden prefix matched by direct normalization or a contained segment, with its path. */
+function forbiddenPrefixFor(fragment, fromRel, prefixes, segmentMatchers) {
+  const candidates = fragmentPaths(fragment, fromRel)
+  for (const candidate of candidates) {
+    const direct = prefixes.find((prefix) => matchesLinkPrefix(candidate, prefix))
+    if (direct !== undefined) return { prefix: direct, path: candidate }
+  }
+  for (const candidate of candidates) {
+    const segment = segmentMatchers.find(({ pattern }) => pattern.test(candidate))
+    if (segment !== undefined) return { prefix: segment.prefix, path: candidate }
+  }
+  return undefined
+}
+
+/** Base inline-link check; reports once per resolved link path. */
+function forbiddenLinkErrors(rel, text, prefixes, seen) {
   if (prefixes.length === 0) return []
   const violations = []
   for (const link of localLinkTargets(text, rel)) {
     const matched = prefixes.find((prefix) => matchesLinkPrefix(link.path, prefix))
-    if (matched !== undefined) violations.push(`${rel}: link target resolves to forbidden path '${matched}': ${link.target}`)
+    if (matched === undefined) continue
+    const key = `${matched}\0${link.path}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    violations.push(`${rel}: link target resolves to forbidden path '${matched}': ${link.target}`)
+  }
+  return violations
+}
+
+function forbiddenFragmentErrors(rel, text, prefixes, seen) {
+  if (prefixes.length === 0) return []
+  const segmentMatchers = forbiddenSegmentMatchers(prefixes)
+  const violations = []
+  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+    for (const fragment of pathFragments(line)) {
+      const match = forbiddenPrefixFor(fragment, rel, prefixes, segmentMatchers)
+      if (match === undefined) continue
+      const key = `${match.prefix}\0${match.path}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      violations.push(`${rel}: text resolves to forbidden path '${match.prefix}': ${fragment}`)
+    }
   }
   return violations
 }
@@ -248,14 +352,30 @@ export function checkForbiddenRegex(rootDir, check) {
   const prefixes = linkPathPrefixes(check)
   const violations = []
   for (const [rel, text] of iterFiles(rootDir, check.patterns, check.exclude)) {
+    const seen = new Set()
     violations.push(...forbiddenLineErrors(rel, text, compiled))
-    violations.push(...forbiddenLinkErrors(rel, text, prefixes))
+    violations.push(...forbiddenLinkErrors(rel, text, prefixes, seen))
+    violations.push(...forbiddenFragmentErrors(rel, text, prefixes, seen))
   }
   return violations
 }
 
+function addLocalLinkTarget(targets, rawTarget, fromRel) {
+  let target = rawTarget.trim()
+  if (target.startsWith('<') && target.endsWith('>')) target = target.slice(1, -1)
+  else target = target.split(/\s+/)[0]
+  const pathPart = target.split('#')[0].split('?')[0]
+  if (!pathPart || pathPart.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(pathPart) || pathPart.startsWith('//')) return
+  let decoded = pathPart
+  try { decoded = decodeURIComponent(pathPart) } catch {}
+  targets.push({ target, path: normalize(join(dirname(fromRel), decoded)) })
+}
+
 /**
- * Local link targets in Markdown text, resolved from the linking file.
+ * Local inline link targets in Markdown text, resolved from the linking file.
+ *
+ * Only inline links count; reference definitions, fenced examples, and CSS
+ * attribute selectors are plain text to this check.
  *
  * @param {string} text Markdown text.
  * @param {string} fromRel Repo-relative path of the file the links appear in.
@@ -263,16 +383,7 @@ export function checkForbiddenRegex(rootDir, check) {
  */
 export function localLinkTargets(text, fromRel) {
   const targets = []
-  for (const match of text.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)) {
-    let target = match[1].trim()
-    if (target.startsWith('<') && target.endsWith('>')) target = target.slice(1, -1)
-    else target = target.split(/\s+/)[0]
-    const pathPart = target.split('#')[0].split('?')[0]
-    if (!pathPart || pathPart.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(pathPart) || pathPart.startsWith('//')) continue
-    let decoded = pathPart
-    try { decoded = decodeURIComponent(pathPart) } catch {}
-    targets.push({ target, path: normalize(join(dirname(fromRel), decoded)) })
-  }
+  for (const match of text.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)) addLocalLinkTarget(targets, match[1], fromRel)
   return targets
 }
 
@@ -748,21 +859,53 @@ function linkPrefixProbeFailures() {
     'docs/plan/README.md',
     'docs/./plan/README.md',
     'docs/%70lan/README.md',
+    'docs/%70lan/%ZZ.md',
     'docs/other/../plan/README.md',
+    'docs&#47;plan/README.md',
+    'docs\\/plan/README.md',
   ]
-  const missed = targets.filter((target) => withFixtures(
-    { 'AGENTS.md': `# A\n\nSee [the plan](${target}).\n` },
-    (dir) => checkForbiddenRegex(dir, check).length === 0,
-  ))
+  const forms = [
+    (target) => `# A\n\nSee [the plan](${target}).\n`,
+    (target) => `# A\n\nSee [the plan][p].\n\n[p]: ${target}\n`,
+    (target) => `# A\n\nSee [the plan][p].\n\n[p]:${target}\n`,
+    (target) => `# A\n\nSee [the plan][p].\n\n[p]:\n${target}\n`,
+    (target) => `# A\n\n> [the plan][p].\n>\n> [p]: ${target}\n`,
+    (target) => `# A\n\n- [the plan][p].\n\n  [p]: ${target}\n`,
+    (target) => `# A\n\n\`\`\`md\n[the plan](${target})\n\`\`\`\n`,
+    (target) => `# A\n\n**${target}**\n`,
+    (target) => `# A\n\nsee a,${target}\n`,
+    (target) => `# A\n\nhttps://github.com/x/y/blob/main/${target}\n`,
+  ]
+  const files = {}
+  const expected = []
+  targets.forEach((target, targetIndex) => {
+    forms.forEach((form, formIndex) => {
+      const name = `doc-${targetIndex}-${formIndex}.md`
+      files[name] = form(target)
+      expected.push(name)
+    })
+  })
+  for (const [name, text] of [
+    ['doc-space-parent.md', '# A\n\n[p](docs/old%20plans/../plan/README.md)\n'],
+    ['doc-hash-parent.md', '# A\n\n[p](docs/old%23plans/../plan/README.md)\n'],
+    ['doc-mydocs.md', '# A\n\nSee mydocs/plan/x.\n'],
+  ]) {
+    files[name] = text
+    expected.push(name)
+  }
+  const caught = new Set(withFixtures(files, (dir) => checkForbiddenRegex(dir, check).map((error) => error.split(':')[0])))
+  const missed = expected.filter((name) => !caught.has(name))
   const clean = withFixtures(
-    { 'AGENTS.md': '# A\n\nSee [the guide](docs/planning/README.md).\n' },
+    {
+      'AGENTS.md': '# A\n\n[data-conversation-scroll]:has(.cwi-viewer) > [data-composer-seat] { display: none }\n\nSee [the guide](docs/planning/README.md), docs/checks.md, and a docs / plan b.\n',
+    },
     (dir) => checkForbiddenRegex(dir, check),
   )
   if (missed.length === 0 && clean.length === 0) {
-    console.log('PASS forbidden-regex-link-prefix: equivalence-path links rejected; unrelated path accepted')
+    console.log('PASS forbidden-regex-link-prefix: split, decoded path fragments rejected in every container; unrelated paths accepted')
     return 0
   }
-  console.error(`FAIL forbidden-regex-link-prefix: missed ${missed.join(', ')} or rejected clean link`)
+  console.error(`FAIL forbidden-regex-link-prefix: missed ${missed.join(', ')} or rejected clean document`)
   return 1
 }
 

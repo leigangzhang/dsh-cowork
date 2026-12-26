@@ -1,6 +1,7 @@
 # Decision: 调度会话 + 执行会话的交付方式
 
 Status: implemented
+Archived: 2026-12-25
 Date: 2026-12-05
 Class: process
 

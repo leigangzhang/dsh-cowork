@@ -54,7 +54,7 @@ V2 只改验证环境与宿主 harness，不改产品行为，也不实现 V3 �
 
 ### 7. 证据与文档
 
-在最终代码 HEAD 上以 `npm run test:e2e -- --record` 重录 `tests/e2e/evidence/0.2.1.json`；[docs/testing.md](../../../../docs/testing.md) 增加环境登记段落。
+在最终代码 HEAD 上以 `npm run test:e2e -- --record` 重录 tests/e2e/evidence/0.2.1.json；[docs/testing.md](../../../../docs/testing.md) 增加环境登记段落。
 
 ## Invariant impact
 

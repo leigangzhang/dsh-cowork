@@ -24,6 +24,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  MAX_FILE_BYTES,
   changedPaths,
   iterFiles,
   listChecks,
@@ -48,7 +49,7 @@ import {
   moduleViolations,
   styleGuardProblems,
 } from './check-ui-style.mjs'
-import { decodeNoteMarkdown, noteErrors, noteTreeErrors, noteTreeRootErrors } from './note-errors.mjs'
+import { decodeNoteMarkdown, implementedNotePathErrors, noteErrors, notePathErrors, noteTreeErrors, noteTreeRootErrors } from './note-errors.mjs'
 import {
   archiveContentHash,
   extendArchiveManifest,
@@ -403,6 +404,7 @@ function projectRuleErrors(config) {
   errors.push(...skillDirectoryErrors())
   errors.push(...noteRecordErrors(config))
   errors.push(...noteTreeRuleErrors())
+  errors.push(...notePathRuleErrors())
   errors.push(...verifyArchivedNotes(root, process.env).errors)
   errors.push(...exportAuditErrors(root))
   errors.push(...unownedToolErrors(
@@ -661,6 +663,13 @@ function skillFileErrors(skillNames) {
 /** Structural rules over the `.agents/notes/` tree, including the archive. */
 function noteTreeRuleErrors() {
   return noteTreeRootErrors(root)
+}
+
+/** Implemented notes' backtick repo paths must exist or carry a registered exception. */
+function notePathRuleErrors() {
+  const catalog = readJsonCatalog('tools/note-path-exceptions.json')
+  if (catalog.error !== undefined) return [catalog.error]
+  return implementedNotePathErrors(root, catalog.value)
 }
 
 /** Decision-record templates and records validated against the declared surfaces. */
@@ -1545,6 +1554,10 @@ function noteErrorsSelfTestCases() {
         && 'error' in decodeNoteMarkdown('notes/a.md', Buffer.from([0xff, 0xfe])),
     },
     {
+      name: 'notes Markdown rejects files beyond the document scan limit',
+      fail: () => 'error' in decodeNoteMarkdown('notes/a.md', Buffer.alloc(MAX_FILE_BYTES + 1, 0x61)),
+    },
+    {
       name: 'notes tree rejects an unknown lifecycle folder',
       fail: () => noteTreeErrors([{ path: '.agents/notes/drafts/feature/2026-01-01-x.md', text: 'x\n' }])
         .some((error) => error.includes('unknown lifecycle folder')),
@@ -1575,6 +1588,95 @@ function noteErrorsSelfTestCases() {
         path: '.agents/notes/archived/architecture/2026-01-02-x.md',
         text: '# Decision: x\n\nStatus: implemented\nArchived: 2026-01-01\nDate: 2026-01-02\nClass: architecture\n\n## Problem\n\np\n',
       }]).some((error) => error.includes('predates the note filename')),
+    },
+  ]
+}
+
+/** Negative controls for implemented-note backtick path checks and exceptions. */
+function notePathSelfTestCases() {
+  const notePath = '.agents/notes/implemented/feature/2026-01-01-x.md'
+  const catalog = { version: 1, why: 'self-test', exceptions: [] }
+  const entry = (text) => [{ path: notePath, text }]
+  const exception = (overrides) => ({
+    version: 1,
+    why: 'self-test',
+    exceptions: [{ note: notePath, path: 'src/gone.ts', reason: 'history', ...overrides }],
+  })
+  return [
+    {
+      name: 'note paths: an unregistered missing backtick path is red',
+      fail: () => notePathErrors({ entries: entry('See `src/gone.ts`.\n'), catalog, exists: () => false })
+        .some((error) => error.includes('backtick repository path does not exist')),
+    },
+    {
+      name: 'note paths: a registered missing path is accepted',
+      fail: () => notePathErrors({ entries: entry('See `src/gone.ts`.\n'), catalog: exception({}), exists: () => false }).length === 0,
+    },
+    {
+      name: 'note paths: a registered path that exists is red',
+      fail: () => notePathErrors({ entries: entry('See `src/gone.ts`.\n'), catalog: exception({}), exists: () => true })
+        .some((error) => error.includes('exception path already exists')),
+    },
+    {
+      name: 'note paths: an exception for a missing note or unmentioned path is red',
+      fail: () => {
+        const missingNote = notePathErrors({ entries: entry('See `src/gone.ts`.\n'), catalog: exception({ note: '.agents/notes/implemented/feature/2026-01-02-y.md' }), exists: () => false })
+        const unmentioned = notePathErrors({ entries: entry('No path here.\n'), catalog: exception({}), exists: () => false })
+        return missingNote.some((error) => error.includes('exception note does not exist'))
+          && unmentioned.some((error) => error.includes('exception note does not mention path'))
+      },
+    },
+    {
+      name: 'note paths: an empty reason and duplicate exception are red',
+      fail: () => {
+        const emptyReason = notePathErrors({ entries: entry('See `src/gone.ts`.\n'), catalog: exception({ reason: ' ' }), exists: () => false })
+        const duplicate = { ...catalog, exceptions: [exception({}).exceptions[0], exception({}).exceptions[0]] }
+        const dup = notePathErrors({ entries: entry('See `src/gone.ts`.\n'), catalog: duplicate, exists: () => false })
+        return emptyReason.some((error) => error.includes('reason must be a non-empty string'))
+          && dup.some((error) => error.includes('duplicate exception'))
+      },
+    },
+    {
+      name: 'note paths: a wrong catalog version or non-list exceptions is red',
+      fail: () => {
+        const badVersion = notePathErrors({
+          entries: entry('See `src/gone.ts`.\n'),
+          catalog: { version: 2, why: 'self-test', exceptions: [] },
+          exists: () => false,
+        })
+        const badExceptions = notePathErrors({
+          entries: entry('See `src/gone.ts`.\n'),
+          catalog: { version: 1, why: 'self-test', exceptions: {} },
+          exists: () => false,
+        })
+        return badVersion.some((error) => error.includes('unsupported version'))
+          && badExceptions.some((error) => error.includes('exceptions must be a list'))
+      },
+    },
+    {
+      name: 'note paths: a path inside a fenced code block is red',
+      fail: () => notePathErrors({
+        entries: entry('```md\n`src/gone.ts`\n```\n'),
+        catalog,
+        exists: () => false,
+      }).some((error) => error.includes('backtick repository path does not exist: src/gone.ts')),
+    },
+    {
+      name: 'note paths: a numeric extension suffix is checked unless it names an existing directory',
+      fail: () => {
+        const missing = notePathErrors({ entries: entry('See `docs/gone.1`.\n'), catalog, exists: () => false })
+        const directory = notePathErrors({ entries: entry('See `docs/plan/v0.2`.\n'), catalog, exists: () => 'not-file' })
+        return missing.some((error) => error.includes('backtick repository path does not exist: docs/gone.1'))
+          && directory.length === 0
+      },
+    },
+    {
+      name: 'note paths: CR line endings are split like LF',
+      fail: () => notePathErrors({
+        entries: entry('`src/unclosed\r`src/after-cr.ts`'),
+        catalog,
+        exists: () => false,
+      }).some((error) => error.includes('backtick repository path does not exist: src/after-cr.ts')),
     },
   ]
 }
@@ -2137,6 +2239,7 @@ function projectSelfTest() {
     ...gatesDocSelfTestCases(),
     ...mutationSwitchSelfTestCases(),
     ...noteErrorsSelfTestCases(),
+    ...notePathSelfTestCases(),
     ...archivedNotesSelfTestCases(),
     ...exportAuditSelfTestCases(),
     ...hostReExportSelfTestCases(),

@@ -3,15 +3,15 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { resolve, dirname, join, relative, sep } from 'node:path'
+import { basename, resolve, dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
 const read = (rel) => readFileSync(resolve(root, rel), 'utf8')
 const { MODES } = await import('../../tools/gates/modes.mjs')
-const { noteErrors, noteTreeErrors, noteTreeRootErrors } = await import('../../tools/note-errors.mjs')
-const { checkForbiddenRegex, checkLinkTarget, checkSkillTrigger } = await import('../../tools/doc-gate-engine.mjs')
+const { implementedNotePathErrors, noteErrors, noteFilePaths, notePathErrors, noteTreeErrors, noteTreeRootErrors } = await import('../../tools/note-errors.mjs')
+const { MAX_FILE_BYTES, checkForbiddenRegex, checkLinkTarget, checkSkillTrigger } = await import('../../tools/doc-gate-engine.mjs')
 const { invariantCatalogProblems } = await import('../../tools/invariant-catalog.mjs')
 const { syntheticInvariantContract } = await import('../../tools/invariant-catalog-selftest.mjs')
 const {
@@ -355,6 +355,137 @@ test('notes layout uses file paths so binary INDEX.md and unscannable archived M
   }
 })
 
+test('notes structure rejects archived Markdown larger than the document scan limit', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'note-tree-oversize-'))
+  try {
+    const notes = join(dir, '.agents/notes/archived')
+    mkdirSync(join(notes, 'feature'), { recursive: true })
+    writeFileSync(join(notes, 'AGENTS.md'), '# Archived\n')
+    const header = '# Decision: x\n\nStatus: implemented\nArchived: 2026-01-02\nDate: 2026-01-02\nClass: feature\n\n## Problem\n\n'
+    const large = `${header}${'a'.repeat(MAX_FILE_BYTES)}\n<<<<<<< HEAD\n`
+    assert.ok(Buffer.byteLength(large) > MAX_FILE_BYTES)
+    writeFileSync(join(notes, 'feature/2026-01-02-x.md'), large)
+    writeFileSync(join(notes, 'manifest.json'), renderArchiveManifest({
+      'feature/2026-01-02-x.md': archiveContentHash(Buffer.from(large)),
+    }))
+    assert.ok(noteTreeRootErrors(dir).some((error) => error.includes('exceeds') && error.includes('scan limit')))
+    assert.ok(verifyArchivedNotes(dir, {}, {}).errors.some((error) => error.includes('exceeds') && error.includes('scan limit')))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('implemented note paths must exist or carry a registered exception', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'note-paths-'))
+  const notePath = '.agents/notes/implemented/feature/2026-01-01-x.md'
+  const note = (body) => `# Decision: x\n\nStatus: implemented\nDate: 2026-01-01\nClass: feature\n\n## Problem\n\n${body}\n`
+  const writeNote = (body) => {
+    mkdirSync(dirname(join(dir, notePath)), { recursive: true })
+    writeFileSync(join(dir, notePath), note(body))
+  }
+  const catalog = (exceptions = []) => ({ version: 1, why: 'fixture', exceptions })
+  const exception = (overrides = {}) => ({ note: notePath, path: 'src/gone.ts', reason: 'deleted file history', ...overrides })
+  try {
+    mkdirSync(join(dir, 'src'), { recursive: true })
+    writeFileSync(join(dir, 'src/here.ts'), 'export const here = 1\n')
+    writeNote('Use `src/here.ts`, `src/*.ts`, `src/<id>.ts`, and `src/a b.ts`.')
+    assert.deepEqual(implementedNotePathErrors(dir, catalog()), [])
+    assert.deepEqual(noteFilePaths('`src/*.ts` `src/<id>.ts` `src/a b.ts`'), [])
+    assert.deepEqual(noteFilePaths('`src/a.jsonc` `src/b.py`'), ['src/a.jsonc', 'src/b.py'])
+
+    writeNote('Use `src/here.ts:41`, `src/here.ts:10-20`, and `src/here.ts#symbol`.')
+    assert.deepEqual(implementedNotePathErrors(dir, catalog()), [], 'line and anchor suffixes resolve to the file')
+    writeNote('Missing `tools/missing-line.ts:41`, `tools/missing-range.ts:10-20`, and `tools/missing-anchor.ts#symbol`.')
+    const located = implementedNotePathErrors(dir, catalog())
+    for (const base of ['tools/missing-line.ts', 'tools/missing-range.ts', 'tools/missing-anchor.ts']) {
+      assert.ok(located.some((error) => error.endsWith(`backtick repository path does not exist: ${base}`)),
+        `location suffix must be stripped before the existence check for ${base}`)
+    }
+    writeNote('Missing `tools/missing.jsonc` and `scripts/missing.py`.')
+    const shapes = implementedNotePathErrors(dir, catalog())
+    assert.ok(shapes.some((error) => error.includes('tools/missing.jsonc')))
+    assert.ok(shapes.some((error) => error.includes('scripts/missing.py')))
+    assert.deepEqual(noteFilePaths('`src/a.ts`\r\n`src/b.ts`\r`src/c.ts`\n`src/d.ts`').sort(),
+      ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts'], 'CRLF, LF, and CR all split lines')
+    assert.deepEqual(noteFilePaths('`src/unclosed\r`src/after-cr.ts`'), ['src/after-cr.ts'],
+      'a CR line ending ends an unclosed backtick span instead of swallowing the next line')
+    writeNote('Escaped \\` literal and `src/gone.ts`.')
+    assert.ok(implementedNotePathErrors(dir, catalog()).some((error) => error.includes('src/gone.ts')),
+      'an escaped backtick earlier on the line must not hide a real code span')
+    writeNote('```md\n`src/fenced-missing.ts`\n```\nReal `src/here.ts`.')
+    const fenced = implementedNotePathErrors(dir, catalog())
+    assert.ok(fenced.some((error) => error.endsWith('backtick repository path does not exist: src/fenced-missing.ts')),
+      'inline-code paths inside fenced code blocks are checked')
+    assert.ok(!fenced.some((error) => error.includes('src/here.ts')))
+    writeNote('```md\r\n`src/fenced-crlf-missing.ts`\r\n```\r\nReal `src/here.ts`.')
+    assert.ok(implementedNotePathErrors(dir, catalog()).some((error) => error.endsWith('backtick repository path does not exist: src/fenced-crlf-missing.ts')))
+    mkdirSync(join(dir, 'docs/plan/v0.2'), { recursive: true })
+    writeNote('Plan directory `docs/plan/v0.2` and missing `docs/gone.1`.')
+    const numeric = implementedNotePathErrors(dir, catalog())
+    assert.ok(numeric.some((error) => error.endsWith('backtick repository path does not exist: docs/gone.1')),
+      'a numeric extension suffix is still a path candidate')
+    assert.ok(!numeric.some((error) => error.includes('docs/plan/v0.2')),
+      'an all-digit suffix is accepted when the path is an existing repository directory')
+
+    writeNote('History: `src/gone.ts`.')
+    const missing = implementedNotePathErrors(dir, catalog())
+    assert.ok(missing.some((error) => error.includes('backtick repository path does not exist') && error.includes('src/gone.ts')))
+    assert.deepEqual(implementedNotePathErrors(dir, catalog([exception()])), [])
+
+    writeFileSync(join(dir, 'src/gone.ts'), 'export const gone = 1\n')
+    assert.ok(implementedNotePathErrors(dir, catalog([exception()])).some((error) => error.includes('exception path already exists')))
+
+    rmSync(join(dir, 'src/gone.ts'))
+    writeNote('No path mentioned here.')
+    assert.ok(implementedNotePathErrors(dir, catalog([exception()])).some((error) => error.includes('exception note does not mention path')))
+    writeNote('History: `src/gone.ts`.')
+    assert.ok(implementedNotePathErrors(dir, catalog([exception({ note: '.agents/notes/implemented/feature/2026-01-02-y.md' })]))
+      .some((error) => error.includes('exception note does not exist')))
+    assert.ok(implementedNotePathErrors(dir, catalog([exception({ reason: ' ' })]))
+      .some((error) => error.includes('reason must be a non-empty string')))
+    assert.ok(implementedNotePathErrors(dir, catalog([exception(), exception()]))
+      .some((error) => error.includes('duplicate exception')))
+
+    writeNote('Platform: `src/platform/artifact-{files,events}.ts`.')
+    const brace = implementedNotePathErrors(dir, catalog())
+    assert.ok(brace.some((error) => error.includes('src/platform/artifact-{files,events}.ts')),
+      'brace shorthand must be checked literally, not expanded into candidate paths')
+
+    mkdirSync(join(dir, 'src/folder.ts'), { recursive: true })
+    writeNote('Directory `src/folder.ts`.')
+    assert.ok(implementedNotePathErrors(dir, catalog()).some((error) => error.includes('not a file') && error.includes('src/folder.ts')))
+    const outside = mkdtempSync(join(tmpdir(), 'note-paths-outside-'))
+    try {
+      writeFileSync(join(outside, 'escaped.ts'), 'export const escaped = 1\n')
+      const escapedPath = `src/../../${basename(outside)}/escaped.ts`
+      writeNote(`Escaped \`${escapedPath}\`.`)
+      assert.ok(implementedNotePathErrors(dir, catalog()).some((error) => error.includes('escapes the repository')))
+    } finally {
+      rmSync(outside, { recursive: true, force: true })
+    }
+
+    assert.ok(implementedNotePathErrors(dir, { version: 2, why: 'fixture', exceptions: [] })
+      .some((error) => error.includes('unsupported version')))
+    assert.ok(implementedNotePathErrors(dir, { version: 1, why: 'fixture', exceptions: {} })
+      .some((error) => error.includes('exceptions must be a list')))
+
+    const archivedPath = '.agents/notes/archived/feature/2026-01-02-old.md'
+    mkdirSync(dirname(join(dir, archivedPath)), { recursive: true })
+    writeFileSync(join(dir, archivedPath), '# Decision: old\n\nStatus: implemented\nArchived: 2026-01-02\nDate: 2026-01-02\nClass: feature\n\n## Problem\n\n`src/archived-missing.ts`\n')
+    writeNote('Use `src/here.ts`.')
+    assert.deepEqual(implementedNotePathErrors(dir, catalog()), [], 'archived notes are not checked')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('the live implemented notes pass the backtick path check with the exception registry', () => {
+  const catalog = JSON.parse(read('tools/note-path-exceptions.json'))
+  assert.equal(catalog.version, 1)
+  assert.ok(catalog.exceptions.length > 0)
+  assert.deepEqual(implementedNotePathErrors(root, catalog), [])
+})
+
 test('the four record-rule homes agree on facts versus decisions', () => {
   const rule = 'Facts may be corrected in place; the decision itself may not be rewritten — a changed decision gets a new record cross-linked with the old one.'
   for (const rel of ['AGENTS.md', '.agents/notes/README.md', '.agents/notes/implemented/AGENTS.md', '.agents/notes/implemented/TEMPLATE.md']) {
@@ -471,16 +602,70 @@ test('skills do not require four sections and reject frozen plan references', ()
     writeFileSync(skill, front)
     assert.ok(checkSkillTrigger(dir, trigger).some((error) => error.includes('body is empty')))
     for (const body of [
-      'See docs/plan/v0.2/PLAN.md.',
-      'See [plan](../../../docs/plan/README.md).',
-      'See [plan](../../../docs/./plan/README.md).',
-      'See [plan](../../../docs/%70lan/README.md).',
-      'See [plan](../../../docs/x/../plan/README.md).',
-      'See [plan][plan-link].\n\n[plan-link]: ../../../docs/plan/README.md',
+      'See docs/planning.md.',
+      'See docs/checks.md.',
+      '[data-x]:has(.y) { display: none }',
+      'See [planning](../../../docs/planning.md).',
+      'a docs / plan b',
     ]) {
       writeFileSync(skill, `${front}${body}\n`)
-      assert.ok(checkForbiddenRegex(dir, planCheck).some((error) => /forbidden/.test(error)), `plan reference was accepted: ${body}`)
+      assert.deepEqual(checkForbiddenRegex(dir, planCheck), [], `unrelated text was rejected: ${body}`)
     }
+    for (const [label, body] of [
+      ['inline link', 'See [plan](../../../docs/%70lan/README.md).'],
+      ['bare text path', 'See ../../../docs/plan/v0.2/PLAN.md.'],
+      ['reference with space', 'See [plan][p].\n\n[p]: ../../../docs/%70lan/README.md'],
+      ['reference without space', 'See [plan][p].\n\n[p]:../../../docs/%70lan/README.md'],
+      ['reference next line', 'See [plan][p].\n\n[p]:\n../../../docs/%70lan/README.md'],
+      ['blockquote reference', '> [plan][p].\n>\n> [p]: ../../../docs/%70lan/README.md'],
+      ['unordered list reference', '- [plan][p].\n\n  [p]:../../../docs/%70lan/README.md'],
+      ['ordered list reference', '1. [plan][p].\n\n   [p]: ../../../docs/%70lan/README.md'],
+      ['escaped bracket label', 'See [a\\]][p].\n\n[p]: ../../../docs/%70lan/README.md'],
+      ['fenced example', '```md\n[plan](../../../docs/plan/README.md)\n```'],
+      ['CRLF', 'See [plan](../../../docs/%70lan/README.md).\r\n'],
+      ['mixed line endings', '```md\n[example](x.md)\n```\r\n../../../docs/%70lan/README.md\r\n'],
+      ['percent encoded', 'See ../../../docs/%70lan/PLAN.md.'],
+      ['numeric entity', 'See [plan](../../../docs&#47;plan/README.md).'],
+      ['backslash escaped slash', 'See [plan](../../../docs\\/plan/README.md).'],
+      ['dot segment', 'See [plan](../../../docs/./plan/README.md).'],
+      ['parent segment', 'See [plan](../../../docs/x/../plan/README.md).'],
+      ['invalid percent beside valid escapes', 'See [plan](../../../docs/%70lan/%ZZ.md).'],
+      ['bold-wrapped path', '**docs/%70lan/R.md**'],
+      ['comma-prefixed path', 'see a,docs/%70lan/R.md'],
+      ['path inside external URL', 'https://github.com/x/y/blob/main/docs/%70lan/R.md'],
+      ['substring before frozen prefix', 'See mydocs/plan/x.'],
+      ['encoded space before parent segment', '[p](../../../docs/old%20plans/../plan/README.md)'],
+      ['encoded hash before parent segment', '[p](../../../docs/old%23plans/../plan/README.md)'],
+    ]) {
+      writeFileSync(skill, `${front}${body}\n`)
+      assert.ok(checkForbiddenRegex(dir, planCheck).some((error) => /forbidden/.test(error)),
+        `plan reference was accepted (${label}): ${body}`)
+    }
+    writeFileSync(skill, `${front}See [p](../../../docs/%70lan/README.md).\n`)
+    assert.equal(checkForbiddenRegex(dir, planCheck).filter((error) => error.includes('resolves to forbidden path')).length, 1,
+      'inline-link and full-text checks must not report the same resolved path twice')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('markdown link checks follow inline links and ignore CSS selectors and reference definitions', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'markdown-links-'))
+  const check = { id: 'links', kind: 'link-target', patterns: ['*.md'] }
+  try {
+    mkdirSync(join(dir, 'docs/plan/v0.2/design/work-item'), { recursive: true })
+    writeFileSync(join(dir, 'docs/target.md'), '# target\n')
+    writeFileSync(
+      join(dir, 'docs/plan/v0.2/design/work-item/demo.md'),
+      '# Demo\n\n  [data-conversation-scroll]:has(.cwi-viewer) > [data-composer-seat] { display: none }\n\n[ref]: docs/missing-example.md\n',
+    )
+    writeFileSync(join(dir, 'docs/ok.md'), 'See [ok](target.md).\n')
+    assert.deepEqual(checkLinkTarget(dir, check), [], 'CSS selectors and reference definitions are not inline links')
+    writeFileSync(join(dir, 'docs/missing.md'), 'See [ok](missing-inline.md).\n')
+    assert.ok(checkLinkTarget(dir, check).some((error) => error.includes('missing-inline.md')))
+    writeFileSync(join(dir, 'docs/missing-fence.md'), '```md\n[ok](missing-in-fence.md)\n```\n')
+    assert.ok(checkLinkTarget(dir, check).some((error) => error.includes('missing-in-fence.md')),
+      'inline links inside fenced examples are still inline links')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -657,13 +842,13 @@ test('archive verification rejects a symlinked archive root before reading or wr
   try {
     mkdirSync(join(migrated, 'feature'), { recursive: true })
     writeFileSync(join(migrated, 'AGENTS.md'), '# Archived\n')
-    writeFileSync(join(migrated, 'manifest.json'), renderArchiveManifest({
-      'feature/2026-01-02-x.md': archiveContentHash(Buffer.from(note)),
-    }))
+    mkdirSync(join(migrated, 'manifest.json'))
     writeFileSync(join(migrated, 'feature/2026-01-02-x.md'), note)
     symlinkSync(migrated, join(dir, '.agents/notes/archived'))
     const result = verifyArchivedNotes(dir, {}, { write: true })
-    assert.ok(result.errors.some((error) => error.includes('symbolic link')))
+    assert.equal(result.errors.length, 1)
+    assert.ok(result.errors[0].includes('symbolic link'))
+    assert.equal(result.errors.some((error) => /EISDIR|manifest\.json/.test(error)), false)
     assert.equal(result.written, false)
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -729,6 +914,7 @@ test('archive verification strips inherited git repository variables and reports
     assert.equal(nestedResult.gitAvailable, false)
     assert.ok(nestedResult.errors.some((error) => error.includes('--write requires a git worktree')))
     assert.equal(nestedResult.written, false)
+    mkdirSync(join(dir, '.git'))
     const fakeBin = join(other, 'bin')
     mkdirSync(fakeBin)
     writeFileSync(join(fakeBin, 'git'), '#!/bin/sh\necho "fatal: repository corrupt" >&2\nexit 128\n', { mode: 0o755 })
@@ -742,6 +928,41 @@ test('archive verification strips inherited git repository variables and reports
     else process.env.PATH = oldPath
     rmSync(dir, { recursive: true, force: true })
     rmSync(other, { recursive: true, force: true })
+  }
+})
+
+test('archive verification treats missing .git as a snapshot and corrupt .git as a probe failure', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'archived-notes-git-metadata-'))
+  const bin = mkdtempSync(join(tmpdir(), 'archived-notes-no-git-'))
+  const archive = join(dir, '.agents/notes/archived')
+  const note = '# Decision: x\n\nStatus: implemented\nArchived: 2026-01-02\nDate: 2026-01-02\nClass: feature\n\n## Problem\n\np\n'
+  const oldPath = process.env.PATH
+  try {
+    mkdirSync(join(archive, 'feature'), { recursive: true })
+    writeFileSync(join(archive, 'AGENTS.md'), '# Archived\n')
+    writeFileSync(join(archive, 'feature/2026-01-02-x.md'), note)
+    writeFileSync(join(archive, 'manifest.json'), renderArchiveManifest({
+      'feature/2026-01-02-x.md': archiveContentHash(Buffer.from(note)),
+    }))
+    process.env.PATH = bin
+    const snapshot = verifyArchivedNotes(dir, {}, {})
+    assert.deepEqual(snapshot.errors, [])
+    assert.equal(snapshot.gitAvailable, false)
+    const snapshotWrite = verifyArchivedNotes(dir, {}, { write: true })
+    assert.equal(snapshotWrite.errors.some((error) => error.includes('git probe failed') || error.includes('ENOENT')), false)
+    assert.ok(snapshotWrite.errors.some((error) => error.includes('--write requires a git worktree')))
+    process.env.PATH = oldPath
+    mkdirSync(join(dir, '.git'))
+    const corrupt = verifyArchivedNotes(dir, {}, {})
+    assert.ok(corrupt.errors.some((error) => error.includes('git probe failed')))
+    process.env.PATH = bin
+    const missingGit = verifyArchivedNotes(dir, {}, {})
+    assert.ok(missingGit.errors.some((error) => error.includes('git probe failed')))
+  } finally {
+    if (oldPath === undefined) delete process.env.PATH
+    else process.env.PATH = oldPath
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(bin, { recursive: true, force: true })
   }
 })
 

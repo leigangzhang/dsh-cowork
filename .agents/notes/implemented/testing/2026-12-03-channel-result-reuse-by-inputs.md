@@ -10,7 +10,7 @@ Class: testing
 
 ## Decision
 
-- [tools/gates/graph.mjs](../../../../tools/gates/graph.mjs) 为每个 gate 声明 `inputs`：决定该通道结果的显式路径，包含通道自己的 runner 和它实际导入的共享模块（例如 `scripts/evidence/lane-result.mjs`、`dsh-host-session.mjs`、`evidence-sanitize.mjs`、`tests/e2e/support`）。`tests/guards/gates-graph.test.mjs` 用 TypeScript 解析器递归 runner 的静态与动态 import 闭包，漏一个模块即报 `gate: path`。
+- [tools/gates/graph.mjs](../../../../tools/gates/graph.mjs) 为每个 gate 声明 `inputs`：决定该通道结果的显式路径，包含通道自己的 runner 和它实际导入的共享模块（例如 `scripts/lib/lane-result.mjs`、`dsh-host-session.mjs`、`evidence-sanitize.mjs`、`tests/e2e/support`）。`tests/guards/gates-graph.test.mjs` 用 TypeScript 解析器递归 runner 的静态与动态 import 闭包，漏一个模块即报 `gate: path`。
 - 复用键 = gate id + `inputs` 内容哈希 + `lib/` 构建产物哈希 + DSH 版本 + Node 版本（`live` 另加模型版本）。版本字段缺失、构建产物哈希缺失、输入集合为空都拒绝复用。
 - [tools/gates/record-lanes.mjs](../../../../tools/gates/record-lanes.mjs) 在键相同、原运行通过且原 HEAD 是当前 HEAD 祖先、工作树干净时复用：账本记 `state: 'reused'` 与 `reusedFrom: { runId, headSha, gateId }`，lane copy 以当前 HEAD 和 diff 作为被声称的树、保留原测量窗口与结果。[scripts/evidence/evidence-compose.mjs](../../../../scripts/evidence/evidence-compose.mjs) 把同一个 `reusedFrom` 写进 `release.json` 的 command 记录。
 - 不复用：`budget`（环境敏感）；任何测试文件变化后的 `negative`；工作树不干净时全部通道；原 HEAD 不是祖先。`live` 只在 prompt、工具、transcript 输入和模型版本都未变时复用。失败或跳过的结果永不复用。
@@ -52,4 +52,4 @@ Class: testing
 - [A3] 每个 runner 的 import 闭包都在 `inputs` 中；去掉 `e2e` 的 `lane-result.mjs` 或 `browser` 的 `activity.ts` 让守卫变红 — `tests/guards/gates-graph.test.mjs` — `tests`
 - [A4] `record` 的 `layered` 在 `pr`/`record`/`heavy` 中 merge-only，复用 coverage lane 时 sidecar 重绑到当前 HEAD；缺失或无法绑定则 fail closed — `tests/guards/gates-record.test.mjs`, `tools/gates/record-lanes.mjs` — `tests`
 - [A5] evidence-only 路径不参与复用新鲜度；真实测试路径变化仍然让 `negative` 过期 — `tests/guards/evidence-gate.test.mjs`, `tests/guards/gates-reuse.test.mjs` — `tests`
-- [A6] `release.json` 的 command 记录带 `reusedFrom: { runId, headSha, gateId }`；缺少任一字段被 compose 拒绝 — `tests/guards/evidence-compose.test.mjs`, `scripts/evidence/lane-result.mjs` — `tests`
+- [A6] `release.json` 的 command 记录带 `reusedFrom: { runId, headSha, gateId }`；缺少任一字段被 compose 拒绝 — `tests/guards/evidence-compose.test.mjs`, `scripts/lib/lane-result.mjs` — `tests`

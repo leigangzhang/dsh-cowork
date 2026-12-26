@@ -34,7 +34,7 @@ V7 把浏览器旅程变成命名检查与可复核证据，不修复产品行�
 
 ### 2. 浏览器 lane
 
-`scripts/evidence/browser-panel.mjs` 保持一次运行、一个 Chromium context、一个真实宿主：
+`scripts/lanes/browser-panel.mjs` 保持一次运行、一个 Chromium context、一个真实宿主：
 
 - `--list` 打印 manifest 场景；`--scenario <id>` 只跑一个 reload 前场景；`--fault <id>` 只跑 fault 注册的场景并注入页面网络故障；`--json <path>` 写出机器可读的 run 记录。after-reload 场景依赖 reload 前的会话状态，单独 `--scenario` 会明确拒绝，不做假的重现。
 - 每次运行都写 `.dsh-cowork/browser/browser-<run>.json`：场景 id/phase、每条 check 的 name/passed/detail、页面错误、网络 4xx/5xx 行、耗时样本、真实宿主/Plugins 版本与 git 状态。失败仍保留 `browser-<run>/` 诊断目录。
@@ -51,7 +51,7 @@ V7 把浏览器旅程变成命名检查与可复核证据，不修复产品行�
 
 ### 4. 负向控制
 
-`tests/browser/faults.mjs` 注册只发生在页面网络边界的 fault：`browser-inbox-resolve-500`（所有 inbox resolve 返回 500，四类检查必须红）与 `browser-topic-reopen-500`（reopen 返回 500，恢复检查必须红）。`browser-panel.mjs --fault <id>` 只跑该场景，命名检查失败时打印 `EXPECTED-FAILURE <scenario>:` 并非零退出；`scripts/evidence/negative-controls.mjs` 的 browser runner 要求非零退出且 marker 命中，否则该负控失败。`tools/invariant-checks.mjs` 校验 fault 已注册、场景在 browser manifest 中、`expectedFailure` 等于 fault 的 check 名、且该 check 名在该模块静态 ledger 中恰好出现一次。
+`tests/browser/faults.mjs` 注册只发生在页面网络边界的 fault：`browser-inbox-resolve-500`（所有 inbox resolve 返回 500，四类检查必须红）与 `browser-topic-reopen-500`（reopen 返回 500，恢复检查必须红）。`browser-panel.mjs --fault <id>` 只跑该场景，命名检查失败时打印 `EXPECTED-FAILURE <scenario>:` 并非零退出；`scripts/lanes/negative-controls.mjs` 的 browser runner 要求非零退出且 marker 命中，否则该负控失败。`tools/invariant-checks.mjs` 校验 fault 已注册、场景在 browser manifest 中、`expectedFailure` 等于 fault 的 check 名、且该 check 名在该模块静态 ledger 中恰好出现一次。
 
 ### 5. 证据管道
 
@@ -101,6 +101,6 @@ V7 把浏览器旅程变成命名检查与可复核证据，不修复产品行�
 - [A3] 宽/窄布局、键盘焦点、错误回滚、刷新/重连各有一个命名 check — `tests/browser/scenarios/panel-layout.mjs`、`work-item.mjs`、`panel-recovery.mjs`；`npm run test:browser` — `browser`
 - [A4] 每个新增 passing browser check 有已登记 fault，`npm run verify:negative` 全绿；browser reproduction 由 `npm run reproduce` 执行 — `tests/browser/faults.mjs`、`tests/acceptance/invariants.json` — `workflow`
 - [A5] `ui` reach 的每个不变量至少一条 `browser:` 证据；`release.json` 包含 browser 行，`npm run verify:evidence` 通过 — `tests/acceptance/invariants.json`、`tests/acceptance/evidence/release.json`、`tools/invariant-checks.mjs` — `release-evidence`
-- [A6] 页面错误、缺 Chromium、缺宿主、未命名 check 都使 lane 红；`DSH_BROWSER_STRICT=1` 下无 skip — `scripts/evidence/browser-panel.mjs`、`npm run test:browser` — `browser`
+- [A6] 页面错误、缺 Chromium、缺宿主、未命名 check 都使 lane 红；`DSH_BROWSER_STRICT=1` 下无 skip — `scripts/lanes/browser-panel.mjs`、`npm run test:browser` — `browser`
 - [A7] `npm run build`、`npm run test:browser`、`npm run test:coverage:layered -- --base <verified-base>` 通过，页面错误为 0 — `npm run test:browser`、`npm run test:coverage:layered` — `tests`
 - [A8] 结果文档、决策记录迁移与索引更新；`change-scope` 不含 `src/**` — `docs/plan/v0.3/handoff/VERIFICATION_V7_RESULT.md`、本文件、`npm run change-scope` — `plan-docs`
