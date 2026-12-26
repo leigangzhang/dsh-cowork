@@ -35,12 +35,12 @@ test('a co-located pre-push command list is red and the owning skill is exempt',
   const block = '先跑 `npm run dev:change-scope -- --base <verified-base>`，再跑 `npm run gates -- pr --base <verified-base>`。\n'
   assert.match(problemsIn('docs/agent-teams.md', block), /restates pre-push-selection \(change-scope and the pr aggregate in one block\)/u)
   assert.deepEqual(restatementProblems([{ path: '.agents/skills/pre-push-checks/SKILL.md', text: block }]), [])
-  assert.deepEqual(restatementProblems([{ path: '.agents/orchestration/dispatcher.md', text: '推送前按 pre-push-checks 技能选择证据。\n' }]), [])
+  assert.deepEqual(restatementProblems([{ path: '.agents/skills/dispatcher-sessions/assets/dispatcher.md', text: '推送前按 pre-push-checks 技能选择证据。\n' }]), [])
 })
 
 test('a copied secret-handling instruction is red only in the orchestration layer', () => {
   const copy = '不读取或回显 .env、secrets/ 与私钥。\n'
-  assert.match(problemsIn('.agents/orchestration/dispatcher.md', copy), /restates secret-handling \(do not read\/echo \.env\)/u)
+  assert.match(problemsIn('.agents/skills/dispatcher-sessions/assets/dispatcher.md', copy), /restates secret-handling \(do not read\/echo \.env\)/u)
   assert.deepEqual(restatementProblems([{ path: 'docs/agent-teams.md', text: copy }]), [])
 })
 

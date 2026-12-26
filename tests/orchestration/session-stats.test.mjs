@@ -19,7 +19,7 @@ import {
   sessionLogPath,
   summarizeEvents,
   summarizeTotals,
-} from '../../scripts/orchestration/session-stats.mjs'
+} from '../../.agents/skills/dispatcher-sessions/scripts/session-stats.mjs'
 
 const PRICING = {
   currency: 'USD',

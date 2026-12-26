@@ -122,17 +122,6 @@ Scripts invoked by `package.json`, workflows, or other scripts. Register with pu
 | [evidence/release-gate.mjs](evidence/release-gate.mjs) | Proves recorded evidence allows a release. | `npm run release:verify` |
 | [evidence/verification-report.mjs](evidence/verification-report.mjs) | Generates and verifies the release evidence report. | `npm run evidence:verify` |
 
-## Orchestration
-
-| File | Responsibility | Called by |
-|---|---|---|
-| [orchestration/api-digest.mjs](orchestration/api-digest.mjs) | Prints exported surfaces as a compact digest. | dispatcher sessions and tests |
-| [orchestration/apply-profile.mjs](orchestration/apply-profile.mjs) | Installs the AgentTeams profile entry. | [check-invariants.mjs](../tools/check-invariants.mjs); CLI |
-| [orchestration/dsh-orch.mjs](orchestration/dsh-orch.mjs) | Drives a running DSH host via its Node inspector. | event-watch; dispatcher sessions |
-| [orchestration/event-watch.mjs](orchestration/event-watch.mjs) | Watches execution sessions: dedupe, pid lock, `--status`/`--ack`. | dispatcher sessions and tests |
-| [orchestration/watch.sh](orchestration/watch.sh) | Starts event-watch detached with redirected stdio. | dispatcher sessions |
-| [orchestration/session-stats.mjs](orchestration/session-stats.mjs) | Reports session steps, context, tokens, cost. | dispatcher sessions and tests |
-
 ## Release and review
 
 | File | Responsibility | Called by |

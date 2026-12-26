@@ -38,7 +38,7 @@ Use one session for one PR that ends within a few hours with you present for app
 
 The dispatcher owns the plan, the user conversation, the authorization, and which stage runs next. It writes no code and reads no transcripts; it verifies a stage report only at the stage boundary.
 
-Each stage runs in a fresh top-level session created from the project root; the task names the worktree. Title it `【执行】<stage id> …` so it runs 450k/500k; the dispatcher stays 300k/400k. Load [dispatcher-sessions](../.agents/skills/dispatcher-sessions/SKILL.md) before dispatching: it owns creation, observation, the approval boundary, and the merge handoff. The five stage fields come from [.agents/orchestration/stages/TEMPLATE.md](../.agents/orchestration/stages/TEMPLATE.md); the prompt and every script flag are in [.agents/orchestration/dispatcher.md](../.agents/orchestration/dispatcher.md).
+Each stage runs in a fresh top-level session created from the project root; the task names the worktree. Title it `【执行】<stage id> …` so it runs 450k/500k; the dispatcher stays 300k/400k. Load [dispatcher-sessions](../.agents/skills/dispatcher-sessions/SKILL.md) before dispatching: it owns creation, observation, the approval boundary, and the merge handoff. The five stage fields come from [.agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md](../.agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md); the prompt and every script flag are in [.agents/skills/dispatcher-sessions/assets/dispatcher.md](../.agents/skills/dispatcher-sessions/assets/dispatcher.md).
 
 ## AgentTeam
 
@@ -46,7 +46,7 @@ Three red lines reject a team: parallelism below two, a member task smaller than
 
 ### Choose the profile
 
-Profiles supply roles, models, effort, tool policies, and a short protocol; the work-shape table, plugin limits, and automatic-approval rule live in [.agents/orchestration/README.md](../.agents/orchestration/README.md).
+Profiles supply roles, models, effort, tool policies, and a short protocol; the work-shape table, plugin limits, and automatic-approval rule live in [.agents/skills/dispatcher-sessions/assets/README.md](../.agents/skills/dispatcher-sessions/assets/README.md).
 
 ### Build the DAG
 

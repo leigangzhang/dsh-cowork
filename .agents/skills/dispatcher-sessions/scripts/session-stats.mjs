@@ -23,9 +23,9 @@
  * cost `unpriced` instead of a partial number.
  *
  * Usage:
- *   node scripts/orchestration/session-stats.mjs [--root <project-root>]
+ *   node .agents/skills/dispatcher-sessions/scripts/session-stats.mjs [--root <project-root>]
  *        [--sessions-root <dir>] [--json] <session-id>...
- *   node scripts/orchestration/session-stats.mjs --session <id> [--session <id> ...]
+ *   node .agents/skills/dispatcher-sessions/scripts/session-stats.mjs --session <id> [--session <id> ...]
  *
  * Exit codes: 0 reported, 2 usage error, 3 session log or price table
  * unreadable or invalid.
@@ -36,7 +36,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { zstdDecompressSync } from 'node:zlib'
-import { runScript } from '../cli-entry.mjs'
+import { runScript } from '../../../../scripts/cli-entry.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ZSTD_MAGIC = 0xfd2fb528

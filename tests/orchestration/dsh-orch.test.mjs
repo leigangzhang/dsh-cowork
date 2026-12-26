@@ -24,7 +24,7 @@ import {
   permissionLogEntry,
   runCommand,
   stageIdOfTitle,
-} from '../../scripts/orchestration/dsh-orch.mjs'
+} from '../../.agents/skills/dispatcher-sessions/scripts/dsh-orch.mjs'
 
 test('an unknown command reports the command list with the usage code', async () => {
   await assert.rejects(runCommand('nope', []), (error) => {

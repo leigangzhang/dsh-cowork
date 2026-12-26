@@ -17,7 +17,7 @@
  * rest), and re-exports as written. Every entry starts with its line range.
  *
  * Usage:
- *   node scripts/orchestration/api-digest.mjs [--root <dir>] [--out <file>]
+ *   node .agents/skills/dispatcher-sessions/scripts/api-digest.mjs [--root <dir>] [--out <file>]
  *        [--max-lines 12] [--budget <chars>] [--no-doc] [--include-tests]
  *        <file-or-dir>...
  *

@@ -13,7 +13,7 @@
 - 项目根绝对路径（含 `.git`；执行会话的 cwd 用它，不用 worktree）、分支名、基点提交；从哪个 PR 或哪次运行继续。
 - worktree 路径（若本阶段使用）：写进本字段，由执行会话 `cd` 进入；会话 cwd 仍是项目根。
 - 必读文件和章节，写到章节或行区间；不要写「读相关文档」「按实际导出读」，也不要把整层目录列为必读。
-- 上游层的接口摘要：本阶段调用前面阶段已合并的代码时，调度会话在基点提交上用 `node scripts/orchestration/api-digest.mjs` 生成摘要，这里写摘要文件路径。执行会话先读摘要，再按行区间读实现。
+- 上游层的接口摘要：本阶段调用前面阶段已合并的代码时，调度会话在基点提交上用 `node .agents/skills/dispatcher-sessions/scripts/api-digest.mjs` 生成摘要，这里写摘要文件路径。执行会话先读摘要，再按行区间读实现。
 - 上一阶段的「下一阶段输入」原文。
 - 已知环境限制（缺宿主、缺密钥、机器锁、需要用户在场的步骤）。
 
@@ -24,7 +24,7 @@
 逐条列出本阶段允许的动作与范围；没列出的动作都不授权。一个授权只放行它回答的那个动作，不推广成重试、扩大范围或合并。
 
 - 允许：工作树内改文件；`git add`、`git commit`、`git push`；`gh pr create`、`gh pr edit`、`gh pr checks`、`gh pr view`；运行本阶段列出的检查。
-- 允许：安装 `.agents/orchestration/profiles/` 里的 profile 源文件到本机（仅在固定顺序的第 2 段，且写明目标 profile）。
+- 允许：安装 `.agents/skills/dispatcher-sessions/assets/profiles/` 里的 profile 源文件到本机（仅在固定顺序的第 2 段，且写明目标 profile）。
 - 不授权：合并 PR、改 main、force push、改仓库变量/开关/workflow、改本机其他配置、安装软件、改 `.env`、写仓库外文件。
 - 超过本清单的动作，先停下来问调度会话；调度会话只在自己能决定的范围内答复，超出范围由它转给用户。不自行扩大。宿主弹出的权限审批不是调度会话能代答的：先改窄命令，再由调度会话判断是否需要用户点击。
 
@@ -70,7 +70,7 @@
 1. **仓库内改动与 PR 在前**：分支、实现、测试、本地检查、推送、开 PR、独立评审、修 finding、确认 head。
 2. **仓库外写入在后**：安装 profile、改本机 DSH 配置、改仓库变量或开关、改外部服务。
 
-只有第 1 段完成后才执行第 2 段。确实需要反序时，在阶段任务里写明理由，并单独取得用户授权。这条顺序来自 [PC13](../../../docs/plan/v0.5/contract.md)；在自动检查落地前由评审人核对。
+只有第 1 段完成后才执行第 2 段。确实需要反序时，在阶段任务里写明理由，并单独取得用户授权。这条顺序把仓库内的改动与 PR 放在前面，让仓库外写入基于已评审、可核对的基线；在自动检查落地前由评审人核对。
 
 ## 填写示例（全部是占位符）
 
@@ -83,7 +83,7 @@
 
 - 工作区：`<绝对路径>`；分支 `<agent/v05-kx-slug>`，基于 `origin/main` 的 `<sha>`。
 - 读：`<文档路径>` 的 `<章节>`；`<源码路径>` 第 `<a>–<b>` 行。
-- 接口摘要：`<项目根>/.dsh-cowork/orchestration/<run>/digests/<阶段 id>.md`（基点提交上由 `node scripts/orchestration/api-digest.mjs` 生成）。
+- 接口摘要：`<项目根>/.dsh-cowork/orchestration/<run>/digests/<阶段 id>.md`（基点提交上由 `node .agents/skills/dispatcher-sessions/scripts/api-digest.mjs` 生成）。
 - 上一阶段输入：`<粘贴原文>`。
 - 机器锁：重负载命令统一经 `node scripts/dev/heavy-lock.mjs -- <命令>`。
 - 读取纪律：<模板「读取纪律」七条原文>。
@@ -93,7 +93,7 @@
 - 允许：工作树内改文件；`git add`、`git commit`、`git push`；`gh pr create`、`gh pr edit`、`gh pr checks`、`gh pr view`。
 - 允许：运行 `npm run check:repo-rules`、`npm run gates -- pr --base <verified-base>`、`npm run dev:review-marker ...`。
 - 不授权：合并 PR、改 main、force push、改仓库变量/开关、安装软件、改 `.env`。
-- 仓库外写入：`<无 | 在 PR 之后运行 node scripts/orchestration/apply-profile.mjs --check 与安装>`。
+- 仓库外写入：`<无 | 在 PR 之后运行 node .agents/skills/dispatcher-sessions/scripts/apply-profile.mjs --check 与安装>`。
 
 ## 完成检查
 

@@ -24,7 +24,7 @@ const CURRENT_STATE = Object.freeze([
   'README.md',
   'docs/*.md',
   'docs/subsystems/*.md',
-  '.agents/orchestration/**',
+  '.agents/skills/dispatcher-sessions/assets/**',
 ])
 
 /** One restatement rule: its owner, its readership, and how to recognize a copy. */
@@ -46,7 +46,7 @@ export const RESTATEMENT_RULES = Object.freeze([
   {
     id: 'secret-handling',
     owner: 'AGENTS.md',
-    scope: Object.freeze(['.agents/orchestration/**']),
+    scope: Object.freeze(['.agents/skills/dispatcher-sessions/assets/**']),
     why: 'secret handling is owned by the root AGENTS.md hard rule',
     matcher: secretHandlingProblems,
   },

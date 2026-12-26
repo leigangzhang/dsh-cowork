@@ -6,10 +6,10 @@
 # it exits immediately and the job notice would be a second wake channel.
 #
 # Usage:
-#   scripts/orchestration/watch.sh --session <id> [--session <id>] --dispatcher <id>
+#   .agents/skills/dispatcher-sessions/scripts/watch.sh --session <id> [--session <id>] --dispatcher <id>
 #        [--port 3080] [--ws <WS>] [--poll-ms 30000] [--timeout-minutes 240] ...
 #
-# All arguments are passed to scripts/orchestration/event-watch.mjs unchanged.
+# All arguments are passed to .agents/skills/dispatcher-sessions/scripts/event-watch.mjs unchanged.
 # The watcher's stdout/stderr go to <state-dir>/watch.log. The command returns
 # immediately and prints one JSON line: {"pid": <watcher pid>, "log": <path>,
 # "stateDir": <dir>}. A lock conflict exits later in the watcher (exit 5) and
@@ -20,7 +20,7 @@ set -eu
 umask 077
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
+REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../../../.." && pwd)
 STATE_DIR=${WATCH_STATE_DIR:-${DSH_WATCH_STATE_DIR:-$REPO_ROOT/.dsh-cowork/orchestration/watch-state}}
 LOG=${WATCH_LOG:-$STATE_DIR/watch.log}
 NODE_BIN=${WATCH_NODE:-node}

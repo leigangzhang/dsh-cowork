@@ -33,7 +33,7 @@ import {
   statusEntry,
   updateSessionState,
   writeJsonAtomic,
-} from '../../scripts/orchestration/event-watch.mjs'
+} from '../../.agents/skills/dispatcher-sessions/scripts/event-watch.mjs'
 
 const NOW = 1_800_000_000_000
 
@@ -513,7 +513,7 @@ test('a fresh unreadable lock is not preempted until it ages past the threshold'
 
 test('two concurrent watcher processes acquire a pid lock at most once', async () => {
   await withTempDir(async (directory) => {
-    const moduleUrl = new URL('../../scripts/orchestration/event-watch.mjs', import.meta.url).href
+    const moduleUrl = new URL('../../.agents/skills/dispatcher-sessions/scripts/event-watch.mjs', import.meta.url).href
     const gate = join(directory, 'gate')
     const release = join(directory, 'release')
     const script = `
