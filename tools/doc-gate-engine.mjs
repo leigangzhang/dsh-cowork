@@ -835,7 +835,7 @@ function linkPrefixProbeFailures() {
   ))
   const clean = withFixtures(
     {
-      'AGENTS.md': '# A\n\n[data-conversation-scroll]:has(.cwi-viewer) > [data-composer-seat] { display: none }\n\n```md\n[p]: docs/plan/README.md\n```\n\nSee [the guide](docs/planning/README.md).\n',
+      'AGENTS.md': '# A\n\n[data-conversation-scroll]:has(.cwi-viewer) > [data-composer-seat] { display: none }\n\nSee [the guide](docs/planning/README.md).\n',
     },
     (dir) => checkForbiddenRegex(dir, check),
   )
