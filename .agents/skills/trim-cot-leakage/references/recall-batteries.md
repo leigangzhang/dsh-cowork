@@ -4,44 +4,53 @@ Search patterns for the taxonomy in [the skill](../SKILL.md#how), calibrated in 
 
 ## Invocation rules
 
-- Use `grep -rnE` from the repository root; this repository does not assume `ripgrep`. Exclude `.git`, `node_modules`, `coverage`, and `lib`, plus `.agents/notes/archived/` with `--exclude-dir=archived` and this skill directory with `--exclude-dir=trim-cot-leakage` (its references quote leaked wording on purpose).
-- Use `-i` on natural-language phrases so sentence-initial capitals hit; keep code-like citations case-sensitive.
-- Bound complete phrases: `\bthis PR\b` matches "this PR adds" without matching "this project" or "this process".
+- Run from the repository root with `grep -rnE -I`; this repository does not assume `ripgrep`. `-I` skips binary files.
+- Exclusions live once in path filters. `COMMON_EXCLUDES` drops this skill's own directory (its references quote leaked wording), archived notes, and dependency/build output. `FULL_EXCLUDES` adds frozen plans, historical Agent Notes, and fixed test data.
+- Default `PATHS` is every changed file in this change: staged, unstaged, and untracked. The full-repository assignment is the alternative below; it excludes frozen version plans, historical Agent Notes, and fixed data under `tests/`.
+- Scan `.agents/notes/` only on demand with the separate history command; historical sections keep old wording by design, so judge only current-state sections.
+- Bound phrases to their context instead of matching bare identifiers: `\bthis PR\b` catches "this PR adds" without matching "this project", and contextual change phrases catch narration without matching legitimate task IDs.
 - A zero-hit pattern proves nothing until it matches a known positive, and a noisy pattern proves nothing until it rejects a near-miss negative. Calibrate both before trusting a corpus result.
-- Authoring-language searches target the opposite-language surface: Chinese residue in otherwise-English prose and code comments, and Chinese change narration in Chinese prose. This repository also has Chinese Markdown without a `.zh.md` suffix; judge those hits as Chinese prose rather than residue.
+
+```sh
+COMMON_EXCLUDES='^(\.agents/skills/trim-cot-leakage/|\.agents/notes/archived/|node_modules/|coverage/|lib/)'
+FULL_EXCLUDES='^(docs[/]plan[/]|\.agents/notes/|tests/(fixtures|transcripts|visual[/]__screenshots__)[/])'
+
+# Default: changed files in this change
+PATHS=$( { git diff --name-only --diff-filter=ACMR HEAD; git ls-files --others --exclude-standard; } | sort -u | grep -vE "$COMMON_EXCLUDES" )
+
+# Full repository
+PATHS=$(git ls-files | grep -vE "$COMMON_EXCLUDES|$FULL_EXCLUDES")
+
+# Historical Agent Notes (on demand)
+PATHS=$(git ls-files .agents/notes | grep -v '^\.agents/notes/archived/')
+grep -rnE -I '\(decision [0-9]+|\(audit [A-Z][0-9]+|design ledger|\(B ruling|\bused to\b|\bno longer\b|这次改成|本轮改|上一轮评审|原来是.{0,12}现在' $PATHS
+```
 
 ## English battery
 
 ```sh
-grep -rnE -I --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=coverage --exclude-dir=lib --exclude-dir=archived --exclude-dir=trim-cot-leakage '\(decision [0-9]+|\(audit [A-Z][0-9]+|design §|plan §|design ledger|\(B ruling|\bP-I\b|\bW[0-9]+\b|\bT[0-9]+\b|§[0-9]+' .
-grep -rnE -I -i --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=coverage --exclude-dir=lib --exclude-dir=archived --exclude-dir=trim-cot-leakage '\bthis PR\b|\bthis branch\b|\bthis stack\b|\blater PRs?\b|\bprevious commits?\b|\bthis commit\b' .
-grep -rnE -I -i --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=coverage --exclude-dir=lib --exclude-dir=archived --exclude-dir=trim-cot-leakage '\bused to\b|\bno longer\b|\bpreviously\b|\bthe old\b|\bwas renamed\b|\bwas moved\b|\bv1\b|this cut|\bcut [0-9]+\b|\btoday\b|\bfor now\b|roadmap' .
-grep -rnE -I -i --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=coverage --exclude-dir=lib --exclude-dir=archived --exclude-dir=trim-cot-leakage 'rejected in review|review round|reviewer|as of v[0-9]+|it simply|is safe —|is safe --' .
-grep -rnE -I -i --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=coverage --exclude-dir=lib --exclude-dir=archived --exclude-dir=trim-cot-leakage 'probably |should be enough|should suffice' .
+grep -rnE -I '\(decision [0-9]+|\(audit [A-Z][0-9]+|design ledger|\(B ruling|phase [0-9]+' $PATHS
+grep -rnE -I -i '\bthis PR\b|\bthis branch\b|\bthis stack\b|\blater PRs?\b|\bprevious commits?\b|\bthis commit\b' $PATHS
+grep -rnE -I -i '\bused to\b|\bpreviously\b|\bwas renamed\b|\bwas moved\b|this cut|\bcut [0-9]+\b|\bfor now\b' $PATHS
+grep -rnE -I -i '\bno longer\b' $PATHS
+grep -rnE -I -i 'rejected in review|review round|reviewer (confirmed|said|noted|asked|requested)|as of v[0-9]+|it simply|is safe —|is safe --' $PATHS
+grep -rnE -I -i 'probably |should be enough|should suffice' $PATHS
 ```
 
-## Chinese batteries
+## Chinese battery
 
 ```sh
-grep -rnE -I --include='*.md' --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=coverage --exclude-dir=lib --exclude-dir=archived --exclude-dir=trim-cot-leakage '评审|上一?轮|旧版|老的|不再|以前|本版|遗留' .
-grep -rnE -I --include='*.md' --exclude='*.zh.md' --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=coverage --exclude-dir=lib --exclude-dir=archived --exclude-dir=trim-cot-leakage '设计稿|评审|上一?轮|旧版|老的|不再|以前|本版|遗留|私有|(^|[^a-zA-Z])端([^a-zA-Z]|$)' .
-grep -rnE -I --include='*.ts' --include='*.tsx' --include='*.js' --include='*.jsx' --include='*.mjs' --include='*.cjs' --include='*.css' --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=coverage --exclude-dir=lib --exclude-dir=archived --exclude-dir=trim-cot-leakage '(//|/\*|\*).*(设计稿|评审|上一?轮|旧版|老的|不再|以前|本版|遗留|私有|端)' .
+grep -rnE -I '这次改成|这次改|本轮改|本轮把|上一轮评审|上轮评审|评审后.{0,12}(改成|改为|删除|去掉|不再)|评审意见|原来是.{0,12}现在|本版把|本版改|旧版.{0,12}不再|不再使用以前|之前的设计稿' $PATHS
+grep -rnE -I '设计稿|私有|(client|server)[[:space:]]*端' $PATHS
 ```
 
 ## Known false-positive families
 
 Expect these hits and judge them rather than trimming mechanically:
 
-- **Instrumental "used to"** — "the key used to sign requests" is instrumental, not temporal; the temporal form has a subject state before it.
-- **Runtime old/new** — "the old connection drains before the new one accepts" names live objects during handover, not repository history.
+- **Instrumental "used to"** — "the key used to sign requests" or "used to implement" is instrumental, not temporal; the temporal form has a subject state before it.
+- **"No longer" describing runtime behavior** — an invariant, test rationale, or current mechanism can say "no longer" without narrating a repository change.
 - **"This PR" in process docs** — documentation about pull requests or review workflow legitimately says "PR"; the ban is on prose adopting one PR's vantage about code.
-- **`v1` as protocol or path segment** — `/v1/...` endpoints and wire-format names are identifiers, not version stamps.
-- **`§N` with a committed owner** — external standards and committed documents that own their section numbering stay citable.
-- **Plan step and wave IDs** — patterns such as `T2`, `W3`, and `P-I` name real plan, test, or invariant identifiers, not session labels.
-- **Runtime "today" and recorded timestamps** — prompts and tests about the current date use natural time; recorded output keeps its voice.
-- **本版本 in Chinese prose** — a legitimate rendering of "this release"; the banned stamp is bare 本版.
-- **Chinese 不再, 以前, or 评审 in current-state prose** — these often describe current behavior or the review process rather than repository history; judge the vantage of the passage.
-- **Alternatives-considered sections** — "rejected" inside a decision record's genre slot is the sanctioned home, not review choreography.
-- **Process uses of "reviewer" or "review round"** — documents describing the review workflow name those roles as facts.
-- **`端` inside ordinary Chinese compounds** — 客户端 and 服务端 are not authoring-language residue; the bare-端 pattern also hits Chinese prose that the English-residue probe should not judge.
-- **Chinese Markdown without a `.zh.md` suffix** — hits in Chinese-authored pages are that prose's normal wording, not residue in an English surface.
+- **Rejection inside an Alternatives considered slot** — a decision record's genre slot may mention "rejected"; judge whether it records rationale or reviewer choreography.
+- **`设计稿` as a named design reference** — code or docs may cite a design artifact that resolves for a current reader; keep resolvable external names and delete the session residue around them.
+- **`私有` in ordinary Chinese prose** — describing private structures or implementation details is normal technical Chinese, not an authoring-language slip.

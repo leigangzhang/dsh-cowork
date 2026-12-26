@@ -36,7 +36,9 @@ dsh-cowork is a DSH host plugin plus a browser panel: a master session routes a 
 | `tests/` | [docs/testing.md](./docs/testing.md), then [tests/AGENTS.md](./tests/AGENTS.md) |
 | UI under `src/client/` | [client-ui-write](./.agents/skills/client-ui-write/SKILL.md) to change it, [client-ui-review](./.agents/skills/client-ui-review/SKILL.md) to judge it; width, touch or truncation also [responsive-ui](./.agents/skills/responsive-ui/SKILL.md) |
 | `.github/` | [docs/development.md](./docs/development.md#github-actions-与-ci), then [.github/AGENTS.md](./.github/AGENTS.md) |
-| Markdown/comments/prompts/UI-text (not `docs/assets/` images) | read [docs/AGENTS.md](./docs/AGENTS.md); load [write-docs](./.agents/skills/write-docs/SKILL.md): structure/placement/publication; [prose-standard](./.agents/skills/prose-standard/SKILL.md): what text states/can go; [trim-cot-leakage](./.agents/skills/trim-cot-leakage/SKILL.md): session traces; all that apply |
+| `docs/` or Markdown, except image-only edits | read [docs/AGENTS.md](./docs/AGENTS.md); load [write-docs](./.agents/skills/write-docs/SKILL.md) |
+| writing or editing any text: comments, JSDoc, prompts, UI, Markdown | load [prose-standard](./.agents/skills/prose-standard/SKILL.md) |
+| text with or suspected to contain session traces | load [trim-cot-leakage](./.agents/skills/trim-cot-leakage/SKILL.md); load all that apply |
 | Execution, review, or merge process | [dispatcher-sessions](./.agents/skills/dispatcher-sessions/SKILL.md), [github-workflow.md](./docs/github-workflow.md) |
 | A skill or process asset | [.agents/skills/README.md](./.agents/skills/README.md) |
 
