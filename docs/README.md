@@ -19,7 +19,7 @@ This page routes; it states no rule and no fact of its own. Every answer lives i
 | How to review a change, or judge whether a finding is fixed | [code-review](../.agents/skills/code-review/SKILL.md) |
 | How to keep tests reliable under concurrent processes and shared host resources | [test-reliability](../.agents/skills/test-reliability/SKILL.md) |
 | Which checks to run before pushing, and how to confirm `lib/` is current | [pre-push-checks](../.agents/skills/pre-push-checks/SKILL.md) |
-| How to write a PR's motivation, changes, tests, and evidence | [pr-description](../.agents/skills/pr-description/SKILL.md) |
+| How to write a PR's motivation, changes, tests, evidence, and AI usage | [pr-description](../.agents/skills/pr-description/SKILL.md) |
 | What can be deleted safely, and which obligations remain | [find-simplifications](../.agents/skills/find-simplifications/SKILL.md) |
 | What a word means in this repository | [glossary.md](glossary.md); a plainer phrasing is in [plain-language.md](../.agents/skills/write-docs/references/plain-language.md) |
 | What "verified" means here | [testing.md](testing.md) |

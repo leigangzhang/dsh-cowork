@@ -54,6 +54,8 @@ Class: process
 | `merging-stacked-prs` | 完全不复制；不保留 stack 技能。 | 本仓库没有真实 stack 需求，合并保持人工执行。 |
 | `find-simplifications` | 删除 dsh 专属历史模式、LLM/persistence 保护项、subagent 分工和 archived-notes 流程；保留 producer/consumer 追踪、能力损失、兼容/失败语义和提案骨架。 | 原技能历史案例属于 dsh 代码库；本项目的候选主要是 legacy M2/M3/M12、过期 `.dsh-cowork/e2e` 材料和重复 gate。 |
 
+其中 `pr-description` 的 AI Usage 决定已由 [2026-12-26 PR 描述增加精简版 AI 参与度一节](2026-12-26-concise-ai-usage-section.md) 取代；本记录其余决定不变。
+
 ## Testing
 
 - [A1] `npm run change-scope -- --base <ref>` 输出 base/head/merge-base 与四组路径；未知 base 非零退出 — `tests`：`tests/guards/change-scope.test.mjs`
