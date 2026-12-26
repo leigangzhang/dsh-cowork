@@ -64,6 +64,7 @@ import {
   SOURCE_MAP_READMES,
   architectureMapProblems,
   indexCoverageProblems,
+  requiredSkillProblems,
   skillCatalogProblems,
 } from './index-coverage.mjs'
 import { kiEvidenceProblems } from './ki-evidence.mjs'
@@ -666,6 +667,7 @@ function skillDirectoryErrors() {
     }
   }
   return [
+    ...requiredSkillProblems(skillNames),
     ...skillFileErrors(skillNames),
     ...skillCatalogProblems({ skillNames, readmeText: read(readme), exists: isDirectory }),
   ]
@@ -1851,6 +1853,10 @@ function skillCatalogSelfTestCases() {
         readmeText: '[`known`](known/SKILL.md) and [`ghost`](ghost/SKILL.md)\n',
         exists,
       }).some((problem) => problem.includes('ghost')),
+    },
+    {
+      name: 'required skill: removing a required skill directory with its README row is red',
+      fail: () => requiredSkillProblems(['known']).some((problem) => problem.includes('find-simplifications')),
     },
   ]
 }

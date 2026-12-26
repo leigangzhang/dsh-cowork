@@ -22,8 +22,9 @@
  *   node dsh-orch.mjs models  <WS>                   bounded model catalog
  *   node dsh-orch.mjs model   <WS> <sessionId> <provider> <model> <effort>
  *                                                    select a model, then read it back
- *   node dsh-orch.mjs queue-clear <WS> <sessionId> [--request-id <id>]
- *                                                    remove pending next-turn items
+ *   node dsh-orch.mjs queue-clear <WS> <sessionId> (--request-id <id> | --all)
+ *                                                    remove one request's or every pending
+ *                                                    next-turn item; --all needs user authorization
  *   node dsh-orch.mjs permission <WS> <sessionId> <preset> [caller]
  *                                                    set one session's permission preset
  *                                                    and append the audit line
@@ -1057,26 +1058,39 @@ function assertQueueScan(scan) {
   }
 }
 
-/** Parse `--request-id <id>` or `--request-id=<id>` for queue-clear. */
+/** Parse one queue-clear selector token and return its kind, value, and next index. */
+function parseQueueClearToken(args, index, usage) {
+  const arg = args[index]
+  if (arg === '--all') return { kind: 'all', nextIndex: index }
+  if (arg === '--request-id' || arg.startsWith('--request-id=')) {
+    const value = arg === '--request-id' ? args[index + 1] : arg.slice('--request-id='.length)
+    if (value === undefined || value === '') throw new OrchestrationError(usage, EXIT.usage)
+    return { kind: 'request', value, nextIndex: arg === '--request-id' ? index + 1 : index }
+  }
+  throw new OrchestrationError(usage, EXIT.usage)
+}
+
+/**
+ * Parse queue-clear's required selector: exactly one `--request-id <id>` or `--all`.
+ * Omitting both must fail as usage so a typo cannot clear the whole queue.
+ */
 function parseQueueClearOptions(args, usage) {
   let requestId = null
+  let all = false
   for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index]
-    let value
-    if (arg === '--request-id') {
-      if (index + 1 >= args.length || args[index + 1] === '') throw new OrchestrationError(usage, EXIT.usage)
-      index += 1
-      value = args[index]
-    } else if (arg.startsWith('--request-id=')) {
-      value = arg.slice('--request-id='.length)
-    } else {
-      throw new OrchestrationError(usage, EXIT.usage)
+    const token = parseQueueClearToken(args, index, usage)
+    index = token.nextIndex
+    if (token.kind === 'all') {
+      if (all) throw new OrchestrationError('--all may be given only once', EXIT.usage)
+      all = true
+      continue
     }
     if (requestId !== null) throw new OrchestrationError('--request-id may be given only once', EXIT.usage)
-    if (value === '') throw new OrchestrationError(usage, EXIT.usage)
-    requestId = value
+    requestId = token.value
   }
-  return { requestId }
+  if (all && requestId !== null) throw new OrchestrationError('--all and --request-id are mutually exclusive', EXIT.usage)
+  if (!all && requestId === null) throw new OrchestrationError(usage, EXIT.usage)
+  return { requestId, all }
 }
 
 /** Let the host choose the session fields the dispatcher needs. */
@@ -1177,7 +1191,7 @@ const HANDLERS = Object.freeze({
     return { sessionId, selected: value.selected, readback: value.readback }
   },
   async 'queue-clear'(args, ctx) {
-    const usage = 'usage: queue-clear <WS> <sessionId> [--request-id <id>]'
+    const usage = 'usage: queue-clear <WS> <sessionId> (--request-id <id> | --all)'
     const wsUrl = requireArg(args, 0, usage)
     const sessionId = requireArg(args, 1, usage)
     const options = parseQueueClearOptions(args.slice(2), usage)

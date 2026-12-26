@@ -82,12 +82,31 @@ test('inspect expression derives queued items and turn state from raw events in 
     async list() { return { items: [{ sessionId: 'session-a', running: false }] } },
     async inspect() { return { meta: { id: 'session-a' }, events } },
   }
-  const snapshots = JSON.parse(JSON.stringify(await runHostExpression(buildInspectSessionsExpression(['session-a'], true), sc)))
+  const snapshots = JSON.parse(JSON.stringify(await runHostExpression(buildInspectSessionsExpression(['session-a'], { allowMissing: true, includeQueue: true }), sc)))
   assert.equal(snapshots.length, 1)
   assert.deepEqual(snapshots[0].queued, [{ itemId: 'q1', requestId: 'r1', target: 'next-turn' }])
   assert.equal(snapshots[0].lastTurnStart.seq, 13)
   assert.equal(snapshots[0].lastTurnEnd, null)
   assert.equal(evaluateWaitIdleSnapshot(snapshots[0], 9).idle, false)
+})
+
+test('legacy watch tolerates a malformed inbox event and still reports a later approval, while wait-idle rejects it', async () => {
+  const events = [
+    { type: 'agent/inbox/spliced', seq: 10, time: NOW, data: { target: 'next-turn', start: 0, removedCount: 0, inserted: [{}] } },
+    { type: 'approval/asked', seq: 12, time: NOW, data: { id: 'approval-1', toolName: 'bash' } },
+  ]
+  const sc = {
+    async list() { return { items: [{ sessionId: 'session-a', running: false }] } },
+    async inspect() { return { meta: { id: 'session-a' }, events } },
+  }
+  const legacy = JSON.parse(JSON.stringify(await runHostExpression(buildInspectSessionsExpression(['session-a']), sc)))
+  assert.equal(legacy.length, 1)
+  assert.deepEqual(legacy[0].pendingApprovals, [{ id: 'approval-1', toolName: 'bash', time: NOW, seq: 12 }])
+  assert.equal(Object.hasOwn(legacy[0], 'queued'), false, 'legacy watch must not replay the inbox')
+  await assert.rejects(
+    runHostExpression(buildInspectSessionsExpression(['session-a'], { allowMissing: true, includeQueue: true }), sc),
+    /queued message id is missing/u,
+  )
 })
 
 test('wait-idle keeps waiting on a session that never had a turn and succeeds only after a turn/end', async () => {

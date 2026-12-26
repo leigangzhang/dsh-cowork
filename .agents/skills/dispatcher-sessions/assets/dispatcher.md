@@ -31,7 +31,7 @@
 - `cancel <WS> <request.json>`：调用 `sc.cancel(request)`；只在用户要求停止某个执行会话时使用。
 - `models <WS>`：输出有界的模型目录 JSON；过长时减少条目并写明总数，不截断字符串。
 - `model <WS> <sessionId> <provider> <model> <effort>`：设置模型档位并回读 `model/selection`；档位必填，拒绝 `default`，不一致或字段缺失 exit 3。
-- `queue-clear <WS> <sessionId> [--request-id <id>]`：删除尚未消费的 `next-turn` 排队消息；没有排队项时输出空列表并成功，已被消费的记为 `skipped`。
+- `queue-clear <WS> <sessionId> (--request-id <id> | --all)`：按请求删除指定 `next-turn` 排队消息，或显式 `--all` 清空整队；两者互斥，省略参数或同时给出都按用法错误退出且不碰宿主。`--all` 会删掉用户和其他任务的消息，必须先得到用户当次授权；没有排队项时输出空列表并成功，已被消费的记为 `skipped`。
 - `permission <WS> <sessionId> <preset> [caller]`：设置权限 preset 并回读 `permissions.currentValue`；与请求值不一致时 exit 3。
 
 所有子命令接受可选的 `--timeout-ms <n>`，或用环境变量 `DSH_ORCH_CALL_TIMEOUT_MS`（参数优先，默认 30000 毫秒，非法值 exit 1）。

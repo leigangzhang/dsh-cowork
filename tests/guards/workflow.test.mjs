@@ -13,7 +13,7 @@ const { MODES } = await import('../../tools/gates/modes.mjs')
 const { implementedNotePathErrors, noteErrors, noteFilePaths, notePathErrors, noteTreeErrors, noteTreeRootErrors } = await import('../../tools/note-errors.mjs')
 const { MAX_FILE_BYTES, checkForbiddenRegex, checkLinkTarget, checkSkillTrigger } = await import('../../tools/doc-gate-engine.mjs')
 const { invariantCatalogProblems } = await import('../../tools/invariant-catalog.mjs')
-const { skillCatalogProblems } = await import('../../tools/index-coverage.mjs')
+const { REQUIRED_SKILL_NAMES, requiredSkillProblems, skillCatalogProblems } = await import('../../tools/index-coverage.mjs')
 const { syntheticInvariantContract } = await import('../../tools/invariant-catalog-selftest.mjs')
 const {
   archiveBaseRef,
@@ -588,6 +588,12 @@ test('the dispatcher-sessions structure check, rule budgets, and pointer budget 
 test('skills carry a load trigger and the skills README indexes every skill directory', () => {
   const skillsDir = resolve(root, '.agents/skills')
   const skills = readdirSync(skillsDir).filter((name) => statSync(join(skillsDir, name)).isDirectory())
+  for (const name of REQUIRED_SKILL_NAMES) {
+    assert.ok(skills.includes(name), `required skill is missing: ${name}`)
+  }
+  assert.deepEqual(requiredSkillProblems(skills), [])
+  assert.ok(requiredSkillProblems(skills.filter((name) => name !== 'find-simplifications'))
+    .some((problem) => problem.includes('find-simplifications')), 'removing a required skill must be red even when its README row is gone')
   assert.ok(!skills.includes('merging-stacked-prs'), 'stacked PR automation is manual; the skill must stay removed')
   assert.equal(skills.some((name) => name.startsWith('dsh-')), false, 'skill directories must not use a dsh- prefix')
   assert.ok(!skills.includes('trim-prose'), 'trim-prose must be renamed, not duplicated')
