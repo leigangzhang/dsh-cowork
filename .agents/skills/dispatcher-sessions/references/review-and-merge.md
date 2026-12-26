@@ -18,14 +18,14 @@ Rules for independent review, review rounds, reviewer routing, and the merge han
 
 ## Review routing
 
-Prefer Codex for review: routine effort is medium, and high-sensitivity paths (guards, `tools/**`, `.github/**`, concurrency or storage, security, merge rules) use high. If Codex is unavailable or its quota is exhausted, fall back to DeepSeek under its current peak/off-peak route: off-peak `deepseek-v4-pro` at `high`, peak `deepseek-flash` at `max`, and a high-sensitivity PR may use Claude at peak. Do not automatically move to a more expensive model. The route is chosen at review start and does not change mid-review; an incremental review follows the same rule at its own start. Record the model actually used in the marker's `--model`.
+Prefer Codex for review: routine effort is medium, and high-sensitivity paths (guards, `tools/**`, `.github/**`, concurrency or storage, security, merge rules) use high. If Codex is unavailable or its quota is exhausted, fall back to DeepSeek under its peak/off-peak route: off-peak `deepseek-v4-pro` at `high`, peak `deepseek-flash` at `max`, and a high-sensitivity PR may use Claude at peak. Peak hours are Monday–Friday UTC 01:00–04:00 and 06:00–10:00; all other hours are off-peak, and weekends, Chinese statutory holidays, and compensatory working weekends are off-peak throughout. Never switch to a costlier model automatically. The route is chosen at review start and does not change mid-review; an incremental review follows the same rule at its start. Record the actual model in the marker's `--model`.
 
 ## Merge handoff
 
 A session may merge only under the authorization in [Review and merge](../SKILL.md#review-and-merge). Execution sessions and team members never merge. When a session merge is authorized, require all of these on the current head:
 
 - `pr-gate` success (static, unit, and heavy as `scope` requires);
-- an independent review verdict `pass` recorded on the current head, with no open finding;
+- an independent review verdict `pass` recorded on the current head; no P0/P1 finding remains unresolved, and every other finding has a recorded destination (an issue or follow-up task);
 - `gh pr view <n> --json mergeable` reports `MERGEABLE`;
 - compare the base against the change for any relaxed check, threshold, or baseline.
 

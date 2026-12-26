@@ -69,6 +69,13 @@ test('the four orchestration rules cover other skills and docs but not product s
   assert.deepEqual(restatementProblems([{ path: 'docs/subsystems/context.md', text: '默认上限 300,000 / 400,000；执行会话 450,000 / 500,000。\n' }]), [])
 })
 
+test('compact cap pairs are red outside the owner and the profile is excluded only for context caps', () => {
+  assert.match(problemsIn('docs/other.md', '默认上限 30/40 万；执行会话用 45/50 万。\n'), /restates context-caps/u)
+  const profilePath = '.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml'
+  assert.deepEqual(restatementProblems([{ path: profilePath, text: '默认上限 30/40 万。\n' }]), [])
+  assert.match(problemsIn(profilePath, 'Super mode is `danger-full-access` with approval `never`.\n'), /restates super-mode/u)
+})
+
 test('the CLI prints a PASS for restatement on this tree', () => {
   const result = spawnSync(process.execPath, ['tools/check-invariants.mjs'], { cwd: root, encoding: 'utf8', timeout: 180_000 })
   assert.equal(result.error, undefined)

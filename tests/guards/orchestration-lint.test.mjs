@@ -170,10 +170,13 @@ test('installed profile drift is a note by default and a problem only in strict 
 })
 
 test('the live orchestration assets resolve against the real catalogues', () => {
-  const assets = walk('.agents/skills/dispatcher-sessions').filter((path) => path.endsWith('.md')).map((path) => ({ path, text: read(path) }))
-  const profileAssets = walk('.agents/skills/dispatcher-sessions/assets/profiles').filter((path) => /\.ya?ml$/u.test(path)).map((path) => ({ path, text: read(path) }))
+  const assets = walk('.agents/skills/dispatcher-sessions')
+    .filter((path) => path.startsWith('.agents/skills/dispatcher-sessions/assets/') || path.endsWith('.md'))
+    .map((path) => ({ path, text: read(path) }))
+  const profileAssets = assets.filter((asset) => asset.path.startsWith('.agents/skills/dispatcher-sessions/assets/profiles/') && /\.ya?ml$/u.test(asset.path))
   assert.ok(assets.some((asset) => asset.path === '.agents/skills/dispatcher-sessions/SKILL.md'), 'live lint must scan SKILL.md')
   assert.ok(assets.some((asset) => asset.path.startsWith('.agents/skills/dispatcher-sessions/references/')), 'live lint must scan the skill references')
+  assert.ok(assets.some((asset) => asset.path === '.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml'), 'live lint must scan the profile YAML')
   const result = orchestrationLintProblems({
     assets,
     profileAssets,
@@ -199,6 +202,23 @@ test('context caps must match event-watch and the profile', () => {
   assert.match(contextCapProblems({ ...consistent, eventWatchText: 'export const CONTEXT_WARN = 460_000\nexport const CONTEXT_STOP = 500_000\n' }).join('\n'), /event-watch\.mjs CONTEXT_WARN\/CONTEXT_STOP/u)
   assert.match(contextCapProblems({ ...consistent, profileText: '35/45 万轮换同 role\n' }).join('\n'), /profile cap numbers/u)
   assert.match(contextCapProblems({ ...consistent, skillText: 'The default cap pair is 300k/400k.\n' }).join('\n'), /do not match|must state/u)
+})
+
+test('a profile asset still resolves npm scripts, node paths, workflows, and gate ids', () => {
+  const profilePath = '.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml'
+  const problems = orchestrationLintProblems({
+    assets: [{
+      path: profilePath,
+      text: 'npm run ghost-script\nnode tools/ghost.mjs\n.github/workflows/ghost.yml\nnpm run gates -- nowhere\ngates:pr/ghost\n',
+    }],
+    profileAssets: [{ path: profilePath, text: '- id: agent-teams\n  config:\n    profiles:\n      p:\n        protocol: "ok"\n' }],
+    yaml: { parseYaml: parseYamlSubset },
+    catalogues: liveCatalogues(),
+  }).problems.join('\n')
+  assert.match(problems, /npm run ghost-script is not a declared package script/u)
+  assert.match(problems, /node tools\/ghost\.mjs does not exist/u)
+  assert.match(problems, /workflow ghost\.yml does not exist/u)
+  assert.match(problems, /npm run gates -- nowhere names no declared aggregate/u)
 })
 
 test('the aggregation reports every rule at once', () => {

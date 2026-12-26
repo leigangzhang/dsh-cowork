@@ -44,6 +44,17 @@ const ORCHESTRATION_SCOPE = Object.freeze([
 /** Product subsystem references describe the product hook's separate cap table. */
 const ORCHESTRATION_EXCLUDE = Object.freeze(['docs/subsystems/**', 'docs/plan/**'])
 
+/**
+ * The AgentTeams profile carries runtime-injected cap numbers and is checked
+ * against SKILL.md by orchestration-lint's contextCapProblems consistency
+ * check, so only the context-caps restatement rule excludes it; the other
+ * orchestration rules still scan the profile file.
+ */
+const CONTEXT_CAP_EXCLUDE = Object.freeze([
+  ...ORCHESTRATION_EXCLUDE,
+  '.agents/skills/dispatcher-sessions/assets/profiles/**',
+])
+
 /** One restatement rule: its owner, its readership, and how to recognize a copy. */
 export const RESTATEMENT_RULES = Object.freeze([
   {
@@ -71,7 +82,7 @@ export const RESTATEMENT_RULES = Object.freeze([
     id: 'context-caps',
     owner: DISPATCHER_SKILL,
     scope: ORCHESTRATION_SCOPE,
-    exclude: ORCHESTRATION_EXCLUDE,
+    exclude: CONTEXT_CAP_EXCLUDE,
     why: 'the context cap pairs and title marker are owned by the dispatcher-sessions skill',
     matcher: contextCapProblems,
   },
@@ -176,16 +187,17 @@ function secretHandlingProblems(text) {
 /**
  * A context-cap pair stated outside its owning skill.
  *
- * Only slash-separated pairs and comma/k-suffixed numbers match; the profile
- * protocol keeps its compact Chinese numbers under a separate consistency
- * check, and event names such as `context-450k` are not a pair.
+ * Only slash-separated pairs and comma/k-suffixed numbers match, including
+ * the compact `30/40 万` and `45/50 万` forms; the profile protocol keeps its
+ * Chinese numbers under a separate consistency check, and event names such as
+ * `context-450k` are not a pair.
  *
  * @param {string} text Document text.
  * @returns {Array<{line: number, detail: string}>} Copied cap statements.
  */
 function contextCapProblems(text) {
   const hits = []
-  const pair = /(?:300k\s*\/\s*400k|450k\s*\/\s*500k|300,?000\s*\/\s*400,?000|450,?000\s*\/\s*500,?000|30\s*万\s*\/\s*40\s*万|45\s*万\s*\/\s*50\s*万)/iu
+  const pair = /(?:300k\s*\/\s*400k|450k\s*\/\s*500k|300,?000\s*\/\s*400,?000|450,?000\s*\/\s*500,?000|30(?:\s*万)?\s*\/\s*40\s*万|45(?:\s*万)?\s*\/\s*50\s*万)/iu
   const codeContext = /\b(?:caps?|handoff|hand over|stop|default|execution|marker)\b|【执行】|上限|交接|停止|默认|执行/u
   text.split('\n').forEach((line, index) => {
     const prose = stripLinks(line)
@@ -265,17 +277,24 @@ function hostBudgetProblems(text) {
 }
 
 /**
- * Line matches for prose rules, with Markdown link targets stripped so a link
- * to the owning section does not read as a copied statement.
+ * Remove Markdown inline links so a link to the owning section, including its
+ * label and target anchor, does not read as a copied statement.
  *
- * @param {string} text Document text.
- * @param {Array<{pattern: RegExp, detail: string}>} rules Patterns to test.
- * @returns {Array<{line: number, detail: string}>} One hit per matching line and rule.
+ * @param {string} line One document line.
+ * @returns {string} The line with inline links removed.
  */
 function stripLinks(line) {
   return line.replace(/\[[^\]]*\]\([^)]*\)/gu, '')
 }
 
+/**
+ * Line matches for prose rules, with Markdown inline links stripped before
+ * matching so a plain link stays green.
+ *
+ * @param {string} text Document text.
+ * @param {Array<{pattern: RegExp, detail: string}>} rules Patterns to test.
+ * @returns {Array<{line: number, detail: string}>} One hit per matching line and rule.
+ */
 function proseHits(text, rules) {
   const hits = []
   text.split('\n').forEach((line, index) => {

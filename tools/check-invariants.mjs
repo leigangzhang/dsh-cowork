@@ -470,12 +470,9 @@ function installedProfile() {
  */
 function orchestrationLint() {
   const assets = iterFiles(root, ['.agents/skills/dispatcher-sessions/**'])
-    .filter(([path]) => path.endsWith('.md'))
+    .filter(([path]) => path.startsWith('.agents/skills/dispatcher-sessions/assets/') || path.endsWith('.md'))
     .map(([path, text]) => ({ path, text }))
-  const profileAssets = iterFiles(root, [
-    '.agents/skills/dispatcher-sessions/assets/profiles/*.yml',
-    '.agents/skills/dispatcher-sessions/assets/profiles/*.yaml',
-  ]).map(([path, text]) => ({ path, text }))
+  const profileAssets = assets.filter((asset) => asset.path.startsWith('.agents/skills/dispatcher-sessions/assets/profiles/') && /\.ya?ml$/u.test(asset.path))
   const stageTemplate = assets.find((asset) => asset.path === '.agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md')?.text
   const packageJson = JSON.parse(read('package.json'))
   const workflowNames = readdirSync(resolve(root, '.github/workflows'))
@@ -2180,6 +2177,14 @@ function restatementSelfTestCases() {
         .some((problem) => problem.includes('context-caps'))
         && restatementProblems([{ path: '.agents/skills/dispatcher-sessions/SKILL.md', text: 'The default pair is 300k/400k.\n' }]).length === 0
         && restatementProblems([{ path: 'docs/other.md', text: 'See [context caps](../.agents/skills/dispatcher-sessions/SKILL.md#context-caps).\n' }]).length === 0,
+    },
+    {
+      name: 'restatement: compact 30/40 万 and 45/50 万 copies are red and the profile is exempt only for context caps',
+      fail: () => restatementProblems([{ path: 'docs/other.md', text: '默认上限 30/40 万；执行会话用 45/50 万。\n' }])
+        .some((problem) => problem.includes('context-caps'))
+        && restatementProblems([{ path: '.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml', text: '默认上限 30/40 万。\n' }]).length === 0
+        && restatementProblems([{ path: '.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml', text: 'Super mode is `danger-full-access` with approval `never`.\n' }])
+          .some((problem) => problem.includes('super-mode')),
     },
     {
       name: 'restatement: a copied super-mode definition is red and the owner is exempt',
