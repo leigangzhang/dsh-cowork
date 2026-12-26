@@ -129,11 +129,11 @@ A small state file beside the main artifact, e.g. `index.json` beside the reposi
 
 ### run mode
 
-One of the three ways a change is executed: a single session, a dispatcher with execution sessions, or an AgentTeam. Choosing one, and the rules shared by all three, are owned by [agent-teams.md](agent-teams.md). Write `run mode` (运行模式); do not reuse it for the phases of the GitHub workflow.
+One of the three ways a change is executed: a single session, a dispatcher with execution sessions, or an AgentTeam. Choosing one, and the rules shared by all three, are owned by [dispatcher-sessions](../.agents/skills/dispatcher-sessions/SKILL.md#choose-the-mode). Write `run mode` (运行模式); do not reuse it for the phases of the GitHub workflow.
 
 ### context cap
 
-The pair of context thresholds a session hands over and stops at, defined once in [agent-teams.md](agent-teams.md). The default pair is 300,000/400,000; a dispatcher-mode execution session runs 450,000/500,000. Write `context cap` (上下文上限).
+The pair of context thresholds a session hands over and stops at, defined once in [dispatcher-sessions](../.agents/skills/dispatcher-sessions/SKILL.md#context-caps). Write `context cap` (上下文上限).
 
 ### dispatcher session
 
@@ -141,11 +141,11 @@ The session that owns a multi-stage delivery's plan, user conversation, and auth
 
 ### dispatcher-mode execution session
 
-A stage session a dispatcher starts and titles `【执行】<stage id> …`; only that title marker selects the 450,000/500,000 cap pair. Write `dispatcher-mode execution session` (调度模式执行会话); it is not the [dispatcher session](#dispatcher-session).
+A stage session a dispatcher starts and titles `【执行】<stage id> …`; only that title marker selects the execution cap pair in [dispatcher-sessions](../.agents/skills/dispatcher-sessions/SKILL.md#context-caps). Write `dispatcher-mode execution session` (调度模式执行会话); it is not the [dispatcher session](#dispatcher-session).
 
 ### team profile
 
-A named AgentTeams roster template: role descriptions, models, reasoning effort, tool policies, and a protocol the captain and members share. A team profile is not an [agent preset](#preset); choosing one is owned by [agent-teams.md](agent-teams.md).
+A named AgentTeams roster template: role descriptions, models, reasoning effort, tool policies, and a protocol the captain and members share. A team profile is not an [agent preset](#preset); choosing one is owned by [agent-team.md](../.agents/skills/dispatcher-sessions/references/agent-team.md#choose-the-profile).
 
 ### captain / member
 

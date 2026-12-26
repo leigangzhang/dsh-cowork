@@ -192,7 +192,7 @@
     },
     {
       "pattern": "docs/agent-teams.md",
-      "reason": "project rule for who executes a change: the three run modes, the rules shared by all of them, the AgentTeam DAG and worktree isolation, context rotation, evidence and review, and delivery; internal guidance for sessions and team members, not a user-facing guide"
+      "reason": "pointer page that keeps the six headings frozen links target; the run-mode, dispatch, review, and AgentTeam rules live in the dispatcher-sessions skill"
     },
     {
       "pattern": "docs/github-workflow.md",
