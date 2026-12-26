@@ -7,7 +7,7 @@ Standing orders for anyone — human or agent — changing this repository. This
 - Which document answers this question: [docs/README.md](./docs/README.md).
 - What the plugin is made of, and where new behavior belongs: [docs/architecture.md](./docs/architecture.md); read it before changing `src/`.
 - Which version is current, and what it must deliver: [docs/plan/README.md](./docs/plan/README.md). Closed versions are history.
-- Who executes work, and how it is reviewed and delivered: [docs/agent-teams.md](./docs/agent-teams.md).
+- Who executes work, and how it is reviewed and delivered: [dispatcher-sessions](./.agents/skills/dispatcher-sessions/SKILL.md).
 - How this kind of task is done: [.agents/skills/README.md](./.agents/skills/README.md). A skill loads by its own `description`; this file does not mirror the catalog.
 - What a word means here: [docs/glossary.md](./docs/glossary.md) before naming a new concept.
 
@@ -15,12 +15,12 @@ dsh-cowork is a DSH host plugin plus a browser panel: a master session routes a 
 
 ## Hard rules
 
-- **Authorization answers only the question asked.** A yes to one step does not authorize a retry, a wider scope, or a merge ([agent-teams.md](./docs/agent-teams.md)).
-- **Numbers in reports cite their source.** Name the command, the gate ledger, or the `dev:session-cost` output; mark what cannot be reproduced as unverified instead of estimating.
+- **Authorization answers only the question asked.** A yes to one step does not authorize a retry, a wider scope, or a merge ([dispatcher-sessions](./.agents/skills/dispatcher-sessions/SKILL.md)).
+- **Numbers in reports cite their source.** Name the command, the gate ledger, `dev:session-cost` (team ledger), or `session-stats.mjs` (dispatcher stage); mark what cannot be reproduced as unverified instead of estimating.
 - **Never read, echo, or commit secrets or personal data**, in files, logs, fixtures, or prompts, and never print a full process command line: query a PID and an executable name. No cloud upload, no `viking://` reads or writes from plugin code ([docs/testing.md](./docs/testing.md)).
 - **One workstream branch.** Keep one `agent/<topic>` branch per authorized workflow; do not branch per commit, review round, or subtask. Exception: each Plan uses one `plan/<KEY>-<slug>` branch cut from `main`, each Task one `task/<KEY>-<n>-<slug>` branch cut from its Plan branch; task PRs target the Plan branch and the Plan merges to `main` via an integration PR ([github-workflow.md](./docs/github-workflow.md)).
-- **Manual merge.** Merging is explicit and manual; no stack, auto-merge, or merge-queue machinery. One exception, under the user's long-term authorization recorded in the version handoff that [the plan index](./docs/plan/README.md) points at「自动执行规则」: the executing session may merge an `agent/redesign-*` PR only when every required check is green on the current head (`pr-gate` covers static, unit, heavy, and base freshness), the current head's `review-verdict:v2` is `pass` with no open findings, and the change is not high-sensitivity per the list there. Merge with `gh pr merge --merge`, never `--auto`. Every other PR stays a manual merge. If that authorization is moved or superseded, the exception lapses until the user re-authorizes it.
-- **Base freshness is tested, not merged into review.** Do not update an agent branch because `main` advanced; PR jobs test the merge commit, and `base-recheck` re-adds the `recheck` label after a push to `main`. After a Plan branch advances, manually re-add `recheck` to open Task PRs and confirm `pr-gate` on the new merge commit. Conflict resolution changes the head.
+- **Manual merge.** Merging is explicit and manual; no stack, auto-merge, or merge-queue machinery. Execution sessions and team members never merge; only the user's current authorization can permit a dispatcher or captain merge, as [dispatcher-sessions](./.agents/skills/dispatcher-sessions/SKILL.md#review-and-merge) defines. Merge with `gh pr merge --merge`, never `--auto`.
+- **Base freshness is tested, not merged into review.** Do not update an agent branch because `main` advanced; PR jobs test the merge commit, and `base-recheck` re-adds the `recheck` label after a push to `main`. After a Plan branch advances, manually re-add `recheck` to open Task PRs and confirm `pr-gate` on the new merge commit. Conflict resolution changes the head; the exception for a reviewed-path overlap is in [dispatcher-sessions](./.agents/skills/dispatcher-sessions/SKILL.md#baseline-sync-and-delta-review).
 - **Decision records track decisions, not frozen prose.** Create one only on user request or for a substantial public tool, format, preset, or architecture contract; one per workflow. Facts may be corrected in place; the decision itself may not be rewritten — a changed decision gets a new record cross-linked with the old one. ([.agents/notes/README.md](./.agents/notes/README.md))
 - **门禁只走 gates；命名与定义见 [docs/checks.md](./docs/checks.md)。**
 - **One home per fact; docs are code.** Every Markdown file is classified exactly once in [tools/publish.json](./tools/publish.json); code symbols follow the same rule ([docs/AGENTS.md](./docs/AGENTS.md)).
@@ -37,7 +37,7 @@ dsh-cowork is a DSH host plugin plus a browser panel: a master session routes a 
 | UI under `src/client/` | [client-ui-write](./.agents/skills/client-ui-write/SKILL.md) to change it, [client-ui-review](./.agents/skills/client-ui-review/SKILL.md) to judge it; width, touch or truncation also [responsive-ui](./.agents/skills/responsive-ui/SKILL.md) |
 | `.github/` | [docs/development.md](./docs/development.md#github-actions-与-ci), then [.github/AGENTS.md](./.github/AGENTS.md) |
 | `docs/` or any Markdown | [docs/AGENTS.md](./docs/AGENTS.md) |
-| Execution, review, or merge process | [agent-teams.md](./docs/agent-teams.md), [github-workflow.md](./docs/github-workflow.md) |
+| Execution, review, or merge process | [dispatcher-sessions](./.agents/skills/dispatcher-sessions/SKILL.md), [github-workflow.md](./docs/github-workflow.md) |
 | A skill or process asset | [.agents/skills/README.md](./.agents/skills/README.md) |
 
 ## Commands

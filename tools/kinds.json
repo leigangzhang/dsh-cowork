@@ -124,6 +124,7 @@
         "docs/subsystems/*.md",
         ".agents/skills/client-ui-write/references/*.md",
         ".agents/skills/client-ui-review/references/*.md",
+        ".agents/skills/dispatcher-sessions/references/*.md",
         ".agents/skills/prose-standard/references/examples.md"
       ],
       "exclude": [

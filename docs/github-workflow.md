@@ -1,6 +1,6 @@
 # GitHub 协作流程
 
-本文说明一次改动如何从本地分支进入 `main`：为什么当前流程这样设计，以及测试、审查、证据检查和合并分别在什么时候发生、覆盖什么范围。默认人工合并；`agent/redesign-*` 的授权例外见 [AGENTS.md](../AGENTS.md)。PR（Pull Request，拉取请求）是这里的合并入口。
+本文说明一次改动如何从本地分支进入 `main`：为什么当前流程这样设计，以及测试、审查、证据检查和合并分别在什么时候发生、覆盖什么范围。默认人工合并；会话可合并的两种情形见 [dispatcher-sessions](../.agents/skills/dispatcher-sessions/SKILL.md#review-and-merge)。PR（Pull Request，拉取请求）是这里的合并入口。
 
 本文只讲代码如何通过 GitHub 进入 `main`。插件内部的 topic、work item 与 review request 如何协作，见 [subsystems/routing.md](subsystems/routing.md)；测试命令和证据选择见 [testing.md](testing.md)；heavy 本机运行的端到端说明见 [heavy-run.md](heavy-run.md)；各 workflow、六个 job 与跳过规则的速查索引见 [development.md](development.md#github-actions-与-ci)。
 
@@ -23,7 +23,7 @@
 |---|---|
 | 仓库与默认分支 | `leigangzhang/dsh-cowork`，`main` |
 | 分支约定 | 一个工作流使用一个 `agent/<topic>` 分支；Plan 用 `plan/<KEY>-<slug>`，Task 用 `task/<KEY>-<n>-<slug>`，见 4.1；GitHub 不强制分支名 |
-| 合并方式 | 默认人工 merge commit；自动合并例外见 [AGENTS.md](../AGENTS.md)；不使用 merge queue 或 merge train |
+| 合并方式 | 默认人工 merge commit；会话可合并的两种情形见 [dispatcher-sessions](../.agents/skills/dispatcher-sessions/SKILL.md#review-and-merge)；不使用 merge queue 或 merge train |
 | 合并前必需检查 | 当前 `main` ruleset 只要求 `pr-gate` 的显示名 `Require all checks to pass`；它由 [require-jobs.mjs](../scripts/ci/require-jobs.mjs) 汇总 `scope`、`static`、`unit`、`heavy` |
 | GitHub 自动测试 | 指向 `main` 或 `plan/**` 的 PR 触发 `ci.yml`：`scope` 分类路径，`static` 跑静态 gate，`unit` 跑 unit 覆盖率、`code-health` 与 `dev:fallow-health`，`heavy` 在需要的同仓库 PR 上跑本机宿主通道；PR 的六个 job 详情见 [development.md](development.md#github-actions-与-ci) |
 | 合并结果测试 | 所有 PR job 检出同一个合并提交 `refs/pull/N/merge`（`github.sha`）；`HEAD^1` 是当时 base，`HEAD^2` 是 PR head，不再单独运行 `pre-merge` |
@@ -37,7 +37,7 @@
 
 ## 3. 总流程概览
 
-图 1 只画默认人工路径；授权例外见 [AGENTS.md](../AGENTS.md)。失败时通常回到提交，而不是直接改 `main`。
+图 1 只画默认人工路径；会话可合并的两种情形见 [dispatcher-sessions](../.agents/skills/dispatcher-sessions/SKILL.md#review-and-merge)。失败时通常回到提交，而不是直接改 `main`。
 
 ```mermaid
 flowchart TD
@@ -162,7 +162,7 @@ flowchart LR
   F --> M
 ```
 
-注：默认路径；授权例外见 [AGENTS.md](../AGENTS.md)。合并需要两者都成立：`pr-gate` 由 ruleset 强制，审查由维护者核对。
+注：默认路径；会话可合并的两种情形见 [dispatcher-sessions](../.agents/skills/dispatcher-sessions/SKILL.md#review-and-merge)。合并需要两者都成立：`pr-gate` 由 ruleset 强制，审查由维护者核对。
 
 | 环节 | 测试行为 | 审查行为 | 记录位置 | 是否自动强制 |
 |---|---|---|---|---|
@@ -188,7 +188,7 @@ flowchart LR
 
 ### 4.1 准备分支
 
-普通工作流从当前 `main` 建立 `agent/<topic>` 分支；一个已授权工作流使用一个分支，不按提交或审查轮次重复开分支。Plan 分支模型是例外：每个 Plan 一个 `plan/<KEY>-<slug>` 分支，从 `main` 切出；每个 Task 一个 `task/<KEY>-<n>-<slug>` 分支，从所属 Plan 分支切出，Task PR 的 base 是该 Plan 分支；Plan 完成后用一个集成 PR 合进 `main`。同步 `main` 用 merge，不 rebase。开始前先读当前版本 PLAN、[tools/workflow.json](../tools/workflow.json) 与 [AGENTS.md](../AGENTS.md)。Issue 引用不是必需项，PR 的动机写清楚即可。
+普通工作流从当前 `main` 建立 `agent/<topic>` 分支；一个已授权工作流使用一个分支，不按提交或审查轮次重复开分支。Plan 分支模型是例外：每个 Plan 一个 `plan/<KEY>-<slug>` 分支，从 `main` 切出；每个 Task 一个 `task/<KEY>-<n>-<slug>` 分支，从所属 Plan 分支切出，Task PR 的 base 是该 Plan 分支；Plan 完成后用一个集成 PR 合进 `main`。同步 `main` 按 [dispatcher-sessions 基线同步](../.agents/skills/dispatcher-sessions/SKILL.md#baseline-sync-and-delta-review) 处理。开始前先读当前版本 PLAN、[tools/workflow.json](../tools/workflow.json) 与 [AGENTS.md](../AGENTS.md)。Issue 引用不是必需项，PR 的动机写清楚即可。
 
 ### 4.2 提交
 
@@ -236,7 +236,7 @@ npm run dev:gate-artifact -- --base <verified-base>
 
 ### 4.6 独立审查
 
-审查在 `pr-gate` 通过后进行（也可以提前读，但结论必须对应当前 PR head）。实现者不能担任自己改动的最终审查者。项目内使用 AgentTeams 时，审查者使用新上下文和只读方式工作；详细规则见 [agent-teams.md](agent-teams.md) 和 [code-review](../.agents/skills/code-review/SKILL.md)。
+审查在 `pr-gate` 通过后进行（也可以提前读，但结论必须对应当前 PR head）。实现者不能担任自己改动的最终审查者。项目内使用 AgentTeams 时，审查者使用新上下文和只读方式工作；详细规则见 [dispatcher-sessions 的评审与合并](../.agents/skills/dispatcher-sessions/references/review-and-merge.md) 和 [code-review](../.agents/skills/code-review/SKILL.md)。
 
 审查的范围包括**代码是否正确、失败时如何处理、状态如何变化、安全、兼容性、测试设计、断言质量和文档是否一致**。审查者不直接修改代码；发现问题时提出审查意见，由作者修复。审查对象是 **PR 当前 head 及其合并提交上的证据**，包括差异、调用方、测试设计、断言是否验证外部结果、失败场景、资源清理、文档一致性，以及 `Testing`/`Not run` 与日志是否一致。
 
@@ -252,7 +252,7 @@ npm run dev:gate-artifact -- --base <verified-base>
 > - **给出 `路径:行号`、影响和修复要求；**
 > - **在同一提交上给出结论。**
 
-**GitHub 的 review 不要求审查者把所有测试不加选择地重跑一遍。审查者按 [code-review](../.agents/skills/code-review/SKILL.md) 选择最小但完整的验证：文档改动运行 `npm run check:repo-rules`；行为变更运行覆盖率、构建和 host smoke；交付、浏览器或 E2E 变更再核对分层覆盖率和 heavy 的 E2E 结果，并检查当前版本证据。**AgentTeams 的独立验证任务会另外运行仓库检查，见 [agent-teams.md](agent-teams.md)。
+**GitHub 的 review 不要求审查者把所有测试不加选择地重跑一遍。审查者按 [code-review](../.agents/skills/code-review/SKILL.md) 选择最小但完整的验证：文档改动运行 `npm run check:repo-rules`；行为变更运行覆盖率、构建和 host smoke；交付、浏览器或 E2E 变更再核对分层覆盖率和 heavy 的 E2E 结果，并检查当前版本证据。**AgentTeams 的独立验证任务会另外运行仓库检查，见 [dispatcher-sessions 的 AgentTeam 规则](../.agents/skills/dispatcher-sessions/references/agent-team.md)。
 
 PR 创建后，交付方立即派发一个独立 review，不要等用户发现检查失败或审查缺失后再要求；新提交会让旧结论失效，必须在新 head 上重新派发 review。审查结论发布在 PR review 评论中。可选地，`npm run dev:review-marker` 生成的 `review-verdict:v2` 本地标记记录 head、base、diffSha、审查者和结论；它只是本地记录，不是 CI 输入，也不被任何 workflow 校验。实现者修复后 push 新提交时，旧结论不再对应当前 head，需要重新审查；解决冲突也会产生新 head，需要重新审查。`main` 前进只改变合并提交的 base，不改变 PR head 和 diff；维护者需要确认审查者看到的是当前 PR 改动，并在合并前核对新合并提交上的 `pr-gate` 通过。
 
@@ -272,7 +272,7 @@ PR 创建后，交付方立即派发一个独立 review，不要等用户发现�
 | 自动合并 / merge queue | 关闭 |
 | 合并后删除来源分支 | 开启 |
 
-ruleset 不能判断测试覆盖、审查独立性或证据质量；维护者在合并前要读 review 内容、`Testing`/`Not run`、heavy 结果和 `pr-gate`，并确认没有未解决的 review conversation。默认手动合并；唯一自动执行例外见 [AGENTS.md](../AGENTS.md)。
+ruleset 不能判断测试覆盖、审查独立性或证据质量；维护者在合并前要读 review 内容、`Testing`/`Not run`、heavy 结果和 `pr-gate`，并确认没有未解决的 review conversation。默认手动合并；会话可合并的两种情形见 [dispatcher-sessions](../.agents/skills/dispatcher-sessions/SKILL.md#review-and-merge)。
 
 ## 5. Heavy 本机测试
 
@@ -297,7 +297,7 @@ heavy 解决的是 GitHub 托管 runner 无法提供真实宿主、Chromium、�
 - [ ] 若审查后又 push 新提交或解决冲突改变了 head，已重新审查并重新运行 CI。
 - [ ] 若 `main` 前进，已由 `base-recheck` 触发新合并提交重跑并确认 `pr-gate` 绿；若所属 Plan 分支前进，已手动摘下再挂上 `recheck` 标签并确认新合并提交上的 `pr-gate` 绿；必要时维护者重新确认审查适用性。
 - [ ] E2E 范围或版本变化时，`npm run test:e2e` 已通过，`tests/acceptance/evidence/release.json` 对应当前提交；`npm run release:verify` 的 blocker 已逐条解释。
-- [ ] 默认由维护者核对后手动 merge commit，不使用 auto-merge、merge queue 或 merge train；授权例外见 [AGENTS.md](../AGENTS.md)。
+- [ ] 默认由维护者核对后手动 merge commit，不使用 auto-merge、merge queue 或 merge train；会话可合并的两种情形见 [dispatcher-sessions](../.agents/skills/dispatcher-sessions/SKILL.md#review-and-merge)。
 
 ## 7. 合并之后与发布
 
@@ -307,7 +307,7 @@ heavy 解决的是 GitHub 托管 runner 无法提供真实宿主、Chromium、�
 
 ## 8. 失败后从哪里继续
 
-图 3 展示常见状态和返回位置；默认人工路径，授权例外见 [AGENTS.md](../AGENTS.md)。
+图 3 展示常见状态和返回位置；默认人工路径，会话可合并的两种情形见 [dispatcher-sessions](../.agents/skills/dispatcher-sessions/SKILL.md#review-and-merge)。
 
 ```mermaid
 stateDiagram-v2

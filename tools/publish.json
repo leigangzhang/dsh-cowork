@@ -179,6 +179,10 @@
       "reason": "UI review method and judgment cases loaded by the client-ui-review skill; internal guidance for contributors, not a user-facing guide"
     },
     {
+      "pattern": ".agents/skills/dispatcher-sessions/references/*",
+      "reason": "dispatch, review/merge, and AgentTeam rules loaded by the dispatcher-sessions skill; internal process guidance for sessions and team members, not a user-facing guide"
+    },
+    {
       "pattern": ".agents/skills/prose-standard/references/examples.md",
       "reason": "prose-standard calibration examples loaded by the writing skill; internal guidance for contributors, not a user-facing guide"
     },
