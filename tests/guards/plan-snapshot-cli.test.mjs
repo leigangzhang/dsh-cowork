@@ -3,10 +3,10 @@ import '../support/ts-hook.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   canonicalJson,
   convertScopePath,
@@ -1108,6 +1108,30 @@ test('the CLI entry executes when invoked through a symlinked path', () => {
     })
     assert.equal(invalid.status, 1, invalid.stderr)
     assert.match(invalid.stdout, /失败 BAD/u)
+  })
+})
+
+test('CLI parser pairing is by name and fails at load time on a missing or extra command', () => {
+  withTempDir((directory) => {
+    const copy = join(directory, 'tools', 'plan')
+    cpSync(join(ROOT, 'tools', 'plan'), copy, { recursive: true })
+    symlinkSync(join(ROOT, 'src'), join(directory, 'src'), 'dir')
+    const cliUrl = pathToFileURL(join(copy, 'cli.mjs')).href
+    const load = () => spawnSync(process.execPath, [
+      '--input-type=module', '-e', `await import(${JSON.stringify(cliUrl)})`,
+    ], { encoding: 'utf8', timeout: 60_000 })
+    assert.equal(load().status, 0)
+    const commandsPath = join(copy, 'commands.mjs')
+    const originalCommands = readFileSync(commandsPath, 'utf8')
+    writeFileSync(commandsPath, originalCommands.replace("  'review',", "  'review',\n  'extra',"))
+    const missingParser = load()
+    assert.notEqual(missingParser.status, 0)
+    assert.match(missingParser.stderr, /missing: extra/u)
+    writeFileSync(commandsPath, originalCommands.replace("  'validate',\n", ''))
+    const extraParser = load()
+    assert.notEqual(extraParser.status, 0)
+    assert.match(extraParser.stderr, /extra: validate/u)
+    assert.doesNotMatch(readFileSync(join(ROOT, 'tools', 'plan', 'check-refs.mjs'), 'utf8'), /from '\.\/cli\.mjs'/u)
   })
 })
 

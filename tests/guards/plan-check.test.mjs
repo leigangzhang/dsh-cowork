@@ -13,7 +13,7 @@ import {
   EXIT_USAGE,
   HEAD_REF_ENV,
   MISSING_SNAPSHOT_WARNING,
-  REMAINING_RULES_WARNING,
+  STALE_BASE_SNAPSHOT_WARNING,
   SYNC_WARNING,
   checkRepository,
   evaluatePlanCheck,
@@ -207,15 +207,19 @@ test('rule 8: base snapshot deleted in head fails and cannot delete a snapshot',
   assert.match(result.errors[0].message, /不能删除快照/u)
 })
 
-test('rule 9: head snapshot is validated, warnings pass through, errors fail, and the later-PR warning is attached', () => {
+test('rule 9: head snapshot is validated, warnings pass through, errors fail, and no remaining-rules warning stays', () => {
   const plan = { headBranch: 'plan/PT-tooling', baseBranch: 'main' }
+  const completed = JSON.parse(completedFixtureText())
   for (const baseSnapshotExists of [false, true]) {
-    const valid = check({ ...plan, ...validHead({ baseSnapshotExists }) })
+    const valid = check({ ...plan, ...validHead({ baseSnapshotExists, headSnapshot: completed }) })
     assert.equal(valid.exitCode, EXIT_OK)
-    assert.ok(warningRules(valid).includes(9))
-    assert.ok(valid.warnings.some((entry) => entry.message.includes(REMAINING_RULES_WARNING)))
+    assert.equal(valid.warnings.some((entry) => entry.code === 'not_implemented'), false)
+    assert.equal(valid.warnings.some((entry) => entry.message.includes('其余快照规则')), false)
+    if (baseSnapshotExists) {
+      assert.ok(valid.warnings.some((entry) => entry.message === STALE_BASE_SNAPSHOT_WARNING))
+    }
   }
-  const warned = check({ ...plan, ...validHead({ pathExists: () => false }) })
+  const warned = check({ ...plan, ...validHead({ pathExists: () => false, headSnapshot: completed }) })
   assert.equal(warned.ok, true)
   assert.ok(warned.warnings.some((entry) => entry.rule === 9 && entry.code === 'path_missing'), 'validation warnings are preserved verbatim')
   const broken = check({ ...plan, ...validHead({ headSnapshot: invalidSnapshot() }) })
@@ -238,9 +242,11 @@ test('rule 10: other KEY snapshots and non-snapshot .plan files fail; the own sn
     assert.deepEqual(errorRules(result), [10], changed.join(','))
     assert.match(result.errors[0].message, /规则 10/u)
   }
-  const allowed = check({ headBranch: 'plan/PT-tooling', baseBranch: 'main', changed: ['.plan/PT.lock.json'], ...validHead() })
+  const allowed = check({
+    headBranch: 'plan/PT-tooling', baseBranch: 'main', changed: ['.plan/PT.lock.json'],
+    ...validHead({ headSnapshot: JSON.parse(completedFixtureText()) }),
+  })
   assert.equal(allowed.exitCode, EXIT_OK)
-  assert.ok(warningRules(allowed).includes(9))
 })
 
 test('rules 3-10 each have a red counterexample', () => {
@@ -409,7 +415,7 @@ test('real git: shallow clone with a merge commit passes when the snapshot valid
     assert.equal(report.head, git(['rev-parse', 'HEAD'], clone).stdout.trim())
     assert.ok(report.changed.includes('tools/plan/touch.txt'))
     assert.equal(report.warnings.some((entry) => entry.code === 'not_implemented'), false)
-    assert.equal(report.warnings.some((entry) => entry.message.includes(REMAINING_RULES_WARNING)), false)
+    assert.equal(report.warnings.some((entry) => entry.message.includes('其余快照规则')), false)
     assert.equal(report.warnings.some((entry) => entry.rule === 7), false, 'an existing snapshot never gets the rule 7 warning')
   })
 })

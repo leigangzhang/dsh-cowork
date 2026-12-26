@@ -18,7 +18,7 @@ import { createRequire } from 'node:module'
 const NAME_TOKEN = /[A-Za-z0-9_$.\/@:-]+/gu
 const INDENT = /^[ \t]*/u
 const BLANK_RUN = /[ \t]+/gu
-const HAS_LETTER = /[A-Za-z]/u
+const HAS_LETTER = /\p{L}/u
 const DIGIT_START = /^[0-9]/u
 const SEGMENT_SPLIT = /[.:/@-]/u
 const LITERAL_NAMES = new Set(['true', 'false', 'null', 'undefined', 'NaN', 'Infinity'])

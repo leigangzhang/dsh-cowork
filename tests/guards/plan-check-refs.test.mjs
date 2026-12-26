@@ -378,6 +378,18 @@ test('rule 20: every forbidden text, entry, and mapping change fails with a reas
     assert.ok(result.problems.some((problem) => pattern.test(problem.reason)), `${label}: ${JSON.stringify(result.problems)}`)
   }
 })
+test('rule 20: non-ASCII-letter identifiers rename in code while the text-rule name charset stays unchanged', () => {
+  const code = evaluateNamingEntries([
+    naming('export const 名称 = 1\nconsole.log(名称)\n', 'export const 新名称 = 1\nconsole.log(新名称)\n'),
+  ])
+  assert.equal(code.ok, true, JSON.stringify(code.problems))
+  assert.deepEqual(code.renames, [{ oldName: '名称', newName: '新名称' }])
+  assert.equal(evaluateNamingEntries([naming('export const 名称 = 1\n', 'export const 名称 = 2\n')]).ok, false)
+  const text = evaluateNamingEntries([textFile('const 名称 = 1\n', 'const 新名称 = 1\n')])
+  assert.equal(text.ok, false)
+  assert.ok(text.problems.some((problem) => /其他字符不同/u.test(problem.reason)))
+})
+
 test('rule 20: the check reports only rule 20 and the warning caps at twenty pairs', () => {
   const invalid = evaluatePlanCheck(pairInput({ dimension: 'naming' }, ['.plan/PT.lock.json'], {
     namingEntries: [naming('const x = true\n', 'const x = false\n')],
@@ -770,20 +782,29 @@ function baseWithSnapshotEntry(root, entry) {
   return repo
 }
 test('base snapshots are read only for task-to-plan and read failures fail rule 12', () => {
-  for (const [headBranch, baseBranch, baseRef] of [
-    ['plan/PT-tooling', 'main', 'main'],
-    ['sync/PT-20261226', 'plan/PT-tooling', 'plan/PT-tooling'],
+  for (const [headBranch, baseBranch, baseRef, expectedStatus] of [
+    ['plan/PT-tooling', 'main', 'main', 0],
+    ['sync/PT-20261226', 'plan/PT-tooling', 'plan/PT-tooling', 1],
   ]) {
     withTemp((root) => {
       const repo = baseWithSnapshotEntry(root, 'gitlink')
-      if (baseRef !== 'main') git(['branch', baseRef, 'main'], repo)
+      const mainSha = git(['rev-parse', 'HEAD'], repo).stdout.trim()
+      if (baseRef !== 'main') {
+        git(['branch', baseRef, 'main'], repo)
+        git(['update-ref', 'refs/remotes/origin/main', mainSha], repo)
+      }
       git(['checkout', '-q', '-b', headBranch], repo)
-      writeSnapshot(repo, snapshotOf([task()]))
+      writeSnapshot(repo, snapshotOf([task({ finish: finishFor('PT1') })]))
       git(['add', '-A'], repo)
       git(['commit', '-q', '-m', 'head'], repo)
       const result = runCheck(repo, ['--base', baseRef, '--head', 'HEAD'], { [HEAD_REF_ENV]: headBranch, [BASE_REF_ENV]: baseBranch })
-      assert.equal(result.status, 0, result.stderr)
-      assert.equal(JSON.parse(result.stdout).ok, true)
+      assert.equal(result.status, expectedStatus, result.stderr)
+      const report = JSON.parse(result.stdout)
+      if (expectedStatus === 0) assert.equal(report.ok, true)
+      else {
+        assert.equal(report.errors.some((entry) => entry.rule === 12), false)
+        assert.ok(report.errors.some((entry) => entry.rule === 27))
+      }
     })
   }
   for (const kind of ['gitlink', 'symlink']) {
