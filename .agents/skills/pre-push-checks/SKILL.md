@@ -33,7 +33,7 @@ node --experimental-test-coverage \
   --test tests/<layer>/<module>/x.test.mjs
 ```
 
-This command is for diagnosis only. The owner map in [tools/coverage-map.json](../../../tools/coverage-map.json) and the 100% per-file line requirement are decided by the complete `npm run test:unit` through [scripts/lanes/test-coverage.mjs](../../../scripts/lanes/test-coverage.mjs); a focused run never replaces the required gate evidence. Do not use `--test-coverage-exclude`, lower `--test-coverage-lines`, or narrow the include to hide an uncovered affected file. Guard against an empty selection: `node --test` with no matching tests and a `--test-coverage-include` that matches no file both exit 0 (the latter prints an empty 100% table), so confirm the selected test count and that the coverage table names the intended source file.
+This command is for diagnosis only. The owner map in [tools/coverage-map.json](../../../tools/coverage-map.json) and the 100% per-file line requirement are decided by the complete `npm run test:unit` through [scripts/lanes/test-coverage.mjs](../../../scripts/lanes/test-coverage.mjs); a focused run never replaces the required gate evidence. Do not use `--test-coverage-exclude`, lower `--test-coverage-lines`, or narrow the include to hide an uncovered affected file. Guard against an empty selection on Node 22.22.1: a quoted glob that matches no test file (`node --test 'none-*.test.mjs'`) exits 0 with `# tests 0`, `--test-name-pattern` with no match exits 0, and a `--test-coverage-include` that matches no file exits 0 with an empty 100% table; confirm the selected test count and that the coverage table names the intended source file.
 
 ### Prove an environment-specific failure
 
