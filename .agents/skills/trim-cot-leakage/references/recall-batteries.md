@@ -5,7 +5,7 @@ Search patterns for the taxonomy in [the skill](../SKILL.md#how), calibrated in 
 ## Invocation rules
 
 - Run from the repository root with `grep -rnE -I`; this repository does not assume `ripgrep`. `-I` skips binary files.
-- Set `BASE=<base>` to the PR base ref or commit for the default scope; `PATH_SET` selects `changed` (default), `full`, or `history`. The `paths` function prints NUL-separated paths and every command pipes it through `xargs -0 -r`, so filenames with spaces survive, zsh and bash behave the same, and empty input runs no scan.
+- Set `BASE=<base>` to the PR base ref or commit for the default scope; `PATH_SET` selects `changed` (default), `full`, or `history`. The `paths` function prints NUL-separated paths and every command pipes it through `xargs -0 -r`, so filenames with spaces survive, zsh and bash behave the same, and empty input runs no scan. `paths` validates `BASE` with `git rev-parse --verify --quiet` before diffing: an unknown ref prints `invalid BASE: <ref>` to stderr and returns 2 instead of exiting 0 like an empty scan.
 - `changed` covers committed changes since `BASE`, then uncommitted (staged and unstaged) changes against `HEAD`, then untracked files. `full` scans a positive path list: root Markdown, `docs/*.md`, `docs/subsystems`, `src`, `scripts`, `tools`, test code, and `.agents/skills`. `history` scans `.agents/notes` on demand; historical sections keep old wording by design, so judge only current-state sections.
 - `COMMON_EXCLUDES` is written once and applied to every mode: it drops this skill's own directory (its references quote leaked wording) and archived notes.
 - Bound phrases to their context instead of matching bare identifiers: `\bthis PR\b` catches "this PR adds" without matching "this project", and contextual change phrases catch narration without matching legitimate task IDs.
@@ -17,6 +17,10 @@ PATH_SET=${PATH_SET:-changed}
 COMMON_EXCLUDES='^(\.agents/skills/trim-cot-leakage/|\.agents/notes/archived/)'
 
 paths() {
+  if ! git rev-parse --verify --quiet "${BASE}^{commit}" >/dev/null; then
+    printf 'invalid BASE: %s\n' "$BASE" >&2
+    return 2
+  fi
   case "$PATH_SET" in
     changed)
       {
