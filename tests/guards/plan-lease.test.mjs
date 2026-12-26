@@ -76,6 +76,12 @@ function downgradeToV1(dbPath) {
       DROP TRIGGER leases_generation_monotonic;
       DROP TRIGGER leases_holder_needs_generation;
       DROP TABLE leases;
+      DROP TRIGGER gates_answer_once;
+      DROP TRIGGER gates_no_delete;
+      DROP TABLE gates;
+      DROP TRIGGER merges_no_update;
+      DROP TRIGGER merges_no_delete;
+      DROP TABLE merges;
       DROP TRIGGER submissions_no_update;
       DROP TRIGGER submissions_no_delete;
       DROP TABLE submissions;
@@ -83,7 +89,7 @@ function downgradeToV1(dbPath) {
       DROP TRIGGER reviews_no_delete;
       DROP TABLE reviews;
       DELETE FROM meta WHERE key = 'snapshot_content_digest';
-      DELETE FROM meta WHERE key = 'workflow_rows_after_seq';
+      DELETE FROM meta WHERE key IN ('workflow_rows_after_seq', 'merge_rows_after_seq');
       PRAGMA user_version = 1;
     `)
   } finally {
@@ -214,12 +220,17 @@ test('plan lease lifecycle initializes plan.created, renews, releases idempotent
     assert.equal(firstJson.acquired, true)
     assert.equal(firstJson.lease.generation, 1)
     const initialized = stateOf(runtimeDb(directory))
-    assert.equal(initialized.events.length, 1)
+    assert.equal(initialized.events.length, 2)
     assert.equal(initialized.events[0].type, 'plan.created')
     assert.equal(initialized.events[0].actor, 'master')
     const payload = JSON.parse(initialized.events[0].payload)
     assert.equal(payload.tasks.find((task) => task.taskId === 'T2').status, 'done')
     assert.equal(payload.tasks.find((task) => task.taskId === 'T1').status, 'pending')
+    assert.equal(initialized.events[1].type, 'task.status_changed')
+    assert.equal(JSON.parse(initialized.events[1].payload).taskId, 'T1')
+    assert.equal(JSON.parse(initialized.events[1].payload).to, 'ready')
+    assert.equal(JSON.parse(initialized.events[1].payload).cause, 'deps_met')
+    assert.equal(initialized.tasks.find((task) => task.task_id === 'T1').status, 'ready')
     const index = assertStatus(await runCli(directory, ['index', 'PT', '--json'], clock.clock), 0)
     assert.deepEqual(JSON.parse(index.stdout), { ok: true, key: 'PT', issues: [] })
     clock.advance(10)
@@ -450,7 +461,7 @@ test('a failure before commit rolls back lease, event, snapshot and idempotency 
     }
     assertStatus(await lease(directory, ['acquire', 'PT', '--scope', 'plan', '--session', 'S1', '--key', 'k1', '--json'], clock.clock), 0)
     const after = stateOf(dbPath)
-    assert.equal(after.events.length, 1)
+    assert.equal(after.events.length, 2)
     assert.equal(after.leases.length, 1)
     assert.equal(after.commandLog.length, 1)
     assertStatus(await runCli(directory, ['index', 'PT', '--json'], clock.clock), 0)
@@ -484,9 +495,11 @@ test('v1 database is upgraded by openStore and read-only commands report unsuppo
     }
     const after = v1StateOf(dbPath)
     assert.equal(after.version, STORE_SCHEMA_VERSION)
-    const afterMeta = after.meta.filter((row) => row.key !== 'workflow_rows_after_seq')
+    const afterMeta = after.meta.filter((row) => !['workflow_rows_after_seq', 'merge_rows_after_seq'].includes(row.key))
     assert.deepEqual({ ...after, meta: afterMeta, version: 1 }, before)
-    assert.equal(new Map(after.meta.map((row) => [row.key, row.value])).get('workflow_rows_after_seq'), String(before.events.at(-1)?.seq ?? 0))
+    const metaAfter = new Map(after.meta.map((row) => [row.key, row.value]))
+    assert.equal(metaAfter.get('workflow_rows_after_seq'), String(before.events.at(-1)?.seq ?? 0))
+    assert.equal(metaAfter.get('merge_rows_after_seq'), String(before.events.at(-1)?.seq ?? 0))
     assertStatus(await runCli(directory, ['index', 'PT', '--json'], clock.clock), 0)
   })
 })
@@ -541,7 +554,7 @@ test('two processes racing for the plan lease produce exactly one winner', async
       assert.equal(losers.length, 1)
       assert.equal(JSON.parse(losers[0].stdout).code, 'lease_held')
       const state = stateOf(dbPath)
-      assert.equal(state.events.length, 1)
+      assert.equal(state.events.length, 2)
       assert.equal(state.leases.length, 1)
       assert.equal(state.leases[0].generation, 1)
     } finally {

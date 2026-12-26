@@ -152,6 +152,8 @@ const LEASE_SELECT = `SELECT lease_key, holder_session, generation, acquired_at,
 const COMMAND_LOG_SELECT = 'SELECT idempotency_key, command, request_hash, result_json, created_at FROM command_log'
 const SUBMISSION_SELECT = `SELECT task_id, seq, assignment_id, head, base, session_id, submitted_at, reported_event_seq FROM submissions`
 const REVIEW_SELECT = `SELECT task_id, seq, verdict, model, reviewer_session, review_url, reviewed_at, recorded_event_seq FROM reviews`
+const GATE_SELECT = `SELECT gate_id, task_id, question, options_json, opened_by, opened_at, answer, answered_by, answered_at FROM gates`
+const MERGE_SELECT = `SELECT task_id, submission_seq, pr, head, merge_commit, merged_at, merged_event_seq FROM merges`
 function isTextValue(value) {
   return isNonEmptyString(value) && !value.includes('\u0000')
 }
@@ -311,48 +313,165 @@ function isRecordedReviewEvent(event) {
 }
 const REPORTED_CODES = Object.freeze({ missing: 'submission_missing', duplicate: 'submission_duplicate' })
 const REVIEW_CODES = Object.freeze({ missing: 'review_missing', duplicate: 'review_duplicate' })
-function workflowRowsAfterSeq(db, issues, events) {
-  const path = `meta:${WORKFLOW_ROWS_AFTER_SEQ_KEY}`
-  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(WORKFLOW_ROWS_AFTER_SEQ_KEY)
+function rowsAfterSeq(db, issues, events, key, codes) {
+  const path = `meta:${key}`
+  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(key)
   let lastSeq = 0
   for (const seq of events.keys()) if (seq > lastSeq) lastSeq = seq
   if (row === undefined) {
-    pushLeaseError(issues, 'workflow_rows_after_seq_missing', path, 'meta.workflow_rows_after_seq is missing')
+    pushLeaseError(issues, codes.missing, path, `meta.${key} is missing`)
     return 0
   }
   if (typeof row.value !== 'string' || !NON_NEGATIVE_INTEGER_TEXT.test(row.value)) {
-    pushLeaseError(issues, 'workflow_rows_after_seq_invalid', path, 'expected a non-negative integer')
+    pushLeaseError(issues, codes.invalid, path, 'expected a non-negative integer')
     return 0
   }
   const value = Number(row.value)
   if (!Number.isSafeInteger(value)) {
-    pushLeaseError(issues, 'workflow_rows_after_seq_invalid', path, 'expected a safe non-negative integer')
+    pushLeaseError(issues, codes.invalid, path, 'expected a safe non-negative integer')
     return 0
   }
   if (value > lastSeq) {
-    pushLeaseError(issues, 'workflow_rows_after_seq_out_of_range', path, `expected a value <= last event seq ${String(lastSeq)}`)
+    pushLeaseError(issues, codes.outOfRange, path, `expected a value <= last event seq ${String(lastSeq)}`)
     return value
   }
   return value
 }
+const WORKFLOW_BOUNDARY_CODES = Object.freeze({
+  missing: 'workflow_rows_after_seq_missing',
+  invalid: 'workflow_rows_after_seq_invalid',
+  outOfRange: 'workflow_rows_after_seq_out_of_range',
+})
+const MERGE_BOUNDARY_KEY = 'merge_rows_after_seq'
+const MERGE_BOUNDARY_CODES = Object.freeze({
+  missing: 'merge_rows_after_seq_missing',
+  invalid: 'merge_rows_after_seq_invalid',
+  outOfRange: 'merge_rows_after_seq_out_of_range',
+})
+function gateOptionsValid(text) {
+  if (typeof text !== 'string') return null
+  let parsed
+  try { parsed = JSON.parse(text) } catch { return null }
+  if (!Array.isArray(parsed) || parsed.length < 2) return null
+  if (!parsed.every((option) => isTextValue(option))) return null
+  if (new Set(parsed).size !== parsed.length) return null
+  return parsed
+}
+function gateTaskIssues(row, issues, taskIds, path) {
+  if (row.task_id === null) return
+  textOrIssue(issues, 'gate_task_invalid', path, row.task_id, 'expected null or a non-empty task id')
+  if (isTextValue(row.task_id) && !taskIds.has(row.task_id)) {
+    pushLeaseError(issues, 'gate_task_missing', path, `task_state has no row for ${row.task_id}`)
+  }
+}
+function gateAnswerIssues(row, choices, issues, path) {
+  const answered = [row.answer, row.answered_by, row.answered_at]
+  const present = answered.filter((value) => value !== null).length
+  if (present !== 0 && present !== 3) {
+    pushLeaseError(issues, 'gate_answer_incomplete', path, 'answer, answered_by, and answered_at must be all null or all set')
+    return
+  }
+  if (present === 0) return
+  textOrIssue(issues, 'gate_answer_invalid', `${path}.answer`, row.answer, 'expected a non-empty answer')
+  if (choices !== null && isTextValue(row.answer) && !choices.includes(row.answer)) {
+    pushLeaseError(issues, 'gate_answer_invalid', `${path}.answer`, 'answer must be one of the options')
+  }
+  textOrIssue(issues, 'gate_answered_by_invalid', `${path}.answered_by`, row.answered_by, 'expected a non-empty answered by')
+  timestampProblem(row.answered_at, `${path}.answered_at`, issues, 'gate_timestamp_invalid')
+}
+function gateRowIssues(row, issues, taskIds) {
+  const path = `gates:${String(row.gate_id)}`
+  if (typeof row.gate_id !== 'string' || !/^G[1-9]\d*$/u.test(row.gate_id)) {
+    pushLeaseError(issues, 'gate_id_invalid', path, 'expected G<n>')
+  }
+  gateTaskIssues(row, issues, taskIds, path)
+  textOrIssue(issues, 'gate_question_invalid', path, row.question, 'expected a non-empty question')
+  const choices = gateOptionsValid(row.options_json)
+  if (choices === null) pushLeaseError(issues, 'gate_options_invalid', path, 'expected a JSON array of at least two unique non-empty options')
+  textOrIssue(issues, 'gate_opened_by_invalid', path, row.opened_by, 'expected a non-empty session id')
+  timestampProblem(row.opened_at, `${path}.opened_at`, issues, 'gate_timestamp_invalid')
+  gateAnswerIssues(row, choices, issues, path)
+}
+function mergeEventMatches(event, row) {
+  return event.type === 'task.status_changed'
+    && event.payload?.taskId === row.task_id
+    && event.payload?.from === 'merge_ready'
+    && event.payload?.to === 'done'
+}
+function mergeEventIssues(row, issues, events, cutoff, path) {
+  if (!eventSeqValid(issues, 'merge_event_seq_invalid', path, row.merged_event_seq)) return false
+  if (row.merged_event_seq <= cutoff) {
+    pushLeaseError(issues, 'merge_event_historical', path, `event ${String(row.merged_event_seq)} is at or before merge_rows_after_seq ${String(cutoff)}`)
+    return false
+  }
+  const event = events.get(row.merged_event_seq)
+  if (event === undefined) {
+    pushLeaseError(issues, 'merge_event_missing', path, `event ${String(row.merged_event_seq)} is missing`)
+    return true
+  }
+  if (!mergeEventMatches(event, row)) pushLeaseError(issues, 'merge_event_mismatch', path, 'expected a merge_ready to done event for this task')
+  return true
+}
+function mergeRowIssues(row, issues, events, submissions, cutoff, refs) {
+  const path = `merges:${String(row.task_id)}`
+  textOrIssue(issues, 'merge_task_invalid', path, row.task_id, 'expected a non-empty task id')
+  seqOrIssue(issues, 'merge_submission_seq_invalid', path, row.submission_seq)
+  if (!Number.isSafeInteger(row.pr) || row.pr < 1) pushLeaseError(issues, 'merge_pr_invalid', path, 'expected a positive integer PR number')
+  shaOrIssue(issues, `${path}.head`, row.head)
+  if (!isLowerHexSha(row.merge_commit)) pushLeaseError(issues, 'merge_commit_invalid', `${path}.merge_commit`, 'expected 40 lowercase hex characters')
+  timestampProblem(row.merged_at, `${path}.merged_at`, issues, 'merge_timestamp_invalid')
+  const submission = submissions.get(`${String(row.task_id)}\u0000${String(row.submission_seq)}`)
+  if (submission === undefined) {
+    pushLeaseError(issues, 'merge_submission_missing', path, 'no matching submission row')
+  } else if (submission.head !== row.head) {
+    pushLeaseError(issues, 'merge_head_mismatch', `${path}.head`, 'head differs from the matching submission')
+  }
+  if (mergeEventIssues(row, issues, events, cutoff, path)) {
+    refs.set(row.merged_event_seq, (refs.get(row.merged_event_seq) ?? 0) + 1)
+  }
+}
+function isMergedDoneEvent(event) {
+  return event.type === 'task.status_changed'
+    && event.payload?.from === 'merge_ready'
+    && event.payload?.to === 'done'
+}
+const MERGE_CODES = Object.freeze({ missing: 'merge_missing', duplicate: 'merge_duplicate' })
 function workflowTableIssues(db, issues) {
   const events = readEventRecords(db)
-  const cutoff = workflowRowsAfterSeq(db, issues, events)
+  const cutoff = rowsAfterSeq(db, issues, events, WORKFLOW_ROWS_AFTER_SEQ_KEY, WORKFLOW_BOUNDARY_CODES)
+  const mergeCutoff = rowsAfterSeq(db, issues, events, MERGE_BOUNDARY_KEY, MERGE_BOUNDARY_CODES)
+  const taskIds = new Set(db.prepare('SELECT task_id FROM task_state').all().map((row) => row.task_id))
   const assignments = new Map(
     db.prepare('SELECT assignment_id, task_id, session_id FROM assignment_state').all()
       .map((row) => [row.assignment_id, row]),
   )
   const submissions = db.prepare(`${SUBMISSION_SELECT} ORDER BY task_id, seq`).all()
   const reviews = db.prepare(`${REVIEW_SELECT} ORDER BY task_id, seq`).all()
+  const gates = db.prepare(`${GATE_SELECT} ORDER BY gate_id`).all()
+  const merges = db.prepare(`${MERGE_SELECT} ORDER BY task_id`).all()
   const submissionRefs = new Map()
   const reviewRefs = new Map()
+  const mergeRefs = new Map()
   for (const row of submissions) submissionRowIssues(row, issues, events, assignments, cutoff, submissionRefs)
   const submissionKeys = new Set(submissions.map((row) => `${String(row.task_id)}\u0000${String(row.seq)}`))
-  for (const row of reviews) reviewRowIssues(row, issues, events, submissionKeys, cutoff, reviewRefs)
+  const submissionMap = new Map(submissions.map((row) => [`${String(row.task_id)}\u0000${String(row.seq)}`, row]))
+  const reviewTargets = new Map()
+  for (const row of reviews) {
+    reviewRowIssues(row, issues, events, submissionKeys, cutoff, reviewRefs)
+    const key = `${String(row.task_id)}\u0000${String(row.seq)}`
+    reviewTargets.set(key, (reviewTargets.get(key) ?? 0) + 1)
+  }
+  for (const [key, count] of reviewTargets) {
+    if (count <= 1) continue
+    const [taskId, seq] = key.split('\u0000')
+    pushLeaseError(issues, 'review_duplicate_submission', `reviews:${taskId}#${seq}`, `submission has ${count} review rows`)
+  }
+  for (const row of gates) gateRowIssues(row, issues, taskIds)
+  for (const row of merges) mergeRowIssues(row, issues, events, submissionMap, mergeCutoff, mergeRefs)
   sequenceGapIssues(submissions, 'submissions', 'submission_seq_gap', issues)
-  sequenceGapIssues(reviews, 'reviews', 'review_seq_gap', issues)
   reverseReferenceIssues(events, submissionRefs, isReportedEvent, REPORTED_CODES, 'reported event', cutoff, issues)
   reverseReferenceIssues(events, reviewRefs, isRecordedReviewEvent, REVIEW_CODES, 'review.recorded event', cutoff, issues)
+  reverseReferenceIssues(events, mergeRefs, isMergedDoneEvent, MERGE_CODES, 'merge_ready→done event', mergeCutoff, issues)
 }
 function touchedLeaseIssues(db, key, issues, now) {
   const row = db.prepare(`${LEASE_SELECT} WHERE lease_key = ?`).get(key)

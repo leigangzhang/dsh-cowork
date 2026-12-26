@@ -70,11 +70,12 @@ Each guard proves it rejects an invalid fixture and accepts the live tree. A new
 | [orchestration-lint.test.mjs](orchestration-lint.test.mjs) | The stage template and profile lint reject drifted assets. |
 | [pack-path-independence.test.mjs](pack-path-independence.test.mjs) | Packed files ignore checkout path. |
 | [packaging.test.mjs](packaging.test.mjs) | Package identity, entry points, and declared platforms stay valid. |
-| [plan-lease.test.mjs](plan-lease.test.mjs) | Lease lifecycle/fencing, snapshots. |
-| [plan-snapshot-cli.test.mjs](plan-snapshot-cli.test.mjs) | Snapshot schema/checksum, board. |
-| [plan-store.test.mjs](plan-store.test.mjs) | SQLite schema/migrations, events/backup. |
-| [plan-store-write.test.mjs](plan-store-write.test.mjs) | Write validation/types, rollback, parity. |
-| [plan-workflow.test.mjs](plan-workflow.test.mjs) | Dispatch/done/review, submissions/reviews. |
+| [plan-lease.test.mjs](plan-lease.test.mjs) | Lease/lifecycle/fencing/snapshots. |
+| [plan-merge.test.mjs](plan-merge.test.mjs) | Gate/merge/reopen. |
+| [plan-snapshot-cli.test.mjs](plan-snapshot-cli.test.mjs) | Snapshot/schema/checksum/board. |
+| [plan-store.test.mjs](plan-store.test.mjs) | SQLite/schema/migrations/events/backup. |
+| [plan-store-write.test.mjs](plan-store-write.test.mjs) | Write/validation/types/rollback/parity. |
+| [plan-workflow.test.mjs](plan-workflow.test.mjs) | Dispatch/done/review/submissions/reviews. |
 | [public-surface.test.mjs](public-surface.test.mjs) | The public tool, route, preset, and export surface keeps its size and ownership. |
 | [recon-guard.test.mjs](recon-guard.test.mjs) | Every recon finding has one home and only parsed table rows count. |
 | [release-gate.test.mjs](release-gate.test.mjs) | The release gate self-test covers every rule and reports blocking evidence. |
