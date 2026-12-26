@@ -1653,6 +1653,31 @@ function notePathSelfTestCases() {
           && badExceptions.some((error) => error.includes('exceptions must be a list'))
       },
     },
+    {
+      name: 'note paths: a path inside a fenced code block is red',
+      fail: () => notePathErrors({
+        entries: entry('```md\n`src/gone.ts`\n```\n'),
+        catalog,
+        exists: () => false,
+      }).some((error) => error.includes('backtick repository path does not exist: src/gone.ts')),
+    },
+    {
+      name: 'note paths: a numeric extension suffix is checked unless it names an existing directory',
+      fail: () => {
+        const missing = notePathErrors({ entries: entry('See `docs/gone.1`.\n'), catalog, exists: () => false })
+        const directory = notePathErrors({ entries: entry('See `docs/plan/v0.2`.\n'), catalog, exists: () => 'not-file' })
+        return missing.some((error) => error.includes('backtick repository path does not exist: docs/gone.1'))
+          && directory.length === 0
+      },
+    },
+    {
+      name: 'note paths: CR line endings are split like LF',
+      fail: () => notePathErrors({
+        entries: entry('`src/unclosed\r`src/after-cr.ts`'),
+        catalog,
+        exists: () => false,
+      }).some((error) => error.includes('backtick repository path does not exist: src/after-cr.ts')),
+    },
   ]
 }
 

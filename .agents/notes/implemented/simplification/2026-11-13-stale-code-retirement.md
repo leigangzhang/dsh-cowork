@@ -8,7 +8,7 @@ Class: simplification
 
 2026-11-13 的代码审计在 `agent/retire-stale-code` 基线上确认了几类已经失效、但仍参与构建和 dev 注册的代码：
 
-- **M2/M3 真宿主 E2E 驱动仍在注册。** 两个驱动编码 v1 thread 语义；M12 交付记录判定它们在 v2 store 上按预期失败、不承担验收，但 `enableDevRoutes` 仍注册 4 条路由、3 条事件流，并把两个驱动编进产物。
+- **M2/M3 真宿主 E2E 驱动仍在注册。** 两个驱动编码 v1 thread 语义；M12 交付记录判定它们在 v2 store 上按预期失败、不承担验收，但 `enableDevRoutes` 仍注册 4 条路由、2 条事件流，并把两个驱动编进产物。
 - **S0 探针是 M1 临时设施。** [M1_S0_RESULT.md](../../../../docs/plan/v0.1/handoff/M1_S0_RESULT.md) 写明“M1 收口时应移除”；到 0.2.0 仍注册 2 条路由、1 个事件流、1 个工具和 1 个 preset。
 - **死代码与陈旧指令成片。** `noUnusedLocals` 报 17 处；`recordActivity`/`errorActivity` 只被测试调用；`checkoutDeps`、`TOPIC_STATUS_VALUES`、`review/override-reason-required` 零生产引用；`resolveAfterMs`/`activeWorkItemsOf` 在自动 resolve 移除后仍被读点接收并计算。
 - **注释与模型指令过期。** `index.ts` 写 19 个工具（实际 22）、`tools.ts` 声称保留给 M11/M12、`routing.ts` 指向已删除的 `router.ts`、`handoff.ts` 声称 blocked 投递 inbox、master/reviewer persona 仍用 thread 语义。
@@ -26,7 +26,7 @@ Class: simplification
 
 **4. 让文档门禁不依赖本地运行数据。** [M2_PROBE_RESULT.md](../../../../docs/plan/v0.1/handoff/M2_PROBE_RESULT.md) 的 `.dsh-cowork` 链接改为代码引用；历史文档中指向已删驱动的链接改为普通代码文本，不重写历史结论。
 
-未做项保持审计时的边界：不删除 v1 索引视图、`cowork_thread_*` 别名、legacy thread clone merge 与 `workspace-repair`（KI-18/KI-39 归 0.3.0）；保留 M0 probe 的 health；不引入 ESLint/Prettier（KI-48）。
+未做项保持审计时的边界：不删除 v1 索引视图、`cowork_thread_*` 别名、legacy thread clone merge 与 `workspace-repair`（KI-18/KI-39 归 0.3.0）；保留 M0 probe 的 health/run/status 与 `cowork_probe`/`cowork-probe`；不引入 ESLint/Prettier（KI-48）。
 
 ## Alternatives considered
 
@@ -52,7 +52,7 @@ Class: simplification
 
 ## Testing
 
-- [A1] M2/M3/S0 驱动与对应测试已删除；`src/probe-engine.ts`、`src/probe-store.ts` 在该轮结束时仍保留（M0 probe），后由 `7cd91abf` 删除；dev 面只剩 health + M12 run/status — `source`：[index.ts](../../../../src/app/apply.ts)、[dev-gate.test.mjs](../../../../tests/guards/dev-gate.test.mjs)
+- [A1] M2/M3/S0 驱动与对应测试已删除；`src/probe-engine.ts`、`src/probe-store.ts` 在该轮结束时仍保留（M0 probe），后由 `7cd91abf` 删除；dev 面保留 M0 health/run/status、M12 run/status 共 5 条路由、2 条事件流、1 个工具（`cowork_probe`）和 1 个 preset（`cowork-probe`） — `source`：[index.ts](../../../../src/app/apply.ts)、[dev-gate.test.mjs](../../../../tests/guards/dev-gate.test.mjs)
 - [A2] `noUnusedLocals`/`noUnusedParameters` 在 host 开启且 17 处未用符号清零；`recordActivity`/`errorActivity`/`checkoutDeps`/`TOPIC_STATUS_VALUES`/`review/override-reason-required` 无生产引用 — `source`：[tsconfig.json](../../../../tsconfig.json)、[tool-runtime.ts](../../../../src/platform/tool-runtime.ts)、[tool-model.ts](../../../../src/platform/tool-model.ts)
 - [A3] 940 个测试通过；coverage 66.42/83.11/83.19（floor 65/82/80）；typecheck/build 通过 — `tests`、`packaging`
 - [A4] 无 `.dsh-cowork` 的干净 worktree 上 `npm run check` 通过；`host-smoke` 5/5 通过 — `workflow`、`packaging`

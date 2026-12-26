@@ -395,15 +395,37 @@ test('implemented note paths must exist or carry a registered exception', () => 
 
     writeNote('Use `src/here.ts:41`, `src/here.ts:10-20`, and `src/here.ts#symbol`.')
     assert.deepEqual(implementedNotePathErrors(dir, catalog()), [], 'line and anchor suffixes resolve to the file')
+    writeNote('Missing `tools/missing-line.ts:41`, `tools/missing-range.ts:10-20`, and `tools/missing-anchor.ts#symbol`.')
+    const located = implementedNotePathErrors(dir, catalog())
+    for (const base of ['tools/missing-line.ts', 'tools/missing-range.ts', 'tools/missing-anchor.ts']) {
+      assert.ok(located.some((error) => error.endsWith(`backtick repository path does not exist: ${base}`)),
+        `location suffix must be stripped before the existence check for ${base}`)
+    }
     writeNote('Missing `tools/missing.jsonc` and `scripts/missing.py`.')
     const shapes = implementedNotePathErrors(dir, catalog())
     assert.ok(shapes.some((error) => error.includes('tools/missing.jsonc')))
     assert.ok(shapes.some((error) => error.includes('scripts/missing.py')))
+    assert.deepEqual(noteFilePaths('`src/a.ts`\r\n`src/b.ts`\r`src/c.ts`\n`src/d.ts`').sort(),
+      ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts'], 'CRLF, LF, and CR all split lines')
+    assert.deepEqual(noteFilePaths('`src/unclosed\r`src/after-cr.ts`'), ['src/after-cr.ts'],
+      'a CR line ending ends an unclosed backtick span instead of swallowing the next line')
     writeNote('Escaped \\` literal and `src/gone.ts`.')
     assert.ok(implementedNotePathErrors(dir, catalog()).some((error) => error.includes('src/gone.ts')),
       'an escaped backtick earlier on the line must not hide a real code span')
     writeNote('```md\n`src/fenced-missing.ts`\n```\nReal `src/here.ts`.')
-    assert.deepEqual(implementedNotePathErrors(dir, catalog()), [], 'fenced code blocks are not path references')
+    const fenced = implementedNotePathErrors(dir, catalog())
+    assert.ok(fenced.some((error) => error.endsWith('backtick repository path does not exist: src/fenced-missing.ts')),
+      'inline-code paths inside fenced code blocks are checked')
+    assert.ok(!fenced.some((error) => error.includes('src/here.ts')))
+    writeNote('```md\r\n`src/fenced-crlf-missing.ts`\r\n```\r\nReal `src/here.ts`.')
+    assert.ok(implementedNotePathErrors(dir, catalog()).some((error) => error.endsWith('backtick repository path does not exist: src/fenced-crlf-missing.ts')))
+    mkdirSync(join(dir, 'docs/plan/v0.2'), { recursive: true })
+    writeNote('Plan directory `docs/plan/v0.2` and missing `docs/gone.1`.')
+    const numeric = implementedNotePathErrors(dir, catalog())
+    assert.ok(numeric.some((error) => error.endsWith('backtick repository path does not exist: docs/gone.1')),
+      'a numeric extension suffix is still a path candidate')
+    assert.ok(!numeric.some((error) => error.includes('docs/plan/v0.2')),
+      'an all-digit suffix is accepted when the path is an existing repository directory')
 
     writeNote('History: `src/gone.ts`.')
     const missing = implementedNotePathErrors(dir, catalog())
@@ -580,26 +602,43 @@ test('skills do not require four sections and reject frozen plan references', ()
     writeFileSync(skill, front)
     assert.ok(checkSkillTrigger(dir, trigger).some((error) => error.includes('body is empty')))
     for (const body of [
-      'See docs/plan/v0.2/PLAN.md.',
-      'See [plan](../../../docs/plan/README.md).',
-      'See [plan](../../../docs/./plan/README.md).',
-      'See [plan](../../../docs/%70lan/README.md).',
-      'See [plan](../../../docs/x/../plan/README.md).',
-      'See [plan][plan-link].\n\n[plan-link]: ../../../docs/plan/README.md',
-      'See [plan][plan-link].\n\n[plan-link]: ../../../docs/%70lan/README.md',
-      'See [plan][plan-link].\n\n[plan-link]:../../../docs/%70lan/README.md',
-      'See [plan][plan-link].\n\n[plan-link]:\n../../../docs/%70lan/README.md',
-      'See [plan][plan-link].\n\n[plan-link]: <../../../docs/%70lan/README.md>',
+      'See docs/planning.md.',
+      'See docs/checks.md.',
+      '[data-x]:has(.y) { display: none }',
+      'See [planning](../../../docs/planning.md).',
     ]) {
       writeFileSync(skill, `${front}${body}\n`)
-      assert.ok(checkForbiddenRegex(dir, planCheck).some((error) => /forbidden/.test(error)), `plan reference was accepted: ${body}`)
+      assert.deepEqual(checkForbiddenRegex(dir, planCheck), [], `unrelated text was rejected: ${body}`)
+    }
+    for (const [label, body] of [
+      ['inline link', 'See [plan](../../../docs/%70lan/README.md).'],
+      ['bare text path', 'See ../../../docs/plan/v0.2/PLAN.md.'],
+      ['reference with space', 'See [plan][p].\n\n[p]: ../../../docs/%70lan/README.md'],
+      ['reference without space', 'See [plan][p].\n\n[p]:../../../docs/%70lan/README.md'],
+      ['reference next line', 'See [plan][p].\n\n[p]:\n../../../docs/%70lan/README.md'],
+      ['blockquote reference', '> [plan][p].\n>\n> [p]: ../../../docs/%70lan/README.md'],
+      ['unordered list reference', '- [plan][p].\n\n  [p]:../../../docs/%70lan/README.md'],
+      ['ordered list reference', '1. [plan][p].\n\n   [p]: ../../../docs/%70lan/README.md'],
+      ['escaped bracket label', 'See [a\\]][p].\n\n[p]: ../../../docs/%70lan/README.md'],
+      ['fenced example', '```md\n[plan](../../../docs/plan/README.md)\n```'],
+      ['CRLF', 'See [plan](../../../docs/%70lan/README.md).\r\n'],
+      ['mixed line endings', '```md\n[example](x.md)\n```\r\n../../../docs/%70lan/README.md\r\n'],
+      ['percent encoded', 'See ../../../docs/%70lan/PLAN.md.'],
+      ['numeric entity', 'See [plan](../../../docs&#47;plan/README.md).'],
+      ['backslash escaped slash', 'See [plan](../../../docs\\/plan/README.md).'],
+      ['dot segment', 'See [plan](../../../docs/./plan/README.md).'],
+      ['parent segment', 'See [plan](../../../docs/x/../plan/README.md).'],
+    ]) {
+      writeFileSync(skill, `${front}${body}\n`)
+      assert.ok(checkForbiddenRegex(dir, planCheck).some((error) => /forbidden/.test(error)),
+        `plan reference was accepted (${label}): ${body}`)
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 })
 
-test('markdown link checks ignore fenced examples and CSS selectors while blocking real references', () => {
+test('markdown link checks follow inline links and ignore CSS selectors and reference definitions', () => {
   const dir = mkdtempSync(join(tmpdir(), 'markdown-links-'))
   const check = { id: 'links', kind: 'link-target', patterns: ['*.md'] }
   try {
@@ -607,15 +646,15 @@ test('markdown link checks ignore fenced examples and CSS selectors while blocki
     writeFileSync(join(dir, 'docs/target.md'), '# target\n')
     writeFileSync(
       join(dir, 'docs/plan/v0.2/design/work-item/demo.md'),
-      '# Demo\n\n  [data-conversation-scroll]:has(.cwi-viewer) > [data-composer-seat] { display: none }\n\n```md\n[ref]: docs/missing-example.md\n[broken](missing-in-fence.md)\n```\n',
+      '# Demo\n\n  [data-conversation-scroll]:has(.cwi-viewer) > [data-composer-seat] { display: none }\n\n[ref]: docs/missing-example.md\n',
     )
     writeFileSync(join(dir, 'docs/ok.md'), 'See [ok](target.md).\n')
-    assert.deepEqual(checkLinkTarget(dir, check), [])
-    writeFileSync(join(dir, 'docs/no-space.md'), 'See [ok][r].\n\n[r]:missing-no-space.md\n')
-    assert.ok(checkLinkTarget(dir, check).some((error) => error.includes('missing-no-space.md')))
-    rmSync(join(dir, 'docs/no-space.md'))
-    writeFileSync(join(dir, 'docs/next-line.md'), 'See [ok][r].\n\n[r]:\n  missing-next-line.md\n')
-    assert.ok(checkLinkTarget(dir, check).some((error) => error.includes('missing-next-line.md')))
+    assert.deepEqual(checkLinkTarget(dir, check), [], 'CSS selectors and reference definitions are not inline links')
+    writeFileSync(join(dir, 'docs/missing.md'), 'See [ok](missing-inline.md).\n')
+    assert.ok(checkLinkTarget(dir, check).some((error) => error.includes('missing-inline.md')))
+    writeFileSync(join(dir, 'docs/missing-fence.md'), '```md\n[ok](missing-in-fence.md)\n```\n')
+    assert.ok(checkLinkTarget(dir, check).some((error) => error.includes('missing-in-fence.md')),
+      'inline links inside fenced examples are still inline links')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

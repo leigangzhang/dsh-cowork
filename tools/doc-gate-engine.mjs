@@ -233,12 +233,68 @@ function forbiddenLineErrors(rel, text, compiled) {
   return violations
 }
 
-function forbiddenLinkErrors(rel, text, prefixes) {
+const FRAGMENT_DELIMITERS = /[\s<>()[\]"'`]+/
+const ESCAPED_PUNCTUATION = /\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g
+const NUMERIC_ENTITY = /&#(?:(\d+)|[xX]([0-9a-fA-F]+));/g
+const PATH_LOCATION_START = /[#?]/
+
+/** One decoding pass over a path fragment; malformed escapes stay literal. */
+function decodeFragmentPass(fragment) {
+  let decoded = fragment
+  try {
+    decoded = decodeURIComponent(decoded)
+  } catch {
+    // A malformed percent escape leaves the fragment as text to keep checking.
+  }
+  decoded = decoded.replace(NUMERIC_ENTITY, (entity, decimal, hex) => {
+    const code = decimal !== undefined ? Number(decimal) : Number.parseInt(hex, 16)
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity
+  })
+  decoded = decoded.replace(/&sol;/g, '/')
+  return decoded.replace(ESCAPED_PUNCTUATION, '$1')
+}
+
+/** Decode percent escapes, numeric entities, `&sol;`, and escaped punctuation. */
+function decodeFragment(fragment) {
+  let current = fragment
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = decodeFragmentPass(current)
+    if (next === current) return current
+    current = next
+  }
+  return current
+}
+
+/** Path-looking pieces of one line, split before and after decoding. */
+function pathFragments(line) {
+  const fragments = []
+  for (const raw of line.split(FRAGMENT_DELIMITERS)) {
+    if (raw === '') continue
+    for (const piece of decodeFragment(raw).split(FRAGMENT_DELIMITERS)) {
+      const pathPart = piece.replace(/^:+/, '').split(PATH_LOCATION_START)[0]
+      if (pathPart !== '') fragments.push(pathPart)
+    }
+  }
+  return fragments
+}
+
+/** Repo-relative forms of a fragment: from the repository root and its own directory. */
+function fragmentPaths(fragment, fromRel) {
+  const rooted = normalize(fragment.replace(/^\/+/, ''))
+  if (fragment.startsWith('/')) return [rooted]
+  return [rooted, normalize(join(dirname(fromRel), fragment))]
+}
+
+function forbiddenFragmentErrors(rel, text, prefixes) {
   if (prefixes.length === 0) return []
   const violations = []
-  for (const link of localLinkTargets(text, rel)) {
-    const matched = prefixes.find((prefix) => matchesLinkPrefix(link.path, prefix))
-    if (matched !== undefined) violations.push(`${rel}: link target resolves to forbidden path '${matched}': ${link.target}`)
+  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+    for (const fragment of pathFragments(line)) {
+      const matched = fragmentPaths(fragment, rel)
+        .map((candidate) => prefixes.find((prefix) => matchesLinkPrefix(candidate, prefix)))
+        .find((prefix) => prefix !== undefined)
+      if (matched !== undefined) violations.push(`${rel}: text resolves to forbidden path '${matched}': ${fragment}`)
+    }
   }
   return violations
 }
@@ -249,19 +305,15 @@ export function checkForbiddenRegex(rootDir, check) {
   const violations = []
   for (const [rel, text] of iterFiles(rootDir, check.patterns, check.exclude)) {
     violations.push(...forbiddenLineErrors(rel, text, compiled))
-    violations.push(...forbiddenLinkErrors(rel, text, prefixes))
+    violations.push(...forbiddenFragmentErrors(rel, text, prefixes))
   }
   return violations
 }
 
 function addLocalLinkTarget(targets, rawTarget, fromRel) {
   let target = rawTarget.trim()
-  if (target.startsWith('<')) {
-    const close = target.indexOf('>')
-    if (close > 0) target = target.slice(1, close)
-  } else {
-    target = target.split(/\s+/)[0]
-  }
+  if (target.startsWith('<') && target.endsWith('>')) target = target.slice(1, -1)
+  else target = target.split(/\s+/)[0]
   const pathPart = target.split('#')[0].split('?')[0]
   if (!pathPart || pathPart.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(pathPart) || pathPart.startsWith('//')) return
   let decoded = pathPart
@@ -269,67 +321,11 @@ function addLocalLinkTarget(targets, rawTarget, fromRel) {
   targets.push({ target, path: normalize(join(dirname(fromRel), decoded)) })
 }
 
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/
-const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
-const LINK_DESTINATION = '(?:<[^>\\n]*>|(?:[^\\s()]|\\([^\\s()]*\\))+)'
-const LINK_TITLE = '(?:[ \\t]+(?:"[^"\\n]*"|\'[^\'\\n]*\'|\\([^)\\n]*\\)))?'
-const REFERENCE_SAME_LINE = new RegExp(`^ {0,3}\\[[^\\]]+\\]:[ \\t]*(${LINK_DESTINATION})${LINK_TITLE}[ \\t]*$`)
-const REFERENCE_NEXT_LINE = new RegExp(`^ {0,3}(${LINK_DESTINATION})${LINK_TITLE}[ \\t]*$`)
-const REFERENCE_BARE = /^ {0,3}\[[^\]]+\]:[ \t]*$/
-const CSS_PSEUDO_SELECTOR = /^ {0,3}\[[^\]]+\]:has\(/
-
 /**
- * Markdown text with fenced code block content replaced by blank lines.
+ * Local inline link targets in Markdown text, resolved from the linking file.
  *
- * Line count is preserved so callers can scan line-by-line, but examples inside
- * fences are not mistaken for real links or inline code references.
- *
- * @param {string} text Markdown text.
- * @returns {string} Text with every fenced code block blanked out.
- */
-export function markdownOutsideFences(text) {
-  const lines = []
-  let fence = null
-  for (const line of text.split('\n')) {
-    if (fence === null) {
-      const open = FENCE_OPEN.exec(line)
-      if (open !== null && !(open[1][0] === '`' && open[2].includes('`'))) {
-        fence = { char: open[1][0], length: open[1].length }
-        lines.push('')
-        continue
-      }
-      lines.push(line)
-    } else {
-      const close = FENCE_CLOSE.exec(line)
-      if (close !== null && close[1][0] === fence.char && close[1].length >= fence.length) fence = null
-      lines.push('')
-    }
-  }
-  return lines.join('\n')
-}
-
-/** The reference definition starting on one line, if any, and the next line index. */
-function referenceDefinition(lines, index) {
-  const line = lines[index]
-  if (CSS_PSEUDO_SELECTOR.test(line)) return null
-  if (REFERENCE_BARE.test(line)) {
-    const next = lines[index + 1]
-    if (next === undefined) return null
-    const match = REFERENCE_NEXT_LINE.exec(next)
-    return match === null ? null : { target: match[1], next: index + 2 }
-  }
-  const match = REFERENCE_SAME_LINE.exec(line)
-  return match === null ? null : { target: match[1], next: index + 1 }
-}
-
-/**
- * Local link targets in Markdown text, resolved from the linking file.
- *
- * Inline links and reference-style definitions share one decoding and path
- * normalization pass. A reference definition accepts the colon with or without
- * whitespace and a destination on the following line; the whole line must be the
- * definition, so CSS attribute selectors such as `[attr]:has(...)` and other
- * selector lines are not links. Fenced code blocks are ignored.
+ * Only inline links count; reference definitions, fenced examples, and CSS
+ * attribute selectors are plain text to this check.
  *
  * @param {string} text Markdown text.
  * @param {string} fromRel Repo-relative path of the file the links appear in.
@@ -337,15 +333,7 @@ function referenceDefinition(lines, index) {
  */
 export function localLinkTargets(text, fromRel) {
   const targets = []
-  const body = markdownOutsideFences(text)
-  for (const match of body.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)) addLocalLinkTarget(targets, match[1], fromRel)
-  const lines = body.split('\n')
-  for (let index = 0; index < lines.length; index += 1) {
-    const definition = referenceDefinition(lines, index)
-    if (definition === null) continue
-    addLocalLinkTarget(targets, definition.target, fromRel)
-    index = definition.next - 1
-  }
+  for (const match of text.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)) addLocalLinkTarget(targets, match[1], fromRel)
   return targets
 }
 
@@ -822,28 +810,40 @@ function linkPrefixProbeFailures() {
     'docs/./plan/README.md',
     'docs/%70lan/README.md',
     'docs/other/../plan/README.md',
+    'docs&#47;plan/README.md',
+    'docs\\/plan/README.md',
   ]
-  const documents = targets.flatMap((target) => [
-    `# A\n\nSee [the plan](${target}).\n`,
-    `# A\n\nSee [the plan][p].\n\n[p]: ${target}\n`,
-    `# A\n\nSee [the plan][p].\n\n[p]:${target}\n`,
-    `# A\n\nSee [the plan][p].\n\n[p]:\n${target}\n`,
-  ])
-  const missed = documents.filter((text) => withFixtures(
-    { 'AGENTS.md': text },
-    (dir) => checkForbiddenRegex(dir, check).length === 0,
-  ))
+  const forms = [
+    (target) => `# A\n\nSee [the plan](${target}).\n`,
+    (target) => `# A\n\nSee [the plan][p].\n\n[p]: ${target}\n`,
+    (target) => `# A\n\nSee [the plan][p].\n\n[p]:${target}\n`,
+    (target) => `# A\n\nSee [the plan][p].\n\n[p]:\n${target}\n`,
+    (target) => `# A\n\n> [the plan][p].\n>\n> [p]: ${target}\n`,
+    (target) => `# A\n\n- [the plan][p].\n\n  [p]: ${target}\n`,
+    (target) => `# A\n\n\`\`\`md\n[the plan](${target})\n\`\`\`\n`,
+  ]
+  const files = {}
+  const expected = []
+  targets.forEach((target, targetIndex) => {
+    forms.forEach((form, formIndex) => {
+      const name = `doc-${targetIndex}-${formIndex}.md`
+      files[name] = form(target)
+      expected.push(name)
+    })
+  })
+  const caught = new Set(withFixtures(files, (dir) => checkForbiddenRegex(dir, check).map((error) => error.split(':')[0])))
+  const missed = expected.filter((name) => !caught.has(name))
   const clean = withFixtures(
     {
-      'AGENTS.md': '# A\n\n[data-conversation-scroll]:has(.cwi-viewer) > [data-composer-seat] { display: none }\n\nSee [the guide](docs/planning/README.md).\n',
+      'AGENTS.md': '# A\n\n[data-conversation-scroll]:has(.cwi-viewer) > [data-composer-seat] { display: none }\n\nSee [the guide](docs/planning/README.md) and docs/checks.md.\n',
     },
     (dir) => checkForbiddenRegex(dir, check),
   )
   if (missed.length === 0 && clean.length === 0) {
-    console.log('PASS forbidden-regex-link-prefix: equivalence-path links rejected; unrelated path accepted')
+    console.log('PASS forbidden-regex-link-prefix: split, decoded path fragments rejected in every container; unrelated paths accepted')
     return 0
   }
-  console.error(`FAIL forbidden-regex-link-prefix: missed ${missed.join(', ')} or rejected clean link`)
+  console.error(`FAIL forbidden-regex-link-prefix: missed ${missed.join(', ')} or rejected clean document`)
   return 1
 }
 

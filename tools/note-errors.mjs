@@ -12,7 +12,7 @@
 
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, relative, resolve } from 'node:path'
-import { MAX_FILE_BYTES, iterPaths, markdownOutsideFences } from './doc-gate-engine.mjs'
+import { MAX_FILE_BYTES, iterPaths } from './doc-gate-engine.mjs'
 
 function sectionBodyLines(doc, heading) {
   const lines = doc.split('\n')
@@ -374,12 +374,23 @@ function stripPathLocation(token) {
   }
 }
 
-/** Whether the last path segment looks like a filename with an extension. */
-function hasExtensionShape(path) {
+/** The dot suffix of a path's last segment, or null when it has none. */
+function pathExtension(path) {
   const base = path.slice(path.lastIndexOf('/') + 1)
   const dot = base.lastIndexOf('.')
-  if (dot <= 0 || dot >= base.length - 1) return false
-  return /^[A-Za-z][A-Za-z0-9]*$/.test(base.slice(dot + 1))
+  return dot > 0 && dot < base.length - 1 ? base.slice(dot + 1) : null
+}
+
+/** Whether the last path segment looks like a filename with an extension. */
+function hasExtensionShape(path) {
+  const suffix = pathExtension(path)
+  return suffix !== null && /^[A-Za-z0-9]+$/.test(suffix)
+}
+
+/** Whether the last path segment ends in an all-digit suffix such as `v0.2`. */
+function hasNumericSuffix(path) {
+  const suffix = pathExtension(path)
+  return suffix !== null && /^\d+$/.test(suffix)
 }
 
 /** End index of the closing backtick run matching `length`, or -1 when none. */
@@ -428,18 +439,19 @@ function inlineCodeContents(line) {
 /**
  * Inline-code repository file paths written in one note body.
  *
- * Only complete inline-code spans outside fenced blocks are candidates. A path
- * must start with a repo prefix, end its last segment in an extension, and
- * contain no whitespace, `*`, or `<`; a trailing `:line`, `:start-end`, or
- * `#anchor` is dropped before the existence check. Braces are not expanded, so
- * a brace shorthand such as `src/a-{x,y}.ts` is checked as a literal path.
+ * Every complete inline-code span is a candidate, including spans inside fenced
+ * code blocks; line endings may be CRLF, LF, or CR. A path must start with a
+ * repo prefix, end its last segment in an extension, and contain no whitespace,
+ * `*`, or `<`; a trailing `:line`, `:start-end`, or `#anchor` is dropped before
+ * the existence check. Braces are not expanded, so a brace shorthand such as
+ * `src/a-{x,y}.ts` is checked as a literal path.
  *
  * @param {string} text Note Markdown.
  * @returns {string[]} Deduplicated repo-relative file paths.
  */
 export function noteFilePaths(text) {
   const paths = new Set()
-  for (const line of markdownOutsideFences(text).split('\n')) {
+  for (const line of text.split(/\r\n|\n|\r/)) {
     for (const token of inlineCodeContents(line)) {
       if (!NOTE_PATH_PREFIXES.some((prefix) => token.startsWith(prefix))) continue
       if (/[\s*<]/.test(token)) continue
@@ -580,6 +592,7 @@ function notePathExceptionProblems(exceptions, records, exists) {
 /** The diagnostic for one candidate path, or null when it is valid or exempt. */
 function notePathProblem(entryPath, path, state, allowed) {
   if (state === 'file') return null
+  if (state === 'not-file' && hasNumericSuffix(path)) return null
   if (state === 'missing' && allowed.has(`${entryPath}\0${path}`)) return null
   if (state === 'missing') return `${entryPath}: backtick repository path does not exist: ${path}`
   if (state === 'outside') return `${entryPath}: backtick repository path escapes the repository: ${path}`
