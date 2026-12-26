@@ -1,6 +1,6 @@
 ---
 name: trim-cot-leakage
-description: Use when auditing, fixing, or suspecting — even before confirming — that prose anywhere, such as Markdown, comments, JSDoc, prompts, diagnostics, docs, or UI text, reads like a leaked reasoning transcript: dead session citations, change narration such as "used to", stack or review vantage, reviewer-addressed justifications, control-flow narration, or planning hedges, including text written or edited alongside a code change.
+description: Use when auditing, fixing, or suspecting — even before confirming — that prose anywhere, such as Markdown, comments, JSDoc, prompts, diagnostics, docs, or UI text, reads like a leaked reasoning transcript — dead session citations, change narration such as "used to", stack or review vantage, reviewer-addressed justifications, control-flow narration, or planning hedges, including text written or edited alongside a code change.
 ---
 
 # Trim leaked reasoning

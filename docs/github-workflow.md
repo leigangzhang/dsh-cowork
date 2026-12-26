@@ -94,7 +94,7 @@ sequenceDiagram
   participant M as 维护者
 
   A->>G: push agent/topic，创建 PR
-  A->>G: 写 PR 描述：Motivation / Changes / Testing / Evidence
+  A->>G: 写 PR 描述：Motivation / Changes / Testing / Evidence / AI usage
   G->>C: pull_request / label 事件，检出合并提交
   C->>C: scope 分类；static；unit 覆盖率 + code-health
   opt scope 判定 heavy_run=true
@@ -222,7 +222,7 @@ npm run dev:gate-artifact -- --base <verified-base>
 
 ### 4.4 创建 PR
 
-向目标分支创建 PR（Task PR 指向所属 Plan 分支，其余指向 `main`），标题使用 Conventional Commits；正文按 [pr-description](../.agents/skills/pr-description/SKILL.md) 写 `## Motivation`、`## Changes`、`## Testing`、`## Evidence`。`Testing` 写实际命令和结果，未运行项写进 `Not run` 并说明原因；`Evidence` 放当前提交对应的记录，不能复制旧提交结果。PR 标题和正文没有单独的自动校验 workflow，真实性由作者和审查者负责。
+向目标分支创建 PR（Task PR 指向所属 Plan 分支，其余指向 `main`），标题使用 Conventional Commits；正文按 [pr-description](../.agents/skills/pr-description/SKILL.md) 写 `## Motivation`、`## Changes`、`## Testing`、`## Evidence`、`## AI usage`。`Testing` 写实际命令和结果，未运行项写进 `Not run` 并说明原因；`Evidence` 放当前提交对应的记录，不能复制旧提交结果。`AI usage` 只写哪些步骤由 AI 做、哪些由人做、哪些结论没有人核实过，不写百分比、评分、等级或徽章；已在进行的 PR 不追溯。PR 标题和正文没有单独的自动校验 workflow，真实性由作者和审查者负责。
 
 ### 4.5 CI 与 `pr-gate`
 
@@ -289,7 +289,7 @@ heavy 解决的是 GitHub 托管 runner 无法提供真实宿主、Chromium、�
 
 ## 6. 合并前检查清单
 
-- [ ] PR 指向目标分支（Task PR 指向所属 Plan 分支，其余指向 `main`），标题符合 Conventional Commits，正文包含 `## Motivation`、`## Changes`、`## Testing`、`## Evidence`。
+- [ ] PR 指向目标分支（Task PR 指向所属 Plan 分支，其余指向 `main`），标题符合 Conventional Commits，正文包含 `## Motivation`、`## Changes`、`## Testing`、`## Evidence`、`## AI usage`。
 - [ ] `## Testing` 记录了实际运行的命令和结果，`Not run` 写明未运行项和原因。
 - [ ] `pr-gate` 在当前合并提交上成功；失败项已修复，而不是绕过。
 - [ ] heavy 在该提交上运行并通过（或在 `scope` 允许跳过时确认跳过原因）；审查者核对了 `heavy-result` 与日志。

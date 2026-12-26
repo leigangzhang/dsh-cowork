@@ -30,6 +30,10 @@ The available project radius roles are `--cwk-radius-xs/sm/md/lg/xl/panel`. Do n
 
 Nested and hover fills must follow the same contour; `overflow: hidden` must not clip a menu, focus ring, or tooltip. Overlays that must escape clipping use a portal or an equivalent mechanism.
 
+## Overlays and scrolling
+
+Menus, popovers, and tooltips must fit the viewport with an edge margin, escape ancestor clipping, containing blocks, and neighbour coverage, and use a portal to body when needed. Flip only into a side that fits; never oscillate when neither side fits. Keep shared scrollbars inset inside rounded containers so the container or its edges do not clip them.
+
 ## Full round and pills
 
 - Avatars, status dots and deliberately pill-shaped elements may use `50%` or `999px`.

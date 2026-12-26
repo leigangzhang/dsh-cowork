@@ -175,8 +175,16 @@ test('tools/workflow.json declares unique surfaces with non-empty evidence', () 
 
 test('pr-description owns the PR structure and no separate template exists', () => {
   const skill = read('.agents/skills/pr-description/SKILL.md')
-  for (const heading of ['## Motivation', '## Changes', '## Testing', '## Evidence']) {
+  for (const heading of ['## Motivation', '## Changes', '## Testing', '## Evidence', '## AI usage']) {
     assert.ok(skill.includes(`${heading}\n`), `pr-description is missing ${heading}`)
+  }
+  for (const token of [
+    'which steps AI performed',
+    'which steps the human performed',
+    'which conclusions no one verified',
+    'Do not include percentages, scores, grades, or badges',
+  ]) {
+    assert.ok(skill.includes(token), `pr-description is missing "${token}"`)
   }
   assert.match(skill, /### Not run/)
   assert.match(skill, /npm run dev:change-scope -- --base/)
