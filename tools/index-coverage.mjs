@@ -36,6 +36,30 @@ export const SOURCE_MAP_READMES = Object.freeze([
   'src/platform/README.md',
 ])
 
+/** Skills whose presence is part of the repository contract, not just catalog entries. */
+export const REQUIRED_SKILL_NAMES = Object.freeze([
+  'code-review',
+  'find-simplifications',
+  'pr-description',
+  'pre-push-checks',
+  'prose-standard',
+  'trim-cot-leakage',
+  'write-docs',
+])
+
+/**
+ * Report required contract skill directories missing from the live skills tree.
+ *
+ * @param {string[]} skillNames Directory names currently present under `.agents/skills`.
+ * @param {readonly string[]} [required] Required skill names.
+ * @returns {string[]} One problem per missing required skill.
+ */
+export function requiredSkillProblems(skillNames, required = REQUIRED_SKILL_NAMES) {
+  return required
+    .filter((name) => !skillNames.includes(name))
+    .map((name) => `.agents/skills/${name} is missing (required skill)`)
+}
+
 /** Skill-local scripts that must all be registered in their index. */
 const REQUIRED_SKILL_SCRIPTS = '.agents/skills/dispatcher-sessions/scripts/'
 

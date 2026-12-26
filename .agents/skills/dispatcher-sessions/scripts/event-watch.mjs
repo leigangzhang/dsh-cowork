@@ -684,11 +684,14 @@ export function isTargetSessionNotFoundMessage(message, sessionId) {
 	const text = String(message)
 	return text.includes(`session "${String(sessionId)}" not found`) || text.includes('session/not-found')
 }
-export function buildInspectSessionsExpression(sessionIds, allowMissing = false) {
+export function buildInspectSessionsExpression(sessionIds, { allowMissing = false, includeQueue = false } = {}) {
 	if (!Array.isArray(sessionIds) || sessionIds.length === 0) throw new OrchestrationError('at least one --session is required', WATCH_EXIT.usage)
+	const queueSource = includeQueue ? `${queueCollectorSource()}\n\t\t` : ''
+	const queueLine = includeQueue ? '\n\t\t\tconst queued = collectQueuedItems(events, null).pending' : ''
+	const queueField = includeQueue ? ', queued' : ''
+	const missingQueueField = includeQueue ? ', queued: []' : ''
 	return `
-		${queueCollectorSource()}
-		const ids = ${JSON.stringify(sessionIds)}
+		${queueSource}const ids = ${JSON.stringify(sessionIds)}
 		const allowMissing = ${JSON.stringify(allowMissing === true)}
 		const listed = await sc.list({}, signal)
 		const byId = new Map((listed?.items ?? []).map((item) => [item.sessionId, item]))
@@ -707,7 +710,7 @@ export function buildInspectSessionsExpression(sessionIds, allowMissing = false)
 				}
 			}
 			if (!exists) {
-				sessions.push({ sessionId, exists: false, meta: null, running: false, eventCount: 0, last: null, lastTurnStart: null, lastTurnEnd: null, pendingApprovals: [], queued: [] })
+				sessions.push({ sessionId, exists: false, meta: null, running: false, eventCount: 0, last: null, lastTurnStart: null, lastTurnEnd: null, pendingApprovals: []${missingQueueField} })
 				continue
 			}
 			if (inspection === null || typeof inspection !== 'object' || !Array.isArray(inspection.events)) throw new Error('inspect returned no events for ' + sessionId)
@@ -718,19 +721,21 @@ export function buildInspectSessionsExpression(sessionIds, allowMissing = false)
 				.map((e) => ({ id: e.data.id, toolName: e.data.toolName ?? null, time: e.time, seq: e.seq }))
 			const last = events.length === 0 ? null : events[events.length - 1]
 			const turnStart = [...events].reverse().find((e) => e.type === 'turn/start')
-			const turnEnd = [...events].reverse().find((e) => e.type === 'turn/end')
-			const queued = collectQueuedItems(events, null).pending
+			const turnEnd = [...events].reverse().find((e) => e.type === 'turn/end')${queueLine}
 			sessions.push({ sessionId, exists: true, meta: inspection?.meta ?? null, running: summary?.running === true,
 				eventCount: events.length, last: last === null ? null : { seq: last.seq, type: last.type, time: last.time },
 				lastTurnStart: turnStart === undefined ? null : { seq: turnStart.seq, time: turnStart.time, turn: turnStart.data?.turn ?? null },
 				lastTurnEnd: turnEnd === undefined ? null : { seq: turnEnd.seq, time: turnEnd.time, turn: turnEnd.data?.turn ?? null },
-				pendingApprovals, queued })
+				pendingApprovals${queueField} })
 		}
 		return sessions`
 }
 export async function inspectSessions(wsUrl, sessionIds, options = {}) {
 	if (sessionIds.length === 0) throw new OrchestrationError('at least one --session is required', WATCH_EXIT.usage)
-	return callController(wsUrl, buildInspectSessionsExpression(sessionIds, options.allowMissing === true))
+	return callController(wsUrl, buildInspectSessionsExpression(sessionIds, {
+		allowMissing: options.allowMissing === true,
+		includeQueue: options.includeQueue === true,
+	}))
 }
 
 function watcherMeta(previous, { pid, startedAt, startedAtMs, now, pollMs, ws, lastPollOk }) {
@@ -1421,7 +1426,7 @@ function waitIdleContext(options, deps) {
 		log: deps.log ?? defaultLog,
 		sessionId: assertSessionId(options.sessionId),
 		discover: deps.discover ?? (() => discoverWithFallback(normalized, deps.discovery)),
-		inspect: deps.inspect ?? ((ws, ids) => inspectSessions(ws, ids, { allowMissing: true })),
+		inspect: deps.inspect ?? ((ws, ids) => inspectSessions(ws, ids, { allowMissing: true, includeQueue: true })),
 		deadline: now() + options.timeoutMs,
 		options,
 	}

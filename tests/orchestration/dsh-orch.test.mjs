@@ -638,7 +638,7 @@ test('queued items replay inbox splices, keep targets, and mark consumed request
   assert.throws(() => collectQueuedItems('not-an-array'), /events are missing/u)
 })
 
-test('queue-clear removes pending next-turn items, skips consumed ones, and succeeds on an empty queue', async () => {
+test('queue-clear removes pending next-turn items for one request or all when explicitly selected', async () => {
   const scanExpression = buildQueueScanExpression('session-1', 'req-1')
   assert.match(scanExpression, /sc\.inspect\("session-1"/u)
   assert.match(scanExpression, /agent\/inbox\/spliced/u)
@@ -647,7 +647,7 @@ test('queue-clear removes pending next-turn items, skips consumed ones, and succ
   assert.match(removeExpression, /session\/queue-item-not-found/u)
 
   const emptyCalls = []
-  const empty = await runCommand('queue-clear', ['ws://host', 'session-1'], {
+  const empty = await runCommand('queue-clear', ['ws://host', 'session-1', '--all'], {
     callController: async (ws, body) => {
       emptyCalls.push({ ws, body })
       return { pending: [], skipped: [] }
@@ -685,6 +685,38 @@ test('queue-clear removes pending next-turn items, skips consumed ones, and succ
     skipped: [{ itemId: 'q2', requestId: 'r1', target: 'next-turn', reason: 'consumed' }],
   })
 
+  const allCalls = []
+  const all = await runCommand('queue-clear', ['ws://host', 'session-1', '--all'], {
+    callController: async (_ws, body) => {
+      allCalls.push(body)
+      if (allCalls.length === 1) {
+        return {
+          pending: [
+            { itemId: 'q1', requestId: 'r1', target: 'next-turn' },
+            { itemId: 'q2', requestId: 'r2', target: 'next-turn' },
+            { itemId: 's1', requestId: 'r2', target: 'next-step' },
+          ],
+          skipped: [],
+        }
+      }
+      if (body.includes('itemId: "q1"')) return { accepted: true }
+      if (body.includes('itemId: "q2"')) return { accepted: true }
+      throw new Error(`unexpected item removal: ${body}`)
+    },
+  })
+  assert.match(allCalls[0], /collectQueuedItems\(inspection\.events, null\)/u)
+  assert.equal(allCalls.length, 3)
+  assert.equal(allCalls.some((body) => body.includes('itemId: "s1"')), false)
+  assert.deepEqual(all, {
+    sessionId: 'session-1',
+    requestId: null,
+    cleared: [
+      { itemId: 'q1', requestId: 'r1', target: 'next-turn' },
+      { itemId: 'q2', requestId: 'r2', target: 'next-turn' },
+    ],
+    skipped: [],
+  })
+
   const consumed = await runCommand('queue-clear', ['ws://host', 'session-1', '--request-id', 'r1'], {
     callController: async () => ({
       pending: [],
@@ -694,19 +726,42 @@ test('queue-clear removes pending next-turn items, skips consumed ones, and succ
   assert.deepEqual(consumed.cleared, [])
   assert.deepEqual(consumed.skipped, [{ itemId: 'q1', requestId: 'r1', target: 'next-turn', reason: 'consumed' }])
 
-  await assert.rejects(runCommand('queue-clear', ['ws://host', 'session-1'], {
+  for (const args of [
+    ['ws://host', 'session-1'],
+    ['ws://host', 'session-1', '--all', '--request-id', 'r1'],
+    ['ws://host', 'session-1', '--request-id', 'r1', '--all'],
+    ['ws://host', 'session-1', '--all', '--all'],
+    ['ws://host', 'session-1', '--request-id'],
+    ['ws://host', 'session-1', '--request-id', ''],
+    ['ws://host', 'session-1', '--request-id', 'r1', '--request-id', 'r2'],
+    ['ws://host', 'session-1', '--unknown'],
+  ]) {
+    let touchedHost = false
+    await assert.rejects(runCommand('queue-clear', args, {
+      callController: async () => {
+        touchedHost = true
+        return { pending: [], skipped: [] }
+      },
+    }), (error) => {
+      assert.equal(error.exitCode, EXIT.usage, args.join(' '))
+      return true
+    })
+    assert.equal(touchedHost, false, `usage error must not touch the host: ${args.join(' ')}`)
+  }
+
+  await assert.rejects(runCommand('queue-clear', ['ws://host', 'session-1', '--all'], {
     callController: async () => ({ pending: [{ target: 'next-turn' }], skipped: [] }),
   }), (error) => {
     assert.equal(error.exitCode, EXIT.callFailed)
     return true
   })
-  await assert.rejects(runCommand('queue-clear', ['ws://host', 'session-1'], {
+  await assert.rejects(runCommand('queue-clear', ['ws://host', 'session-1', '--all'], {
     callController: async () => ({ pending: [{ itemId: 'q1', requestId: null, target: 'next-turn' }], skipped: [] }),
   }), (error) => {
     assert.equal(error.exitCode, EXIT.callFailed)
     return true
   })
-  await assert.rejects(runCommand('queue-clear', ['ws://host', 'session-1'], {
+  await assert.rejects(runCommand('queue-clear', ['ws://host', 'session-1', '--all'], {
     callController: async () => ({ pending: [] }),
   }), (error) => {
     assert.equal(error.exitCode, EXIT.callFailed)
