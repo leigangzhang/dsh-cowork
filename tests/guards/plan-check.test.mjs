@@ -15,11 +15,13 @@ import {
   MISSING_SNAPSHOT_WARNING,
   REMAINING_RULES_WARNING,
   SYNC_WARNING,
+  TASK_REMAINING_RULES_WARNING,
   checkRepository,
   evaluatePlanCheck,
   isManagedChange,
 } from '../../tools/plan/check.mjs'
 import { PLAN_KEY_PATTERN } from '../../tools/plan/format.mjs'
+import { finishChecksum } from '../../tools/plan/snapshot.mjs'
 
 /**
  * The `check:plan-check` gate: rule table, pure management/direction matrices,
@@ -97,6 +99,20 @@ function validHead(overrides = {}) {
 
 function invalidSnapshot() {
   return { ...FIXTURE, checksum: `sha256:${'0'.repeat(64)}` }
+}
+
+function completedFixtureText() {
+  const snapshot = JSON.parse(FIXTURE_TEXT)
+  const task = snapshot.tasks[0]
+  const fields = { at: '2026-12-26T10:00:00.000Z', by: 'session', headSha: 'a'.repeat(40) }
+  task.finish = { ...fields, checksum: finishChecksum(snapshot.key, task.key, fields) }
+  return `${JSON.stringify(snapshot, null, 2)}\n`
+}
+
+function completeTargetAction(repo) {
+  writeFileSync(join(repo, '.plan', 'PT.lock.json'), completedFixtureText())
+  mkdirSync(join(repo, 'tools', 'plan'), { recursive: true })
+  writeFileSync(join(repo, 'tools', 'plan', 'touch.txt'), 'task change\n')
 }
 
 // --- pure rule table -------------------------------------------------------
@@ -193,20 +209,22 @@ test('rule 8: base snapshot deleted in head fails and cannot delete a snapshot',
 })
 
 test('rule 9: head snapshot is validated, warnings pass through, errors fail, and the later-PR warning is attached', () => {
+  const plan = { headBranch: 'plan/PT-tooling', baseBranch: 'main' }
   for (const baseSnapshotExists of [false, true]) {
-    const valid = check(validHead({ baseSnapshotExists }))
+    const valid = check({ ...plan, ...validHead({ baseSnapshotExists }) })
     assert.equal(valid.exitCode, EXIT_OK)
     assert.ok(warningRules(valid).includes(9))
     assert.ok(valid.warnings.some((entry) => entry.message.includes(REMAINING_RULES_WARNING)))
   }
-  const warned = check(validHead({ pathExists: () => false }))
+  const warned = check({ ...plan, ...validHead({ pathExists: () => false }) })
   assert.equal(warned.ok, true)
   assert.ok(warned.warnings.some((entry) => entry.rule === 9 && entry.code === 'path_missing'), 'validation warnings are preserved verbatim')
-  const broken = check(validHead({ headSnapshot: invalidSnapshot() }))
+  const broken = check({ ...plan, ...validHead({ headSnapshot: invalidSnapshot() }) })
   assert.equal(broken.exitCode, EXIT_RULE)
   assert.deepEqual(errorRules(broken), [9])
   assert.match(broken.errors[0].message, /checksum_mismatch/u)
   const decodeFailure = check({
+    ...plan,
     headSnapshotExists: true,
     headDecodeIssues: [{ severity: 'error', code: 'invalid_json', path: '$', message: 'bad json' }],
   })
@@ -221,7 +239,7 @@ test('rule 10: other KEY snapshots and non-snapshot .plan files fail; the own sn
     assert.deepEqual(errorRules(result), [10], changed.join(','))
     assert.match(result.errors[0].message, /规则 10/u)
   }
-  const allowed = check({ changed: ['.plan/PT.lock.json'], ...validHead() })
+  const allowed = check({ headBranch: 'plan/PT-tooling', baseBranch: 'main', changed: ['.plan/PT.lock.json'], ...validHead() })
   assert.equal(allowed.exitCode, EXIT_OK)
   assert.ok(warningRules(allowed).includes(9))
 })
@@ -379,10 +397,7 @@ function makeShallowScenario({ root, baseSnapshot = true, baseSetup, action }) {
 
 test('real git: shallow clone with a merge commit passes when the snapshot validates', () => {
   withTemp((root) => {
-    const clone = makeShallowScenario({
-      root,
-      action: (repo) => writeFileSync(join(repo, 'README.md'), '# changed\n'),
-    })
+    const clone = makeShallowScenario({ root, action: completeTargetAction })
     assert.equal(git(['rev-parse', '--is-shallow-repository'], clone).stdout.trim(), 'true')
     const result = runCheck(clone, ['--base', 'HEAD^1', '--json'], prEnv('task/PT-1-x', 'plan/PT-tooling'))
     assert.equal(result.status, 0, result.stderr)
@@ -390,10 +405,12 @@ test('real git: shallow clone with a merge commit passes when the snapshot valid
     assert.equal(report.ok, true)
     assert.equal(report.managed, true)
     assert.equal(report.direction, 'task-to-plan')
+    assert.equal(report.taskKey, 'PT1')
     assert.equal(report.base, git(['rev-parse', 'HEAD^1'], clone).stdout.trim())
     assert.equal(report.head, git(['rev-parse', 'HEAD'], clone).stdout.trim())
-    assert.ok(report.changed.includes('README.md'))
-    assert.ok(report.warnings.some((entry) => entry.message.includes(REMAINING_RULES_WARNING)))
+    assert.ok(report.changed.includes('tools/plan/touch.txt'))
+    assert.ok(report.warnings.some((entry) => entry.message.includes(TASK_REMAINING_RULES_WARNING)))
+    assert.equal(report.warnings.some((entry) => entry.message.includes(REMAINING_RULES_WARNING)), false)
     assert.equal(report.warnings.some((entry) => entry.rule === 7), false, 'an existing snapshot never gets the rule 7 warning')
   })
 })
@@ -416,10 +433,7 @@ test('real git: an isolated repository without a snapshot passes with the rule 7
 
 test('real git: tightened rule 7 still validates an existing snapshot and fails without one', () => {
   withTemp((root) => {
-    const clone = makeShallowScenario({
-      root,
-      action: (repo) => writeFileSync(join(repo, 'README.md'), '# changed\n'),
-    })
+    const clone = makeShallowScenario({ root, action: completeTargetAction })
     const present = checkRepository({
       root: clone,
       base: 'HEAD^1',
@@ -811,6 +825,53 @@ test('pre-push: a same-name tag cannot redirect the plan base', () => {
     assert.equal(entries[0].baseSha, planSha)
     assert.notEqual(entries[0].baseSha, mainHead)
     assert.equal(entries[0].head, head)
+  })
+})
+
+test('pre-push: a deletion-only push succeeds in a repository with no commits', () => {
+  withTemp((root) => {
+    const remote = join(root, 'remote.git')
+    git(['init', '-q', '--bare', '--initial-branch=main', remote], root)
+    const seed = join(root, 'seed')
+    mkdirSync(seed)
+    git(['init', '-q', '-b', 'main'], seed)
+    writeFileSync(join(seed, 'seed.txt'), 'seed\n')
+    git(['add', '.'], seed)
+    git(['commit', '-q', '-m', 'seed'], seed)
+    git(['push', '-q', pathToFileURL(remote).href, 'main:refs/heads/doomed'], seed)
+    const repo = join(root, 'empty-repo')
+    mkdirSync(join(repo, '.githooks'), { recursive: true })
+    git(['init', '-q', '-b', 'main'], repo)
+    copyFileSync(PRE_PUSH, join(repo, '.githooks', 'pre-push'))
+    chmodSync(join(repo, '.githooks', 'pre-push'), 0o755)
+    git(['remote', 'add', 'origin', remote], repo)
+    git(['config', 'core.hooksPath', '.githooks'], repo)
+    const removed = git(['push', 'origin', ':doomed'], repo, { allowFail: true, env: GIT_ENV })
+    assert.equal(removed.status, 0, `${removed.stdout}${removed.stderr}`)
+    assert.match(`${removed.stdout}${removed.stderr}`, /deleted/u)
+  })
+})
+
+test('pre-push: a fake npm that drains stdin still gets both managed refs checked', () => {
+  withTemp((root) => {
+    const fixture = setupPrePushFixture(root)
+    git(['checkout', '-q', '-b', 'task/PT-1-x'], fixture.repo)
+    commitFile(fixture.repo, 'one.txt')
+    git(['branch', 'plan/PT-new'], fixture.repo)
+    const bin = join(root, 'bin')
+    mkdirSync(bin)
+    const fakeNpm = join(bin, 'npm')
+    writeFileSync(fakeNpm, '#!/bin/sh\ncat >/dev/null\nprintf "%s\\n" "$*" >> "$GATE_LOG"\n')
+    chmodSync(fakeNpm, 0o755)
+    const log = join(root, 'fake-npm.log')
+    const pushed = push(fixture.repo, ['origin', 'task/PT-1-x', 'plan/PT-new'], log, {
+      PATH: `${bin}:${process.env.PATH}`,
+    })
+    assert.equal(pushed.status, 0, `${pushed.stdout}${pushed.stderr}`)
+    const lines = readFileSync(log, 'utf8').trim().split('\n')
+    assert.equal(lines.length, 2)
+    assert.ok(lines.some((line) => line.includes('refs/remotes/origin/plan/PT-tooling')))
+    assert.ok(lines.some((line) => line.includes('origin/main')))
   })
 })
 

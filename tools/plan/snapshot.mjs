@@ -20,7 +20,7 @@ const { validatePlanDraft } = await import(
 
 const SCHEMA_VERSION = 1
 
-const SNAPSHOT_FIELDS = [
+export const SNAPSHOT_FIELDS = [
   'schemaVersion',
   'key',
   'title',
@@ -32,7 +32,7 @@ const SNAPSHOT_FIELDS = [
 ]
 
 const TOP_LEVEL_REQUIRED_FIELDS = ['key', 'title', 'goal', 'source', 'approval', 'tasks', 'checksum']
-const SOURCE_FIELDS = [
+export const SOURCE_FIELDS = [
   'kind',
   'project',
   'initiativeId',
@@ -42,7 +42,7 @@ const SOURCE_FIELDS = [
 ]
 const SOURCE_INTEGER_FIELDS = ['initiativeId', 'documentId', 'documentVersion']
 
-const TASK_FIELDS = [
+export const TASK_FIELDS = [
   'key',
   'title',
   'brief',
@@ -57,8 +57,8 @@ const TASK_FIELDS = [
   'finish',
 ]
 
-const APPROVAL_FIELDS = ['decision', 'by', 'at', 'note']
-const FINISH_FIELDS = ['at', 'by', 'headSha', 'checksum']
+export const APPROVAL_FIELDS = ['decision', 'by', 'at', 'note']
+export const FINISH_FIELDS = ['at', 'by', 'headSha', 'checksum']
 const SHA256_CHECKSUM = /^sha256:[0-9a-f]{64}$/u
 const TASK_STRING_FIELDS = ['key', 'title', 'brief', 'dimension']
 const TASK_STRING_LIST_FIELDS = ['dependsOn', 'acceptance']

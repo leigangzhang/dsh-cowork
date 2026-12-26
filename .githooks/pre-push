@@ -92,7 +92,7 @@ resolve_base_for_branch() {
 run_for_base() {
   local base="$1"
   echo "pre-push: npm run gates -- quick --affected --base ${base}"
-  npm run gates -- quick --affected --base "${base}"
+  npm run gates -- quick --affected --base "${base}" < /dev/null
 }
 
 if [ -z "$ref_lines" ]; then
@@ -103,7 +103,7 @@ if [ -z "$ref_lines" ]; then
   exit 0
 fi
 
-head_sha="$(git rev-parse HEAD)"
+head_sha=''
 planned_bases=''
 while IFS= read -r line; do
   [ -n "$line" ] || continue
@@ -129,6 +129,9 @@ while IFS= read -r line; do
   esac
   case "$branch" in
     task/*|sync/*|plan/*)
+      if [ -z "$head_sha" ]; then
+        head_sha="$(git rev-parse HEAD)"
+      fi
       if [ "$local_sha" != "$head_sha" ]; then
         echo "pre-push: ${branch} 的提交 ${local_sha} 不是当前检出的 HEAD ${head_sha}；先检出这个分支，再单独推送。" >&2
         exit 1

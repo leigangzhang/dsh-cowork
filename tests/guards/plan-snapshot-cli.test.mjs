@@ -826,6 +826,10 @@ test('Plan KEY format rejects PT-OPS in validate, index, and lease with the hyph
     const indexBare = await runCliInProcess(directory, ['index', 'PT-OPS'])
     assert.equal(indexBare.status, 2)
     assert.match(indexBare.stderr, /hyphen|连字符/u)
+    const showFile = await runCliInProcess(directory, ['show', file])
+    assert.equal(showFile.status, 1)
+    assert.match(showFile.stderr, /invalid_plan_key/u)
+    assert.match(showFile.stderr, /hyphen|连字符/u)
     const indexFile = await runCliInProcess(directory, ['index', file, '--db', join(directory, 'missing.db')])
     assert.equal(indexFile.status, 1)
     assert.match(indexFile.stderr, /invalid_plan_key/u)
@@ -841,7 +845,7 @@ test('Plan KEY format rejects PT-OPS in validate, index, and lease with the hyph
   })
 })
 
-test('.plan/<KEY>.lock.json must match the snapshot key; other filenames are not checked', async () => {
+test('.plan/<KEY>.lock.json must match the snapshot key; invalid .plan filenames fail, other directories stay unchecked', async () => {
   await withTempDirAsync(async (directory) => {
     writePlanFile(directory, 'OTHER.lock.json', snapshot({ key: 'MIN' }))
     const validate = runCli(directory, ['validate', 'OTHER'])
@@ -866,9 +870,15 @@ test('.plan/<KEY>.lock.json must match the snapshot key; other filenames are not
     assert.equal(unchecked.status, 0, unchecked.stderr)
   })
   await withTempDirAsync(async (directory) => {
-    writePlanFile(directory, 'not.a-key.lock.json', snapshot({ key: 'MIN' }))
-    const unchecked = await runCliInProcess(directory, ['validate', '.plan/not.a-key.lock.json'])
-    assert.equal(unchecked.status, 0, unchecked.stderr)
+    writePlanFile(directory, 'PT-OPS.lock.json', snapshot({ key: 'MIN' }))
+    const invalidName = await runCliInProcess(directory, ['validate', '.plan/PT-OPS.lock.json'])
+    assert.equal(invalidName.status, 1)
+    assert.match(invalidName.stdout, /invalid_plan_key/u)
+    assert.match(invalidName.stdout, /hyphen|连字符/u)
+    mkdirSync(join(directory, 'plan'), { recursive: true })
+    writeFileSync(join(directory, 'plan', 'PT.reordered.lock.json'), readFileSync(join(FIXTURES, 'PT.reordered.lock.json'), 'utf8'))
+    const otherDir = await runCliInProcess(directory, ['validate', 'plan/PT.reordered.lock.json'])
+    assert.equal(otherDir.status, 0, otherDir.stderr)
   })
 })
 

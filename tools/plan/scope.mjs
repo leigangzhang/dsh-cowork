@@ -75,3 +75,19 @@ export function convertScopePath(entry) {
   if (problem !== null) throw new Error(problem)
   return entry.endsWith('/**') ? entry.slice(0, -2) : entry
 }
+
+/**
+ * Whether one repository path matches one scope entry after `convertScopePath`.
+ *
+ * Entries ending with `/` match every path under that directory; other entries
+ * match only the exact path. Git paths are compared verbatim: no whitespace
+ * trimming, no backslash-to-separator conversion, and case stays significant.
+ */
+export function scopeEntryMatchesPath(convertedEntry, path) {
+  return convertedEntry.endsWith('/') ? path.startsWith(convertedEntry) : path === convertedEntry
+}
+
+/** Whether one repository path matches any converted scope entry. */
+export function scopeMatchesPath(convertedEntries, path) {
+  return convertedEntries.some((entry) => scopeEntryMatchesPath(entry, path))
+}
