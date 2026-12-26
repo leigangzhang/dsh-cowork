@@ -193,6 +193,27 @@ test('a profile without any fallback route is green for the fallback check', () 
   assert.deepEqual(fallbackRouteProblems([fallbackProfileAsset()], { parseYaml: parseYamlSubset }), [])
 })
 
+test('quoted fallback keys are read as fallback at every level', () => {
+  const topDouble = fallbackProfileAsset({ top: '    "fallback":\n      provider: deepseek-account\n      model: deepseek-flash\n' })
+  assert.match(
+    fallbackRouteProblems([topDouble], { parseYaml: parseYamlSubset }).join('\n'),
+    /config\.fallback is forbidden/u,
+  )
+  const profileSingle = fallbackProfileAsset({ profile: "        'fallback':\n          provider: deepseek-account\n          model: deepseek-flash\n" })
+  assert.match(
+    fallbackRouteProblems([profileSingle], { parseYaml: parseYamlSubset }).join('\n'),
+    /profile demo fallback is forbidden/u,
+  )
+  const flowMember = {
+    path: '.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml',
+    text: '- id: agent-teams\n  config:\n    memberLlmProvider: deepseek-account\n    profiles:\n      demo:\n        members:\n          - { "name": "worker", "provider": "deepseek-account", "model": "deepseek-flash", "reasoning_effort": "high", "fallback": { "provider": "deepseek-account", "model": "deepseek-flash" } }\n',
+  }
+  assert.match(
+    fallbackRouteProblems([flowMember], { parseYaml: parseYamlSubset }).join('\n'),
+    /profile demo member worker fallback is forbidden/u,
+  )
+})
+
 test('every profile member declares provider, model, reasoning_effort, and the account provider', () => {
   assert.deepEqual(PROFILE_MEMBER_FIELDS, ['provider', 'model', 'reasoning_effort'])
   assert.equal(PROFILE_MEMBER_PROVIDER, 'deepseek-account')

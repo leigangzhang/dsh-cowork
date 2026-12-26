@@ -2091,6 +2091,19 @@ function orchestrationLintSelfTestCases() {
       },
     },
     {
+      name: 'orchestration-lint: quoted fallback keys are still red',
+      fail: () => {
+        const text = `- id: agent-teams\n  config:\n    memberLlmProvider: deepseek-account\n    "fallback":\n      provider: deepseek-account\n      model: deepseek-flash\n    profiles:\n      demo:\n        members:\n          - { "name": "worker", "provider": "deepseek-account", "model": "deepseek-flash", "reasoning_effort": "high", "fallback": { "provider": "deepseek-account", "model": "deepseek-flash" } }\n`
+        const problems = orchestrationLintProblems({
+          ...valid,
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text }],
+          yaml: { parseYaml: parseYamlSubset },
+        }).problems.join('\n')
+        return problems.includes('config.fallback is forbidden')
+          && problems.includes('profile demo member worker fallback is forbidden')
+      },
+    },
+    {
       name: 'orchestration-lint: a profile-level fallback route is red',
       fail: () => {
         const text = `- id: agent-teams\n  config:\n    memberLlmProvider: deepseek-account\n    profiles:\n      demo:\n        fallback:\n          provider: deepseek-account\n          model: deepseek-flash\n        members:\n          - name: worker\n            provider: deepseek-account\n            model: deepseek-flash\n            reasoning_effort: high\n`
