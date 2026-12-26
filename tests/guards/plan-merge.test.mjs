@@ -748,6 +748,7 @@ test('a merge intent left after a crash reruns when the PR is open and is remove
     assert.deepEqual([jsonOf(failed).code, base.state.mergeCalls], ['gh_failed', 1])
     const failedState = stateOf(runtimeDb(directory))
     assert.deepEqual([withoutIntents(failedState), failedState.mergeIntents.length], [before, 1])
+    clock.advance(4)
     const working = makeGh(prView())
     const rerun = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, working.gh), 0)
     assert.deepEqual([jsonOf(rerun).status, working.state.mergeCalls, stateOf(runtimeDb(directory)).mergeIntents.length], ['done', 1, 0])
@@ -755,6 +756,7 @@ test('a merge intent left after a crash reruns when the PR is open and is remove
   await withTempDir(async (directory) => {
     const clock = fixedClock(T0); const beforeIntent = await leaveIntent(directory, clock)
     assert.equal(beforeIntent.mergeIntents.length, 1)
+    clock.advance(4)
     const gh = makeGh(prView({ reviews: [{ state: 'COMMENTED', commit: { oid: T1 }, body: markerBody('needs_revision', T1), submittedAt: '2026-12-26T09:00:00.000Z' }] }))
     assertRejected(await cli(directory, mergeArgs('T1', 12), clock, gh.gh), 'pr_review_not_pass')
     assert.deepEqual([gh.state.mergeCalls, stateOf(runtimeDb(directory))], [0, { ...beforeIntent, mergeIntents: [] }])
@@ -878,5 +880,122 @@ test('fault injection rolls back intent write and intent delete transactions', a
     assert.match(failed.stderr, /injected intent delete/u)
     const after = stateOf(runtimeDb(directory))
     assert.deepEqual([gh.state.mergeCalls, withoutIntents(after), after.mergeIntents.length], [1, before, 1])
+  })
+})
+test('a concurrent merge caller cannot delete an active intent or open gates', async () => {
+  const { openGate } = await import('../../tools/plan/gate.mjs')
+  const { mergeTask } = await import('../../tools/plan/merge.mjs')
+  const snapshot = snapshotWith([snapshotTask('T1')])
+  const runScenario = async (mode) => {
+    await withMergeReady(async (directory, clock) => {
+      const captures = {}
+      const capture = (name, run) => { try { run() } catch (error) { captures[name] = error } }
+      let fake
+      fake = makeGh(prView(), {
+        onMerge: (state) => {
+          if (mode === 'repeat-unknown') state.pr = { ...state.pr, state: 'UNKNOWN' }
+          const overrides = mode === 'no-lease' ? { planSession: 'S9' }
+            : mode === 'pr-mismatch' ? { pr: 13 } : { gh: fake.gh }
+          capture('second', () => mergeTask(runtimeDb(directory), {
+            planKey: 'PT', taskId: 'T1', pr: 12, planSession: 'S1', planGeneration: 1,
+            clock: clock.clock, snapshot, snapshotFailure: null, idempotencyKey: null,
+            gh: () => { throw new Error('unexpected gh call') }, ...overrides,
+          }))
+          capture('gate', () => openGate(runtimeDb(directory), {
+            planKey: 'PT', question: 'Q', options: ['a', 'b'], planSession: 'S1', planGeneration: 1,
+            clock: clock.clock, snapshot, snapshotFailure: null,
+          }))
+        },
+      })
+      const first = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, fake.gh), 0)
+      assert.deepEqual([jsonOf(first).status, fake.state.mergeCalls, captures.gate?.code, stateOf(runtimeDb(directory)).mergeIntents.length], ['done', 1, 'merge_in_progress', 0])
+      assert.equal(captures.second.code, mode === 'no-lease' ? 'plan_lease_not_held' : 'merge_in_progress')
+      if (mode === 'pr-mismatch') assert.deepEqual([captures.second.details.pr, captures.second.details.head], [12, T1])
+      if (mode === 'repeat-unknown') assert.equal(captures.second.details.retryAt, '2026-12-26T06:03:00.000Z')
+    })
+  }
+  for (const mode of ['no-lease', 'pr-mismatch', 'repeat-unknown']) await runScenario(mode)
+})
+test('an active merge intent rejects reruns until the three-minute takeover window passes', async () => {
+  await withTempDir(async (directory) => {
+    const clock = fixedClock(T0)
+    await leaveIntent(directory, clock)
+    clock.advance(3)
+    const active = await assertMergeRejected(directory, clock, makeGh(prView()), 'merge_in_progress')
+    assert.match(jsonOf(active).message, /后重跑 merge/u)
+    assert.equal(jsonOf(active).details.retryAt, '2026-12-26T06:03:00.000Z')
+    clock.advance(0.001)
+    const working = makeGh(prView())
+    const merged = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, working.gh), 0)
+    assert.deepEqual([jsonOf(merged).status, working.state.mergeCalls, stateOf(runtimeDb(directory)).mergeIntents.length], ['done', 1, 0])
+  })
+})
+test('intent deletion revalidates the Plan lease and exact intent identity', async () => {
+  await withMergeReady(async (directory, clock) => {
+    const before = stateOf(runtimeDb(directory))
+    const gh = makeGh(prView(), { mergeResult: { status: 1, stdout: '', stderr: 'failed' }, onMerge: () => clock.advance(61) })
+    const failed = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, gh.gh), 2)
+    const after = stateOf(runtimeDb(directory))
+    assert.equal(jsonOf(failed).code, 'gh_failed')
+    assert.deepEqual([gh.state.mergeCalls, after.mergeIntents.length, withoutIntents(after)], [1, 1, before])
+  })
+  await withMergeReady(async (directory, clock) => {
+    const before = stateOf(runtimeDb(directory))
+    const gh = makeGh(prView(), {
+      mergeResult: { status: 1, stdout: '', stderr: 'failed' },
+      onMerge: () => { tamper(runtimeDb(directory), "UPDATE merge_intents SET started_at = '2026-12-26T06:01:00.000Z' WHERE task_id = 'T1'") },
+    })
+    const failed = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, gh.gh), 2)
+    const after = stateOf(runtimeDb(directory))
+    assert.equal(jsonOf(failed).code, 'gh_failed')
+    assert.deepEqual([gh.state.mergeCalls, after.mergeIntents.length, after.mergeIntents[0].started_at, withoutIntents(after)], [1, 1, '2026-12-26T06:01:00.000Z', before])
+  })
+  await withTempDir(async (directory) => {
+    const clock = fixedClock(T0)
+    const before = await leaveIntent(directory, clock)
+    writeSnapshot(directory, snapshotWith([snapshotTask('T1', { title: 'Changed' })]))
+    const gh = makeGh(prView())
+    assertRejected(await cli(directory, mergeArgs('T1', 12), clock, gh.gh), 'snapshot_conflict')
+    assert.deepEqual([gh.state.mergeCalls, stateOf(runtimeDb(directory))], [0, before])
+  })
+})
+test('registration falls back to the merged-PR rule when the intent is missing or replaced', async () => {
+  const { openGate } = await import('../../tools/plan/gate.mjs')
+  await withMergeReady(async (directory, clock) => {
+    const gh = makeGh(prView(), {
+      onMerge: (state) => {
+        state.pr = {
+          ...state.pr,
+          reviews: [
+            { state: 'COMMENTED', commit: { oid: T1 }, body: markerBody('pass', T1), submittedAt: '2026-12-26T05:00:00.000Z' },
+            { state: 'COMMENTED', commit: { oid: T1 }, body: markerBody('needs_revision', T1), submittedAt: '2026-12-26T06:30:00.000Z' },
+          ],
+        }
+        tamper(runtimeDb(directory), "UPDATE merge_intents SET started_at = '2026-12-26T06:01:00.000Z' WHERE task_id = 'T1'")
+      },
+    })
+    const merged = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, gh.gh), 0)
+    const after = stateOf(runtimeDb(directory))
+    assert.deepEqual([jsonOf(merged).status, after.mergeIntents.length, after.mergeIntents[0]?.started_at], ['done', 1, '2026-12-26T06:01:00.000Z'])
+  })
+  await withMergeReady(async (directory, clock) => {
+    const snapshot = snapshotWith([snapshotTask('T1')])
+    let gateError = null
+    const gh = makeGh(prView(), {
+      onMerge: () => {
+        tamper(runtimeDb(directory), "DELETE FROM merge_intents WHERE task_id = 'T1'")
+        try {
+          openGate(runtimeDb(directory), {
+            planKey: 'PT', question: 'Gate?', options: ['yes', 'no'],
+            planSession: 'S1', planGeneration: 1, clock: clock.clock, snapshot, snapshotFailure: null,
+          })
+        } catch (error) {
+          gateError = error.code
+        }
+      },
+    })
+    assertRejected(await cli(directory, mergeArgs('T1', 12), clock, gh.gh), 'gate_open')
+    const after = stateOf(runtimeDb(directory))
+    assert.deepEqual([gateError, gh.state.mergeCalls, after.tasks[0].status, after.gates.length, after.merges.length, after.mergeIntents.length], [null, 1, 'merge_ready', 1, 0, 0])
   })
 })

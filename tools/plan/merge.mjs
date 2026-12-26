@@ -29,6 +29,9 @@ import {
   requireWriteText, runWriteCommand, withWriteStore,
 } from './write.mjs'
 const PR_VIEW_FIELDS = 'state,isDraft,mergeStateStatus,baseRefName,headRefOid,mergedAt,mergeCommit,reviews'
+// One gh call times out after 60s; keep a 3-minute takeover window for the merge
+// call and the post-merge PR reread before another caller may rerun the checks.
+const MERGE_INTENT_ACTIVE_MS = 3 * 60_000
 function externalError(code, message, details = null) {
   const error = new PlanWriteError(code, message, details)
   error.exitCode = 2
@@ -206,6 +209,24 @@ function requirePlanMergeLease(db, options) {
     now: nowIso(options.clock), code: 'plan_lease_not_held', message: 'Plan 租约持有者凭据无效或已过期',
   })
 }
+function assertIntentRequest(intent, options) {
+  if (intent.pr !== options.pr) {
+    throw new PlanWriteError('merge_in_progress', `任务 ${options.taskId} 的合并意向 PR #${intent.pr} 与本次 PR #${options.pr} 不一致`, {
+      taskId: options.taskId, pr: intent.pr, head: intent.head,
+    })
+  }
+}
+function rejectActiveIntent(options, intent) {
+  const nowMs = Date.parse(nowIso(options.clock))
+  const deadline = Date.parse(intent.started_at) + MERGE_INTENT_ACTIVE_MS
+  const retryAt = new Date(deadline).toISOString()
+  const waitSeconds = Math.max(0, Math.ceil((deadline - nowMs) / 1000))
+  throw new PlanWriteError(
+    'merge_in_progress',
+    `任务 ${options.taskId} 的合并仍在进行中，请至少在 ${retryAt} 后重跑 merge`,
+    { taskId: options.taskId, pr: intent.pr, head: intent.head, startedAt: intent.started_at, retryAt, waitSeconds },
+  )
+}
 function preflightMerge(db, options, request) {
   const replay = replayIdempotentResult(db, {
     command: 'merge', request, idempotencyKey: options.idempotencyKey ?? null,
@@ -214,7 +235,12 @@ function preflightMerge(db, options, request) {
   const taskRow = readTaskRow(db, options.taskId)
   if (taskRow.status !== 'done') {
     const intent = readIntent(db, options.taskId)
-    if (intent !== undefined) return { kind: 'intent', intent }
+    if (intent !== undefined) {
+      assertPlanSnapshotCurrent(db, options.planKey, options.snapshot, options.snapshotFailure ?? null)
+      requirePlanMergeLease(db, options)
+      assertIntentRequest(intent, options)
+      return { kind: 'intent', intent }
+    }
   }
   assertPlanSnapshotCurrent(db, options.planKey, options.snapshot, options.snapshotFailure ?? null)
   requirePlanMergeLease(db, options)
@@ -238,19 +264,18 @@ function requireActiveAssignment(db, options, status) {
   if (active === undefined) throw new PlanWriteError('invalid_transition', `任务 ${options.taskId} 没有进行中的指派`, { status })
   return active
 }
-function requireIntentEvidence(db, options, info) {
-  const intent = readIntent(db, options.taskId)
-  if (intent === undefined) {
-    throw new PlanWriteError('merge_in_progress', `任务 ${options.taskId} 的合并意向不存在，请重跑 merge`, { taskId: options.taskId })
+function matchedIntentRow(db, options, info) {
+  const expected = info.intent
+  if (expected === undefined) return null
+  const current = readIntent(db, options.taskId)
+  if (current === undefined) return null
+  if (current.pr !== expected.pr || current.head !== expected.head || current.started_at !== expected.started_at) {
+    return null
   }
-  if (intent.pr !== options.pr || intent.head !== info.head) {
-    throw new PlanWriteError('merge_in_progress', `任务 ${options.taskId} 的合并意向与本次 PR/head 不一致，请重跑 merge`, {
-      taskId: options.taskId, pr: intent.pr, head: intent.head,
-    })
-  }
-  if (storedReviewMarker(intent.review_marker, info.head) === null) {
+  if (storedReviewMarker(current.review_marker, info.head) === null) {
     throw new PlanWriteError('merge_intent_invalid', `任务 ${options.taskId} 的合并意向评审证据无效`, { taskId: options.taskId })
   }
+  return current
 }
 function persistMerge(db, options, info, submission, active, now) {
   const projectId = projectIdOf(db)
@@ -288,12 +313,19 @@ function registerMerge(dbPath, options, request, info) {
       }
       const task = ensurePlanTaskWrite(db, options, now)
       if (task.status !== 'merge_ready') throw taskNotMergeReady(options, task.status)
-      if (info.fromIntent) requireIntentEvidence(db, options, info)
-      else assertNoOpenGates(db, options.taskId)
       const submission = requireRegistrationSubmission(db, options, info.head)
       const active = requireActiveAssignment(db, options, task.status)
+      const matchedIntent = info.fromIntent ? matchedIntentRow(db, options, info) : null
+      if (matchedIntent === null) {
+        assertNoOpenGates(db, options.taskId)
+        if (info.fromIntent) assertPassingReview({ reviews: info.reviews }, options, info.head, info.mergedAtMs)
+      }
       const result = persistMerge(db, options, info, submission, active, now)
-      if (info.fromIntent) db.prepare('DELETE FROM merge_intents WHERE task_id = ?').run(options.taskId)
+      if (matchedIntent !== null) {
+        db.prepare(`
+          DELETE FROM merge_intents WHERE task_id = ? AND pr = ? AND head = ? AND started_at = ?
+        `).run(options.taskId, matchedIntent.pr, matchedIntent.head, matchedIntent.started_at)
+      }
       return result
     },
   ))
@@ -321,10 +353,33 @@ function prFailureDetails(prData, expectedHead) {
     mergeStateStatus: prField(prData, 'mergeStateStatus'), baseRefName: prField(prData, 'baseRefName'),
   }
 }
-function deleteIntentForTask(dbPath, taskId) {
+function leaseHeldElsewhere(db, options) {
+  try {
+    requirePlanMergeLease(db, options)
+    return true
+  } catch (error) {
+    if (error instanceof PlanWriteError) return false
+    throw error
+  }
+}
+function deleteMatchingIntent(dbPath, options, intent) {
+  if (intent === undefined) return false
   return withWriteStore(dbPath, (db) => runWriteTransaction(db, () => {
-    db.prepare('DELETE FROM merge_intents WHERE task_id = ?').run(taskId)
+    if (!leaseHeldElsewhere(db, options)) return false
+    const current = readIntent(db, options.taskId)
+    if (current === undefined) return false
+    if (current.pr !== intent.pr || current.head !== intent.head || current.started_at !== intent.started_at) return false
+    db.prepare(`
+      DELETE FROM merge_intents WHERE task_id = ? AND pr = ? AND head = ? AND started_at = ?
+    `).run(options.taskId, intent.pr, intent.head, intent.started_at)
+    return true
   }))
+}
+function intentPreservingError(error) {
+  if (error instanceof PlanSnapshotError) return true
+  if (!(error instanceof PlanWriteError)) return false
+  if (String(error.code).startsWith('snapshot_')) return true
+  return ['plan_key_mismatch', 'plan_lease_not_held', 'clock_regressed', 'merge_in_progress', 'merge_intent_invalid'].includes(error.code)
 }
 function writeIntent(dbPath, options, head, evidence) {
   return withWriteStore(dbPath, (db) => runWriteCommand(
@@ -359,7 +414,7 @@ function writeIntent(dbPath, options, head, evidence) {
           WHERE task_id = ?
         `).run(marker, evidence.submittedAt, options.planSession, now, options.taskId)
       }
-      return { ok: true, command: 'merge.intent', key: options.planKey, taskId: options.taskId, pr: options.pr, head }
+      return readIntent(db, options.taskId)
     },
   ))
 }
@@ -370,10 +425,18 @@ function rereadFailure(options, merged, reread) {
     : `合并 PR #${options.pr} 失败: ${merged.message}`
   return externalError(mergedFailureCode(merged), message)
 }
-function registerRereadMerged(dbPath, options, request, head, merged, prData) {
+function rereadReviewInfo(prData) {
+  return {
+    reviews: prData.reviews,
+    mergedAtMs: typeof prData.mergedAt === 'string' ? Date.parse(prData.mergedAt) : Number.NaN,
+  }
+}
+function registerRereadMerged(dbPath, options, request, head, intent, merged, prData) {
   try {
     const checked = checkMergedPrData(prData, options, head, { checkReview: false })
-    return registerMerge(dbPath, options, request, { head, mergeCommit: checked.mergeCommit, fromIntent: true })
+    return registerMerge(dbPath, options, request, {
+      head, mergeCommit: checked.mergeCommit, fromIntent: true, intent, ...rereadReviewInfo(prData),
+    })
   } catch (error) {
     if (merged.ok) throw error
     throw externalError(merged.code, `合并 PR #${options.pr} 失败: ${merged.message}`, {
@@ -381,27 +444,27 @@ function registerRereadMerged(dbPath, options, request, head, merged, prData) {
     })
   }
 }
-function rejectUnmergedReread(dbPath, options, head, merged, prData) {
+function rejectUnmergedReread(dbPath, options, head, intent, merged, prData) {
   const state = typeof prData.state === 'string' && prData.state !== '' ? prData.state : null
   if (state === null) throw externalError(mergedFailureCode(merged), `合并后读取 PR #${options.pr} 状态失败`)
-  deleteIntentForTask(dbPath, options.taskId)
+  deleteMatchingIntent(dbPath, options, intent)
   const details = prFailureDetails(prData, head)
   if (merged.ok) throw externalError('merge_not_confirmed', `PR #${options.pr} 合并命令成功但未处于已合并状态`, details)
   throw externalError(merged.code, `合并 PR #${options.pr} 失败: ${merged.message}`, details)
 }
-function afterMergeReread(dbPath, options, request, head, merged, reread) {
+function afterMergeReread(dbPath, options, request, head, intent, merged, reread) {
   if (!reread.ok) throw rereadFailure(options, merged, reread)
   const prData = reread.data
   if (prData === null || typeof prData !== 'object' || Array.isArray(prData)) {
     throw externalError(mergedFailureCode(merged), `合并后读取 PR #${options.pr} 返回无效数据`)
   }
-  if (isMergedPr(prData)) return registerRereadMerged(dbPath, options, request, head, merged, prData)
-  return rejectUnmergedReread(dbPath, options, head, merged, prData)
+  if (isMergedPr(prData)) return registerRereadMerged(dbPath, options, request, head, intent, merged, prData)
+  return rejectUnmergedReread(dbPath, options, head, intent, merged, prData)
 }
-function runMergeAndReread(dbPath, options, request, head) {
+function runMergeAndReread(dbPath, options, request, head, intent) {
   const merged = invokeGh(options.gh, mergeArgsFor(options.pr, head))
   const reread = tryReadPr(options.gh, options.pr)
-  return afterMergeReread(dbPath, options, request, head, merged, reread)
+  return afterMergeReread(dbPath, options, request, head, intent, merged, reread)
 }
 function resumeMergeWithIntent(dbPath, options, request, intent) {
   const read = tryReadPr(options.gh, options.pr)
@@ -410,9 +473,14 @@ function resumeMergeWithIntent(dbPath, options, request, intent) {
   assertPrDataObject(prData)
   if (isMergedPr(prData)) {
     const checked = checkMergedPrData(prData, options, intent.head, { checkReview: false })
-    return registerMerge(dbPath, options, request, { head: intent.head, mergeCommit: checked.mergeCommit, fromIntent: true })
+    return registerMerge(dbPath, options, request, {
+      head: intent.head, mergeCommit: checked.mergeCommit, fromIntent: true, intent, ...rereadReviewInfo(prData),
+    })
   }
+  const elapsed = Date.parse(nowIso(options.clock)) - Date.parse(intent.started_at)
+  if (elapsed <= MERGE_INTENT_ACTIVE_MS) rejectActiveIntent(options, intent)
   let head
+  let updated
   try {
     head = withWriteStore(dbPath, (db) => {
       assertPlanSnapshotCurrent(db, options.planKey, options.snapshot, options.snapshotFailure ?? null)
@@ -423,14 +491,14 @@ function resumeMergeWithIntent(dbPath, options, request, intent) {
       return preflightReview(db, options).head
     })
     const evidence = checkOpenPrData(prData, options, head).evidence
-    writeIntent(dbPath, options, head, evidence)
+    updated = writeIntent(dbPath, options, head, evidence)
   } catch (error) {
-    const code = error?.code
-    if (!(error instanceof PlanSnapshotError) && !(error instanceof PlanWriteError)) throw error
-    if (code !== 'merge_in_progress') deleteIntentForTask(dbPath, options.taskId)
+    if (intentPreservingError(error)) throw error
+    if (!(error instanceof PlanWriteError)) throw error
+    deleteMatchingIntent(dbPath, options, intent)
     throw error
   }
-  return runMergeAndReread(dbPath, options, request, head)
+  return runMergeAndReread(dbPath, options, request, head, updated)
 }
 /** Merge a merge_ready Task's PR, verify it through gh, then register done. */
 export function mergeTask(dbPath, options) {
@@ -456,11 +524,13 @@ export function mergeTask(dbPath, options) {
   if (isMergedPr(initial)) {
     const mergedAtMs = typeof initial.mergedAt === 'string' ? Date.parse(initial.mergedAt) : Number.NaN
     const checked = checkMergedPrData(initial, options, pre.head, { checkReview: true, mergedAtMs })
-    return registerMerge(dbPath, options, request, { head: pre.head, mergeCommit: checked.mergeCommit, fromIntent: false })
+    return registerMerge(dbPath, options, request, {
+      head: pre.head, mergeCommit: checked.mergeCommit, fromIntent: false, reviews: initial.reviews, mergedAtMs,
+    })
   }
   const open = checkOpenPrData(initial, options, pre.head)
-  writeIntent(dbPath, options, pre.head, open.evidence)
-  return runMergeAndReread(dbPath, options, request, pre.head)
+  const intent = writeIntent(dbPath, options, pre.head, open.evidence)
+  return runMergeAndReread(dbPath, options, request, pre.head, intent)
 }
 /** Reopen an in_review or merge_ready Task to running through blocked. */
 export function reopenTask(dbPath, options) {

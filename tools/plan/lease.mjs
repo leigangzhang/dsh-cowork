@@ -497,14 +497,18 @@ function mergeIntentFormatIssues(row, issues, path) {
   textOrIssue(issues, 'merge_intent_plan_session_invalid', `${path}.plan_session`, row.plan_session, 'expected a non-empty plan session')
   timestampProblem(row.started_at, `${path}.started_at`, issues, 'merge_intent_started_at_invalid')
 }
-function mergeIntentTargetIssues(row, issues, taskIds, taskStatuses, latestSubmissions, path) {
+function staleIntentOnDone(status, merged, row) {
+  return status === 'done' && merged !== undefined && merged.pr === row.pr && merged.head === row.head
+}
+function mergeIntentTargetIssues(row, issues, taskIds, taskStatuses, latestSubmissions, mergesByTask, path) {
   if (!isTextValue(row.task_id)) return
   if (!taskIds.has(row.task_id)) {
     pushLeaseError(issues, 'merge_intent_task_missing', path, `task_state has no row for ${row.task_id}`)
     return
   }
-  if (taskStatuses.get(row.task_id) !== 'merge_ready') {
-    pushLeaseError(issues, 'merge_intent_task_status_invalid', path, `task_state status is ${String(taskStatuses.get(row.task_id))}, expected merge_ready`)
+  const status = taskStatuses.get(row.task_id)
+  if (status !== 'merge_ready' && !staleIntentOnDone(status, mergesByTask.get(row.task_id), row)) {
+    pushLeaseError(issues, 'merge_intent_task_status_invalid', path, `task_state status is ${String(status)}, expected merge_ready`)
   }
   const latest = latestSubmissions.get(row.task_id)
   if (latest === undefined) {
@@ -513,15 +517,17 @@ function mergeIntentTargetIssues(row, issues, taskIds, taskStatuses, latestSubmi
     pushLeaseError(issues, 'merge_intent_head_mismatch', `${path}.head`, 'head differs from the latest submission')
   }
 }
-function mergeIntentRowIssues(row, issues, taskIds, taskStatuses, latestSubmissions) {
+function mergeIntentRowIssues(row, issues, taskIds, taskStatuses, latestSubmissions, mergesByTask) {
   const path = `merge_intents:${String(row.task_id)}`
   textOrIssue(issues, 'merge_intent_task_invalid', path, row.task_id, 'expected a non-empty task id')
   mergeIntentFormatIssues(row, issues, path)
-  mergeIntentTargetIssues(row, issues, taskIds, taskStatuses, latestSubmissions, path)
-  issues.push({
-    severity: 'warning', code: 'merge_in_progress', path,
-    message: `task ${String(row.task_id)} has a pending merge intent; rerun merge to finish`,
-  })
+  mergeIntentTargetIssues(row, issues, taskIds, taskStatuses, latestSubmissions, mergesByTask, path)
+  if (taskStatuses.get(row.task_id) !== 'done') {
+    issues.push({
+      severity: 'warning', code: 'merge_in_progress', path,
+      message: `task ${String(row.task_id)} has a pending merge intent; rerun merge to finish`,
+    })
+  }
 }
 const MERGE_CODES = Object.freeze({ missing: 'merge_missing', duplicate: 'merge_duplicate' })
 function latestSubmissionsOf(submissions) {
@@ -564,10 +570,11 @@ function workflowTableIssues(db, issues) {
   for (const row of submissions) submissionRowIssues(row, issues, events, assignments, cutoff, submissionRefs)
   const submissionMap = new Map(submissions.map((row) => [`${String(row.task_id)}\u0000${String(row.seq)}`, row]))
   const latestSubmissions = latestSubmissionsOf(submissions)
+  const mergesByTask = new Map(merges.map((row) => [row.task_id, row]))
   checkReviewRows(reviews, issues, events, submissionMap, cutoff, reviewRefs)
   for (const row of gates) gateRowIssues(row, issues, taskIds)
   for (const row of merges) mergeRowIssues(row, issues, events, submissionMap, mergeCutoff, mergeRefs)
-  for (const row of intents) mergeIntentRowIssues(row, issues, taskIds, taskStatuses, latestSubmissions)
+  for (const row of intents) mergeIntentRowIssues(row, issues, taskIds, taskStatuses, latestSubmissions, mergesByTask)
   sequenceGapIssues(submissions, 'submissions', 'submission_seq_gap', issues)
   reverseReferenceIssues(events, submissionRefs, isReportedEvent, REPORTED_CODES, 'reported event', cutoff, issues)
   reverseReferenceIssues(events, reviewRefs, isRecordedReviewEvent, REVIEW_CODES, 'review.recorded event', cutoff, issues)
