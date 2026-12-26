@@ -606,7 +606,6 @@ test('skills do not require four sections and reject frozen plan references', ()
       'See docs/checks.md.',
       '[data-x]:has(.y) { display: none }',
       'See [planning](../../../docs/planning.md).',
-      'See mydocs/plan/x.',
       'a docs / plan b',
     ]) {
       writeFileSync(skill, `${front}${body}\n`)
@@ -634,11 +633,17 @@ test('skills do not require four sections and reject frozen plan references', ()
       ['bold-wrapped path', '**docs/%70lan/R.md**'],
       ['comma-prefixed path', 'see a,docs/%70lan/R.md'],
       ['path inside external URL', 'https://github.com/x/y/blob/main/docs/%70lan/R.md'],
+      ['substring before frozen prefix', 'See mydocs/plan/x.'],
+      ['encoded space before parent segment', '[p](../../../docs/old%20plans/../plan/README.md)'],
+      ['encoded hash before parent segment', '[p](../../../docs/old%23plans/../plan/README.md)'],
     ]) {
       writeFileSync(skill, `${front}${body}\n`)
       assert.ok(checkForbiddenRegex(dir, planCheck).some((error) => /forbidden/.test(error)),
         `plan reference was accepted (${label}): ${body}`)
     }
+    writeFileSync(skill, `${front}See [p](../../../docs/%70lan/README.md).\n`)
+    assert.equal(checkForbiddenRegex(dir, planCheck).filter((error) => error.includes('resolves to forbidden path')).length, 1,
+      'inline-link and full-text checks must not report the same resolved path twice')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

@@ -301,25 +301,47 @@ function forbiddenSegmentMatchers(prefixes) {
   })
 }
 
-/** The first forbidden prefix matched by either direct normalization or a contained segment. */
+/** The first forbidden prefix matched by direct normalization or a contained segment, with its path. */
 function forbiddenPrefixFor(fragment, fromRel, prefixes, segmentMatchers) {
-  for (const candidate of fragmentPaths(fragment, fromRel)) {
+  const candidates = fragmentPaths(fragment, fromRel)
+  for (const candidate of candidates) {
     const direct = prefixes.find((prefix) => matchesLinkPrefix(candidate, prefix))
-    if (direct !== undefined) return direct
+    if (direct !== undefined) return { prefix: direct, path: candidate }
+  }
+  for (const candidate of candidates) {
     const segment = segmentMatchers.find(({ pattern }) => pattern.test(candidate))
-    if (segment !== undefined) return segment.prefix
+    if (segment !== undefined) return { prefix: segment.prefix, path: candidate }
   }
   return undefined
 }
 
-function forbiddenFragmentErrors(rel, text, prefixes) {
+/** Base inline-link check; reports once per resolved link path. */
+function forbiddenLinkErrors(rel, text, prefixes, seen) {
+  if (prefixes.length === 0) return []
+  const violations = []
+  for (const link of localLinkTargets(text, rel)) {
+    const matched = prefixes.find((prefix) => matchesLinkPrefix(link.path, prefix))
+    if (matched === undefined) continue
+    const key = `${matched}\0${link.path}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    violations.push(`${rel}: link target resolves to forbidden path '${matched}': ${link.target}`)
+  }
+  return violations
+}
+
+function forbiddenFragmentErrors(rel, text, prefixes, seen) {
   if (prefixes.length === 0) return []
   const segmentMatchers = forbiddenSegmentMatchers(prefixes)
   const violations = []
   for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
     for (const fragment of pathFragments(line)) {
-      const matched = forbiddenPrefixFor(fragment, rel, prefixes, segmentMatchers)
-      if (matched !== undefined) violations.push(`${rel}: text resolves to forbidden path '${matched}': ${fragment}`)
+      const match = forbiddenPrefixFor(fragment, rel, prefixes, segmentMatchers)
+      if (match === undefined) continue
+      const key = `${match.prefix}\0${match.path}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      violations.push(`${rel}: text resolves to forbidden path '${match.prefix}': ${fragment}`)
     }
   }
   return violations
@@ -330,8 +352,10 @@ export function checkForbiddenRegex(rootDir, check) {
   const prefixes = linkPathPrefixes(check)
   const violations = []
   for (const [rel, text] of iterFiles(rootDir, check.patterns, check.exclude)) {
+    const seen = new Set()
     violations.push(...forbiddenLineErrors(rel, text, compiled))
-    violations.push(...forbiddenFragmentErrors(rel, text, prefixes))
+    violations.push(...forbiddenLinkErrors(rel, text, prefixes, seen))
+    violations.push(...forbiddenFragmentErrors(rel, text, prefixes, seen))
   }
   return violations
 }
@@ -828,7 +852,7 @@ function linkPrefixProbeFailures() {
     id: 'self-link-prefix',
     kind: 'forbidden-regex',
     patterns: ['*.md'],
-    regex: ['(?<![A-Za-z0-9_-])docs/plan/'],
+    regex: ['docs/plan/'],
     linkPathPrefixes: ['docs/plan/'],
   }
   const targets = [
@@ -861,11 +885,19 @@ function linkPrefixProbeFailures() {
       expected.push(name)
     })
   })
+  for (const [name, text] of [
+    ['doc-space-parent.md', '# A\n\n[p](docs/old%20plans/../plan/README.md)\n'],
+    ['doc-hash-parent.md', '# A\n\n[p](docs/old%23plans/../plan/README.md)\n'],
+    ['doc-mydocs.md', '# A\n\nSee mydocs/plan/x.\n'],
+  ]) {
+    files[name] = text
+    expected.push(name)
+  }
   const caught = new Set(withFixtures(files, (dir) => checkForbiddenRegex(dir, check).map((error) => error.split(':')[0])))
   const missed = expected.filter((name) => !caught.has(name))
   const clean = withFixtures(
     {
-      'AGENTS.md': '# A\n\n[data-conversation-scroll]:has(.cwi-viewer) > [data-composer-seat] { display: none }\n\nSee [the guide](docs/planning/README.md), docs/checks.md, mydocs/plan/x, and a docs / plan b.\n',
+      'AGENTS.md': '# A\n\n[data-conversation-scroll]:has(.cwi-viewer) > [data-composer-seat] { display: none }\n\nSee [the guide](docs/planning/README.md), docs/checks.md, and a docs / plan b.\n',
     },
     (dir) => checkForbiddenRegex(dir, check),
   )
