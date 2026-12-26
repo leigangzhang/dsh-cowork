@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
-import { snapshotChecksum } from '../../tools/plan/snapshot.mjs'
+import { canonicalJson, snapshotChecksum } from '../../tools/plan/snapshot.mjs'
 import { runCli as runPlanCli } from '../../tools/plan/cli.mjs'
 import { openReadOnlyStore, openStore } from '../../tools/plan/store.mjs'
 const T0 = Date.parse('2026-12-26T06:00:00.000Z')
@@ -976,7 +976,7 @@ test('registration falls back to the merged-PR rule when the intent is missing o
     })
     const merged = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, gh.gh), 0)
     const after = stateOf(runtimeDb(directory))
-    assert.deepEqual([jsonOf(merged).status, after.mergeIntents.length, after.mergeIntents[0]?.started_at], ['done', 1, '2026-12-26T06:01:00.000Z'])
+    assert.deepEqual([jsonOf(merged).status, after.mergeIntents.length], ['done', 0])
   })
   await withMergeReady(async (directory, clock) => {
     const snapshot = snapshotWith([snapshotTask('T1')])
@@ -997,5 +997,74 @@ test('registration falls back to the merged-PR rule when the intent is missing o
     assertRejected(await cli(directory, mergeArgs('T1', 12), clock, gh.gh), 'gate_open')
     const after = stateOf(runtimeDb(directory))
     assert.deepEqual([gateError, gh.state.mergeCalls, after.tasks[0].status, after.gates.length, after.merges.length, after.mergeIntents.length], [null, 1, 'merge_ready', 1, 0, 0])
+  })
+})
+test('an interleaved stale merge rerun finishes with the same result and cleans the intent', async () => {
+  const { mergeTask } = await import('../../tools/plan/merge.mjs')
+  await withMergeReady(async (directory, clock) => {
+    const dbPath = runtimeDb(directory)
+    const snapshot = snapshotWith([snapshotTask('T1')])
+    let pr = prView()
+    let mergeCalls = 0
+    let secondResult = null
+    let updatedIntent = null
+    const fakeSecond = (args) => {
+      if (args[1] === 'view') return { status: 0, stdout: JSON.stringify(pr), stderr: '' }
+      mergeCalls += 1
+      updatedIntent = stateOf(dbPath).mergeIntents[0]
+      pr = { ...pr, state: 'MERGED', mergedAt: '2026-12-26T06:04:00.000Z', mergeCommit: { oid: MERGE_COMMIT } }
+      return { status: 0, stdout: '', stderr: '' }
+    }
+    const fakeFirst = (args) => {
+      if (args[1] === 'view') return { status: 0, stdout: JSON.stringify(pr), stderr: '' }
+      mergeCalls += 1
+      clock.advance(4)
+      secondResult = mergeTask(dbPath, {
+        planKey: 'PT', taskId: 'T1', pr: 12, planSession: 'S1', planGeneration: 1,
+        clock: clock.clock, snapshot, snapshotFailure: null, idempotencyKey: null, gh: fakeSecond,
+      })
+      return { status: 0, stdout: '', stderr: '' }
+    }
+    const firstResult = mergeTask(dbPath, {
+      planKey: 'PT', taskId: 'T1', pr: 12, planSession: 'S1', planGeneration: 1,
+      clock: clock.clock, snapshot, snapshotFailure: null, idempotencyKey: null, gh: fakeFirst,
+    })
+    const after = stateOf(dbPath)
+    assert.deepEqual(secondResult, firstResult)
+    assert.equal(updatedIntent?.started_at, '2026-12-26T06:04:00.000Z')
+    assert.deepEqual([firstResult.status, mergeCalls, after.mergeIntents.length, after.tasks[0].status], ['done', 2, 0, 'done'])
+    finishTask(directory, [snapshotTask('T1')], 'T1', T1, clock.now())
+    await refreshSnapshot(directory, clock)
+    await indexOk(directory, clock)
+    assertStatus(await cli(directory, gateOpenArgs({ plan: { session: 'S1', generation: 1 } }), clock), 0)
+  })
+})
+test('a done Task with a merge intent fails index and the done registration branch removes it', async () => {
+  const marker = canonicalJson({ markerVersion: 'v2', headSha: T1, baseSha: BASE, diffSha: DIFF, verdict: 'pass', reviewer: 'R1', model: 'gpt-test' })
+  const insertIntent = (dbPath) => tamper(dbPath, `INSERT INTO merge_intents (task_id, pr, head, review_marker, review_submitted_at, plan_session, started_at) VALUES ('T1', 12, '${T1}', '${marker}', '2026-12-26T06:00:00.000Z', 'S1', '2026-12-26T06:01:00.000Z')`)
+  await withMergeReady(async (directory, clock) => {
+    const dbPath = runtimeDb(directory)
+    assertStatus(await cli(directory, mergeArgs('T1', 12), clock, makeGh(prView()).gh), 0)
+    insertIntent(dbPath)
+    const failed = assertStatus(await cli(directory, ['index', 'PT', '--json'], clock), 1)
+    assert.ok(JSON.parse(failed.stdout).issues.some((issue) => issue.code === 'merge_intent_task_status_invalid'))
+  })
+  await withMergeReady(async (directory, clock) => {
+    const dbPath = runtimeDb(directory)
+    const first = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, makeGh(prView()).gh), 0)
+    tamper(dbPath, "UPDATE task_state SET status = 'merge_ready' WHERE task_id = 'T1'")
+    insertIntent(dbPath)
+    const gh = makeGh(prView({ state: 'MERGED', mergedAt: '2026-12-26T07:00:00.000Z', mergeCommit: { oid: MERGE_COMMIT }, reviews: [{ state: 'COMMENTED', commit: { oid: T1 }, body: markerBody('pass', T1), submittedAt: '2026-12-26T06:00:00.000Z' }] }))
+    let switched = false
+    const ghWithDone = (args) => {
+      if (args[1] === 'view' && !switched) {
+        switched = true
+        tamper(dbPath, "UPDATE task_state SET status = 'done' WHERE task_id = 'T1'")
+      }
+      return gh.gh(args)
+    }
+    const replay = assertStatus(await cli(directory, mergeArgs('T1', 12), clock, ghWithDone), 0)
+    const after = stateOf(dbPath)
+    assert.deepEqual([jsonOf(replay), after.mergeIntents.length, after.tasks[0].status], [jsonOf(first), 0, 'done'])
   })
 })

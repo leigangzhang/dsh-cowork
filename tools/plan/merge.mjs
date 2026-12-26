@@ -309,6 +309,7 @@ function registerMerge(dbPath, options, request, info) {
       if (existingTask.status === 'done') {
         const row = existingDoneMergeRow(db, options, info.head)
         if (row === null) throw mergeStateMismatch(options, row)
+        db.prepare('DELETE FROM merge_intents WHERE task_id = ?').run(options.taskId)
         return mergeResult(options.planKey, row)
       }
       const task = ensurePlanTaskWrite(db, options, now)
@@ -321,11 +322,7 @@ function registerMerge(dbPath, options, request, info) {
         if (info.fromIntent) assertPassingReview({ reviews: info.reviews }, options, info.head, info.mergedAtMs)
       }
       const result = persistMerge(db, options, info, submission, active, now)
-      if (matchedIntent !== null) {
-        db.prepare(`
-          DELETE FROM merge_intents WHERE task_id = ? AND pr = ? AND head = ? AND started_at = ?
-        `).run(options.taskId, matchedIntent.pr, matchedIntent.head, matchedIntent.started_at)
-      }
+      db.prepare('DELETE FROM merge_intents WHERE task_id = ?').run(options.taskId)
       return result
     },
   ))
