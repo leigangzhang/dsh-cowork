@@ -76,6 +76,12 @@ function downgradeToV1(dbPath) {
       DROP TRIGGER leases_generation_monotonic;
       DROP TRIGGER leases_holder_needs_generation;
       DROP TABLE leases;
+      DROP TRIGGER submissions_no_update;
+      DROP TRIGGER submissions_no_delete;
+      DROP TABLE submissions;
+      DROP TRIGGER reviews_no_update;
+      DROP TRIGGER reviews_no_delete;
+      DROP TABLE reviews;
       DELETE FROM meta WHERE key = 'snapshot_content_digest';
       PRAGMA user_version = 1;
     `)
@@ -740,42 +746,49 @@ test('a lease renewal waiting behind another writer sees expiry that passed whil
     assertStatus(await lease(directory, ['acquire', 'PT', '--scope', 'plan', '--session', 'S1', '--ttl-minutes', '5', '--json'], clock.clock), 0)
     const dbPath = runtimeDb(directory)
     const beforeLease = stateOf(dbPath).leases
-    const marker = join(directory, 'writer.lock')
     const storeUrl = pathToFileURL(join(ROOT, 'tools', 'plan', 'store.mjs')).href
-    const cliUrl = pathToFileURL(join(ROOT, 'tools', 'plan', 'cli.mjs')).href
     const writerScript = `
-      import { readSync, writeSync, writeFileSync, unlinkSync } from 'node:fs'
+      import { readSync, writeSync } from 'node:fs'
       import { openStore, runWriteTransaction } from ${JSON.stringify(storeUrl)}
       const db = openStore(process.env.DB_PATH)
       try {
         runWriteTransaction(db, () => {
-          writeFileSync(process.env.MARKER, 'locked')
           writeSync(1, 'locked\\n')
           readSync(0, Buffer.alloc(16), 0, 16, null)
-          unlinkSync(process.env.MARKER)
           db.prepare('UPDATE meta SET value = value WHERE key = ?').run('events_head')
         })
       } finally { db.close() }
     `
+    const writeUrl = pathToFileURL(join(ROOT, 'tools', 'plan', 'write.mjs')).href
     const renewScript = `
-      import { existsSync, writeSync } from 'node:fs'
-      import { runCli } from ${JSON.stringify(cliUrl)}
+      import { writeSync } from 'node:fs'
+      import { openStore } from ${JSON.stringify(storeUrl)}
+      import { PlanWriteError, requireHeldLease, runWriteCommand, touchLease, writeResult } from ${JSON.stringify(writeUrl)}
+      const db = openStore(process.env.DB_PATH)
       writeSync(1, 'ready\\n')
-      let stdout = '', stderr = ''
-      const status = await runCli(['lease', 'renew', 'PT', '--scope', 'plan', '--session', 'S1', '--generation', '1', '--json'], {
-        cwd: process.env.DIR, resolveCheckoutRoot: (root) => root,
-        clock: () => new Date(existsSync(process.env.MARKER) ? Number(process.env.EARLY) : Number(process.env.LATE)),
-        stdout: { write: (text) => { stdout += text } }, stderr: { write: (text) => { stderr += text } },
-      })
+      let status = 0, stdout = '', stderr = ''
+      try {
+        const clock = () => new Date(db.inTransaction ? Number(process.env.LATE) : Number(process.env.EARLY))
+        const request = { command: 'lease.renew', key: 'PT', scope: 'plan', session: 'S1', generation: 1, ttlMinutes: 60 }
+        const result = runWriteCommand(db, { command: 'lease.renew', request, clock, idempotencyKey: null, lease: null }, (now) => {
+          requireHeldLease(db, { leaseKey: 'plan', session: 'S1', generation: 1, now })
+          return writeResult('lease.renew', 'PT', { scope: 'plan' }, {}, touchLease(db, 'plan', now, 60, { explicit: false }), now)
+        })
+        stdout = JSON.stringify(result)
+      } catch (error) {
+        status = error instanceof PlanWriteError ? 1 : 2
+        stderr = error.message
+        if (status === 1) stdout = JSON.stringify({ ok: false, command: 'lease.renew', code: error.code, message: error.message })
+      } finally { db.close() }
       writeSync(1, JSON.stringify({ status, stdout, stderr }) + '\\n')
     `
     const handles = []
     try {
-      const writer = spawnNode(writerScript, { DB_PATH: dbPath, MARKER: marker })
+      const writer = spawnNode(writerScript, { DB_PATH: dbPath })
       handles.push(writer)
       await waitForText(writer, 'locked')
       const renewer = spawnNode(renewScript, {
-        DIR: directory, MARKER: marker, EARLY: String(T0 + 60_000), LATE: String(T0 + 6 * 60_000),
+        DB_PATH: dbPath, EARLY: String(T0 + 60_000), LATE: String(T0 + 6 * 60_000),
       })
       handles.push(renewer)
       await waitForText(renewer, 'ready')
