@@ -7,7 +7,7 @@
  * directory may be exempted only with a written reason, and a stale exemption
  * is red.
  *
- * `index-coverage` checks the seven directory indexes: every local link and
+ * `index-coverage` checks the eight directory indexes: every local link and
  * repo path written in them exists; every file under tools/ or scripts/ that
  * package scripts, workflows, or other tools/scripts files reference appears in
  * its index; every guard test appears in tests/guards/README.md; and each of
@@ -25,6 +25,7 @@ export const INDEX_READMES = Object.freeze([
   'src/domains/document/README.md',
   'src/store/README.md',
   'src/platform/README.md',
+  '.agents/skills/dispatcher-sessions/assets/README.md',
 ])
 
 /** The indexes that carry a `## Source map` table. */
@@ -34,6 +35,33 @@ export const SOURCE_MAP_READMES = Object.freeze([
   'src/store/README.md',
   'src/platform/README.md',
 ])
+
+/** Skills whose presence is part of the repository contract, not just catalog entries. */
+export const REQUIRED_SKILL_NAMES = Object.freeze([
+  'code-review',
+  'find-simplifications',
+  'pr-description',
+  'pre-push-checks',
+  'prose-standard',
+  'trim-cot-leakage',
+  'write-docs',
+])
+
+/**
+ * Report required contract skill directories missing from the live skills tree.
+ *
+ * @param {string[]} skillNames Directory names currently present under `.agents/skills`.
+ * @param {readonly string[]} [required] Required skill names.
+ * @returns {string[]} One problem per missing required skill.
+ */
+export function requiredSkillProblems(skillNames, required = REQUIRED_SKILL_NAMES) {
+  return required
+    .filter((name) => !skillNames.includes(name))
+    .map((name) => `.agents/skills/${name} is missing (required skill)`)
+}
+
+/** Skill-local scripts that must all be registered in their index. */
+const REQUIRED_SKILL_SCRIPTS = '.agents/skills/dispatcher-sessions/scripts/'
 
 /** Directories the architecture map may omit, each with its reason. */
 export const ARCHITECTURE_EXEMPTIONS = Object.freeze([
@@ -92,7 +120,59 @@ function exemptionProblem(entry, known) {
 }
 
 /**
- * Problems in the seven directory indexes and the files they cover.
+ * Problems in the skills index: every skill directory is linked from the
+ * skills README, and every skill link resolves to an existing directory.
+ *
+ * @param {object} input Skill catalog input.
+ * @param {string[]} input.skillNames Skill directory names under `.agents/skills/`.
+ * @param {string} input.readmeText The `.agents/skills/README.md` text.
+ * @param {(path: string) => boolean} input.exists Directory probe for repo-relative paths.
+ * @param {string} [input.readmePath] Repo-relative skills README path.
+ * @returns {string[]} One problem per missing or dangling skill link.
+ */
+export function skillCatalogProblems({
+  skillNames,
+  readmeText,
+  exists,
+  readmePath = '.agents/skills/README.md',
+}) {
+  const directories = new Set(skillNames)
+  const linked = linkedSkillNames(readmeText, readmePath)
+  const problems = []
+  for (const name of [...directories].sort()) {
+    if (!linked.has(name)) problems.push(`${readmePath}: missing link to skill directory ${name}`)
+  }
+  for (const name of [...linked].sort()) {
+    if (!exists(`.agents/skills/${name}`)) problems.push(`${readmePath}: links missing skill directory ${name}`)
+  }
+  return problems
+}
+
+/** Skill directory names linked by the skills README. */
+function linkedSkillNames(readmeText, readmePath) {
+  const names = new Set()
+  const root = posix.dirname(readmePath)
+  for (const match of readmeText.matchAll(LOCAL_LINK)) {
+    const target = localTarget(match[1])
+    if (target === null) continue
+    const name = skillNameFromTarget(posix.normalize(posix.join(root, target)), root)
+    if (name !== null) names.add(name)
+  }
+  return names
+}
+
+/** The skill directory a local link targets, or null when it is not a skill link. */
+function skillNameFromTarget(resolved, root) {
+  const relative = posix.relative(root, resolved)
+  if (relative === '' || relative.startsWith('..') || relative.startsWith('/')) return null
+  const parts = relative.split('/')
+  if (parts.length === 2 && parts[1] === 'SKILL.md') return parts[0]
+  if (parts.length === 1 && !parts[0].includes('.')) return parts[0]
+  return null
+}
+
+/**
+ * Problems in the eight directory indexes and the files they cover.
  *
  * @param {object} input Index input.
  * @param {Array<{path: string, text: string}>} input.readmes Index texts.
@@ -145,10 +225,11 @@ function referencedIndexProblems({ byPath, packageScripts, workflowTexts, indexS
   return problems
 }
 
-/** The index that owns a tools/ or scripts/ path, or null for other paths. */
+/** The index that owns a tools/, scripts/, or skill-scripts path, or null for other paths. */
 function indexOwner(file) {
   if (file.startsWith('tools/')) return 'tools/README.md'
   if (file.startsWith('scripts/')) return 'scripts/README.md'
+  if (file.startsWith(REQUIRED_SKILL_SCRIPTS)) return '.agents/skills/dispatcher-sessions/assets/README.md'
   return null
 }
 
@@ -195,12 +276,8 @@ function directorySources(sourceFiles, dir) {
 function referencedFiles({ packageScripts, workflowTexts, sources }) {
   const candidates = sources.map((source) => source.path)
   const candidateSet = new Set(candidates)
-  const referenced = new Set(candidates.filter((path) => literalReference({
-    path,
-    packageScripts,
-    workflowTexts,
-    sources,
-  })))
+  const referenced = new Set(candidates.filter((path) => path.startsWith(REQUIRED_SKILL_SCRIPTS)
+    || literalReference({ path, packageScripts, workflowTexts, sources })))
   for (const source of sources) {
     for (const target of relativeImportTargets(source, candidateSet)) {
       if (target !== source.path) referenced.add(target)

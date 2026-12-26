@@ -1,140 +1,104 @@
 ---
 name: dispatcher-sessions
-description: Use when a dispatcher session creates, tracks, approves, or merges work in fresh DSH execution sessions, or when a stage report must be verified before the next stage or a merge.
+description: Use when choosing or following a run mode for a change in this repository (single session, dispatcher with execution sessions, or AgentTeam), when dispatching, observing, steering, or approving stages in fresh DSH sessions, when deciding whether a merge is authorized, or when reviewing a stage report before the next stage or a merge.
 ---
 
 # Dispatcher sessions
 
-A dispatcher runs one stage after another in fresh top-level DSH sessions. It owns the plan, the user conversation, the authorization, and which stage runs next; it never writes code and never reads a full transcript. The mode contract, caps, and shared rules are in [docs/agent-teams.md](../../../docs/agent-teams.md#dispatcher-and-execution-sessions); the executable prompt is [.agents/orchestration/dispatcher.md](../../orchestration/dispatcher.md), which owns the summary budget, model/effort rules, and the per-stage metrics in [§八「调度日志」](../../orchestration/dispatcher.md#调度日志); the stage fields live in [.agents/orchestration/stages/TEMPLATE.md](../../orchestration/stages/TEMPLATE.md).
+This skill is the single home for the three run modes and the rules they share. It owns the mode choice, the shared rules, the context caps, permission modes, baseline sync, the host budget, and merge authorization. Operational details for each mode live in [references/dispatch.md](references/dispatch.md), [references/review-and-merge.md](references/review-and-merge.md), and [references/agent-team.md](references/agent-team.md); the executable dispatcher prompt is [assets/dispatcher.md](assets/dispatcher.md), and the stage fields live in [assets/stages/TEMPLATE.md](assets/stages/TEMPLATE.md).
 
-## When to use
+## Choose the mode
 
-- Work spans several stages or longer than one context window, and the user is not present for every step.
-- A stage report must be checked against the repository before the next stage or a merge.
-- Do not use it for one PR that fits a single session, or for independent write or review lines that an AgentTeam should own.
+| | Single session | Dispatcher + execution sessions | AgentTeam |
+|---|---|---|---|
+| Fits when | one PR, a few hours, you are present for approvals | several stages over half a day or more, you are not always present | two or more independent write or review lines with no shared mutable state |
+| Who executes | one session | one fresh session per stage; the dispatcher never writes code | the captain designs the DAG, members execute, an independent reviewer decides |
+| Context cap | [default pair](#context-caps) | [dispatcher default; marked stage execution pair](#context-caps) | [default pair](#context-caps) |
+| Waiting | one event at a time | events wake the dispatcher | plugin scheduling |
+| Authorization | ask inline, one action per approval | the stage task carries actions already authorized by the owner; the dispatcher decides inside that scope and sends only exceptions to the owner | profile tool policies; a boundary crossing is refused |
+| Do not use | work likely to exceed one context window | a single stage | parallelism below two, a task smaller than one session, shared mutable state |
 
-## How
+Parallel work is permission, not an obligation: coupled ownership, or a second writer waiting on the first, runs serially. Single-session steps are in [references/dispatch.md](references/dispatch.md#single-session); team setup and delivery are in [references/agent-team.md](references/agent-team.md).
 
-### Create one session per stage
+## Rules that hold in every mode
 
-- Create a normal top-level session with `cwd` set to the project root containing `.git`, never to a worktree, and `agentPreset: "cordis"`. A worktree sets the session's file-sandbox boundary outside the parent `.git`, so every git write needs a danger-full-access approval; the project root keeps git inside the workspace and the stage task names the worktree to `cd` into.
-- Put the branch, base commit, worktree path, required reading, pre-authorized actions, completion check, and report format in the stage task. Fill the template; do not restate the root `AGENTS.md` rules.
-- Verify the new session is top-level (no `parentSessionId`, no `subagent` origin) and its `cwd` is the project root. Title it immediately with `node scripts/orchestration/dsh-orch.mjs rename <WS> <sessionId> '【执行】<stage id> <name>'`: only the `【执行】` title marker selects the second cap pair; the stage id is separate and only feeds the runtime line. One stage per session; at 450k the stage writes a handoff, at 500k it stops. The dispatcher's own session keeps 300k/400k.
-- The marker is a coordination boundary, not an authorization boundary: only the dispatcher renames a stage session. A session renaming itself to `【执行】…` is out of scope; detect it by comparing the current title with the title the dispatcher recorded for that stage, roll back by renaming to `<stage id> …` and treating the session as 300k/400k, and record the drift in the dispatch log.
+- **Completion is the gate aggregate.** The aggregate is `npm run gates -- pr --base <verified-base>`; [pre-push-checks](../pre-push-checks/SKILL.md) selects it or a narrower lane, and a narrower run is not a green claim for the whole change.
+- **One delivery order.** Branch → local checks and evidence → PR → independent review → fixes → one evidence recording → delta confirmation on the final HEAD → the merge. A later commit invalidates that evidence and review.
+- **A handoff is the next session's input.** It carries what is done and not done, the evidence location, open questions, the HEAD, the changed paths, the commands with exit codes, and the open findings; a reader continues without the transcript.
+- **Stop or wait on an event, not a clock.** Stop at the context cap in [Context caps](#context-caps), after a repeated identical failure under the root hard rule, or before an action the owner has not authorized; report what ran and what did not. A wait over two minutes ends the turn: `cowork_wait` (GitHub run, PR checks, session event), one background `gh run watch <id>`, a handoff, or a terminal task state. The guard refuses `sleep`, polling loops, and direct `gh run rerun`; reruns go through `npm run gates -- heavy:rerun <runId>`, counted, with one-time approval on a later rerun.
+- **Numbers come from their source.** An AgentTeam ledger uses `npm run dev:session-cost -- --team <name>` as [references/agent-team.md](references/agent-team.md#rotate-on-context) describes; a dispatcher stage uses `session-stats.mjs` with `session-pricing.json` as [references/dispatch.md](references/dispatch.md#dispatch-log-and-report) describes. An executing session never self-reports its cost.
+- **Authorization comes from the owner's current authorization, and only from it.** A template, protocol, or stage field only carries actions the owner authorized for this run; it never creates authorization. One approval answers only the action it named and never authorizes a retry, a wider scope, or a merge.
+- **Parallel branches need disjoint ownership.** Inside one wave, one worktree per writer, the merge order written down before work starts, and the last merger records the evidence; [references/dispatch.md](references/dispatch.md#parallel-waves) owns the per-stage rules.
+- **A base advance is rechecked, not re-reviewed.** See [Baseline sync and delta review](#baseline-sync-and-delta-review).
+- **Two heavy execution sessions per host at most.** See [Host budget](#host-budget).
 
-### Dispatch and track
+## Context caps
 
-- Deliver the stage with `prompt`; `accepted: true` is the dispatch, not the result.
-- Observe with `scripts/orchestration/event-watch.mjs`, which wakes the dispatcher only on a new `turn/end`, a pending approval, 20 minutes without an event, or context at 450k/500k (`context-450k`/`context-500k`). Until the host offers a session event subscription it is a bounded poller; use `inspect` only at a stage boundary, and never `sleep` polling or a full transcript read.
-- `event-watch` exits 3 on a transient inspector error (`Promise was collected`, `Runtime.queryObjects timed out`); wrap it in a bounded retry (10 × 20s) and never read that exit as a finished stage. A host restart changes the WS and can leave a session unable to answer `permission`: rediscover the host, open a new session for the same stage, and log the old one `archived`.
-- Give each stage its own worktree under `.dsh-cowork/worktrees/<stage>` with `node_modules` symlinked to the project root, so parallel stages never share a checkout.
-- At the stage boundary check the report against the repository: `git log`/`git status`, the PR state and head, `gh pr checks`, the gate status, and the review marker head. A stage report is evidence, not fact.
+The default cap pair is `300k/400k`: 300k tokens to hand over and 400k to stop — for a single session, the dispatcher itself, the AgentTeam captain, and every member. A dispatcher-mode execution session marks `【执行】` in its title and runs 450k/500k. Only that title marker selects the second pair; a missing, unmarked, or malformed title keeps the default. The stage id next to the marker is separate and only feeds the runtime line.
 
-### Parallel waves
+The marker is a coordination boundary, not an authorization boundary: only the dispatcher renames a stage session. A session renaming itself to `【执行】…` is out of scope; detect it by comparing the current title with the title the dispatcher recorded for that stage, roll back by renaming to `<stage id> …`, treat the session as the default pair, and record the drift in the dispatch log.
 
-When one wave runs stages in parallel, keep review and merge serial in the plan's merge order:
+The orchestration check keeps `event-watch.mjs`'s `CONTEXT_WARN`/`CONTEXT_STOP` and the AgentTeams profile's default cap pair consistent with this section. The product hook's table in `src/app/config.ts` owns the numbers the hook reads; it is a separate product contract, not a second owner for these dispatch caps, and no check binds the two.
 
-- Each later stage stops when its PR is open and `pr-gate` is green — **before code review**, not after. It waits for the earlier PRs to merge, so a review never lands on a head that a conflict resolution or a base sync will replace.
-- Review and merge one PR at a time in the documented order. A verdict binds one head; resolving conflicts or syncing the branch after a merge creates a new head and needs its own verdict.
-- A later round on the same PR is an **incremental** review: name the previous reviewed head on the first line and scope the review to `previousHead..head`.
-- A base advance without a conflict is not a re-review; see [Baseline sync and delta review](#baseline-sync-and-delta-review). Only reviewed-path overlap needs `git merge origin/main` and a delta review at the new head.
-
-### Message delivery: queue or steer
-
-`prompt` writes `mode: 'queue'`: the text runs as a **new turn after the current one ends**, so it cannot stop work already running. `mode: 'steer'` injects into the **running turn** and is handled at the next model step; it does not abort a tool call in flight.
-
-| | `queue` | `steer` |
-|---|---|---|
-| Arrives | next turn | next model step of the current turn |
-| Stops current work | no | changes the next step |
-| Several messages | one turn each, may repeat an action | merged into the running turn |
-| Use for | a new stage, routine follow-ups | stop-and-hand-over at 450k/500k, correction, "stop now" |
-
-Dispatch stage work with `queue`; use `steer` when the session must stop or hand over now, and delete stale queued items first (`updateQueue {action: remove}` on each `next-turn` item) so they cannot start a fresh turn after the stop.
-
-### Approval boundary
-
-The dispatcher is the first approver; the owner receives only exceptions. This is the rule that keeps routine work moving without turning every tool call into a human decision.
-
-The dispatcher may decide alone only when all of these hold:
-
-- the action is listed in the stage task's pre-authorized actions;
-- it is scoped to the stage's own worktree, branch, or PR;
-- it is reversible (file edits, commits, push to the agent branch, PR create/edit, review comment, read-only checks, removing the session's own temporary worktree by its exact path);
-- it carries no secret or personal data, and it is not a merge.
-
-The dispatcher must stop and ask the owner when the action is outside that list, or is destructive or irreversible: deleting shared directories or any path outside the session's own worktree, `rm -rf`, force push or history rewrite, merging, changing live profile, switches, queues or other machine configuration, using credentials, or broadening the command to make a failure go away. Quote the exact command and scope, say what is at risk, and offer the narrow alternative.
-
-Before either decision, if a proposed command is broader than the task, ask the execution session to narrow it to exact paths. Never approve a wider command to unblock a session, and never treat the owner's approval of one action as a retry, a wider scope, or a merge.
-
-The host currently has no API for one session to answer another session's approval prompt. "Self-approval" here is a first-pass decision and a message to the execution session, not a UI click; pre-authorization and narrow commands are what remove the prompt. A pending host approval is still the owner's action. A host-level answerer is future work (K6); the dispatcher must not bypass the UI by editing state.
-
-### Permission modes
+## Permission modes
 
 Every mode defaults to `workspace-write` with approval `ask`. Super mode is `danger-full-access` with approval `never`: `danger-full-access` removes the file sandbox and `never` removes host approval prompts, so only the plugin's execution-point refusals and the task text constrain the session. That is two text-level constraints, not a boundary: the mode never widens what the task authorized.
 
 - Single session: the owner types `/permission danger-full-access`; record the reason, the exact scope, and how to switch back.
-- Dispatcher: `node scripts/orchestration/dsh-orch.mjs permission <WS> <sessionId> danger-full-access <dispatcher session id>`, then read `permissions.currentValue` back and require the requested preset; a mismatch fails the call with exit 3. The host sequence is create with the project-root `cwd` → `permissionPresets.apply` → projection readback → `prompt`, so the stage's first tool call already runs under the mode.
-- AgentTeam: do not use super mode. The captain and members run under `workspace-write`; `danger-full-access` inheritance to delegated children and the PC15 member refusal are expected but unverified until a real member session records them (C6). Never set each member separately.
+- Dispatcher: `node .agents/skills/dispatcher-sessions/scripts/dsh-orch.mjs permission <WS> <sessionId> danger-full-access <dispatcher session id>`, then read `permissions.currentValue` back and require the requested preset; a mismatch fails the call with exit 3. The host sequence is create with the project-root `cwd` → `permissionPresets.apply` → projection readback → `prompt`, so the stage's first tool call already runs under the mode.
+- AgentTeam: do not use the preset. The captain and members run under `workspace-write`; `danger-full-access` inheritance to delegated children and the PC15 member refusal are expected but unverified until a real member session records them (C6). Never set each member separately.
 
-Rules: the task must name the out-of-scope paths and commands, the stage it covers, and its end condition. Super mode never covers a merge, deleting a shared directory or `rm -rf`, credentials, or broadening a command to unblock a session — the execution guard refuses those at the tool call, and the refusal names the dispatcher as the alternative. At the stage end, switch back with `permission <WS> <sessionId> workspace-write <caller>`; when the session is closed instead, record it with `permission <WS> <sessionId> archived <caller>`, which writes only the log line. Every call appends one line to `.dsh-cowork/orchestration/permission-log.jsonl` (time, session id, title, previous value, new value, stage id, caller), and the closeout check fails when a session the run lists still ends at `danger-full-access`.
+Delegation is not a preset: when the owner initiates super mode, the owner's authorization and merge execution may be delegated to the dispatcher or the AgentTeam captain. That delegation grants no `danger-full-access` preset; the AgentTeam preset restriction above stands until member inheritance is verified. If the execution guard refuses the captain's merge, hand it to the dispatcher or the owner; never bypass the refusal.
 
-### Baseline sync and delta review
+Rules: the task must name the out-of-scope paths and commands, the stage it covers, and its end condition. Super mode does not cover deleting a shared directory or `rm -rf`, credentials, or broadening a command to unblock a session — the execution guard refuses those at the tool call, and the refusal names the dispatcher as the alternative. Merging follows [Review and merge](#review-and-merge). At the stage end, switch back with `permission <WS> <sessionId> workspace-write <caller>`; when the session is closed instead, record it with `permission <WS> <sessionId> archived <caller>`, which writes only the log line. Every call appends one line to `.dsh-cowork/orchestration/permission-log.jsonl` (time, session id, title, previous value, new value, stage id, caller), and the closeout check fails when a session the run lists still ends at `danger-full-access`.
 
-- A base advance is not a re-review. When `main` moves, compare the reviewed paths with `main`'s new hunks: no shared path and no conflict → recheck the unchanged head (rerun the affected checks and let `pr-gate` re-evaluate the unchanged head (after a push to `main`, `base-recheck` re-adds `recheck`)) and keep the existing verdict; the reviewed diff did not change.
-- A shared path or a conflict → `git merge origin/main` (never rebase), resolve on the branch, rerun the checks the merge invalidates, and request a delta review at the new head. The request's first line names the previous full-review head; its scope is the conflict resolution plus every new `main` hunk touching a reviewed path — not a full re-review. The reviewer stays independent.
-- The head created by merging `main` needs its own gate artifact and verdict; the previous verdict is void. Base freshness alone never needs a review.
-- Before dispatching the sync, read the original execution session's `contextPressure.pressureTokens`. If the session is idle or at a turn boundary and the reading is below its stop line (500k), send the sync to that same session — same stage, same session — with the task's first line stating it is a same-session continuation, and write the pressure reading in the dispatch log. Create a new session only when it is at or above the stop line, unavailable, or the sync would leave its original scope. A sync already under way is never interrupted and redone: finishing is cheaper than repeating (C4).
-- Record: old head, `main` head, overlapping files, conflict resolution, new head, pressure reading, the decision, delta scope, marker head, and the gate result.
+## Baseline sync and delta review
 
-### Host budget
+- A base advance is not a re-review. When the PR's target branch moves (`main`, or a Task PR's Plan branch), compare the reviewed paths with the target branch's new hunks: no shared path and no conflict → recheck the unchanged head (rerun the affected checks and let `pr-gate` re-evaluate the unchanged head; after a push to `main`, `base-recheck` re-adds `recheck`; after a Plan branch advance, manually re-add `recheck` to open Task PRs) and keep the existing verdict; the reviewed diff did not change.
+- A shared path or a conflict → merge the target branch into the PR branch (`git merge origin/main` or `git merge origin/<plan-branch>`, never rebase), resolve on the branch, rerun the checks the merge invalidates, and request a delta review at the new head. The request's first line names the previous full-review head; its scope is the conflict resolution plus every new target-branch hunk touching a reviewed path — not a full re-review. The reviewer stays independent.
+- The head created by merging the target branch needs its own gate artifact and verdict; the previous verdict is void. Base freshness alone never needs a review.
+- Before dispatching the sync, read the original execution session's `contextPressure.pressureTokens`. If the session is idle or at a turn boundary and the reading is below its stop line ([Context caps](#context-caps)), send the sync to that same session — same stage, same session — with the task's first line stating it is a same-session continuation, and write the pressure reading in the dispatch log. Create a new session only when it is at or above the stop line, unavailable, or the sync would leave its original scope. A sync already under way is never interrupted and redone: finishing is cheaper than repeating (C4).
+- Record: old head, target branch head, overlapping files, conflict resolution, new head, pressure reading, the decision, delta scope, marker head, and the gate result.
+
+## Host budget
 
 - At most two heavy execution sessions per host. An AgentTeam root session, a cowork master session, and any session above 100k context are heavy; the third heavy stage goes to the second host or waits, and coupled work serializes.
 - The second host listens on `127.0.0.1:3081` over an SSH tunnel to the second machine's web profile (one example: a launcher with an 8GB heap, a LaunchAgent, and an owner-provided token helper; the helper's name is machine-side and not part of this repository). It qualifies only with a clone at the same commit, the same profile and plugins, owner credentials, and a tunnelable inspector.
 - The hosts keep independent session stores; never open the same session on both. Record the host, WS, workspace path, and token for each stage.
 - The main host opens no new session once its footprint reaches 2.5–3GB. With no usable second host, run stages serially instead of overloading one host.
-- One heavy command runs at a time across the host and CI, arbitrated by `/tmp/dsh-cowork-heavy.lock`; never delete another run's lock to unblock a stage — wait, or do non-heavy work and check the lock first.
+- One heavy command runs at a time across the host and CI, arbitrated by `/tmp/dsh-cowork-heavy.lock`; never delete another run's lock or kill a process you did not start — wait, or do non-heavy work and check the lock first. Lock mechanics and process cleanup belong to [heavy-run.md](../../../docs/heavy-run.md).
 
-### Merge handoff
+## Review and merge
 
-- Merge only on an explicit user instruction, and treat a high-sensitivity path (tools, guards, e2e, workflows, testing policy, skills) as needing its own approval. A stage's completion is not merge authorization.
-- Review the current head with an independent reviewer. The reviewer model and effort follow the route chosen at review start in [dispatcher.md §四「评审路由」](../../orchestration/dispatcher.md#评审路由). A new commit needs a new verdict; a base advance follows the baseline sync rule above. Wait for `pr-gate` (static, unit, and heavy as `scope` requires) on the final head; merging is a manual maintainer action with `gh pr merge --merge` (no auto, no admin), then confirm the main commit and the `base-recheck` run on `main`.
-- The verdict is published by the review session. A read-only reviewer that cannot post it has the dispatcher repost it, and the repost body names the source: `转贴自 <会话 id>`; The review marker is a local record, not a CI check; no gate reads it.
-- Roll back by reverting the merge commit through a PR; never reset or rewrite pushed history.
+- Default is a manual merge by the owner. Only two cases allow a session to merge:
+  - the owner names merge permission in the current authorization for this run, within the scope named;
+  - the owner starts super mode, which delegates authorization and merge execution to the dispatcher or the AgentTeam captain.
+- Execution sessions and team members never merge; they hand the PR, head, and checks to the dispatcher or the owner.
+- Both session-merge cases still require the current-head conditions and respect the hand-to-owner PR categories in [references/review-and-merge.md](references/review-and-merge.md#merge-handoff). A previous run's permission, a stage not forbidding a merge, or a green gate is not authorization.
+- High-sensitivity paths need the owner's separate approval: `tools/**`, guards, E2E, workflows (`.github/**`), the testing policy, skills, concurrency or storage, security, and merge rules. The current authorization must explicitly include that PR, and the super-mode delegation above does not include it.
+- Independent review, verdict publication, review rounds, reviewer routing, and the merge and rollback steps live in [references/review-and-merge.md](references/review-and-merge.md). The implementer never reviews its own change; a new commit needs a new verdict; a base advance follows [Baseline sync and delta review](#baseline-sync-and-delta-review).
 
-### Auto-merge by the dispatcher (调度会话自动合并)
+## Dispatch and AgentTeam
 
-This section is the only exception to the manual-merge rule, and it is narrower than a blank check.
+Dispatch, observation, approval-boundary, report, stop, and environment rules live in [references/dispatch.md](references/dispatch.md); the commands live in [assets/dispatcher.md](assets/dispatcher.md). AgentTeam profile choice, DAG, isolation, rotation, evidence, delivery, and plugin limits live in [references/agent-team.md](references/agent-team.md).
 
-- **Precondition.** The user names auto-merge in the current authorization for this run. "The stage did not forbid it", a previous run's permission, or a green gate is not that authorization; without the sentence, every merge stays manual.
-- **Conditions on the current head.** `pr-gate` success (static, unit, and heavy as `scope` requires); an independent review verdict `pass` recorded on the current head, with no open finding; `gh pr view <n> --json mergeable` reports `MERGEABLE`. A new commit resets every condition.
-- **Hand it to the owner instead** when the PR raises any budget, threshold, coverage floor, or score floor; deletes or relaxes a check; changes a `docs/KNOWN_ISSUES.md` row marked 人工决策; or its verdict was not published by the review session itself (a repost missing `转贴自 <会话 id>`).
-- Merge with `gh pr merge --merge` (never `--auto`, never admin), record the merge commit in the dispatch log, and confirm the new `main` commit. Nothing here authorizes a branch deletion, a force push, or a revert of the merge.
+## When it fails
 
-### Dispatch log
+- Diagnose a repeated identical failure with [failure-triage](../failure-triage/SKILL.md); the root hard rule owns the retry limit.
+- A red gate is reported red: name the failing check and what was tried; never disable it, weaken it, or claim green. If the contract cannot be met honestly, amend it and record why.
+- Missing authorization stops the work and produces a question with options; an approval answers only the question asked, not a retry, a wider scope, or a merge.
 
-One human-readable log per run, at `.dsh-cowork/orchestration/<run-id>/dispatch-log.md` (gitignored). It records the narrative the permission log cannot:
+## References
 
-- header: run id, date, host pid and inspector WS, repository root;
-- a stage table: stage id, session id, title, branch, worktree, PR, final head, review marker head, merge commit, status;
-- decisions: timestamp, what was decided, why, and who decided it;
-- permission switches: time, session, old → new value, caller (the machine-readable copy is `permission-log.jsonl`; the log never replaces it);
-- exceptions and approvals: the exact action the owner approved, when, and its scope; a failed check or blocked lane with the reason.
-
-The permission log is the auditable half and the closeout check reads it; the dispatch log is where a reader learns why.
-
-Per-stage metric fields (model and effort, execution-session and total-step counts, step-20 and peak context, cost, first-round review findings, review rounds, and the pre-push local fallow result) are owned by [§八「调度日志」](../../orchestration/dispatcher.md#调度日志); `scripts/orchestration/session-stats.mjs` generates them from the `scripts/orchestration/session-pricing.json` price table. Do not restate that field list or its thresholds here.
-
-### Report
-
-Use the stage report format: stage, status, branch and PR, head, commands with exit codes, review round and marker head, artifacts, profile check, next-stage input, and unverified items. Name every check that did not run. Cost and session statistics belong to the [调度日志 metrics](../../orchestration/dispatcher.md#调度日志): generate them with `scripts/orchestration/session-stats.mjs` and the `scripts/orchestration/session-pricing.json` price table; an executing session never reports its own cost.
-
-`inspect` returns event types and times but no message text, and the dispatcher does not read transcripts. The stage therefore writes its report to `.dsh-cowork/orchestration/<run>/reports/<stage>.md` and replies with the stage id, status, PR, head, and that path — not a second copy of the text.
+- [references/dispatch.md](references/dispatch.md): Single session, dispatcher rules, parallel waves, approval boundary, reading order, dispatch log/report, stop conditions, environment and safety.
+- [references/review-and-merge.md](references/review-and-merge.md): independent review, review rounds, reviewer routing, merge handoff, failure reporting.
+- [references/agent-team.md](references/agent-team.md): AgentTeam fit, profile, DAG, scan, isolation, rotation, evidence, delivery, plugin limits.
+- [assets/dispatcher.md](assets/dispatcher.md): executable dispatcher prompt; [assets/stages/TEMPLATE.md](assets/stages/TEMPLATE.md): stage fields; [assets/README.md](assets/README.md): asset and script index.
 
 ## Verification
 
-- `node scripts/orchestration/dsh-orch.mjs targets/where/list` reaches the host and lists the session.
-- `node scripts/orchestration/event-watch.mjs --once --dry-run` stays silent on a normal session.
+- `node .agents/skills/dispatcher-sessions/scripts/dsh-orch.mjs targets/where/list` reaches the host and lists the session.
+- `node .agents/skills/dispatcher-sessions/scripts/event-watch.mjs --once --dry-run` stays silent on a normal session.
 - `npm run check:repo-rules` passes before a stage report is accepted as complete.
 - `gh pr view <n> --json state,headRefOid,mergeable`, `gh pr checks <n>`, and the gate status agree with the report; a review marker's head equals the current head.
 - After a merge, `git log --oneline -5 origin/main` contains the merge commit and the `base-recheck` job has run on the new main.

@@ -479,7 +479,7 @@ M6 只改引擎，不碰 CI；M7 接入 heavy 通道与两机 nightly，前提�
 
 沿用 [V0.5 计划 §7](../v0.5/PLAN.md#7-每一步的执行协议) 与 [agent-teams.md](../../agent-teams.md)，加以下几条：
 
-1. 派单用 [阶段模板](../../../.agents/orchestration/stages/TEMPLATE.md)，各步的派单卡在 [V06_HANDOFF.md](handoff/V06_HANDOFF.md)。
+1. 派单用 [阶段模板](../../../.agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md)，各步的派单卡在 [V06_HANDOFF.md](handoff/V06_HANDOFF.md)。
 2. 用参考代码的步骤（T2–T5）按 §4.3 执行，PR 描述写取舍。
 3. 改不变量的步骤先让检查变红（或复现变绿），再修，红→绿过程写进 PR。
 4. 模型可见的改动（预设、工具描述、工具 schema）必须 `transcripts:record` 带决策记录；live 不可用时写 `blocked`，不写通过。

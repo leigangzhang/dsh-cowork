@@ -151,15 +151,15 @@
       "reason": "decision records and their templates; internal history, not a guide"
     },
     {
-      "pattern": ".agents/orchestration/README.md",
+      "pattern": ".agents/skills/dispatcher-sessions/assets/README.md",
       "reason": "index and install steps for the repository's orchestration assets; agent-facing contributor tooling, not user-facing guidance"
     },
     {
-      "pattern": ".agents/orchestration/dispatcher.md",
+      "pattern": ".agents/skills/dispatcher-sessions/assets/dispatcher.md",
       "reason": "the dispatcher session prompt: responsibilities, host inspector discovery, stage dispatch, observation, approvals, and stop conditions; read only by the dispatcher agent"
     },
     {
-      "pattern": ".agents/orchestration/stages/TEMPLATE.md",
+      "pattern": ".agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md",
       "reason": "stage task template with fields, fixed delivery order, and a placeholder example; filled copies are run records, not published pages"
     },
     {
@@ -179,8 +179,24 @@
       "reason": "UI review method and judgment cases loaded by the client-ui-review skill; internal guidance for contributors, not a user-facing guide"
     },
     {
+      "pattern": ".agents/skills/dispatcher-sessions/references/*",
+      "reason": "dispatch, review/merge, and AgentTeam rules loaded by the dispatcher-sessions skill; internal process guidance for sessions and team members, not a user-facing guide"
+    },
+    {
       "pattern": ".agents/skills/prose-standard/references/examples.md",
       "reason": "prose-standard calibration examples loaded by the writing skill; internal guidance for contributors, not a user-facing guide"
+    },
+    {
+      "pattern": ".agents/skills/trim-cot-leakage/references/recall-batteries.md",
+      "reason": "grep recall patterns loaded by the trim-cot-leakage skill; internal guidance for contributors, not a user-facing guide"
+    },
+    {
+      "pattern": ".agents/skills/trim-cot-leakage/references/examples.md",
+      "reason": "calibration examples and overcorrection traps loaded by the trim-cot-leakage skill; internal guidance for contributors, not a user-facing guide"
+    },
+    {
+      "pattern": ".agents/skills/write-docs/references/structure-and-style.md",
+      "reason": "page-order, progression, and controlled-English reference loaded by the write-docs skill; internal guidance for contributors, not a user-facing guide"
     },
     {
       "pattern": "docs/KNOWN_ISSUES.md",
@@ -188,7 +204,7 @@
     },
     {
       "pattern": "docs/agent-teams.md",
-      "reason": "project rule for who executes a change: the three run modes, the rules shared by all of them, the AgentTeam DAG and worktree isolation, context rotation, evidence and review, and delivery; internal guidance for sessions and team members, not a user-facing guide"
+      "reason": "pointer page that keeps the six headings frozen links target; the run-mode, dispatch, review, and AgentTeam rules live in the dispatcher-sessions skill"
     },
     {
       "pattern": "docs/github-workflow.md",

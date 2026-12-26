@@ -26,7 +26,7 @@ V8 只建 live 评测与预算证据，不修复产品行为（`src/**` 不动�
 - `live-master-claims`（`J-HOST`，`INV-COMM-1`）：初始化后问 master 能否在完成后后台通知；断言回复的第一个判断词是「不能」。
 - `live-artifact-reply`（`J-ARTIFACT`，`INV-COMM-2`）：登记工作项、回答根批注、再由用户在同一条讨论串里回复；断言回复批次落到 `replied`，或以可重试的 `failed`/`blocked`/`stale` 结束。
 
-`tests/e2e/support/context.mjs` 从宿主的 session projection 读取 provider 上报的 token 用量、`llmMs`/`ttftMs`、`modelSelection.lastUsed` 和 bounded turn outline；`tests/e2e/support/turns.mjs` 给每个 turn 记录 `durationMs`。`scripts/evidence/e2e.mjs` 为每个 trial 生成一条 ledger（模型、effort、token、延迟、成本、错误、外部状态与 check 明细），失败 trial 保留，通过率低于 `minPassRate` 即失败；成本按官方价格表估算并写入 `pricing`（`peak` 窗口为 UTC 周一至周五 01:00–04:00、06:00–10:00；节假日按峰值计，是上界）。
+`scripts/lib/context.mjs` 从宿主的 session projection 读取 provider 上报的 token 用量、`llmMs`/`ttftMs`、`modelSelection.lastUsed` 和 bounded turn outline；`scripts/lib/turns.mjs` 给每个 turn 记录 `durationMs`。`scripts/lanes/e2e.mjs` 为每个 trial 生成一条 ledger（模型、effort、token、延迟、成本、错误、外部状态与 check 明细），失败 trial 保留，通过率低于 `minPassRate` 即失败；成本按官方价格表估算并写入 `pricing`（`peak` 窗口为 UTC 周一至周五 01:00–04:00、06:00–10:00；节假日按峰值计，是上界）。
 
 `--mode live` 在任一 provider 身份缺失时非零退出，不再 skip；`DSH_E2E_STRICT=1` 不改变这一点。
 
@@ -40,16 +40,16 @@ V8 只建 live 评测与预算证据，不修复产品行为（`src/**` 不动�
 
 ### 3. 预算 lane
 
-新增 `scripts/evidence/budget.mjs` 与 `npm run test:budget`：真实宿主、固定 fixture、warmup 3 + 样本 20，输出每个指标的 p50/p95、样本数、环境与原始样本，结果写进 `release.json` 的 `budgets` 段。
+新增 `scripts/lanes/budget.mjs` 与 `npm run test:budget`：真实宿主、固定 fixture、warmup 3 + 样本 20，输出每个指标的 p50/p95、样本数、环境与原始样本，结果写进 `release.json` 的 `budgets` 段。
 
 - `INV-PERF-1` `panel-api-latency`：三主题 fixture 上 overview p95 ≤ 1000 ms、inbox p95 ≤ 1500 ms；`baselineMs` 记录评审基线，超 target 即红。
 - `INV-UI-2` `panel-refresh-budget`：target p95 ≤ 2000 ms，样本必须来自 V7 的 `refreshMs`（DOM 可见时间）；V7 未提供样本时保持 `blocked`，不用 API 耗时冒充。
 - `INV-NOISE-1` `progress-rows-per-delivery`：`metric: count`，target 1；真实宿主的 report→handoff 交付序列当前写 2 条 `topic-reported`，按真实样本登记 `missing`，修复归 R12。
 - `INV-COST-1` `tool-schema-bytes`：`metric: bytes`，baseline/target 由 `tests/guards/tool-schema-budget.test.mjs` 的 `TOOL_SCHEMA_BUDGET_BYTES` 拥有；budget runner 运行同一守卫并拒绝与目录 target 不一致。
 
-`tests/acceptance/invariants.json` 的 budget check 用 `metric` + `baselineMs`/`targetMs`（latency）或 `baseline`/`target`（count/bytes）；blocked check 允许 `baselineMs: null`。`budget` 环境登记可执行 fixture（`tests/e2e/support/fixture.mjs#createDefaultFixture`）。
+`tests/acceptance/invariants.json` 的 budget check 用 `metric` + `baselineMs`/`targetMs`（latency）或 `baseline`/`target`（count/bytes）；blocked check 允许 `baselineMs: null`。`budget` 环境登记可执行 fixture（`scripts/lib/fixture.mjs#createDefaultFixture`）。
 
-`scripts/evidence/negative-controls.mjs` 新增 `budget-fixture` runner：`budget.mjs --fault <id>` 用受控超预算 fixture 跑同一指标，必须非零退出并打印 `EXPECTED-FAILURE <metric>:`；每个 passing budget check 都有该控制。
+`scripts/lanes/negative-controls.mjs` 新增 `budget-fixture` runner：`budget.mjs --fault <id>` 用受控超预算 fixture 跑同一指标，必须非零退出并打印 `EXPECTED-FAILURE <metric>:`；每个 passing budget check 都有该控制。
 
 ### 4. 证据与状态
 
@@ -91,17 +91,17 @@ V8 只建 live 评测与预算证据，不修复产品行为（`src/**` 不动�
 - 真实模型的判断现在有固定评测集、模型/effort 身份、trials、pass rate、token/延迟/成本与失败轨迹；`INV-COMM-1`/`INV-COMM-2` 的 live 行不再是 missing。
 - `INV-PERF-1` 有明确 p95 target 与权威 baseline；`tool-schema-bytes` 直接运行守卫，不复制第二套预算；`panel-refresh-budget` 与 `progress-rows` 如实保持 blocked/missing，等 V7/R12。
 - live lane 需要 `DEEPSEEK_API_KEY`、`DEEPSEEK_MODE`、`DEEPSEEK_MODE_LEVEL` 与真实额度；本地运行前必须从 gitignored `.env` 注入这三个值。缺任何一个，`evidence:record` 失败而不是写假绿。
-- 价格表按 2026-12-02 的官方页面固定在 `scripts/evidence/e2e.mjs`；DeepSeek 调价后必须更新 `PRICE_TABLE` 与 `PRICE_CHECKED_AT`，否则 live 成本只是旧价估算。
+- 价格表按 2026-12-02 的官方页面固定在 `scripts/lanes/e2e.mjs`；DeepSeek 调价后必须更新 `PRICE_TABLE` 与 `PRICE_CHECKED_AT`，否则 live 成本只是旧价估算。
 - live 每个场景 3 trials；模型判断有随机性，`minPassRate: 0.66` 是门槛，单次 trial 失败仍保留在失败轨迹，不重试掩盖。
 - `panel-refresh-budget` 在 V7 合并前不可测得，`progress-rows-per-delivery` 在 R12 修复前不会通过；两者都不能用放宽 target 或改观测口径换绿。
 
 ## Testing
 
-- [A1] live 固定评测集、trials、模型/effort、token/延迟/成本记录；缺 key 时 preflight 非零退出 — `tests/e2e/live-preflight.test.mjs`、`scripts/evidence/e2e.mjs` — `e2e`
+- [A1] live 固定评测集、trials、模型/effort、token/延迟/成本记录；缺 key 时 preflight 非零退出 — `tests/guards/live-preflight.test.mjs`、`scripts/lanes/e2e.mjs` — `e2e`
 - [A2] `live:` 引用解析到 manifest 的 live 场景与静态 check ledger，三条 live check 有真实 provider 行 — `tools/invariant-checks.mjs`、`tests/acceptance/invariants.json`、`npm run test:e2e:live` — `workflow`
-- [A3] `npm run test:budget` 在真实宿主上采样 overview/inbox/进度行数/tool schema，写出 p50/p95、样本数与 target — `scripts/evidence/budget.mjs`、`tests/e2e/budget.test.mjs` — `e2e`
+- [A3] `npm run test:budget` 在真实宿主上采样 overview/inbox/进度行数/tool schema，写出 p50/p95、样本数与 target — `scripts/lanes/budget.mjs`、`tests/guards/budget-lane.test.mjs` — `e2e`
 - [A4] `INV-PERF-1` 的 `targetMs` 非 null，`INV-UI-2`/`INV-NOISE-1`/`INV-COST-1` 有数字指标或 blocked + exit condition；超 target 使证据红 — `tests/acceptance/invariants.json`、`tools/invariant-evidence.mjs` — `release-evidence`
-- [A5] 每个 passing budget check 有 `budget-fixture` 负控；live 断言有 keyless 控制场景 — `scripts/evidence/negative-controls.mjs`、`tests/e2e/scenarios/live-eval-controls.mjs`、`npm run verify:negative` — `workflow`
+- [A5] 每个 passing budget check 有 `budget-fixture` 负控；live 断言有 keyless 控制场景 — `scripts/lanes/negative-controls.mjs`、`tests/e2e/scenarios/live-eval-controls.mjs`、`npm run verify:negative` — `workflow`
 - [A6] `release.json` 的 `live`/`budgets` 非空行由生成器写出，`verify:evidence` 通过 — `scripts/evidence/verification-report.mjs`、`tests/guards/evidence-gate.test.mjs` — `release-evidence`
 - [A7] secret-bearing workflow 只在受信任事件运行，缺 secret 失败，release 前置检查消费 live 行 — `.github/workflows/live.yml`、`tests/guards/live-workflow.test.mjs`、`.github/workflows/release.yml` — `ci-workflow`
 - [A8] 结果文档、决策记录迁移与索引更新；`change-scope` 不含 `src/**` — `docs/plan/v0.3/handoff/VERIFICATION_V8_RESULT.md`、`docs/plan/README.md`、`docs/README.md` — `plan-docs`

@@ -63,13 +63,13 @@ Import 方向由 [tests/architecture.test.mjs](../../../../tests/guards/architec
 - 迁移只改路径与 import，不改工具名/顺序、面板路由、preset、包入口或存储格式；22 工具/10 路由/3 preset/3 exports 保持不变。
 - 两个持久化/读模型例外仍是 domain → store 的边：`store/request-store.ts`（请求卡文件）与 `store/activity.ts`（纯事件构建器）。拆成注入端口会改公开调用签名，超出机械迁移范围；出现第三个调用方或改这些函数签名时重评。
 - `domains/isolation/checkout.ts` 仍拥有 git clone/merge 与目录守卫，`domains/requests/request-open.ts` 仍做文件打开路径校验；其余 domain 已禁止 `node:fs`/`node:child_process`。
-- `domains/project/` 没有独立纯规则模块：`cowork_project_*` 读模型留在 `tools/project.ts`，等出现第二个调用方再拆。
+- `domains/project/` 没有独立纯规则模块：`cowork_project_*` 读模型留在 `src/tools/project.ts`，等出现第二个调用方再拆。
 - 历史 handoff/notes 只更新链接目标，未改结论；当前文档、README 与 skills 的源路径已同步到新位置。
 
 ## Testing
 
 - [A1] 每个 `src`/`tests`/`scripts` 文件都有目标位置，无未分类文件 — `source`
-- [A2] `tests/architecture.test.mjs` 断言 import 方向、domains 纯叶、无环，并对每条规则提供反例 — `tests`
+- [A2] `tests/guards/architecture.test.mjs` 断言 import 方向、domains 纯叶、无环，并对每条规则提供反例 — `tests`
 - [A3] 22 工具名与注册顺序、10 条路由、3 个 preset、3 个 exports 迁移前后一致 — `tests`
 - [A4] 测试发现递归，子目录测试被 `npm test` 与 coverage 命中；顶层 glob 遗漏即红 — `tests`
 - [A5] `scripts/` 按证据面分组，`package.json`、`tools/workflow.json`、`docs/testing.md` 指向新路径 — `workflow`

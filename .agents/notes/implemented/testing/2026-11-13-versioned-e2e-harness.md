@@ -12,9 +12,9 @@ Class: testing
 
 ## Decision
 
-**`tests/e2e/` 是场景的唯一入口。** `manifest.json` 声明场景 id、mode、summary 和覆盖键，`coverage-debt.json` 记录未覆盖项的排除理由，`scenarios/index.mjs` 是静态 registry（manifest 的 id 必须解析到同名模块），`support/` 提供宿主客户端、脚本化 provider、fixture、catalog 和版本判断。runner 是 `scripts/evidence/e2e.mjs`；`npm run test:e2e` 跑 keyless 场景，`npm run test:e2e:live` 跑观测性真实模型场景，`npm run test:e2e:bash` 跑观测性 host-bash 场景；heavy lane 的手动 workflow 执行 keyless 和 host-bash 两个 lane。`.dsh-cowork/e2e/<run>/` 只保存本次运行输出。
+**`tests/e2e/` 是场景的唯一入口。** `manifest.json` 声明场景 id、mode、summary 和覆盖键，`coverage-debt.json` 记录未覆盖项的排除理由，`scenarios/index.mjs` 是静态 registry（manifest 的 id 必须解析到同名模块），`support/` 提供宿主客户端、脚本化 provider、fixture、catalog 和版本判断。runner 是 `scripts/lanes/e2e.mjs`；`npm run test:e2e` 跑 keyless 场景，`npm run test:e2e:live` 跑观测性真实模型场景，`npm run test:e2e:bash` 跑观测性 host-bash 场景；heavy lane 的手动 workflow 执行 keyless 和 host-bash 两个 lane。`.dsh-cowork/e2e/<run>/` 只保存本次运行输出。
 
-**keyless 运行走真实宿主和公开 provider 配置。** runner 打包当前 `lib/`，用 `scripts/evidence/dsh-host-session.mjs` 在临时 `DSH_HOME` 安装并启动 `dsh web`，通过 `llm-deepseek.baseURL` 把真实 adapter 指向本机脚本化 Anthropic Messages 服务；场景通过宿主 Remote API 创建/唤醒真实会话，用带会话 cookie 的 HTTP 调面板路由。每个场景使用独立 git fixture；等待是状态轮询加 bounded deadline；场景超时会停止整轮，fixture 和宿主不会交给下一场景；临时宿主、profile、fixture 和 npm 缓存都在 `finally` 删除。
+**keyless 运行走真实宿主和公开 provider 配置。** runner 打包当前 `lib/`，用 `scripts/lib/dsh-host-session.mjs` 在临时 `DSH_HOME` 安装并启动 `dsh web`，通过 `llm-deepseek.baseURL` 把真实 adapter 指向本机脚本化 Anthropic Messages 服务；场景通过宿主 Remote API 创建/唤醒真实会话，用带会话 cookie 的 HTTP 调面板路由。每个场景使用独立 git fixture；等待是状态轮询加 bounded deadline；场景超时会停止整轮，fixture 和宿主不会交给下一场景；临时宿主、profile、fixture 和 npm 缓存都在 `finally` 删除。
 
 **覆盖矩阵从公开面源码推导。** `tools/e2e-coverage.mjs` 从 `tests/support/public-surface.mjs` 取工具和路由、从 `src/platform/presets.ts` 取 preset、从 `src/store/schema.ts` 取生命周期状态。矩阵只列有公开写路径的 work-item 状态；`abandoned` 是 store/panel 可读但没有公开写入口的保留值，排除理由写在检查模块。每个键必须由 keyless 场景覆盖，或在 `coverage-debt.json` 里带 reason 与 exitCondition；live-model 覆盖不计入 keyless 覆盖。
 

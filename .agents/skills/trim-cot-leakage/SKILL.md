@@ -1,6 +1,6 @@
 ---
 name: trim-cot-leakage
-description: Use when auditing or fixing prose that reads like a leaked reasoning transcript — dead session citations, change narration such as "used to", stack or review vantage, reviewer-addressed justifications, control-flow narration, or hedges left over from planning.
+description: Use when auditing, fixing, or suspecting — even before confirming — that prose anywhere, such as Markdown, comments, JSDoc, prompts, diagnostics, docs, or UI text, reads like a leaked reasoning transcript — dead session citations, change narration such as "used to", stack or review vantage, reviewer-addressed justifications, control-flow narration, or planning hedges, including text written or edited alongside a code change.
 ---
 
 # Trim leaked reasoning
@@ -11,8 +11,9 @@ Leakage is prose whose **vantage is the authoring session rather than the reposi
 
 ## When to use
 
-- Auditing comments, JSDoc, READMEs, or decision records.
+- Auditing, fixing, or suspecting prose in any carrier — Markdown, comments, JSDoc, prompts, diagnostics, docs, or UI text — that may read like a leaked session.
 - After an agent has written prose, before accepting it.
+- When you suspect residue but have not confirmed it; run a calibrated pattern or read the passage before deciding.
 - Any time a document references something a fresh reader cannot resolve.
 
 ## How
@@ -39,7 +40,7 @@ Leakage is prose whose **vantage is the authoring session rather than the reposi
 - measured bounds calibrating a constant;
 - runtime old/new states ("the old connection drains before the new one accepts" — that is lifecycle, not history).
 
-**Calibrate every probe before trusting it.** This is the step that gets skipped. Before running a search pattern, confirm it matches a **known positive** and does **not** match a **near-miss negative**. A pattern that silently matches nothing looks exactly like a clean corpus, and a pattern that matches everything gets ignored. Read the densest prose in scope without a pattern in hand as well: the probes are aids, not the definition.
+**Calibrate every probe before trusting it.** This is the step that gets skipped. Before running a search pattern, confirm it matches a **known positive** and does **not** match a **near-miss negative**. A pattern that silently matches nothing looks exactly like a clean corpus, and a pattern that matches everything gets ignored. Read the densest prose in scope without a pattern in hand as well: the probes are aids, not the definition. Start with the `grep -rnE` batteries in [references/recall-batteries.md](references/recall-batteries.md), and judge hits against [references/examples.md](references/examples.md).
 
 ## Verification
 

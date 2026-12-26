@@ -644,7 +644,7 @@ const SUPERVISED_ALTERNATIVES: Readonly<Record<SupervisedFinding, string>> = Obj
   'secret-path': '读写凭据路径被拒绝：`.env`、`~/.ssh`、`~/.dsh/**` 与 token 文件不属于执行会话范围。需要其中的信息时交给调度会话或用户。',
   'service-control': '`launchctl` / `systemctl` / `crontab` 被拒绝：修改本机服务或计划任务超出阶段授权。交给调度会话或用户。',
   'host-inspector': '连接宿主 inspector 或调试地址（如 `127.0.0.1:9230`、`ws://`）被拒绝：执行会话不能读取或改宿主状态，包括自行提权、改名或代答审批。宿主操作交给调度会话。',
-  orchestrator: '运行 `scripts/orchestration/dsh-orch.mjs` 被拒绝：宿主编排属于调度会话。执行会话用 `git`、`gh` 与仓库内命令完成本步；需要新会话或改标题时交给调度会话。',
+  orchestrator: '运行 `.agents/skills/dispatcher-sessions/scripts/dsh-orch.mjs` 被拒绝：宿主编排属于调度会话。执行会话用 `git`、`gh` 与仓库内命令完成本步；需要新会话或改标题时交给调度会话。',
   'approval-ledger': '直接读写 `.dsh-cowork/gates/approvals.json` 被拒绝：审批账本只由 `cowork_approval_*` 工具与 `gates heavy:rerun` 维护。需要审批时把请求交给调度会话。',
 })
 

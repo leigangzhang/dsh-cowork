@@ -1,6 +1,10 @@
 # Rejected: <topic>
 
-> Copy this file to `.agents/notes/rejected/<yyyy-mm-dd>-<module>-<slug>.md`. A rejected record is a **proposal frozen at the moment it lost**: the verdict is the reason it is kept, and the body stays as it was proposed — do not rewrite it into a retrospective.
+Status: rejected
+Date: <yyyy-mm-dd, the day the topic was first proposed>
+Class: feature | bug-fix | simplification | architecture | process | testing
+
+> Copy this file to `.agents/notes/rejected/<class>/<yyyy-mm-dd>-<slug>.md`. A rejected record is a **proposal frozen at the moment it lost**: the verdict is the reason it is kept, and the body stays as it was proposed — do not rewrite it into a retrospective. Records dated 2026-12-01 or later also add `## Invariant impact` between `## Proposal` and `## Alternatives considered`, written like the implemented template.
 
 ## Problem
 

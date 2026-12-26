@@ -15,14 +15,14 @@ V0.5 之前，编排资产放在仓库外的 `~/dsh-playgroud/dsh-config`：调�
 
 ## Decision
 
-`.agents/orchestration/` 是编排资产的唯一源文件目录，`scripts/orchestration/` 是安装与观察入口：
+`.agents/skills/dispatcher-sessions/assets/` 是编排资产的唯一源文件目录，`.agents/skills/dispatcher-sessions/scripts/` 是安装与观察入口：
 
-- [`dispatcher.md`](../../../../.agents/orchestration/dispatcher.md) 是可选用的调度会话提示词：职责、宿主 inspector 发现、`targets` / `where` / `list` / `inspect` / `create` / `prompt` 用法、一阶段一执行会话、30 万换会话 / 40 万硬停、审批转交、阶段边界只读复核、报告格式和停止条件。它不复述执行阶段的规则，也不带具体机器路径、端口或阶段列表。
-- [`stages/TEMPLATE.md`](../../../../.agents/orchestration/stages/TEMPLATE.md) 固定五个字段（目标、输入、预先授权的动作、完成检查、报告格式），并把「仓库内改动与 PR 在前，仓库外写入在后」写成固定顺序（PC13）。模板只引用仓库里存在、现在能跑的命令；计划中的检查不写成已存在（PC12）。
-- [`profiles/agent-teams.patch.yml`](../../../../.agents/orchestration/profiles/agent-teams.patch.yml) 从 `dsh-config` 的 `- id: agent-teams` 条目迁入，保留 provider、模型档位、tool policy、9 个 profile 和协议语义；去掉机器路径、会话编号、`.bak` 约定和 50 万 / 80 万旧阈值，轮换阈值改为 30 万 / 40 万，与 [docs/agent-teams.md](../../../../docs/agent-teams.md) 一致。
-- [`apply-profile.mjs`](../../../../scripts/orchestration/apply-profile.mjs) 是 `apply-agent-teams.py` 的 Node ESM 重写：默认只写 web profile，`--profile desktop|all` 才写 desktop，`--profile-file <path>` 指向副本；写入前备份为 `<path>.bak-sync-<时间戳>`；只替换 agent-teams 条目自身区间，其他顶层条目与它们的注释保持原样。`--check` 解析条目的 YAML 值再比较，不做文本比较，因此 DSH 重排注释不影响结论。解析器只覆盖该条目用到的 YAML 子集（块映射 / 序列、`|` 与 `|-` 块标量、单行与多行 flow 集合、注释、引号、布尔、null、数字），遇到其他写法直接失败而不是猜测。
-- [`dsh-orch.mjs`](../../../../scripts/orchestration/dsh-orch.mjs) 从 `dsh-config` 迁入：只通过宿主 Node inspector 调用根 `sessionController`，保留 `targets`、`where`、`list`、`inspect`、`create`、`prompt`、`cancel` 与退出码 0/1/2/3；去掉旧会话 id、固定时区和示例端口；`where` 返回 pid、execPath、cwd、profile 与包路径，不返回 argv。
-- [`event-watch.mjs`](../../../../scripts/orchestration/event-watch.mjs) 取代 600 秒定时巡检：有界轮询加退避，正常时不输出、不投递；异常（新的 `turn/end`、审批挂起、20 分钟无新事件、上下文到 30 万 / 40 万）才用 `sc.prompt` 给调度会话发一条有界摘要。只用已核实的 `list`、`inspect`、`prompt`；上下文占用读与 `session:cost` 相同的只读投影缓存。宿主目前没有会话事件订阅，文件头写明何时重估这一实现。
+- [`dispatcher.md`](../../../../.agents/skills/dispatcher-sessions/assets/dispatcher.md) 是可选用的调度会话提示词：职责、宿主 inspector 发现、`targets` / `where` / `list` / `inspect` / `create` / `prompt` 用法、一阶段一执行会话、30 万换会话 / 40 万硬停、审批转交、阶段边界只读复核、报告格式和停止条件。它不复述执行阶段的规则，也不带具体机器路径、端口或阶段列表。
+- [`stages/TEMPLATE.md`](../../../../.agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md) 固定五个字段（目标、输入、预先授权的动作、完成检查、报告格式），并把「仓库内改动与 PR 在前，仓库外写入在后」写成固定顺序（PC13）。模板只引用仓库里存在、现在能跑的命令；计划中的检查不写成已存在（PC12）。
+- [`profiles/agent-teams.patch.yml`](../../../../.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml) 从 `dsh-config` 的 `- id: agent-teams` 条目迁入，保留 provider、模型档位、tool policy、当时 9 个 profile 和协议语义（provider、fallback 与名单后来由 [2026-12-26 的 profile 收尾记录](2026-12-26-agentteam-profile-tuning.md) 调整）；去掉机器路径、会话编号、`.bak` 约定和 50 万 / 80 万旧阈值，轮换阈值改为 30 万 / 40 万，与 [docs/agent-teams.md](../../../../docs/agent-teams.md) 一致。
+- [`apply-profile.mjs`](../../../../.agents/skills/dispatcher-sessions/scripts/apply-profile.mjs) 是 `apply-agent-teams.py` 的 Node ESM 重写：默认只写 web profile，`--profile desktop|all` 才写 desktop，`--profile-file <path>` 指向副本；写入前备份为 `<path>.bak-sync-<时间戳>`；只替换 agent-teams 条目自身区间，其他顶层条目与它们的注释保持原样。`--check` 解析条目的 YAML 值再比较，不做文本比较，因此 DSH 重排注释不影响结论。解析器只覆盖该条目用到的 YAML 子集（块映射 / 序列、`|` 与 `|-` 块标量、单行与多行 flow 集合、注释、引号、布尔、null、数字），遇到其他写法直接失败而不是猜测。
+- [`dsh-orch.mjs`](../../../../.agents/skills/dispatcher-sessions/scripts/dsh-orch.mjs) 从 `dsh-config` 迁入：只通过宿主 Node inspector 调用根 `sessionController`，保留 `targets`、`where`、`list`、`inspect`、`create`、`prompt`、`cancel` 与退出码 0/1/2/3；去掉旧会话 id、固定时区和示例端口；`where` 返回 pid、execPath、cwd、profile 与包路径，不返回 argv。
+- [`event-watch.mjs`](../../../../.agents/skills/dispatcher-sessions/scripts/event-watch.mjs) 取代 600 秒定时巡检：有界轮询加退避，正常时不输出、不投递；异常（新的 `turn/end`、审批挂起、20 分钟无新事件、上下文到 30 万 / 40 万）才用 `sc.prompt` 给调度会话发一条有界摘要。只用已核实的 `list`、`inspect`、`prompt`；上下文占用读与 `session:cost` 相同的只读投影缓存。宿主目前没有会话事件订阅，文件头写明何时重估这一实现。
 - 开发以 web profile 为准：仓库只保存源文件，不保存安装后的副本；desktop 跟随，但只有显式参数才写。安装后用 `--check` 证明副本与源文件语义一致。
 - 三种运行模式、30 万 / 40 万上限的唯一规则写处仍是 [docs/agent-teams.md](../../../../docs/agent-teams.md)；本记录只在 profile 源文件里对齐这组数，运行模式本身的决策见 [N5-2](2026-12-07-three-run-modes-and-context-cap.md)。
 
@@ -56,9 +56,9 @@ V0.5 之前，编排资产放在仓库外的 `~/dsh-playgroud/dsh-config`：调�
 
 ## Testing
 
-- [A1] 在 web profile 的临时副本上运行 `node scripts/orchestration/apply-profile.mjs --profile-file <copy> --check` 先报 mismatch，安装后报 consistent；安装前后其他顶层条目逐字节相同、条目数不变 — `source`（`tests/orchestration/apply-profile.test.mjs`）
+- [A1] 在 web profile 的临时副本上运行 node scripts/orchestration/apply-profile.mjs --profile-file <copy> --check（这是当时的脚本路径；现在位于 .agents/skills/dispatcher-sessions/scripts/）先报 mismatch，安装后报 consistent；安装前后其他顶层条目逐字节相同、条目数不变 — `source`（`tests/orchestration/apply-profile.test.mjs`）
 - [A2] 语义比较忽略新增注释和键顺序，值从 8 改成 9 时报 mismatch；`--check` 不改文件、不写备份 — `source`（`tests/orchestration/apply-profile.test.mjs`）
 - [A3] `node --test tests/orchestration/event-watch.test.mjs` 证明正常会话不产生 alert；新 `turn/end`、审批挂起、20 分钟停滞、30 万 / 40 万各自只产生一次 alert，上下文回落后可再次告警 — `source`
 - [A4] 上下文占用从投影缓存读取；缺失或损坏时记为未知，不当作 0 — `source`（`tests/orchestration/event-watch.test.mjs`）
 - [A5] `npm run check` 通过：文档页仍有六个必需小节、预算 ≤ 2,000 词；新 Markdown 文件各有一条 internal 分类和一种 kind — `plan-docs`、`workflow`
-- [A6] `node scripts/orchestration/dsh-orch.mjs targets <port>` 与 `where <WS>` 实连当前宿主成功（`targets` exit 0、`where` 返回 pid 与 cwd）；CI 没有宿主，这一条在本地手工核对，标 unpinned — `source`
+- [A6] node scripts/orchestration/dsh-orch.mjs targets <port> 与 where <WS>（这是当时的脚本路径；现在位于 .agents/skills/dispatcher-sessions/scripts/）实连当前宿主成功（`targets` exit 0、`where` 返回 pid 与 cwd）；CI 没有宿主，这一条在本地手工核对，标 unpinned — `source`

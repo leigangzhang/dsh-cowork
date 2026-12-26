@@ -274,7 +274,7 @@
       ],
       "decisions": [
         ".agents/notes/implemented/architecture/2026-11-30-topic-branch-merge-to-main.md",
-        ".agents/notes/rejected/architecture/2026-11-30-tiered-review-isolated-reviewer.md"
+        ".agents/notes/implemented/process/2026-12-09-redesign-series-disposition.md"
       ],
       "sources": [
         "L2",
@@ -411,7 +411,7 @@
         "v0.7/L14"
       ],
       "decisions": [
-        ".agents/notes/rejected/architecture/2026-11-30-tiered-review-isolated-reviewer.md"
+        ".agents/notes/implemented/process/2026-12-09-redesign-series-disposition.md"
       ],
       "sources": [
         "H2"
@@ -562,8 +562,7 @@
         "v0.7/L14"
       ],
       "decisions": [
-        ".agents/notes/rejected/architecture/2026-11-30-event-log-source-of-truth.md",
-        ".agents/notes/rejected/architecture/2026-11-30-tiered-review-isolated-reviewer.md"
+        ".agents/notes/implemented/process/2026-12-09-redesign-series-disposition.md"
       ],
       "sources": [
         "L5",
@@ -719,7 +718,7 @@
         "v0.7/L6"
       ],
       "decisions": [
-        ".agents/notes/rejected/architecture/2026-11-30-event-log-source-of-truth.md"
+        ".agents/notes/implemented/process/2026-12-09-redesign-series-disposition.md"
       ],
       "sources": [
         "L5"
@@ -793,7 +792,7 @@
         "v0.7/L10"
       ],
       "decisions": [
-        ".agents/notes/rejected/architecture/2026-11-30-inbox-user-actor.md"
+        ".agents/notes/implemented/process/2026-12-09-redesign-series-disposition.md"
       ],
       "sources": [
         "L3"
@@ -895,7 +894,7 @@
         "v0.7/L10"
       ],
       "decisions": [
-        ".agents/notes/rejected/feature/2026-11-30-panel-live-updates.md",
+        ".agents/notes/implemented/process/2026-12-09-redesign-series-disposition.md",
         ".agents/notes/implemented/testing/2026-12-02-live-model-and-budgets.md"
       ],
       "sources": [
@@ -1113,7 +1112,7 @@
         "v0.7/L8"
       ],
       "decisions": [
-        ".agents/notes/rejected/architecture/2026-11-30-host-free-core-and-cli.md",
+        ".agents/notes/implemented/process/2026-12-09-redesign-series-disposition.md",
         ".agents/notes/implemented/architecture/2026-11-30-capability-consistent-presets.md",
         ".agents/notes/implemented/testing/2026-12-02-live-model-and-budgets.md"
       ],

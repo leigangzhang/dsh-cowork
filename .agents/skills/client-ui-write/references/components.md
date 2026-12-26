@@ -40,6 +40,14 @@ This table is the only catalog of the shared layer. Update it when adding or rem
 
 Geometric similarity is not a selection reason. Decide semantics, keyboard path and state set first, then the control's shape.
 
+## Feedback surfaces
+
+Choose feedback by message lifetime. Transient success or failure uses an app-level notice that survives the panel or tab that reported it: a deletion may close its source panel, so a notice owned by that panel disappears with it. Do not report pending states as notices. A failed operation keeps its visible data, and a failed deletion keeps its row. Query failures use an in-place notice with retry; field failures use inline validation. Keep a compact notice beside populated content; center a full error state only when the panel is empty. Prefer short plain-language messages, and omit the trailing full stop in Chinese notices of at most two sentences. Reserve space or overlay the notice so neighbours do not shift.
+
+## Loading states
+
+Lists use skeletons; other page-level loads use one centered bare spinner. Keep one loading treatment per page or component, including concurrent regions. Add loading text only when the surrounding context requires it.
+
 ## States and reachability
 
 - Every interactive primitive defines complete rules for default, hover, active, focus-visible and disabled; state a reason for any state it does not need.
@@ -52,3 +60,4 @@ Geometric similarity is not a selection reason. Decide semantics, keyboard path 
 - `npm run check:repo-rules` covers the executable parts: style guard, documentation links and primitive structure.
 - A shared primitive change is checked against every affected consumer per [review.md](../../client-ui-review/references/review.md) and runs `npm run test:browser`.
 - A new interactive primitive gets a behaviour test; do not assert CSS declarations only.
+- Feedback and loading states are judged in populated and empty panels, including concurrent regions and notices whose source panel can close.

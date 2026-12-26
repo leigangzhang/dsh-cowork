@@ -14,7 +14,7 @@ V0.6 的 G3 要求「变异测试可用且能失败」。今天仓库里只有 1
 
 ### 1. 引擎
 
-选方案 A：`scripts/evidence/mutation.mjs` 用 devDependency 里的 `typescript` 解析源码，按下面的算子表生成变异，复用 [negative-controls.mjs](../../../../scripts/lanes/negative-controls.mjs) 的复制树机制（复制 `src/`、`tests/`、`package.json`，`node_modules` 以符号链接共享），每个变异只跑基线覆盖证明会执行到该源文件的测试文件。
+选方案 A：`scripts/lanes/mutation.mjs` 用 devDependency 里的 `typescript` 解析源码，按下面的算子表生成变异，复用 [negative-controls.mjs](../../../../scripts/lanes/negative-controls.mjs) 的复制树机制（复制 `src/`、`tests/`、`package.json`，`node_modules` 以符号链接共享），每个变异只跑基线覆盖证明会执行到该源文件的测试文件。
 
 方案 A 的数字见第 8 节。它没有触发 §4.4 的任何一个切换条件：外推全量约 39 分钟（上限 60），引擎估计 750–850 行（上限 900）——探针核心 356 行（生成器 165、运行器 191），M2 再加改动行选择、缓存、账本、基线校验、棘轮和门禁接入约 400–500 行，不含测试。2026-12-09 的 D3 选择在探针数字下仍然成立。若 M2 的第一次全量运行实测超过 60 分钟，按 §4.4 重新报告用户，由用户决定改选 B，不自行切换。
 
@@ -170,7 +170,7 @@ B 的 1 个超时是 `routing.ts:162` 的 `i >= lowered.length`，它应当只�
 - 按改动的门禁依赖 `git diff` 的改动行映射；新增文件、重命名和纯格式改动要有单元测试覆盖，否则会漏变异或重复变异。
 - 选择缓存的键包含 Node 版本与源/测试文件内容；升级 Node 或改测试断言都会让缓存失效，这是有意的，不按时间过期。
 - 单变异进程启动是主要成本；并行会改变机器负载下的时长读数，账本记录 `machine.concurrency` 与机器，不跨并发度比较绝对值。
-- M2（2026-12-09，已交付）：`scripts/evidence/mutation.mjs` 与 `scripts/evidence/mutation/**`（算子、项目机制与选择、基线、引擎、自测）、`npm run test:mutation`（经 `scripts/dev/heavy-lock.mjs`）、`tools/mutation-baseline.json`、门禁 `mutation`（`pr`/`record`）与 `mutation-full`（`nightly`）、`tests/guards/mutation.test.mjs` 与 `check:self-test` 的两个反例。两个门禁在 M2 都是 `allowFailure: true`。
+- M2（2026-12-09，已交付）：`scripts/lanes/mutation.mjs` 与 `scripts/evidence/mutation/**`（算子、项目机制与选择、基线、引擎、自测）、`npm run test:mutation`（经 `scripts/dev/heavy-lock.mjs`）、`tools/mutation-baseline.json`、门禁 `mutation`（`pr`/`record`）与 `mutation-full`（`nightly`）、`tests/guards/mutation.test.mjs` 与 `check:self-test` 的两个反例。两个门禁在 M2 都是 `allowFailure: true`。
 - M2 的实现相对本记录的三处取舍：
   1. 测试选择先用导入图取候选测试，再用一次逐测试文件的带覆盖基线确认「哪些测试真的执行了被变异的行」。全量 220 个测试文件逐个跑基线要十分钟以上，而导入闭包会把只 import 未执行的文件也算进来；按行确认把每个变异要跑的测试压到实际执行该行的 1–6 个文件。代价是绕过相对 import、靠 spawn 子进程执行的测试不会被发现——这只会多出存活变异，不会造成假绿。
   2. 变异执行用最多 8 个 worker，每个 worker 一份复制树。单进程实测每个变异约 1.3 秒（M1 探针的 0.43 秒没有覆盖这里的测试选择与进程模型），串行全量会超出 §4.4 的 60 分钟上限；账本记录 `machine.concurrency`，不跨并发度比较绝对时长。

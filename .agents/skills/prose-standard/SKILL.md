@@ -1,6 +1,6 @@
 ---
 name: prose-standard
-description: Use when writing, reviewing, restoring, trimming, or auditing prose in this repository, including deciding where documentation or comments are required across Markdown, JSDoc, code and test comments, prompts, descriptions, diagnostics, and CLI or UI strings.
+description: Use when writing, reviewing, restoring, trimming, or auditing prose in comments, JSDoc, prompts, descriptions, diagnostics, CLI or UI strings, or Markdown — including text written or edited alongside a code change. Also use when deciding what contract a passage must state or whether a passage is required.
 ---
 
 # Prose standard
@@ -49,8 +49,10 @@ This is not a one-way shortening pass. Add or restore prose when code, types, an
 - **Internal comments:** orient non-local structure and obviously complicated local structure, including invariants, race ordering, ownership, security boundaries, and surprising failure behavior. Delete control-flow narration and code restatement.
 - **Module comments:** state the module's role, dependencies, responsibilities, and non-obvious architecture choices; link architecture choices to their owning explanation.
 - **Tests:** explain only non-obvious test design—why a fixture, assertion, platform accommodation, real entry path, or indirect observation is necessary. Delete walkthroughs and inventories.
+- **Cookbooks and runbooks:** give prerequisites, required actions, the real entry path, observable verification, and concise warnings; [heavy-run.md](../../../docs/heavy-run.md) is the example runbook.
 - **READMEs:** include the consumer contract: configuration, semantics, failures, limitations, extension points, and model-visible effects. Quote stable model-visible text owned by the package. Keep durable gaps and maintainer traps, not ordinary cleanup inventories. Follow [the documentation standard](../../../docs/AGENTS.md).
 - **Agent Notes:** retain unique rationale, mechanisms, alternatives, consequences, shipped verification evidence, and named coverage gaps. Implemented Agent Notes state shipped reality in the present tense; remove planning checklists, not evidence of what pins the decision.
+- **Postmortems:** keep sequence, evidence, causal chain, impact, and prevention; cut repeated persuasion and unrelated implementation detail; follow [the template](../../../docs/postmortem/TEMPLATE.md).
 - **Skills and agent instructions:** state behavioral guardrails and explicit scope limitations such as “guidance, not a script/checklist.” Keep the workflow concise and link its source of truth.
 - **Examples and configuration comments:** explain access limits, non-obvious wiring or load order, security stance, replay behavior, exceptions, and likely misuse. Do not narrate entries that the configuration already shows.
 - **Prompts and visible strings:** treat wording as behavior. For client UI copy, inspect text, accessibility names, tooltips, placeholders, and format templates together, then run the owning UI or contract test. English UI copy, including plugin `meta.title` and `meta.description`, uses sentence case: capitalize only the first word, proper nouns, and product names such as `Chrome DevTools`, `Git`, or `MCP` (`Git worktrees`, not `Git Worktrees`). Chinese copy keeps its own conventions. Update the owning runnable snapshot for model-visible text and repository-required GUI evidence. If the authorized scope has no owning scenario, leave the wording unchanged and report the deferral; do not silently fold it into a prose-only edit.
@@ -64,7 +66,7 @@ Preserve searchable mechanism names and meaningful modal, temporal, or negative 
 2. Read [the documentation standard](../../../docs/AGENTS.md) and the owning code or document before judging a passage. For calibration or unfamiliar cases, read [the distilled examples](references/examples.md).
 3. Inspect the requested scope, not only the largest files. Use searches and word counts to find candidates, then judge passages semantically.
 4. Classify each candidate as keep, add, trim, restore, restructure, or defer. Apply clear changes only when the task authorizes edits; do not manufacture edits to satisfy a deletion target.
-5. Update the owner before derivative artifacts. Re-check analogous passages after learning a new rule.
+5. Update the owner before derivative artifacts: trace every consumer—source JSDoc or a hand-written summary may feed a generated catalog or page—edit the owning source or scenario first, then regenerate every derivative so each extracted summary is complete for its surface; see [write-docs](../write-docs/SKILL.md) for generated pages. Re-check analogous passages after learning a new rule.
 6. Run the narrow relevant checks, documentation gates, `git diff --check`, and behavior tests for visible strings.
 7. Report the inspected scope, clear changes, deliberate keeps, deferred cases, and checks actually run.
 
