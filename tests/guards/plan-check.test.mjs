@@ -20,7 +20,7 @@ import {
   isManagedChange,
 } from '../../tools/plan/check.mjs'
 import { PLAN_KEY_PATTERN } from '../../tools/plan/format.mjs'
-import { finishChecksum } from '../../tools/plan/snapshot.mjs'
+import { finishChecksum, snapshotChecksum } from '../../tools/plan/snapshot.mjs'
 
 /**
  * The `check:plan-check` gate: rule table, pure management/direction matrices,
@@ -40,6 +40,7 @@ const GIT_ENV = (() => {
   for (const key of [
     'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
     'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_CONFIG_SYSTEM',
+    'GITHUB_EVENT_NAME', 'PLAN_CHECK_HEAD_REF', 'PLAN_CHECK_BASE_REF',
   ]) delete env[key]
   env.GIT_CONFIG_GLOBAL = '/dev/null'
   env.GIT_CONFIG_NOSYSTEM = '1'
@@ -569,6 +570,85 @@ test('real git: moving another KEY snapshot out of .plan/ fails rule 10 and name
   })
 })
 
+test('local PR comparison uses the merge base when the Plan branch advanced after the Task branch cut', () => {
+  withTemp((root) => {
+    const repo = join(root, 'repo')
+    mkdirSync(repo)
+    git(['init', '-q', '-b', 'main'], repo)
+    writeFileSync(join(repo, 'README.md'), '# fixture\n')
+    git(['add', '.'], repo)
+    git(['commit', '-q', '-m', 'base'], repo)
+    git(['checkout', '-q', '-b', 'plan/PT-tooling'], repo)
+    const base = JSON.parse(FIXTURE_TEXT)
+    const tasks = base.tasks.map((entry) => ({ ...entry, finish: null }))
+    const snapshotText = (items) => {
+      const body = { ...base, tasks: items }
+      delete body.checksum
+      return `${JSON.stringify({ ...body, checksum: snapshotChecksum(body) }, null, 2)}\n`
+    }
+    const finish = (taskKey, at) => {
+      const fields = { at, by: 'session', headSha: 'a'.repeat(40) }
+      return { ...fields, checksum: finishChecksum('PT', taskKey, fields) }
+    }
+    mkdirSync(join(repo, '.plan'), { recursive: true })
+    writeFileSync(join(repo, '.plan', 'PT.lock.json'), snapshotText(tasks))
+    git(['add', '.'], repo)
+    git(['commit', '-q', '-m', 'plan base'], repo)
+    const forkPoint = git(['rev-parse', 'HEAD'], repo).stdout.trim()
+    git(['checkout', '-q', '-b', 'task/PT-1-x'], repo)
+    const taskHead = tasks.map((entry, index) => (
+      index === 0 ? { ...entry, finish: finish('PT1', '2026-12-26T10:00:00.000Z') } : entry
+    ))
+    writeFileSync(join(repo, '.plan', 'PT.lock.json'), snapshotText(taskHead))
+    mkdirSync(join(repo, 'tools', 'plan'), { recursive: true })
+    writeFileSync(join(repo, 'tools', 'plan', 'touch.txt'), 'task change\n')
+    git(['add', '.'], repo)
+    git(['commit', '-q', '-m', 'task change'], repo)
+    git(['checkout', '-q', 'plan/PT-tooling'], repo)
+    const advanced = tasks.map((entry, index) => (
+      index === 1 ? { ...entry, finish: finish('PT2', '2026-12-27T10:00:00.000Z') } : entry
+    ))
+    writeFileSync(join(repo, '.plan', 'PT.lock.json'), snapshotText(advanced))
+    git(['add', '.'], repo)
+    git(['commit', '-q', '-m', 'plan advanced'], repo)
+    git(['checkout', '-q', 'task/PT-1-x'], repo)
+    const result = runCheck(repo, ['--base', 'plan/PT-tooling', '--json'], {
+      [HEAD_REF_ENV]: 'task/PT-1-x',
+      [BASE_REF_ENV]: 'plan/PT-tooling',
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const report = JSON.parse(result.stdout)
+    assert.equal(report.ok, true)
+    assert.equal(report.base, forkPoint)
+    assert.deepEqual(report.errors, [])
+  })
+})
+
+test('local PR comparison exits 2 without a unique merge base', () => {
+  withTemp((root) => {
+    const repo = join(root, 'repo')
+    mkdirSync(repo)
+    git(['init', '-q', '-b', 'main'], repo)
+    writeFileSync(join(repo, 'README.md'), '# fixture\n')
+    git(['add', '.'], repo)
+    git(['commit', '-q', '-m', 'base'], repo)
+    const base = git(['rev-parse', 'HEAD'], repo).stdout.trim()
+    const tree = git(['rev-parse', `${base}^{tree}`], repo).stdout.trim()
+    const orphan = git(['commit-tree', tree, '-m', 'orphan'], repo).stdout.trim()
+    const localEnv = { [HEAD_REF_ENV]: 'task/PT-1-x', [BASE_REF_ENV]: 'plan/PT-tooling' }
+    const none = runCheck(repo, ['--base', base, '--head', orphan, '--json'], localEnv)
+    assert.equal(none.status, EXIT_USAGE, none.stderr)
+    assert.match(none.stderr, /合并基/u)
+    const x1 = git(['commit-tree', tree, '-p', base, '-m', 'x1'], repo).stdout.trim()
+    const y1 = git(['commit-tree', tree, '-p', base, '-m', 'y1'], repo).stdout.trim()
+    const x2 = git(['commit-tree', tree, '-p', x1, '-p', y1, '-m', 'x2'], repo).stdout.trim()
+    const y2 = git(['commit-tree', tree, '-p', y1, '-p', x1, '-m', 'y2'], repo).stdout.trim()
+    const many = runCheck(repo, ['--base', x2, '--head', y2, '--json'], localEnv)
+    assert.equal(many.status, EXIT_USAGE, many.stderr)
+    assert.match(many.stderr, /多个合并基/u)
+  })
+})
+
 test('CLI exits 2 for a missing --base and for a git error, and passes an unmanaged non-PR run', () => {
   withTemp((root) => {
     const repo = join(root, 'repo')
@@ -609,7 +689,9 @@ function setupPrePushFixture(root) {
     'const base = args[i + 1]',
     "const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()",
     "const baseSha = execFileSync('git', ['rev-parse', '--verify', `${base}^{commit}`], { encoding: 'utf8' }).trim()",
-    'appendFileSync(process.env.GATE_LOG, `${JSON.stringify({ args, base, head, baseSha })}\\n`)',
+    "const headRef = process.env.PLAN_CHECK_HEAD_REF ?? null",
+    "const baseRef = process.env.PLAN_CHECK_BASE_REF ?? null",
+    'appendFileSync(process.env.GATE_LOG, `${JSON.stringify({ args, base, head, baseSha, headRef, baseRef })}\\n`)',
     "process.exit(Number(process.env.GATE_EXIT ?? 0))",
     '',
   ].join('\n'))
@@ -654,6 +736,44 @@ function commitFile(repo, name, content = 'change\n') {
   git(['commit', '-q', '-m', `change ${name}`], repo)
 }
 
+function setupRealCheckFixture(root) {
+  const remote = join(root, 'remote.git')
+  const repo = join(root, 'repo')
+  mkdirSync(repo, { recursive: true })
+  git(['init', '--quiet', '--bare', '--initial-branch=main', remote], root)
+  git(['init', '--quiet', '-b', 'main', repo], root)
+  writeFileSync(join(repo, 'package.json'), `${JSON.stringify({
+    name: 'plan-check-real-hook-fixture',
+    private: true,
+    scripts: { gates: 'node run-check.mjs' },
+  }, null, 2)}\n`)
+  writeFileSync(join(repo, 'run-check.mjs'), [
+    "import { spawnSync } from 'node:child_process'",
+    'const args = process.argv.slice(2)',
+    "const base = args[args.indexOf('--base') + 1]",
+    `const result = spawnSync(process.execPath, [${JSON.stringify(CHECK)}, '--root', process.cwd(), '--base', base], { stdio: 'inherit', env: process.env })`,
+    'process.exit(result.status ?? 1)',
+    '',
+  ].join('\n'))
+  writeFileSync(join(repo, 'README.md'), '# fixture\n')
+  mkdirSync(join(repo, '.githooks'), { recursive: true })
+  copyFileSync(PRE_PUSH, join(repo, '.githooks', 'pre-push'))
+  chmodSync(join(repo, '.githooks', 'pre-push'), 0o755)
+  git(['add', '.'], repo)
+  git(['commit', '-q', '-m', 'base'], repo)
+  git(['checkout', '-q', '-b', 'plan/PT-tooling'], repo)
+  mkdirSync(join(repo, '.plan'), { recursive: true })
+  writeFileSync(join(repo, '.plan', 'PT.lock.json'), FIXTURE_TEXT)
+  git(['add', '.plan/PT.lock.json'], repo)
+  git(['commit', '-q', '-m', 'plan snapshot'], repo)
+  git(['remote', 'add', 'origin', remote], repo)
+  git(['push', '-q', '--set-upstream', 'origin', 'main'], repo)
+  git(['push', '-q', 'origin', 'plan/PT-tooling'], repo)
+  git(['fetch', '-q', 'origin'], repo)
+  git(['config', 'core.hooksPath', '.githooks'], repo)
+  return { repo, remote }
+}
+
 test('pre-push: task/* uses the unique origin/plan/<KEY>-* on first push and with an upstream', () => {
   withTemp((root) => {
     const fixture = setupPrePushFixture(root)
@@ -668,6 +788,8 @@ test('pre-push: task/* uses the unique origin/plan/<KEY>-* on first push and wit
       base: 'refs/remotes/origin/plan/PT-tooling',
       head: firstHead,
       baseSha: planSha,
+      headRef: 'task/PT-1-x',
+      baseRef: 'plan/PT-tooling',
     }])
     clearLog(fixture.log)
     git(['branch', '--set-upstream-to=origin/task/PT-1-x'], fixture.repo)
@@ -680,6 +802,113 @@ test('pre-push: task/* uses the unique origin/plan/<KEY>-* on first push and wit
     assert.equal(entries[0].base, 'refs/remotes/origin/plan/PT-tooling')
     assert.equal(entries[0].baseSha, planSha)
     assert.equal(entries[0].head, secondHead)
+  })
+})
+
+test('pre-push: task/* and sync/* set PLAN_CHECK vars while plan/* and agent/* clear caller values', () => {
+  withTemp((root) => {
+    const fixture = setupPrePushFixture(root)
+    const stale = { PLAN_CHECK_HEAD_REF: 'stale/head', PLAN_CHECK_BASE_REF: 'stale/base' }
+    git(['checkout', '-q', '-b', 'task/PT-1-x', 'plan/PT-tooling'], fixture.repo)
+    commitFile(fixture.repo, 'task.txt')
+    const taskPush = push(fixture.repo, ['origin', 'task/PT-1-x'], fixture.log, stale)
+    assert.equal(taskPush.status, 0, `${taskPush.stdout}${taskPush.stderr}`)
+    const taskEntry = readLog(fixture.log)[0]
+    assert.equal(taskEntry.headRef, 'task/PT-1-x')
+    assert.equal(taskEntry.baseRef, 'plan/PT-tooling')
+    clearLog(fixture.log)
+
+    git(['checkout', '-q', '-b', 'sync/PT-20261231', 'plan/PT-tooling'], fixture.repo)
+    commitFile(fixture.repo, 'sync.txt')
+    const syncPush = push(fixture.repo, ['origin', 'sync/PT-20261231'], fixture.log, stale)
+    assert.equal(syncPush.status, 0, `${syncPush.stdout}${syncPush.stderr}`)
+    const syncEntry = readLog(fixture.log)[0]
+    assert.equal(syncEntry.headRef, 'sync/PT-20261231')
+    assert.equal(syncEntry.baseRef, 'plan/PT-tooling')
+    clearLog(fixture.log)
+
+    git(['checkout', '-q', '-b', 'plan/PT-new', 'main'], fixture.repo)
+    commitFile(fixture.repo, 'plan.txt')
+    const planPush = push(fixture.repo, ['origin', 'plan/PT-new'], fixture.log, stale)
+    assert.equal(planPush.status, 0, `${planPush.stdout}${planPush.stderr}`)
+    const planEntry = readLog(fixture.log)[0]
+    assert.equal(planEntry.headRef, null)
+    assert.equal(planEntry.baseRef, null)
+    clearLog(fixture.log)
+
+    git(['checkout', '-q', '-b', 'agent/topic', 'main'], fixture.repo)
+    commitFile(fixture.repo, 'agent.txt')
+    const agentPush = push(fixture.repo, ['origin', 'agent/topic'], fixture.log, stale)
+    assert.equal(agentPush.status, 0, `${agentPush.stdout}${agentPush.stderr}`)
+    const agentEntry = readLog(fixture.log)[0]
+    assert.equal(agentEntry.headRef, null)
+    assert.equal(agentEntry.baseRef, null)
+  })
+})
+
+test('pre-push: two managed refs each receive their own PLAN_CHECK values', () => {
+  withTemp((root) => {
+    const fixture = setupPrePushFixture(root)
+    git(['checkout', '-q', '-b', 'task/PT-1-x', 'plan/PT-tooling'], fixture.repo)
+    commitFile(fixture.repo, 'shared.txt')
+    const head = git(['rev-parse', 'HEAD'], fixture.repo).stdout.trim()
+    git(['branch', 'sync/PT-20261231'], fixture.repo)
+    const both = push(fixture.repo, ['origin', 'task/PT-1-x', 'sync/PT-20261231'], fixture.log)
+    assert.equal(both.status, 0, `${both.stdout}${both.stderr}`)
+    const entries = readLog(fixture.log)
+    assert.equal(entries.length, 2)
+    assert.deepEqual(
+      entries.map((entry) => [entry.headRef, entry.baseRef]).sort(),
+      [['sync/PT-20261231', 'plan/PT-tooling'], ['task/PT-1-x', 'plan/PT-tooling']].sort(),
+    )
+    assert.ok(entries.every((entry) => entry.head === head))
+  })
+})
+
+test('pre-push: special branch characters are passed as env values without executing', () => {
+  withTemp((root) => {
+    const fixture = setupPrePushFixture(root)
+    const marker = join(fixture.repo, 'pwned')
+    const branch = 'task/PT-1-$(touch${IFS}pwned)'
+    git(['checkout', '-q', '-b', branch, 'plan/PT-tooling'], fixture.repo)
+    commitFile(fixture.repo, 'special.txt')
+    const pushed = push(fixture.repo, ['origin', branch], fixture.log)
+    assert.equal(pushed.status, 0, `${pushed.stdout}${pushed.stderr}`)
+    assert.equal(existsSync(marker), false, 'the crafted branch name must not execute a command')
+    const entry = readLog(fixture.log)[0]
+    assert.equal(entry.headRef, branch)
+    assert.equal(entry.baseRef, 'plan/PT-tooling')
+  })
+})
+
+test('pre-push end to end blocks an out-of-scope Task push and allows a compliant one', () => {
+  withTemp((root) => {
+    const { repo, remote } = setupRealCheckFixture(root)
+    git(['checkout', '-q', '-b', 'task/PT-1-bad', 'plan/PT-tooling'], repo)
+    writeFileSync(join(repo, '.plan', 'PT.lock.json'), completedFixtureText())
+    mkdirSync(join(repo, 'src'), { recursive: true })
+    writeFileSync(join(repo, 'src', 'other.ts'), 'outside scope\n')
+    git(['add', '-A'], repo)
+    git(['commit', '-q', '-m', 'bad task'], repo)
+    const blocked = push(repo, ['origin', 'task/PT-1-bad'], join(root, 'gates.log'))
+    assert.notEqual(blocked.status, 0)
+    assert.match(`${blocked.stdout}${blocked.stderr}`, /规则 15/u)
+    const remoteRef = git(['--git-dir', remote, 'rev-parse', '--verify', 'refs/heads/task/PT-1-bad'], root, { allowFail: true })
+    assert.notEqual(remoteRef.status, 0)
+  })
+  withTemp((root) => {
+    const { repo, remote } = setupRealCheckFixture(root)
+    git(['checkout', '-q', '-b', 'task/PT-1-good', 'plan/PT-tooling'], repo)
+    writeFileSync(join(repo, '.plan', 'PT.lock.json'), completedFixtureText())
+    mkdirSync(join(repo, 'tools', 'plan'), { recursive: true })
+    writeFileSync(join(repo, 'tools', 'plan', 'ok.txt'), 'in scope\n')
+    git(['add', '-A'], repo)
+    git(['commit', '-q', '-m', 'good task'], repo)
+    const head = git(['rev-parse', 'HEAD'], repo).stdout.trim()
+    const pushed = push(repo, ['origin', 'task/PT-1-good'], join(root, 'gates.log'))
+    assert.equal(pushed.status, 0, `${pushed.stdout}${pushed.stderr}`)
+    const remoteRef = git(['--git-dir', remote, 'rev-parse', '--verify', 'refs/heads/task/PT-1-good'], root).stdout.trim()
+    assert.equal(remoteRef, head)
   })
 })
 
@@ -887,7 +1116,7 @@ test('pre-push: the bash key expression accepts the same KEY samples as the shar
   const pattern = match[1]
   const samples = ['PT', 'PT1', 'PT_1', 'PT_OPS', '1PT', '_PT', 'PT-OPS', 'PT.1', 'PT OPS', 'PT/1', '']
   for (const sample of samples) {
-    const result = spawnSync('/bin/bash', ['-c', 'pattern="$1"; [[ "$2" =~ $pattern ]]', 'bash', pattern, sample])
+    const result = spawnSync('/bin/bash', ['-c', 'pattern="$1"; [[ "$2" =~ $pattern ]]', 'bash', pattern, sample], { env: GIT_ENV })
     assert.equal(result.status === 0, PLAN_KEY_PATTERN.test(sample), `sample ${JSON.stringify(sample)}`)
   }
 })

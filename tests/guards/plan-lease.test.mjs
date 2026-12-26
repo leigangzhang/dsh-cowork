@@ -15,6 +15,11 @@ import { acquireLease, PlanWriteError, releaseLease, runWriteCommand } from '../
 import { STORE_SCHEMA_VERSION, openReadOnlyStore, openStore, readTaskStatuses } from '../../tools/plan/store.mjs'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../..')
+const CLEAN_ENV = (() => {
+  const env = { ...process.env }
+  for (const key of ['GITHUB_EVENT_NAME', 'PLAN_CHECK_HEAD_REF', 'PLAN_CHECK_BASE_REF']) delete env[key]
+  return env
+})()
 const T0 = Date.parse('2026-12-26T06:00:00.000Z')
 const SHA = 'a'.repeat(40)
 function fixedClock(startMs) {
@@ -167,7 +172,7 @@ function v1StateOf(dbPath) {
 }
 function spawnNode(script, env = {}) {
   const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
-    cwd: ROOT, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'],
+    cwd: ROOT, env: { ...CLEAN_ENV, ...env }, stdio: ['pipe', 'pipe', 'pipe'],
   })
   const handle = { child, stdout: '', stderr: '', exited: false }
   child.stdin.on('error', () => {})

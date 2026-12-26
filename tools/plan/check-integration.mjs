@@ -4,17 +4,11 @@
  * from `check.mjs`; scope and reference matching reuse `scope.mjs` and
  * `check-refs.mjs`.
  */
-import { boundedQuote } from './format.mjs'
+import { boundedQuote, cappedList } from './format.mjs'
 import { checkReferences, extractReferences } from './check-refs.mjs'
 import { convertScopePath, scopeMatchesPath } from './scope.mjs'
 
 const MAX_LISTED = 10
-
-function cappedList(items, { quote = true } = {}) {
-  const shown = items.slice(0, MAX_LISTED).map((item) => (quote ? boundedQuote(item) : item))
-  const rest = items.length - shown.length
-  return `${shown.join('、')}${rest > 0 ? `；另有 ${String(rest)} 个未列出` : ''}`
-}
 
 function cappedMessages(messages) {
   const shown = messages.slice(0, MAX_LISTED)

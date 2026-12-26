@@ -231,20 +231,26 @@ test('the unit checkout fetches full history for fallow hotspot analysis', () =>
   )
 })
 
-test('the static checkout fetches full history only for sync/ PR heads', () => {
-  // GitHub 表达式的 startsWith 不区分大小写，SYNC/x 也会取完整历史；checker 只把 sync/ 当同步分支，不影响规则结果。
-  const expected = "          fetch-depth: ${{ startsWith(github.event.pull_request.head.ref, 'sync/') && '0' || 2 }}"
+test('the static checkout fetches full history for sync/ and plan/ PR heads', () => {
+  // GitHub 表达式的 startsWith 不区分大小写，SYNC/ 或 PLAN/ 也会取完整历史；checker 只把小写前缀当同步/集成分支，不影响规则结果。
+  const expected = "          fetch-depth: ${{ (startsWith(github.event.pull_request.head.ref, 'sync/') || startsWith(github.event.pull_request.head.ref, 'plan/')) && '0' || 2 }}"
+  const syncOnly = "          fetch-depth: ${{ startsWith(github.event.pull_request.head.ref, 'sync/') && '0' || 2 }}"
   function assertStaticCheckout(source) {
     const staticJob = jobSection(source, 'static')
     const checkout = stepBlock(staticJob, 'Checkout merge commit')
-    assert.ok(checkout.includes(`${expected}\n`), 'sync PRs need full history while other PRs keep fetch-depth 2')
+    assert.ok(checkout.includes(`${expected}\n`), 'sync and plan PRs need full history while other PRs keep fetch-depth 2')
     assert.doesNotMatch(staticJob, /run:.*github\.event\.pull_request\.head\.ref/u, 'the branch name stays in the expression, not in a shell command')
   }
   assertStaticCheckout(workflow)
   assert.throws(
-    () => assertStaticCheckout(workflow.replace(expected, "          fetch-depth: ${{ startsWith(github.event.pull_request.head.ref, 'sync/') && 0 || 2 }}")),
+    () => assertStaticCheckout(workflow.replace(expected, "          fetch-depth: ${{ (startsWith(github.event.pull_request.head.ref, 'sync/') || startsWith(github.event.pull_request.head.ref, 'plan/')) && 0 || 2 }}")),
     /full history|fetch-depth/u,
     'numeric 0 is falsy in GitHub expressions and would always yield 2',
+  )
+  assert.throws(
+    () => assertStaticCheckout(workflow.replace(expected, syncOnly)),
+    /full history|fetch-depth/u,
+    'an integration PR checkout that omits plan/ must turn the guard red',
   )
   assert.throws(
     () => assertStaticCheckout(workflow.replace(expected, '          fetch-depth: 2')),

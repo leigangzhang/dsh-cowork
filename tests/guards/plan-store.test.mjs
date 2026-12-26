@@ -27,6 +27,11 @@ const { plan, feature, task, assignment } = await import('../fixtures/plan-build
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../..')
 const CLI = join(ROOT, 'tools', 'plan', 'cli.mjs')
+const CLEAN_ENV = (() => {
+  const env = { ...process.env }
+  for (const key of ['GITHUB_EVENT_NAME', 'PLAN_CHECK_HEAD_REF', 'PLAN_CHECK_BASE_REF']) delete env[key]
+  return env
+})()
 const STORE_URL = pathToFileURL(join(ROOT, 'tools', 'plan', 'store.mjs')).href
 
 const T0 = Date.parse('2026-12-06T06:00:00.000Z')
@@ -217,6 +222,7 @@ function runCli(cwd, args) {
   return spawnSync(process.execPath, [CLI, ...args], {
     cwd,
     encoding: 'utf8',
+    env: CLEAN_ENV,
     timeout: 60_000,
   })
 }
@@ -249,7 +255,7 @@ function updateSnapshot(directory, db, snapshot) {
 function spawnNode(script, env = {}) {
   const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
     cwd: ROOT,
-    env: { ...process.env, ...env },
+    env: { ...CLEAN_ENV, ...env },
     stdio: ['pipe', 'pipe', 'pipe'],
   })
   const handle = { child, stdout: '', stderr: '', exited: false, exit: null }
@@ -737,7 +743,7 @@ test('index sees one read snapshot when another process commits between events a
       afterEventsRead: () => {
         const child = spawnSync(process.execPath, ['--input-type=module', '-e', commitScript], {
           cwd: ROOT,
-          env: { ...process.env, DB_PATH: dbPath },
+          env: { ...CLEAN_ENV, DB_PATH: dbPath },
           encoding: 'utf8',
           timeout: 30_000,
         })

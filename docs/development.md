@@ -141,7 +141,7 @@ npm run test:e2e           # keyless E2E，需要 dsh
 | [live.yml](../.github/workflows/live.yml) | Live evaluation | `schedule`、`workflow_dispatch`、`live-eval` label | 注入提供方 secret 的固定评测 |
 | [release.yml](../.github/workflows/release.yml) | Publish plugin | `v*` tag；`workflow_dispatch`（`dry_run` 默认 true） | 前置校验 tag 提交在 main、合并 PR head 必需检查成功、main push CI 无失败、Heavy Nightly 成功，跑 `gates release` 后发布或演练 |
 
-`ci.yml` 的 PR job 都检出同一个合并提交 `refs/pull/N/merge`。`HEAD^1` 是 base，`HEAD^2` 是 PR head。`static` 默认深度 2，`sync/` 分支取完整历史；不检出或修改 PR 分支本身。`static` 步骤用 `PLAN_CHECK_HEAD_REF`、`PLAN_CHECK_BASE_REF` 从 `github.event.pull_request` 传入分支名。
+`ci.yml` 的 PR job 都检出同一个合并提交 `refs/pull/N/merge`。`HEAD^1` 是 base，`HEAD^2` 是 PR head。`static` 默认深度 2，`sync/` 或 `plan/` 分支取完整历史；不检出或修改 PR 分支本身。`static` 步骤用 `PLAN_CHECK_HEAD_REF`、`PLAN_CHECK_BASE_REF` 从 `github.event.pull_request` 传入分支名。
 `live.yml` 使用独立 CI 账号，余额即硬上限；`Run the live evaluation` step 通过 `LIVE_MAX_REQUESTS`（默认 110）、`LIVE_MAX_TOKENS`（默认 2200000）、`LIVE_MAX_RETRIES`（默认 1）限制用量，不限并发，请求数和 token 上限不变；超限以非 0 退出并在日志与 job summary 写 `hit the live budget: N requests / M tokens`，余额不足提示请为 CI 账号充值。
 
 live 已暂停（GitHub 手动停用：`gh workflow disable live.yml`）；触发条件保留不动，重新启用前先完成重新设计。
@@ -189,7 +189,7 @@ npm run dev:hooks-install
 ```
 
 - `pre-commit` 运行 `git diff --cached --check`，暂存内容有行尾空白等错误时阻止提交。
-- `pre-push` 按 stdin 传来的 ref 逐个解析并运行 `npm run gates -- quick --affected --base <base>`。`task/<KEY>-*` 与 `sync/<KEY>-*` 用唯一匹配的完整 ref `refs/remotes/origin/plan/<KEY>-*`，`plan/*` 用 `origin/main`；其他分支和原来一样取 `@{u}`，没有上游时回退 `origin/main`。`task/*`、`sync/*`、`plan/*` 必须指向当前 HEAD，否则失败并提示先检出该分支再单独推送；所有 ref 检查完才开始跑 gate；匹配不到或不唯一时失败并提示先 `git fetch origin`；删除远端分支跳过。
+- `pre-push` 按 stdin 传来的 ref 逐个解析并运行 `npm run gates -- quick --affected --base <base>`。`task/<KEY>-*` 与 `sync/<KEY>-*` 用唯一匹配的完整 ref `refs/remotes/origin/plan/<KEY>-*`，`plan/*` 用 `origin/main`；其他分支和原来一样取 `@{u}`，没有上游时回退 `origin/main`。`task/*`、`sync/*` 运行时给 gate 设置 `PLAN_CHECK_HEAD_REF`（推送分支）与 `PLAN_CHECK_BASE_REF`（匹配到的 Plan 分支名），`plan/*` 与其他分支清掉调用者传入的同名变量；本地 `check.mjs` 用 `git merge-base <base> <head>` 作为实际比较的 base，没有唯一合并基时退出 2。`task/*`、`sync/*`、`plan/*` 必须指向当前 HEAD，否则失败并提示先检出该分支再单独推送；所有 ref 检查完才开始跑 gate；匹配不到或不唯一时失败并提示先 `git fetch origin`；删除远端分支跳过。
 
 安装器先打开共享仓库配置里的 `extensions.worktreeConfig`（git 读取 per-worktree 配置的前提），再把 `core.hooksPath=.githooks` 写进当前 worktree 的 `config.worktree`。命令幂等，重复执行不改变任何值，也不写共享的 `core.hooksPath`。钩子只对安装它的 worktree 生效；git 在新增 worktree 时会复制主 worktree 的 `config.worktree`，所以安装之后新建的 worktree 会继承这个设置，需要时在那里单独撤销。
 

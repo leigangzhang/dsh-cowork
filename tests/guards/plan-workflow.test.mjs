@@ -12,6 +12,11 @@ import { runCli as runPlanCli } from '../../tools/plan/cli.mjs'
 import { openReadOnlyStore, openStore, STORE_SCHEMA_VERSION } from '../../tools/plan/store.mjs'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../..')
+const CLEAN_ENV = (() => {
+  const env = { ...process.env }
+  for (const key of ['GITHUB_EVENT_NAME', 'PLAN_CHECK_HEAD_REF', 'PLAN_CHECK_BASE_REF']) delete env[key]
+  return env
+})()
 const T0 = Date.parse('2026-12-26T06:00:00.000Z')
 const HEAD1 = 'a'.repeat(40)
 const HEAD2 = 'c'.repeat(40)
@@ -171,7 +176,7 @@ async function setupSubmitted(directory, clock) {
 }
 function spawnNode(script, env = {}) {
   const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
-    cwd: ROOT, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'],
+    cwd: ROOT, env: { ...CLEAN_ENV, ...env }, stdio: ['pipe', 'pipe', 'pipe'],
   })
   const handle = { child, stdout: '', stderr: '', exited: false }
   child.stdin.on('error', () => {})

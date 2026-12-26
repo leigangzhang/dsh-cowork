@@ -49,6 +49,15 @@ export function boundedQuote(value) {
   return boundedText(JSON.stringify(value))
 }
 
+const DEFAULT_MAX_LISTED = 10
+
+/** Join quoted list items with `、`, truncating after `limit` items with a remainder count. */
+export function cappedList(items, { limit = DEFAULT_MAX_LISTED, quote = true } = {}) {
+  const shown = items.slice(0, limit).map((item) => (quote ? boundedQuote(item) : item))
+  const rest = items.length - shown.length
+  return `${shown.join('、')}${rest > 0 ? `；另有 ${String(rest)} 个未列出` : ''}`
+}
+
 function isLeapYear(year) {
   return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
 }

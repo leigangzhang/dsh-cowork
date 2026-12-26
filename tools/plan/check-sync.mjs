@@ -3,20 +3,13 @@
  * rules 26-27 and the review hints. Git history, tree entries, and the
  * `git merge-tree` result are read by `check.mjs` and passed in as facts.
  */
-import { boundedQuote } from './format.mjs'
+import { boundedQuote, cappedList } from './format.mjs'
 
-const MAX_LISTED = 10
 const MAX_HINT_LISTED = 20
 
 function compareText(left, right) {
   if (left < right) return -1
   return left > right ? 1 : 0
-}
-
-function cappedList(items, limit = MAX_LISTED) {
-  const shown = items.slice(0, limit).map((item) => boundedQuote(item))
-  const rest = items.length - shown.length
-  return `${shown.join('、')}${rest > 0 ? `；另有 ${String(rest)} 个未列出` : ''}`
 }
 
 function entryLabel(entry) {
@@ -80,7 +73,7 @@ function rule27OtherMessage(key, facts) {
 }
 
 function hintCategory(items) {
-  return items.length === 0 ? '无' : cappedList(items, MAX_HINT_LISTED)
+  return items.length === 0 ? '无' : cappedList(items, { limit: MAX_HINT_LISTED })
 }
 
 function syncHintCategories(conflicts, manual) {
