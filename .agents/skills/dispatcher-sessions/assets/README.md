@@ -32,10 +32,10 @@ node .agents/skills/dispatcher-sessions/scripts/apply-profile.mjs --profile all
 
 | 脚本 | 用途 |
 |---|---|
-| [`dsh-orch.mjs`](../scripts/dsh-orch.mjs) | 通过宿主 Node inspector 调用 `sessionController`：`targets`、`where`、`list`、`inspect`、`create`、`rename`、`prompt`、`cancel`、`permission`。`rename` 把 stage 会话标题写成 `【执行】<stage id> …`；`permission` 设置并回读会话权限 preset。 |
+| [`dsh-orch.mjs`](../scripts/dsh-orch.mjs) | 通过宿主 Node inspector 调用 `sessionController`：`targets`、`where`、`list`、`inspect`、`create`、`rename`、`prompt`、`steer`、`cancel`、`models`、`model`、`queue-clear`、`permission`。`rename` 把 stage 会话标题写成 `【执行】<stage id> …`；`model` 必须给出档位（拒绝 `default`），设置后从事件日志独立回读 `model/selection`，不一致或字段缺失 exit 3；`models` 输出有界合法 JSON，只减少条目并写明总数，不截断字符串；`queue-clear` 删除 `next-turn` 排队项，已消费的记为 `skipped`；`permission` 设置并回读会话权限 preset。所有子命令接受 `--timeout-ms <n>` 或环境变量 `DSH_ORCH_CALL_TIMEOUT_MS`（参数优先，默认 30000，非法值 exit 1）。 |
 | [`apply-profile.mjs`](../scripts/apply-profile.mjs) | 比较或安装 `profiles/agent-teams.patch.yml`。 |
 | [`api-digest.mjs`](../scripts/api-digest.mjs) | 把源文件的导出列成带行号的接口摘要（签名不含函数体，长类型截断并给出 `sed` 行区间）。调度会话派单前在基点提交上生成，写进阶段任务的「输入」，代替执行会话整文件读取上游层；`--budget <字符数>` 超预算时 exit 3。 |
-| [`event-watch.mjs`](../scripts/event-watch.mjs) | 有界观察 stage 执行会话：持久状态去重（`lastTurnEndSeq`/`contextLevel`/`ackedSeq`）、pid 锁、每轮心跳与 inspector 重新发现；只在未 ack 的 `turn/end`、审批挂起、20 分钟无新事件、上下文到达 [上限](../SKILL.md#context-caps)（`context-450k`/`context-500k`）或 watcher 超时/非 0 退出时经 `sc.prompt` 唤醒调度。`--status` 输出有界状态（含已结束未处理），`--ack <sessionId>` 写 ack；`--once --dry-run` 只检查不写状态。宿主目前没有会话事件订阅，所以是轮询实现；宿主提供订阅后重估。 |
+| [`event-watch.mjs`](../scripts/event-watch.mjs) | 有界观察 stage 执行会话：持久状态去重（`lastTurnEndSeq`/`contextLevel`/`ackedSeq`）、pid 锁、每轮心跳与 inspector 重新发现；只在未 ack 的 `turn/end`、审批挂起、20 分钟无新事件、上下文到达 [上限](../SKILL.md#context-caps)（`context-450k`/`context-500k`）或 watcher 超时/非 0 退出时经 `sc.prompt` 唤醒调度。`--status` 输出有界状态（含已结束未处理），`--ack <sessionId>` 写 ack；`--once --dry-run` 只检查不写状态；`--wait-idle <sessionId> [--after-seq <n>]` 等到新的 `turn/end`（seq 大于 n，未给 n 时取启动基线）、会话不在跑且没有排队项才 exit 0，会话不存在立即 exit 3，超时 exit 4。宿主目前没有会话事件订阅，所以是轮询实现；宿主提供订阅后重估。 |
 | [`watch.sh`](../scripts/watch.sh) | detached 启动 `event-watch.mjs` 并重定向输出，避免 DSH 后台作业结束通知成为第二唤醒通道；包装本身必须在前台直接调用，禁止作为 DSH 后台作业启动；`WATCH_STATE_DIR`/`WATCH_LOG` 可覆盖状态目录与日志，命令回显 watcher pid 与日志路径。 |
 | [`session-stats.mjs`](../scripts/session-stats.mjs) | 只读 `~/.dsh/sessions/` 的会话记录，输出每个会话的步数、第 20 步上下文、峰值上下文、缓存命中/未命中/输出 token 和按 [session-pricing.json](../scripts/session-pricing.json) 计算的费用；支持多个会话 id 与合计，数据供调度日志引用。 |
 
@@ -55,11 +55,13 @@ node .agents/skills/dispatcher-sessions/scripts/apply-profile.mjs --profile all
 ```sh
 node .agents/skills/dispatcher-sessions/scripts/event-watch.mjs --status [--state-dir <dir>]
 node .agents/skills/dispatcher-sessions/scripts/event-watch.mjs --ack <sessionId> [--state-dir <dir>]
+node .agents/skills/dispatcher-sessions/scripts/event-watch.mjs --wait-idle <sessionId> [--after-seq <n>] [--poll-ms <ms>] [--timeout-minutes <n>]
 ```
 
 - `--status`：输出有界 JSON（默认最多 50 个会话，`truncated` 标注截断）；每个会话给出 `lastTurnEnd`、`lastTurnEndSeq`、`ackedSeq`、`heartbeatAt`、`heartbeatAgeMs`、`watcherPid`、`watcherAlive`、`heartbeatStale`、`contextLevel`、`pendingApprovals`、`lastAlert`、`lastError`、`exit` 与 `unhandled`（未 ack 的 `turn-end`、未确认的 `watch-exit`、`state-corrupt`/`state-error` 或未确认的 `lastAlert`）。`heartbeatStale = heartbeatAgeMs > 3 × watcher.pollMs`。
 - `--ack <sessionId>`：把 `ackedSeq` 推进到 `max(ackedSeq, lastTurnEndSeq)`，并清 `exit.acknowledged`、`lastAlert.acknowledged` 与 `corruptRecovery`；状态缺失或损坏时 exit 3。
-- 退出码：0 正常（或 `--once` 跑完一轮）、2 参数、3 连接/调用失败（连续 10 次失败、间隔 20s 后写状态并尝试通知）或未捕获运行时异常（同样写 exit 状态并尽力通知）、4 观察超时（写状态并尝试通知）、5 同一会话已有存活 watcher（打印旧 pid）。
+- `--wait-idle <sessionId>`：只读等待，不写状态、不加锁、不经过 watcher；看到 `turn/end`（给定 `--after-seq <n>` 时要求其 seq 大于 n，否则要求大于启动时观察到的基线，避免把上一轮结束或尚未开始的任务当作空闲）、会话 `running=false` 且排队项为空才 exit 0；从未有过回合继续等，会话不存在立即 exit 3，瞬时连接错误沿用 10×20s 有界重试，默认 90 分钟后超时 exit 4。不能与 watch、`--status`、`--ack` 组合。
+- 退出码：0 正常（或 `--once` 跑完一轮）、2 参数、3 连接/调用失败（连续 10 次失败、间隔 20s 后写状态并尝试通知）、`--wait-idle` 会话不存在或重试耗尽、或未捕获运行时异常（同样写 exit 状态并尽力通知）、4 观察超时（写状态并尝试通知；`--wait-idle` 不写状态）、5 同一会话已有存活 watcher（打印旧 pid）。
 
 ## 选择 profile 与插件限制
 

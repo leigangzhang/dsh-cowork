@@ -12,18 +12,28 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  DEFAULT_CALL_TIMEOUT_MS,
   EXIT,
   OrchestrationError,
   PERMISSION_LOG_RELATIVE_PATH,
   appendPermissionLog,
+  assertModelSelection,
   assertPermissionApplied,
+  buildModelExpression,
+  buildModelRequest,
   buildPermissionExpression,
   buildPromptRequest,
+  buildQueueRemoveExpression,
+  buildQueueScanExpression,
   buildRenameRequest,
+  buildSteerRequest,
+  collectQueuedItems,
   formatPermissionLogLine,
   permissionLogEntry,
+  resolveCallTimeout,
   runCommand,
   stageIdOfTitle,
+  summarizeModelCatalog,
 } from '../../.agents/skills/dispatcher-sessions/scripts/dsh-orch.mjs'
 
 test('an unknown command reports the command list with the usage code', async () => {
@@ -166,4 +176,334 @@ test('appending one entry writes one JSONL line under the repository', async () 
   } finally {
     await rm(repo, { recursive: true, force: true })
   }
+})
+
+/* ------------------------------------------------------------------ */
+/* Call timeout, steer, models, model, and queue-clear                  */
+/* ------------------------------------------------------------------ */
+
+
+test('call timeout defaults to 30s, the flag wins over the environment, and invalid values exit 1', async () => {
+  assert.deepEqual(resolveCallTimeout([], {}), { args: [], timeoutMs: DEFAULT_CALL_TIMEOUT_MS })
+  assert.deepEqual(
+    resolveCallTimeout([], { DSH_ORCH_CALL_TIMEOUT_MS: '12000' }),
+    { args: [], timeoutMs: 12_000 },
+  )
+  assert.deepEqual(
+    resolveCallTimeout(['--timeout-ms', '1500', 'tail'], { DSH_ORCH_CALL_TIMEOUT_MS: '99999' }),
+    { args: ['tail'], timeoutMs: 1_500 },
+  )
+  assert.deepEqual(resolveCallTimeout(['--timeout-ms=2500'], {}), { args: [], timeoutMs: 2_500 })
+  for (const raw of ['0', '-5', 'abc', '1.5', '', ' ']) {
+    assert.throws(() => resolveCallTimeout(['--timeout-ms', raw], {}), (error) => {
+      assert.equal(error.exitCode, EXIT.usage)
+      return true
+    })
+    assert.throws(() => resolveCallTimeout([], { DSH_ORCH_CALL_TIMEOUT_MS: raw }), (error) => {
+      assert.equal(error.exitCode, EXIT.usage)
+      return true
+    })
+  }
+  let seen = null
+  const listed = await runCommand('list', ['ws://host', '--timeout-ms', '700'], {
+    env: { DSH_ORCH_CALL_TIMEOUT_MS: '99999' },
+    callController: async (ws, body, timeoutMs) => {
+      seen = { ws, body, timeoutMs }
+      return []
+    },
+  })
+  assert.deepEqual(listed, [])
+  assert.equal(seen.ws, 'ws://host')
+  assert.equal(seen.timeoutMs, 700)
+  await assert.rejects(runCommand('list', ['ws://host'], { env: { DSH_ORCH_CALL_TIMEOUT_MS: 'bad' } }), (error) => {
+    assert.equal(error.exitCode, EXIT.usage)
+    return true
+  })
+})
+
+test('steer shares prompt validation and idempotency while sending mode steer', async () => {
+  assert.deepEqual(
+    buildSteerRequest({ sessionId: 'session-1', text: 'stop now', requestId: 'req-1' }),
+    {
+      requestId: 'req-1',
+      sessionId: 'session-1',
+      mode: 'steer',
+      content: [{ type: 'text', text: 'stop now' }],
+    },
+  )
+  const first = buildSteerRequest({ sessionId: 'session-1', text: 'x' })
+  const second = buildSteerRequest({ sessionId: 'session-1', text: 'x' })
+  assert.ok(first.requestId.length > 0)
+  assert.notEqual(first.requestId, second.requestId)
+  assert.throws(() => buildSteerRequest({ sessionId: '', text: 'x' }), /sessionId is required/u)
+  assert.throws(() => buildSteerRequest({ sessionId: 'session-1', text: '' }), /prompt text is empty/u)
+
+  let body = null
+  const result = await runCommand('steer', ['ws://host', 'session-1', 'task.txt', 'req-7'], {
+    readFileSync: () => 'stop the turn',
+    callController: async (_ws, requestBody, timeoutMs) => {
+      assert.equal(timeoutMs, DEFAULT_CALL_TIMEOUT_MS)
+      body = requestBody
+      return { accepted: true }
+    },
+  })
+  assert.equal(result.requestId, 'req-7')
+  assert.deepEqual(result.result, { accepted: true })
+  assert.match(body, /sc\.prompt\(/u)
+  assert.match(body, /"requestId":"req-7"/u)
+  assert.match(body, /"mode":"steer"/u)
+  assert.match(body, /"text":"stop the turn"/u)
+  await assert.rejects(runCommand('steer', ['ws://host', 'session-1'], {}), (error) => {
+    assert.equal(error.exitCode, EXIT.usage)
+    return true
+  })
+})
+
+test('models output stays valid JSON, drops entries before exceeding the budget, and keeps strings whole', () => {
+  const longName = 'A very long model name that must never be cut '.repeat(3)
+  const catalog = {
+    default: { provider: 'p1', model: 'm1', reasoningEffort: 'high' },
+    routableProviders: ['p1'],
+    failures: [{ id: 'p2', name: 'Broken', message: 'no credentials configured for this provider' }],
+    groups: [
+      {
+        id: 'p1',
+        name: 'Provider One',
+        models: [
+          {
+            id: 'm1',
+            name: longName,
+            description: 'd'.repeat(120),
+            reasoning: { efforts: [{ id: 'high', name: 'High', description: 'most thinking' }], defaultEffort: 'high' },
+          },
+          { id: 'm2', name: 'Model Two', reasoning: { efforts: [{ id: 'low', name: 'Low' }] } },
+          { id: 'm3', name: 'Model Three' },
+        ],
+      },
+      { id: 'p2', name: 'Provider Two', models: [{ id: 'm4', name: 'Model Four' }] },
+    ],
+  }
+  const summary = summarizeModelCatalog(catalog, 900)
+  const serialized = JSON.stringify(summary, null, 2)
+  assert.deepEqual(JSON.parse(serialized), summary)
+  assert.ok(serialized.length <= 900, `serialized length ${String(serialized.length)}`)
+  assert.equal(summary.totalModels, 4)
+  assert.equal(summary.truncated, true)
+  assert.equal(summary.includedModels + summary.omittedModels, 4)
+  assert.ok(summary.omittedModels > 0)
+  if (summary.includedModels > 0) {
+    assert.equal(summary.groups[0].models[0].description.length, 120)
+    assert.equal(summary.groups[0].models[0].name, longName)
+  }
+  const tight = summarizeModelCatalog(catalog, 10)
+  assert.equal(tight.includedModels, 0)
+  assert.equal(tight.omittedModels, 4)
+  assert.deepEqual(JSON.parse(JSON.stringify(tight)), tight)
+  assert.throws(() => summarizeModelCatalog({ groups: [] }), (error) => {
+    assert.equal(error.exitCode, EXIT.callFailed)
+    return true
+  })
+  assert.throws(() => summarizeModelCatalog({ default: { provider: 'p', model: 'm' }, routableProviders: [], failures: [], groups: [{ id: 'g', name: 'G' }] }), (error) => {
+    assert.equal(error.exitCode, EXIT.callFailed)
+    return true
+  })
+})
+
+test('models command returns the bounded catalog and refuses a missing shape with exit 3', async () => {
+  const catalog = {
+    default: { provider: 'p1', model: 'm1' },
+    routableProviders: ['p1'],
+    failures: [],
+    groups: [{ id: 'p1', name: 'Provider', models: [{ id: 'm1', name: 'Model' }] }],
+  }
+  const summary = await runCommand('models', ['ws://host'], {
+    callController: async () => catalog,
+  })
+  assert.equal(summary.totalModels, 1)
+  assert.equal(summary.groups[0].models[0].id, 'm1')
+  await assert.rejects(runCommand('models', ['ws://host'], {
+    callController: async () => ({ groups: [] }),
+  }), (error) => {
+    assert.equal(error.exitCode, EXIT.callFailed)
+    return true
+  })
+})
+
+test('model requires an explicit effort and rejects default, missing readback, and mismatches', async () => {
+  const request = buildModelRequest({ sessionId: 'session-1', provider: 'deepseek', model: 'deepseek-v4-pro', effort: 'high' })
+  assert.deepEqual(request, {
+    sessionId: 'session-1',
+    provider: 'deepseek',
+    model: 'deepseek-v4-pro',
+    reasoningEffort: 'high',
+  })
+  for (const effort of [undefined, '', '   ', 'default', 'Default']) {
+    assert.throws(() => buildModelRequest({ sessionId: 'session-1', provider: 'deepseek', model: 'deepseek-v4-pro', effort }), (error) => {
+      assert.equal(error.exitCode, EXIT.usage)
+      return true
+    })
+  }
+  const expression = buildModelExpression(request)
+  assert.match(expression, /sc\.selectModel\(/u)
+  assert.match(expression, /sc\.inspect\(/u)
+  assert.match(expression, /'model\/selection'/u)
+  const value = {
+    selected: { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'high' },
+    readback: { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'high' },
+  }
+  assert.equal(assertModelSelection(value, request), value)
+  for (const broken of [
+    { ...value, selected: { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'low' } },
+    { ...value, readback: { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'low' } },
+    { ...value, readback: { provider: 'deepseek', model: 'deepseek-v4-pro' } },
+    { ...value, readback: null },
+    { selected: value.selected },
+    null,
+  ]) {
+    assert.throws(() => assertModelSelection(broken, request), (error) => {
+      assert.equal(error.exitCode, EXIT.callFailed)
+      return true
+    })
+  }
+  const result = await runCommand('model', ['ws://host', 'session-1', 'deepseek', 'deepseek-v4-pro', 'high'], {
+    callController: async () => value,
+  })
+  assert.deepEqual(result.selected, value.selected)
+  assert.deepEqual(result.readback, value.readback)
+  await assert.rejects(runCommand('model', ['ws://host', 'session-1', 'deepseek', 'deepseek-v4-pro'], {}), (error) => {
+    assert.equal(error.exitCode, EXIT.usage)
+    return true
+  })
+  await assert.rejects(runCommand('model', ['ws://host', 'session-1', 'deepseek', 'deepseek-v4-pro', 'default'], {}), (error) => {
+    assert.equal(error.exitCode, EXIT.usage)
+    return true
+  })
+  await assert.rejects(runCommand('model', ['ws://host', 'session-1', 'deepseek', 'deepseek-v4-pro', 'high'], {
+    callController: async () => ({ ...value, readback: { provider: 'deepseek', model: 'deepseek-v4-pro' } }),
+  }), (error) => {
+    assert.equal(error.exitCode, EXIT.callFailed)
+    return true
+  })
+})
+
+test('queued items replay inbox splices, keep targets, and mark consumed requests', () => {
+  const events = [
+    {
+      type: 'agent/inbox/spliced',
+      seq: 1,
+      data: {
+        target: 'next-turn',
+        start: 0,
+        inserted: [
+          { id: 'q1', source: { kind: 'user', rpcId: 'r1' } },
+          { id: 'q2', source: { kind: 'user', rpcId: 'r2' } },
+        ],
+      },
+    },
+    {
+      type: 'agent/inbox/spliced',
+      seq: 2,
+      data: { target: 'next-step', start: 0, inserted: [{ id: 's1', source: { kind: 'user', rpcId: 'r3' } }] },
+    },
+    { type: 'agent/inbox/spliced', seq: 3, data: { target: 'next-turn', start: 0, removedCount: 1, inserted: [] } },
+    { type: 'user/message', seq: 4, data: { id: 'q1', role: 'user', source: { kind: 'user', rpcId: 'r1' } } },
+  ]
+  assert.deepEqual(collectQueuedItems(events), {
+    pending: [
+      { itemId: 'q2', requestId: 'r2', target: 'next-turn' },
+      { itemId: 's1', requestId: 'r3', target: 'next-step' },
+    ],
+    skipped: [],
+  })
+  assert.deepEqual(collectQueuedItems(events, 'r1'), {
+    pending: [],
+    skipped: [{ itemId: 'q1', requestId: 'r1', target: 'next-turn', reason: 'consumed' }],
+  })
+  assert.deepEqual(collectQueuedItems(events, 'r2'), {
+    pending: [{ itemId: 'q2', requestId: 'r2', target: 'next-turn' }],
+    skipped: [],
+  })
+  assert.throws(() => collectQueuedItems([{ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0 } }]), /inserted/u)
+  assert.throws(() => collectQueuedItems([{ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [{}] } }]), /id is missing/u)
+  assert.throws(() => collectQueuedItems('not-an-array'), /events are missing/u)
+})
+
+test('queue-clear removes pending next-turn items, skips consumed ones, and succeeds on an empty queue', async () => {
+  const scanExpression = buildQueueScanExpression('session-1', 'req-1')
+  assert.match(scanExpression, /sc\.inspect\("session-1"/u)
+  assert.match(scanExpression, /agent\/inbox\/spliced/u)
+  const removeExpression = buildQueueRemoveExpression('session-1', 'q1')
+  assert.match(removeExpression, /sc\.updateQueue\(\{ sessionId: "session-1", itemId: "q1", action: \{ kind: 'remove' \} \}/u)
+  assert.match(removeExpression, /session\/queue-item-not-found/u)
+
+  const emptyCalls = []
+  const empty = await runCommand('queue-clear', ['ws://host', 'session-1'], {
+    callController: async (ws, body) => {
+      emptyCalls.push({ ws, body })
+      return { pending: [], skipped: [] }
+    },
+  })
+  assert.deepEqual(empty, { sessionId: 'session-1', requestId: null, cleared: [], skipped: [] })
+  assert.equal(emptyCalls.length, 1)
+
+  const calls = []
+  const cleared = await runCommand('queue-clear', ['ws://host', 'session-1', '--request-id', 'r1'], {
+    callController: async (_ws, body) => {
+      calls.push(body)
+      if (calls.length === 1) {
+        return {
+          pending: [
+            { itemId: 'q1', requestId: 'r1', target: 'next-turn' },
+            { itemId: 'q2', requestId: 'r1', target: 'next-turn' },
+            { itemId: 's1', requestId: 'r1', target: 'next-step' },
+          ],
+          skipped: [],
+        }
+      }
+      if (body.includes('itemId: "q1"')) return { accepted: true }
+      if (body.includes('itemId: "q2"')) return { accepted: false, code: 'session/queue-item-not-found' }
+      throw new Error(`unexpected item removal: ${body}`)
+    },
+  })
+  assert.match(calls[0], /"r1"/u)
+  assert.equal(calls.length, 3)
+  assert.equal(calls.some((body) => body.includes('itemId: "s1"')), false)
+  assert.deepEqual(cleared, {
+    sessionId: 'session-1',
+    requestId: 'r1',
+    cleared: [{ itemId: 'q1', requestId: 'r1', target: 'next-turn' }],
+    skipped: [{ itemId: 'q2', requestId: 'r1', target: 'next-turn', reason: 'consumed' }],
+  })
+
+  const consumed = await runCommand('queue-clear', ['ws://host', 'session-1', '--request-id', 'r1'], {
+    callController: async () => ({
+      pending: [],
+      skipped: [{ itemId: 'q1', requestId: 'r1', target: 'next-turn', reason: 'consumed' }],
+    }),
+  })
+  assert.deepEqual(consumed.cleared, [])
+  assert.deepEqual(consumed.skipped, [{ itemId: 'q1', requestId: 'r1', target: 'next-turn', reason: 'consumed' }])
+
+  await assert.rejects(runCommand('queue-clear', ['ws://host', 'session-1'], {
+    callController: async () => ({ pending: [{ target: 'next-turn' }], skipped: [] }),
+  }), (error) => {
+    assert.equal(error.exitCode, EXIT.callFailed)
+    return true
+  })
+  await assert.rejects(runCommand('queue-clear', ['ws://host', 'session-1'], {
+    callController: async () => ({ pending: [{ itemId: 'q1', requestId: null, target: 'next-turn' }], skipped: [] }),
+  }), (error) => {
+    assert.equal(error.exitCode, EXIT.callFailed)
+    return true
+  })
+  await assert.rejects(runCommand('queue-clear', ['ws://host', 'session-1'], {
+    callController: async () => ({ pending: [] }),
+  }), (error) => {
+    assert.equal(error.exitCode, EXIT.callFailed)
+    return true
+  })
+  await assert.rejects(runCommand('queue-clear', ['ws://host'], {}), (error) => {
+    assert.equal(error.exitCode, EXIT.usage)
+    return true
+  })
 })

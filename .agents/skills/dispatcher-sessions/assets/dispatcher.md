@@ -26,11 +26,17 @@
 - `inspect <WS> <sessionId> [n]`：会话 header 和最后 n 条事件的类型、时间（默认 20）。
 - `create <WS> <request.json>`：调用 `sc.create(request)`。
 - `rename <WS> <sessionId> <title>`：调用 `sc.rename(request)`；用于把 stage 会话标成 `【执行】…`。
-- `prompt <WS> <sessionId> <text-file> [requestId]`：投递一个文本文件；同一个 requestId 重试不会重复插入。
+- `prompt <WS> <sessionId> <text-file> [requestId]`：投递一个文本文件（排队到下一回合）；同一个 requestId 重试不会重复插入。
+- `steer <WS> <sessionId> <text-file> [requestId]`：与 `prompt` 同一套校验和幂等键，投到运行中回合。
 - `cancel <WS> <request.json>`：调用 `sc.cancel(request)`；只在用户要求停止某个执行会话时使用。
-- `permission <WS> <sessionId> <preset>`：设置权限 preset 并回读 `permissions.currentValue`；与请求值不一致时 exit 3。
+- `models <WS>`：输出有界的模型目录 JSON；过长时减少条目并写明总数，不截断字符串。
+- `model <WS> <sessionId> <provider> <model> <effort>`：设置模型档位并回读 `model/selection`；档位必填，拒绝 `default`，不一致或字段缺失 exit 3。
+- `queue-clear <WS> <sessionId> [--request-id <id>]`：删除尚未消费的 `next-turn` 排队消息；没有排队项时输出空列表并成功，已被消费的记为 `skipped`。
+- `permission <WS> <sessionId> <preset> [caller]`：设置权限 preset 并回读 `permissions.currentValue`；与请求值不一致时 exit 3。
 
-退出码：0 成功；1 参数或连接错误；2 该调试目标里找不到 `sessionController`；3 调用失败。
+所有子命令接受可选的 `--timeout-ms <n>`，或用环境变量 `DSH_ORCH_CALL_TIMEOUT_MS`（参数优先，默认 30000 毫秒，非法值 exit 1）。
+
+退出码：0 成功；1 参数或连接错误；2 该调试目标里找不到 `sessionController`；3 调用失败（含调用超时、回读不一致或字段缺失）。
 
 ## 三、创建执行会话
 
@@ -67,6 +73,7 @@
 
 - 必须在前台直接调用 `.agents/skills/dispatcher-sessions/scripts/watch.sh`，禁止通过 DSH 后台作业启动：包装自身立即退出，子进程才是 detached 的 watcher；若包装作为后台作业运行，DSH 的 background job finished 通知会成为第二唤醒通道。不要再用 `/tmp/watch-*.sh`。
 - 每次被唤醒（宿主重启后的恢复提示词也一样）第一步先跑 `node .agents/skills/dispatcher-sessions/scripts/event-watch.mjs --status`：看 `lastTurnEnd`、`ackedSeq`、heartbeat 年龄、watcher pid 存活和 `unhandled`。有「已结束未处理」立即处理，处理完跑 `--ack <sessionId>`；`heartbeatStale: true` 或 pid 已死就用 `watch.sh` 重启 watcher（陈旧锁自动接管）。被唤醒后按需用 `inspect <WS> <sessionId> 20` 取状态，不打印完整日志。
+- 不需要 watcher 时，用 `node .agents/skills/dispatcher-sessions/scripts/event-watch.mjs --wait-idle <sessionId> [--after-seq <n>]` 等到这一轮任务结束（会话不在跑且无排队项）；会话不存在立即 exit 3，超时 exit 4。
 - 告警条件、脚本参数、状态字段和退出码见 [assets/README.md](README.md) 与 [references/dispatch.md](../references/dispatch.md#observe-and-steer)；上下文告警的数值见 [Context caps](../SKILL.md#context-caps)。
 - 上下文到上限时让执行会话写交接并停下，需要续跑时新建会话；调度会话自己到上限时把当前阶段、WS、会话 id 和各阶段报告写进 `.dsh-cowork/orchestration/`（gitignored），请用户开新调度会话。上限与续跑规则见 [references/dispatch.md](../references/dispatch.md#observe-and-steer)。
 - 等待超过两分钟用事件、观察进程或状态查询，不用 `sleep`；`--status` 只在被唤醒时或阶段边界做，禁止无事件轮询。
