@@ -679,6 +679,11 @@ async function discoverWithFallback(options, deps) {
 		throw error
 	}
 }
+/** True only for the target session's own not-found failure message or code. */
+export function isTargetSessionNotFoundMessage(message, sessionId) {
+	const text = String(message)
+	return text.includes(`session "${String(sessionId)}" not found`) || text.includes('session/not-found')
+}
 export async function inspectSessions(wsUrl, sessionIds, options = {}) {
 	if (sessionIds.length === 0) throw new OrchestrationError('at least one --session is required', WATCH_EXIT.usage)
 	const allowMissing = options.allowMissing === true
@@ -690,14 +695,17 @@ export async function inspectSessions(wsUrl, sessionIds, options = {}) {
 		const byId = new Map((listed?.items ?? []).map((item) => [item.sessionId, item]))
 		const sessions = []
 		for (const sessionId of ids) {
+			const summary = byId.get(sessionId)
 			let inspection
-			let exists = true
-			try {
-				inspection = await sc.inspect(sessionId, signal)
-			} catch (error) {
-				const message = error && typeof error.message === 'string' ? error.message : String(error)
-				if (allowMissing && /not found/iu.test(message)) exists = false
-				else throw error
+			let exists = !(allowMissing && summary === undefined)
+			if (exists) {
+				try {
+					inspection = await sc.inspect(sessionId, signal)
+				} catch (error) {
+					const message = error && typeof error.message === 'string' ? error.message : String(error)
+					if (allowMissing && (${isTargetSessionNotFoundMessage.toString()})(message, sessionId)) exists = false
+					else throw error
+				}
 			}
 			if (!exists) {
 				sessions.push({ sessionId, exists: false, meta: null, running: false, eventCount: 0, last: null, lastTurnEnd: null, pendingApprovals: [], queued: [] })
@@ -712,7 +720,6 @@ export async function inspectSessions(wsUrl, sessionIds, options = {}) {
 			const last = events.length === 0 ? null : events[events.length - 1]
 			const turnEnd = [...events].reverse().find((e) => e.type === 'turn/end')
 			const queued = collectQueuedItems(events, null).pending
-			const summary = byId.get(sessionId)
 			sessions.push({ sessionId, exists: true, meta: inspection?.meta ?? null, running: summary?.running === true,
 				eventCount: events.length, last: last === null ? null : { seq: last.seq, type: last.type, time: last.time },
 				lastTurnEnd: turnEnd === undefined ? null : { seq: turnEnd.seq, time: turnEnd.time, turn: turnEnd.data?.turn ?? null },
@@ -1322,10 +1329,10 @@ approval, 20 min silent, context ${String(CONTEXT_WARN / 1000)}k/${String(CONTEX
   --once [--dry-run] one poll; dry-run writes/notifies nothing.
 Exit 0 ok, 2 usage, 3 failure, 4 timeout, 5 already watched; start via watch.sh.`
 
-/** Whether a thrown failure means the target session does not exist. */
-function isSessionNotFoundError(error) {
-	const message = messageOf(error)
-	return /\bnot found\b/iu.test(message) || /session\/not-found/u.test(message)
+/** Whether a thrown failure means the target session itself does not exist. */
+function isSessionNotFoundError(error, sessionId) {
+	if (error !== null && typeof error === 'object' && error.code === 'session/not-found') return true
+	return isTargetSessionNotFoundMessage(messageOf(error), sessionId)
 }
 function lastTurnEndSeqForBaseline(snapshot) {
 	const seq = snapshot?.lastTurnEnd?.seq
@@ -1377,7 +1384,7 @@ async function pollWaitIdle(discover, inspect, sessionId) {
 	}
 }
 function settleWaitIdleFailure({ sessionId, error, failures, options, now, deadline, log }) {
-	if (isSessionNotFoundError(error)) {
+	if (isSessionNotFoundError(error, sessionId)) {
 		logWaitIdleOutcome(log, sessionId, 'not-found', WATCH_EXIT.failed, { message: waitIdleFailureMessage(error) })
 		return { retry: false, code: WATCH_EXIT.failed }
 	}

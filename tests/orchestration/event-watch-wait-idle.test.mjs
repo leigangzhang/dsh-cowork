@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { EXIT, OrchestrationError } from '../../.agents/skills/dispatcher-sessions/scripts/dsh-orch.mjs'
 import {
   CONTEXT_STOP,
   CONTEXT_WARN,
@@ -7,6 +8,7 @@ import {
   HELP,
   WATCH_EXIT,
   evaluateWaitIdleSnapshot,
+  isTargetSessionNotFoundMessage,
   parseOptions,
   runWaitIdle,
 } from '../../.agents/skills/dispatcher-sessions/scripts/event-watch.mjs'
@@ -119,6 +121,85 @@ test('wait-idle exits 3 immediately when the session does not exist', async () =
   assert.equal(thrown, WATCH_EXIT.failed)
   assert.equal(thrownPolls, 1)
   assert.equal(thrownSleeps, 0)
+})
+
+test('wait-idle retries controllerMissing and only exits 3 immediately for the target session not found', async () => {
+  assert.equal(isTargetSessionNotFoundMessage('session "session-a" not found', 'session-a'), true)
+  assert.equal(isTargetSessionNotFoundMessage('RemoteError: session/not-found', 'session-a'), true)
+  assert.equal(isTargetSessionNotFoundMessage('session "session-b" not found', 'session-a'), false)
+  assert.equal(isTargetSessionNotFoundMessage('sessionController not found in this target', 'session-a'), false)
+
+  let polls = 0
+  let sleeps = 0
+  let clock = NOW
+  const logs = []
+  const code = await runWaitIdle(waitIdleOptions({ maxFailures: 3, retryMs: 1, afterSeq: 0 }), {
+    now: () => clock,
+    sleep: async (milliseconds) => {
+      sleeps += 1
+      clock += Math.max(1, milliseconds)
+    },
+    discover: async () => 'ws://host',
+    inspect: async () => {
+      polls += 1
+      if (polls <= 2) throw new OrchestrationError('sessionController not found in this target', EXIT.controllerMissing)
+      return [waitSnapshot({
+        running: false,
+        last: { seq: 5, type: 'turn/end', time: NOW },
+        lastTurnEnd: { seq: 5, time: NOW, turn: 1 },
+      })]
+    },
+    log: (line) => logs.push(line),
+  })
+  assert.equal(code, WATCH_EXIT.ok)
+  assert.equal(polls, 3)
+  assert.equal(sleeps, 2)
+  assert.doesNotMatch(logs.join('\n'), /not-found/u)
+  assert.match(logs[logs.length - 1], /"status":"idle"/u)
+
+  let failedPolls = 0
+  const failedLogs = []
+  const failed = await runWaitIdle(waitIdleOptions({ maxFailures: 2 }), {
+    now: () => NOW,
+    sleep: async () => {},
+    discover: async () => 'ws://host',
+    inspect: async () => {
+      failedPolls += 1
+      throw new OrchestrationError('sessionController not found in this target', EXIT.controllerMissing)
+    },
+    log: (line) => failedLogs.push(line),
+  })
+  assert.equal(failed, WATCH_EXIT.failed)
+  assert.equal(failedPolls, 2)
+  assert.match(failedLogs[failedLogs.length - 1], /"status":"failed"/u)
+  assert.doesNotMatch(failedLogs[failedLogs.length - 1], /not-found/u)
+
+  let otherPolls = 0
+  const other = await runWaitIdle(waitIdleOptions({ maxFailures: 2 }), {
+    now: () => NOW,
+    sleep: async () => {},
+    discover: async () => 'ws://host',
+    inspect: async () => {
+      otherPolls += 1
+      throw new Error('session "session-b" not found')
+    },
+    log: () => {},
+  })
+  assert.equal(other, WATCH_EXIT.failed)
+  assert.equal(otherPolls, 2)
+
+  const coded = await runWaitIdle(waitIdleOptions(), {
+    now: () => NOW,
+    sleep: async () => {},
+    discover: async () => 'ws://host',
+    inspect: async () => {
+      const error = new Error('lookup failed')
+      error.code = 'session/not-found'
+      throw error
+    },
+    log: () => {},
+  })
+  assert.equal(coded, WATCH_EXIT.failed)
 })
 
 test('wait-idle does not treat the previous turn end as the new task finishing', async () => {
