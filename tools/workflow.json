@@ -301,7 +301,7 @@
         "tests/fixtures/plan/**"
       ],
       "evidence": [
-        "node --test tests/guards/plan-snapshot-cli.test.mjs tests/guards/plan-store.test.mjs",
+        "node --test tests/guards/plan-snapshot-cli.test.mjs tests/guards/plan-store.test.mjs tests/guards/plan-store-write.test.mjs tests/guards/plan-lease.test.mjs",
         "npm run dev:plan -- validate"
       ],
       "why": "Plan snapshots under .plan/ and their read-only CLI, pure layer, and SQLite store under tools/plan/ form one tooling surface; its guard tests prove schema, checksum, board mapping, event validation, store consistency, and CLI exit codes."

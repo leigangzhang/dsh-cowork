@@ -3,13 +3,11 @@ import '../support/ts-hook.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, win32 } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { canonicalJson, snapshotChecksum } from '../../tools/plan/snapshot.mjs'
-import { runCli as runPlanCli } from '../../tools/plan/cli.mjs'
 import { isOutsideRepo, repoRelativeSegments } from '../../tools/plan/paths.mjs'
 import {
   STORE_SCHEMA_VERSION,
@@ -203,35 +201,6 @@ function runCli(cwd, args) {
   })
 }
 
-async function runCliInProcess(cwd, args) {
-  let stdout = ''
-  let stderr = ''
-  const status = await runPlanCli(args, {
-    cwd,
-    stdout: { write: (text) => { stdout += text } },
-    stderr: { write: (text) => { stderr += text } },
-    resolveCheckoutRoot: (root) => root,
-  })
-  return { status, stdout, stderr }
-}
-
-function rehashEvents(rows) {
-  let previous = '0'.repeat(64)
-  return rows.map((row) => {
-    const event = {
-      seq: row.seq,
-      at: row.at,
-      projectId: row.project_id,
-      type: row.type,
-      actor: row.actor,
-      payload: JSON.parse(row.payload),
-    }
-    const hash = createHash('sha256').update(`${previous}${canonicalJson(event)}`, 'utf8').digest('hex')
-    previous = hash
-    return { ...row, hash }
-  })
-}
-
 function issueCodes(result) {
   return result.issues.map((issue) => issue.code)
 }
@@ -344,7 +313,7 @@ async function cleanupChildren(handles) {
 
 // --- schema, migrations, pragmas --------------------------------------------
 
-test('openStore sets WAL, busy_timeout, foreign_keys and migrates user_version to 1', () => {
+test('openStore sets WAL, busy_timeout, foreign_keys and migrates user_version to 2', () => {
   withTempDir((directory) => {
     const dbPath = join(directory, 'schema.db')
     const db = openStore(dbPath)
@@ -354,9 +323,9 @@ test('openStore sets WAL, busy_timeout, foreign_keys and migrates user_version t
       assert.equal(db.pragma('foreign_keys', { simple: true }), 1)
       assert.equal(db.pragma('user_version', { simple: true }), STORE_SCHEMA_VERSION)
       const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map((row) => row.name)
-      assert.deepEqual(tables, ['assignment_state', 'events', 'meta', 'plan_state', 'task_state'])
+      assert.deepEqual(tables, ['assignment_state', 'command_log', 'events', 'leases', 'meta', 'plan_state', 'task_state'])
       const tableSql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all()
-      assert.equal(tableSql.length, 5)
+      assert.equal(tableSql.length, 7)
       assert.ok(tableSql.every((row) => row.sql.trimEnd().endsWith('STRICT')))
       assert.throws(
         () => db.prepare(`
@@ -382,9 +351,9 @@ test('openStore refuses a database whose user_version is newer than supported', 
   withTempDir((directory) => {
     const { dbPath } = createClosedStore(directory)
     withWritable(dbPath, (db) => {
-      db.pragma('user_version = 2')
+      db.pragma('user_version = 3')
     })
-    assert.throws(() => openStore(dbPath), /unsupported database schema version: 2/u)
+    assert.throws(() => openStore(dbPath), /版本不支持: unsupported database schema version: 3/u)
   })
 })
 
@@ -789,7 +758,7 @@ test('first open finishes when another process migrates before the lock and unde
       paused.child.stdin.write('go\n')
       const exit = await waitForExit(paused)
       assert.equal(exit.code, 0, paused.stderr)
-      assert.match(paused.stdout, /^ok 1$/mu)
+      assert.match(paused.stdout, new RegExp(`^ok ${STORE_SCHEMA_VERSION}$`, 'mu'))
     } finally {
       await cleanupChildren(handles)
     }
@@ -825,7 +794,7 @@ test('first open finishes when another process migrates before the lock and unde
       const exits = await Promise.all(handles.map((handle) => waitForExit(handle)))
       for (let index = 0; index < handles.length; index += 1) {
         assert.equal(exits[index].code, 0, handles[index].stderr)
-        assert.match(handles[index].stdout, /^ok 1$/mu)
+        assert.match(handles[index].stdout, new RegExp(`^ok ${STORE_SCHEMA_VERSION}$`, 'mu'))
       }
       withWritable(dbPath, (db) => {
         assert.equal(db.pragma('user_version', { simple: true }), STORE_SCHEMA_VERSION)
@@ -1000,6 +969,7 @@ test('backupStore uses the backup API and the copy keeps events and state', asyn
       const returned = await backupStore(db, backupPath)
       assert.equal(returned, backupPath)
       assert.equal(existsSync(backupPath), true)
+      assert.equal(existsSync(dbPath), true)
       const originalEvents = readPersistedEvents(db)
       const originalRows = readStateRows(db)
       const copied = withReadOnly(backupPath, (copy) => ({

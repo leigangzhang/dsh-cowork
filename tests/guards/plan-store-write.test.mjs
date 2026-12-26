@@ -271,10 +271,10 @@ test('CLI index text and JSON output are stable; version and non-SQLite failures
     assert.equal(json.status, 0, json.stderr)
     assert.deepEqual(JSON.parse(json.stdout), { ok: true, key: 'PT', issues: [] })
 
-    withWritable(dbPath, (db) => { db.pragma('user_version = 2') })
+    withWritable(dbPath, (db) => { db.pragma('user_version = 3') })
     const version = await runCliInProcess(directory, ['index', 'PT', '--db', dbPath])
     assert.equal(version.status, 2, version.stdout)
-    assert.match(version.stderr, /unsupported schema version/u)
+    assert.match(version.stderr, /版本不支持.*unsupported schema version/u)
 
     const otherDir = join(directory, 'non-sqlite')
     const other = createClosedStore(otherDir, { events: [createdEvent(1)] })

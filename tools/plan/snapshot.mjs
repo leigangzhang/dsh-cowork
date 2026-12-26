@@ -110,6 +110,24 @@ export function snapshotChecksum(snapshot) {
   return `sha256:${hex}`
 }
 
+/**
+ * Digest of a snapshot body ignoring the top-level checksum and each task's
+ * finish block. Plan-scope writes compare this digest to decide whether a
+ * checksum change is only completion progress.
+ */
+export function snapshotContentDigest(snapshot) {
+  const { checksum: _checksum, ...body } = snapshot
+  if (Array.isArray(body.tasks)) {
+    body.tasks = body.tasks.map((task) => {
+      if (!isPlainObject(task)) return task
+      const { finish: _finish, ...rest } = task
+      return rest
+    })
+  }
+  const hex = createHash('sha256').update(canonicalJson(body), 'utf8').digest('hex')
+  return `sha256:${hex}`
+}
+
 function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -464,7 +482,7 @@ function checkStructure(snapshot, issues) {
   checkChecksumField(snapshot, issues)
 }
 
-function featureIdOf(task) {
+export function featureIdOf(task) {
   return `feature:${task.key}`
 }
 
@@ -485,7 +503,7 @@ function draftTask(task) {
       estimate: { size: 'S', tokens: 0 },
       risk: task.sensitivity,
       affinity: { featureId, topicId: null },
-      reviewPolicy: 'none',
+      reviewPolicy: 'independent',
     },
   }
 }
