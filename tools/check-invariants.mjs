@@ -49,7 +49,7 @@ import {
   moduleViolations,
   styleGuardProblems,
 } from './check-ui-style.mjs'
-import { decodeNoteMarkdown, noteErrors, noteTreeErrors, noteTreeRootErrors } from './note-errors.mjs'
+import { decodeNoteMarkdown, implementedNotePathErrors, noteErrors, notePathErrors, noteTreeErrors, noteTreeRootErrors } from './note-errors.mjs'
 import {
   archiveContentHash,
   extendArchiveManifest,
@@ -404,6 +404,7 @@ function projectRuleErrors(config) {
   errors.push(...skillDirectoryErrors())
   errors.push(...noteRecordErrors(config))
   errors.push(...noteTreeRuleErrors())
+  errors.push(...notePathRuleErrors())
   errors.push(...verifyArchivedNotes(root, process.env).errors)
   errors.push(...exportAuditErrors(root))
   errors.push(...unownedToolErrors(
@@ -662,6 +663,13 @@ function skillFileErrors(skillNames) {
 /** Structural rules over the `.agents/notes/` tree, including the archive. */
 function noteTreeRuleErrors() {
   return noteTreeRootErrors(root)
+}
+
+/** Implemented notes' backtick repo paths must exist or carry a registered exception. */
+function notePathRuleErrors() {
+  const catalog = readJsonCatalog('tools/note-path-exceptions.json')
+  if (catalog.error !== undefined) return [catalog.error]
+  return implementedNotePathErrors(root, catalog.value)
 }
 
 /** Decision-record templates and records validated against the declared surfaces. */
@@ -1584,6 +1592,53 @@ function noteErrorsSelfTestCases() {
   ]
 }
 
+/** Negative controls for implemented-note backtick path checks and exceptions. */
+function notePathSelfTestCases() {
+  const notePath = '.agents/notes/implemented/feature/2026-01-01-x.md'
+  const catalog = { version: 1, why: 'self-test', exceptions: [] }
+  const entry = (text) => [{ path: notePath, text }]
+  const exception = (overrides) => ({
+    version: 1,
+    why: 'self-test',
+    exceptions: [{ note: notePath, path: 'src/gone.ts', reason: 'history', ...overrides }],
+  })
+  return [
+    {
+      name: 'note paths: an unregistered missing backtick path is red',
+      fail: () => notePathErrors({ entries: entry('See `src/gone.ts`.\n'), catalog, exists: () => false })
+        .some((error) => error.includes('backtick repository path does not exist')),
+    },
+    {
+      name: 'note paths: a registered missing path is accepted',
+      fail: () => notePathErrors({ entries: entry('See `src/gone.ts`.\n'), catalog: exception({}), exists: () => false }).length === 0,
+    },
+    {
+      name: 'note paths: a registered path that exists is red',
+      fail: () => notePathErrors({ entries: entry('See `src/gone.ts`.\n'), catalog: exception({}), exists: () => true })
+        .some((error) => error.includes('exception path already exists')),
+    },
+    {
+      name: 'note paths: an exception for a missing note or unmentioned path is red',
+      fail: () => {
+        const missingNote = notePathErrors({ entries: entry('See `src/gone.ts`.\n'), catalog: exception({ note: '.agents/notes/implemented/feature/2026-01-02-y.md' }), exists: () => false })
+        const unmentioned = notePathErrors({ entries: entry('No path here.\n'), catalog: exception({}), exists: () => false })
+        return missingNote.some((error) => error.includes('exception note does not exist'))
+          && unmentioned.some((error) => error.includes('exception note does not mention path'))
+      },
+    },
+    {
+      name: 'note paths: an empty reason and duplicate exception are red',
+      fail: () => {
+        const emptyReason = notePathErrors({ entries: entry('See `src/gone.ts`.\n'), catalog: exception({ reason: ' ' }), exists: () => false })
+        const duplicate = { ...catalog, exceptions: [exception({}).exceptions[0], exception({}).exceptions[0]] }
+        const dup = notePathErrors({ entries: entry('See `src/gone.ts`.\n'), catalog: duplicate, exists: () => false })
+        return emptyReason.some((error) => error.includes('reason must be a non-empty string'))
+          && dup.some((error) => error.includes('duplicate exception'))
+      },
+    },
+  ]
+}
+
 /** Negative controls for the frozen archive manifest and artifact seals. */
 function archivedNotesSelfTestCases() {
   const oldHash = archiveContentHash(Buffer.from('old'))
@@ -2142,6 +2197,7 @@ function projectSelfTest() {
     ...gatesDocSelfTestCases(),
     ...mutationSwitchSelfTestCases(),
     ...noteErrorsSelfTestCases(),
+    ...notePathSelfTestCases(),
     ...archivedNotesSelfTestCases(),
     ...exportAuditSelfTestCases(),
     ...hostReExportSelfTestCases(),

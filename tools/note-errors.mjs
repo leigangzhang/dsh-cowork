@@ -10,7 +10,7 @@
  * imports these checks so the executable check and its self-test cases share one home.
  */
 
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { MAX_FILE_BYTES, iterPaths } from './doc-gate-engine.mjs'
 
@@ -357,4 +357,136 @@ function validDate(value) {
   const day = Number(match[3])
   const date = new Date(Date.UTC(year, month - 1, day))
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+}
+
+const NOTE_PATH_PREFIXES = ['src/', 'tests/', 'tools/', 'docs/', 'scripts/']
+const NOTE_PATH_EXTENSIONS = new Set(['ts', 'tsx', 'mjs', 'js', 'cjs', 'json', 'md', 'yml', 'yaml', 'sh', 'css', 'html'])
+const NOTE_PATH_EXCEPTION_FIELDS = ['note', 'path', 'reason']
+
+/**
+ * Inline-code repository file paths written in one note body.
+ *
+ * Only full inline-code spans are candidates: a path must start with a repo
+ * prefix, carry a known file extension, and contain no whitespace, `*`, or `<`.
+ * Braces are not expanded, so a brace shorthand such as `src/a-{x,y}.ts` is
+ * checked as a literal path and fails unless that literal file exists.
+ *
+ * @param {string} text Note Markdown.
+ * @returns {string[]} Deduplicated repo-relative file paths.
+ */
+export function noteFilePaths(text) {
+  const paths = new Set()
+  for (const match of text.matchAll(/`([^`\n]+)`/g)) {
+    const token = match[1].trim()
+    if (!NOTE_PATH_PREFIXES.some((prefix) => token.startsWith(prefix))) continue
+    if (/[\s*<]/.test(token)) continue
+    const base = token.slice(token.lastIndexOf('/') + 1)
+    const dot = base.lastIndexOf('.')
+    if (dot <= 0) continue
+    if (!NOTE_PATH_EXTENSIONS.has(base.slice(dot + 1))) continue
+    paths.add(token)
+  }
+  return [...paths]
+}
+
+/** Whether a parsed JSON value is a plain object record. */
+function isObjectRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** Shape problems of the exception catalog envelope. */
+function notePathCatalogProblems(catalog) {
+  if (!isObjectRecord(catalog)) return ['note-path exceptions: catalog must be a JSON object']
+  const fields = Object.keys(catalog).sort().join(',')
+  if (fields !== 'exceptions,version,why') {
+    return ['note-path exceptions: catalog must have exactly the fields version, why, exceptions']
+  }
+  if (catalog.version !== 1) return ['note-path exceptions: unsupported version (expected 1)']
+  if (typeof catalog.why !== 'string' || catalog.why.trim() === '') {
+    return ['note-path exceptions: why must be a non-empty string']
+  }
+  if (!Array.isArray(catalog.exceptions)) return ['note-path exceptions: exceptions must be a list']
+  return []
+}
+
+/** Field and state problems of one exception entry, plus whether it suppresses a missing path. */
+function notePathExceptionEntry(entry, label, records, exists) {
+  if (!isObjectRecord(entry)) return { problems: [`${label}: must be an object`], key: null }
+  const extra = Object.keys(entry).filter((field) => !NOTE_PATH_EXCEPTION_FIELDS.includes(field))
+  if (extra.length > 0) return { problems: [`${label}: unexpected fields ${extra.join(', ')}`], key: null }
+  const note = typeof entry.note === 'string' ? entry.note.trim() : ''
+  const path = typeof entry.path === 'string' ? entry.path.trim() : ''
+  const reason = typeof entry.reason === 'string' ? entry.reason.trim() : ''
+  if (note === '' || path === '') return { problems: [`${label}: note and path must be non-empty strings`], key: null }
+  const key = `${note}\0${path}`
+  const problems = []
+  if (reason === '') problems.push(`${label} (${note} -> ${path}): reason must be a non-empty string`)
+  if (exists(path)) problems.push(`${label} (${note} -> ${path}): exception path already exists`)
+  const text = records.get(note)
+  if (text === undefined) problems.push(`${label} (${note} -> ${path}): exception note does not exist or is not an implemented record`)
+  else if (!noteFilePaths(text).includes(path)) problems.push(`${label} (${note} -> ${path}): exception note does not mention path`)
+  return { problems, key: problems.length === 0 ? key : null }
+}
+
+/** Validate exception entries, returning the suppression keys and every problem. */
+function notePathExceptionProblems(exceptions, records, exists) {
+  const problems = []
+  const allowed = new Set()
+  const seen = new Set()
+  exceptions.forEach((entry, index) => {
+    const result = notePathExceptionEntry(entry, `note-path exceptions[${index}]`, records, exists)
+    problems.push(...result.problems)
+    if (result.key === null) return
+    if (seen.has(result.key)) {
+      problems.push(`note-path exceptions[${index}]: duplicate exception for ${result.key.replace('\0', ' -> ')}`)
+      return
+    }
+    seen.add(result.key)
+    allowed.add(result.key)
+  })
+  return { problems, allowed }
+}
+
+/**
+ * Path problems over implemented notes: every inline-code repository path must
+ * exist unless an exception pins this note-path pair with a reason.
+ *
+ * @param {object} input Validation input.
+ * @param {Array<{path: string, text: string}>} input.entries Implemented notes.
+ * @param {unknown} input.catalog Parsed exception catalog.
+ * @param {(path: string) => boolean} input.exists Repo-relative path probe.
+ * @returns {string[]} One message per missing path or invalid exception.
+ */
+export function notePathErrors({ entries, catalog, exists }) {
+  const catalogProblems = notePathCatalogProblems(catalog)
+  if (catalogProblems.length > 0) return catalogProblems
+  const records = new Map(entries.map((entry) => [entry.path, entry.text]))
+  const { problems, allowed } = notePathExceptionProblems(catalog.exceptions, records, exists)
+  for (const entry of entries) {
+    for (const path of noteFilePaths(entry.text)) {
+      if (exists(path)) continue
+      if (allowed.has(`${entry.path}\0${path}`)) continue
+      problems.push(`${entry.path}: backtick repository path does not exist: ${path}`)
+    }
+  }
+  return problems
+}
+
+/**
+ * Check every implemented record under `rootDir`, skipping archived, proposed,
+ * and rejected notes and the lifecycle AGENTS/TEMPLATE files.
+ *
+ * @param {string} rootDir Repository root.
+ * @param {unknown} catalog Parsed exception catalog.
+ * @returns {string[]} One message per missing path or invalid exception.
+ */
+export function implementedNotePathErrors(rootDir, catalog) {
+  const entries = []
+  for (const rel of iterPaths(rootDir, ['.agents/notes/implemented/*'])) {
+    if (!rel.endsWith('.md') || rel.endsWith('/TEMPLATE.md') || rel.endsWith('/AGENTS.md')) continue
+    const decoded = decodeNoteMarkdown(rel, readFileSync(resolve(rootDir, rel)))
+    if ('error' in decoded) continue
+    entries.push({ path: rel, text: decoded.text })
+  }
+  return notePathErrors({ entries, catalog, exists: (rel) => existsSync(resolve(rootDir, rel)) })
 }

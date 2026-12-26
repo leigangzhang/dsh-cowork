@@ -1,6 +1,6 @@
 # Tools index
 
-Files in `tools/` called, imported, or read by `npm run check:repo-rules`, gates, the invariant contract, evidence scripts, or CI. Register each called tool with purpose and caller; tests and uncalled files are not registered. `index-coverage` verifies referenced tools appear here and listed paths exist.
+Files in `tools/` called, imported, or read by repository checks, gates, evidence scripts, or CI. Register each called tool with purpose and caller; tests and uncalled files are not registered. `index-coverage` verifies listed tools and paths exist.
 
 ## Conventions and gates
 
@@ -11,7 +11,7 @@ Files in `tools/` called, imported, or read by `npm run check:repo-rules`, gates
 | [standing-links.mjs](standing-links.mjs) | Standing-document gate for frozen-plan links and plan-era words. | [check-invariants.mjs](check-invariants.mjs) |
 | [restatement-check.mjs](restatement-check.mjs) | Restatement gate: one rule, one home. | [check-invariants.mjs](check-invariants.mjs) |
 | [ki-evidence.mjs](ki-evidence.mjs) | Closed known issues must cite committed evidence. | [check-invariants.mjs](check-invariants.mjs) |
-| [note-errors.mjs](note-errors.mjs) | Decision-record lifecycle and tree rules for `.agents/notes/`. | [check-invariants.mjs](check-invariants.mjs) |
+| [note-errors.mjs](note-errors.mjs) | Decision-record lifecycle and tree rules for `.agents/notes/`; [note-path-exceptions.json](note-path-exceptions.json) pins deleted-file paths. | [check-invariants.mjs](check-invariants.mjs) |
 | [archived-notes.mjs](archived-notes.mjs) | Frozen archive verifier and append-only manifest sealer. | [check-invariants.mjs](check-invariants.mjs); `node tools/archived-notes.mjs --write` |
 | [orchestration-lint.mjs](orchestration-lint.mjs) | Orchestration-asset protocol lint. | [check-invariants.mjs](check-invariants.mjs) |
 | [closeout-verify.mjs](closeout-verify.mjs) | Closeout numbers reproduce from their sources. | [check-invariants.mjs](check-invariants.mjs), [closeout-record.mjs](../scripts/dev/closeout-record.mjs) |

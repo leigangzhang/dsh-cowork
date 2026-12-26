@@ -10,7 +10,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
 const read = (rel) => readFileSync(resolve(root, rel), 'utf8')
 const { MODES } = await import('../../tools/gates/modes.mjs')
-const { noteErrors, noteTreeErrors, noteTreeRootErrors } = await import('../../tools/note-errors.mjs')
+const { implementedNotePathErrors, noteErrors, noteFilePaths, notePathErrors, noteTreeErrors, noteTreeRootErrors } = await import('../../tools/note-errors.mjs')
 const { MAX_FILE_BYTES, checkForbiddenRegex, checkLinkTarget, checkSkillTrigger } = await import('../../tools/doc-gate-engine.mjs')
 const { invariantCatalogProblems } = await import('../../tools/invariant-catalog.mjs')
 const { syntheticInvariantContract } = await import('../../tools/invariant-catalog-selftest.mjs')
@@ -373,6 +373,64 @@ test('notes structure rejects archived Markdown larger than the document scan li
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('implemented note paths must exist or carry a registered exception', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'note-paths-'))
+  const notePath = '.agents/notes/implemented/feature/2026-01-01-x.md'
+  const note = (body) => `# Decision: x\n\nStatus: implemented\nDate: 2026-01-01\nClass: feature\n\n## Problem\n\n${body}\n`
+  const writeNote = (body) => {
+    mkdirSync(dirname(join(dir, notePath)), { recursive: true })
+    writeFileSync(join(dir, notePath), note(body))
+  }
+  const catalog = (exceptions = []) => ({ version: 1, why: 'fixture', exceptions })
+  const exception = (overrides = {}) => ({ note: notePath, path: 'src/gone.ts', reason: 'deleted file history', ...overrides })
+  try {
+    mkdirSync(join(dir, 'src'), { recursive: true })
+    writeFileSync(join(dir, 'src/here.ts'), 'export const here = 1\n')
+    writeNote('Use `src/here.ts`, `src/*.ts`, `src/<id>.ts`, and `src/a b.ts`.')
+    assert.deepEqual(implementedNotePathErrors(dir, catalog()), [])
+    assert.deepEqual(noteFilePaths('`src/*.ts` `src/<id>.ts` `src/a b.ts`'), [])
+
+    writeNote('History: `src/gone.ts`.')
+    const missing = implementedNotePathErrors(dir, catalog())
+    assert.ok(missing.some((error) => error.includes('backtick repository path does not exist') && error.includes('src/gone.ts')))
+    assert.deepEqual(implementedNotePathErrors(dir, catalog([exception()])), [])
+
+    writeFileSync(join(dir, 'src/gone.ts'), 'export const gone = 1\n')
+    assert.ok(implementedNotePathErrors(dir, catalog([exception()])).some((error) => error.includes('exception path already exists')))
+
+    rmSync(join(dir, 'src/gone.ts'))
+    writeNote('No path mentioned here.')
+    assert.ok(implementedNotePathErrors(dir, catalog([exception()])).some((error) => error.includes('exception note does not mention path')))
+    writeNote('History: `src/gone.ts`.')
+    assert.ok(implementedNotePathErrors(dir, catalog([exception({ note: '.agents/notes/implemented/feature/2026-01-02-y.md' })]))
+      .some((error) => error.includes('exception note does not exist')))
+    assert.ok(implementedNotePathErrors(dir, catalog([exception({ reason: ' ' })]))
+      .some((error) => error.includes('reason must be a non-empty string')))
+    assert.ok(implementedNotePathErrors(dir, catalog([exception(), exception()]))
+      .some((error) => error.includes('duplicate exception')))
+
+    writeNote('Platform: `src/platform/artifact-{files,events}.ts`.')
+    const brace = implementedNotePathErrors(dir, catalog())
+    assert.ok(brace.some((error) => error.includes('src/platform/artifact-{files,events}.ts')),
+      'brace shorthand must be checked literally, not expanded into candidate paths')
+
+    const archivedPath = '.agents/notes/archived/feature/2026-01-02-old.md'
+    mkdirSync(dirname(join(dir, archivedPath)), { recursive: true })
+    writeFileSync(join(dir, archivedPath), '# Decision: old\n\nStatus: implemented\nArchived: 2026-01-02\nDate: 2026-01-02\nClass: feature\n\n## Problem\n\n`src/archived-missing.ts`\n')
+    writeNote('Use `src/here.ts`.')
+    assert.deepEqual(implementedNotePathErrors(dir, catalog()), [], 'archived notes are not checked')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('the live implemented notes pass the backtick path check with the exception registry', () => {
+  const catalog = JSON.parse(read('tools/note-path-exceptions.json'))
+  assert.equal(catalog.version, 1)
+  assert.ok(catalog.exceptions.length > 0)
+  assert.deepEqual(implementedNotePathErrors(root, catalog), [])
 })
 
 test('the four record-rule homes agree on facts versus decisions', () => {

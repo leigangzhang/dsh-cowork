@@ -1,0 +1,206 @@
+{
+  "version": 1,
+  "why": "Implemented Agent Notes may mention a repository file that was later deleted; each entry pins one recorded path that must stay readable as historical fact, with the reason it is named.",
+  "exceptions": [
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-07-m8-lifecycle-activity-inbox-plan.md",
+      "path": "src/m2-e2e.ts",
+      "reason": "记录 M2 v1 真宿主 E2E 驱动的历史行为、预算或验收口径；该驱动已在 2026-11-13 随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-07-store-v2-migration-plan.md",
+      "path": "src/m2-e2e-support.ts",
+      "reason": "记录 M2 v1 真宿主 E2E 驱动的支持模块及其迁移兼容职责；该驱动支持已在 2026-11-13 随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-07-store-v2-migration-plan.md",
+      "path": "src/m2-e2e.ts",
+      "reason": "记录 M2 v1 真宿主 E2E 驱动的历史行为、预算或验收口径；该驱动已在 2026-11-13 随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-07-store-v2-migration-plan.md",
+      "path": "src/m3-e2e-support.ts",
+      "reason": "记录 M3 v1 真宿主 E2E 驱动的纯函数与 fixture 语义；该驱动支持已在 2026-11-13 随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-08-m10-review-request-workitems-plan.md",
+      "path": "src/m2-e2e.ts",
+      "reason": "记录 M2 v1 真宿主 E2E 驱动的历史行为、预算或验收口径；该驱动已在 2026-11-13 随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-08-m10-review-request-workitems-plan.md",
+      "path": "src/m3-e2e.ts",
+      "reason": "记录 M3 v1 真宿主 E2E 驱动的步骤与清理语义；该驱动已在 2026-11-13 随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-08-m10-review-request-workitems-plan.md",
+      "path": "src/review.ts",
+      "reason": "记录 M10.3 删除的 legacy 评审模块及其旧 verdict 模型；模块已删除，不得改指新请求模型"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-08-m11-http-api-panel.md",
+      "path": "src/m2-e2e.ts",
+      "reason": "记录 M2 v1 真宿主 E2E 驱动的历史行为、预算或验收口径；该驱动已在 2026-11-13 随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-08-m11-http-api-panel.md",
+      "path": "tools/panel-fixture.mjs",
+      "reason": "记录已移除的面板 fixture 工具及其 apply/restore 职责；工具在面板验证流程退役后删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-08-m12-docs-e2e-release-plan.md",
+      "path": "src/m12-e2e-support.ts",
+      "reason": "记录 M12 旧 dev E2E 驱动的支持代码与预算；该驱动支持已被版本化 E2E 取代并删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-08-m12-docs-e2e-release-plan.md",
+      "path": "src/m12-e2e.ts",
+      "reason": "记录 M12 旧 dev E2E 驱动的交付与路由实现；该驱动已被版本化 E2E 取代并删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-08-m12-docs-e2e-release-plan.md",
+      "path": "src/m2-e2e.ts",
+      "reason": "记录 M2 v1 真宿主 E2E 驱动的历史行为、预算或验收口径；该驱动已在 2026-11-13 随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-08-m12-docs-e2e-release-plan.md",
+      "path": "src/m3-e2e.ts",
+      "reason": "记录 M3 v1 真宿主 E2E 驱动的步骤与清理语义；该驱动已在 2026-11-13 随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-08-m12-docs-e2e-release-plan.md",
+      "path": "tests/m12-e2e.test.mjs",
+      "reason": "记录 M12 旧 dev 驱动测试的步骤与证据契约；该测试随驱动删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-08-m9-routing-tools-presets-plan.md",
+      "path": "src/router.ts",
+      "reason": "记录已删除的旧关键词路由；它是历史删除对象或陈旧名称扫描对象，不得改指现行 routing.ts"
+    },
+    {
+      "note": ".agents/notes/implemented/bug-fix/2026-11-05-m2-follow-up-fixes.md",
+      "path": "src/m2-e2e-support.ts",
+      "reason": "记录 M2 v1 真宿主 E2E 驱动的支持模块及其迁移兼容职责；该驱动支持已在 2026-11-13 随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/bug-fix/2026-11-05-m2-follow-up-fixes.md",
+      "path": "src/m2-e2e.ts",
+      "reason": "记录 M2 v1 真宿主 E2E 驱动的历史行为、预算或验收口径；该驱动已在 2026-11-13 随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/bug-fix/2026-11-05-m2-follow-up-fixes.md",
+      "path": "tests/m2-e2e.test.mjs",
+      "reason": "记录 M2 驱动测试锁定的步骤、预算与证据字段；该测试随 M2 驱动退役删除"
+    },
+    {
+      "note": ".agents/notes/implemented/bug-fix/2026-11-05-m3-closeout-fixes.md",
+      "path": "src/m3-e2e-support.ts",
+      "reason": "记录 M3 v1 真宿主 E2E 驱动的纯函数与 fixture 语义；该驱动支持已在 2026-11-13 随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/bug-fix/2026-11-05-m3-closeout-fixes.md",
+      "path": "src/m3-e2e.ts",
+      "reason": "记录 M3 v1 真宿主 E2E 驱动的步骤与清理语义；该驱动已在 2026-11-13 随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/bug-fix/2026-11-05-m3-closeout-fixes.md",
+      "path": "tools/panel-fixture.mjs",
+      "reason": "记录已移除的面板 fixture 工具及其 apply/restore 职责；工具在面板验证流程退役后删除"
+    },
+    {
+      "note": ".agents/notes/implemented/feature/2026-11-05-m3-review-panel.md",
+      "path": "src/m3-e2e-support.ts",
+      "reason": "记录 M3 v1 真宿主 E2E 驱动的纯函数与 fixture 语义；该驱动支持已在 2026-11-13 随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/feature/2026-11-05-m3-review-panel.md",
+      "path": "src/m3-e2e.ts",
+      "reason": "记录 M3 v1 真宿主 E2E 驱动的步骤与清理语义；该驱动已在 2026-11-13 随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/feature/2026-11-05-m3-review-panel.md",
+      "path": "src/review.ts",
+      "reason": "记录 M10.3 删除的 legacy 评审模块及其旧 verdict 模型；模块已删除，不得改指新请求模型"
+    },
+    {
+      "note": ".agents/notes/implemented/feature/2026-11-10-topic-page-frontend.md",
+      "path": "src/client/chips.tsx",
+      "reason": "记录主题页 v2 删除的 v1 状态标签组件；文件已删除"
+    },
+    {
+      "note": ".agents/notes/implemented/feature/2026-11-10-topic-page-frontend.md",
+      "path": "src/client/detail.tsx",
+      "reason": "记录主题页 v2 删除的 v1 详情组件；文件已删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-13-code-health-guardrails.md",
+      "path": "src/router.ts",
+      "reason": "记录已删除的旧关键词路由；它是历史删除对象或陈旧名称扫描对象，不得改指现行 routing.ts"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-17-pre-merge-derived-gate.md",
+      "path": "scripts/ci/publish-gate.mjs",
+      "reason": "记录 PR #202/9e80e44a 移除的旧发布门禁脚本及其职责；脚本已删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-17-pre-merge-derived-gate.md",
+      "path": "tests/guards/pre-merge-workflow.test.mjs",
+      "reason": "记录被 PR #202 移除的旧 pre-merge workflow 守卫测试；测试已删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-17-pre-merge-derived-gate.md",
+      "path": "tests/guards/publish-gate.test.mjs",
+      "reason": "记录随旧发布门禁脚本删除的守卫测试；测试已删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-19-gate-artifact-commit-status.md",
+      "path": "scripts/ci/publish-gate.mjs",
+      "reason": "记录 PR #202/9e80e44a 移除的旧发布门禁脚本及其职责；脚本已删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-19-gate-artifact-commit-status.md",
+      "path": "tests/guards/policy-v2-workflow.test.mjs",
+      "reason": "记录被 PR #202 移除的旧 Policy V2 workflow 守卫测试；测试已删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-19-gate-artifact-commit-status.md",
+      "path": "tests/guards/publish-gate.test.mjs",
+      "reason": "记录随旧发布门禁脚本删除的守卫测试；测试已删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-20-independent-review-heavy-orchestration.md",
+      "path": "scripts/ci/publish-heavy-comment.mjs",
+      "reason": "记录 PR #202 移除的旧 heavy 评论发布脚本及其职责；脚本已删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-20-independent-review-heavy-orchestration.md",
+      "path": "tests/guards/heavy-comment-workflow.test.mjs",
+      "reason": "记录被 PR #202 移除的旧 heavy-comment workflow 守卫测试；测试已删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-20-independent-review-heavy-orchestration.md",
+      "path": "tests/guards/heavy-comment.test.mjs",
+      "reason": "记录随旧 heavy 评论脚本删除的守卫测试；测试已删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-20-independent-review-heavy-orchestration.md",
+      "path": "tests/guards/publish-gate.test.mjs",
+      "reason": "记录随旧发布门禁脚本删除的守卫测试；测试已删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-30-risk-tiered-gates.md",
+      "path": "scripts/ci/publish-gate.mjs",
+      "reason": "记录 PR #202/9e80e44a 移除的旧发布门禁脚本及其职责；脚本已删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-30-risk-tiered-gates.md",
+      "path": "tests/guards/publish-gate.test.mjs",
+      "reason": "记录随旧发布门禁脚本删除的守卫测试；测试已删除"
+    },
+    {
+      "note": ".agents/notes/implemented/testing/2026-11-13-versioned-e2e-harness.md",
+      "path": "tests/dev/m12-e2e.test.mjs",
+      "reason": "记录退役 M12 驱动时删除的旧测试路径；测试随 M12 dev 面退役删除"
+    }
+  ]
+}
