@@ -2079,6 +2079,39 @@ function orchestrationLintSelfTestCases() {
           && problems.some((problem) => problem.includes('names other'))
       },
     },
+    {
+      name: 'orchestration-lint: a top-level config fallback route is red',
+      fail: () => {
+        const text = `- id: agent-teams\n  config:\n    memberLlmProvider: deepseek-account\n    fallback:\n      provider: deepseek-account\n      model: deepseek-flash\n    profiles:\n      demo:\n        members:\n          - name: worker\n            provider: deepseek-account\n            model: deepseek-flash\n            reasoning_effort: high\n`
+        return orchestrationLintProblems({
+          ...valid,
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text }],
+          yaml: { parseYaml: parseYamlSubset },
+        }).problems.some((problem) => problem.includes('config.fallback is forbidden'))
+      },
+    },
+    {
+      name: 'orchestration-lint: a profile-level fallback route is red',
+      fail: () => {
+        const text = `- id: agent-teams\n  config:\n    memberLlmProvider: deepseek-account\n    profiles:\n      demo:\n        fallback:\n          provider: deepseek-account\n          model: deepseek-flash\n        members:\n          - name: worker\n            provider: deepseek-account\n            model: deepseek-flash\n            reasoning_effort: high\n`
+        return orchestrationLintProblems({
+          ...valid,
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text }],
+          yaml: { parseYaml: parseYamlSubset },
+        }).problems.some((problem) => problem.includes('profile demo fallback is forbidden'))
+      },
+    },
+    {
+      name: 'orchestration-lint: a member-level fallback route is red',
+      fail: () => {
+        const text = `- id: agent-teams\n  config:\n    memberLlmProvider: deepseek-account\n    profiles:\n      demo:\n        members:\n          - name: worker\n            provider: deepseek-account\n            model: deepseek-flash\n            reasoning_effort: high\n            fallback:\n              provider: deepseek-account\n              model: deepseek-flash\n`
+        return orchestrationLintProblems({
+          ...valid,
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text }],
+          yaml: { parseYaml: parseYamlSubset },
+        }).problems.some((problem) => problem.includes('profile demo member worker fallback is forbidden'))
+      },
+    },
   ]
 }
 

@@ -20,7 +20,7 @@ This page routes; it states no rule and no fact of its own. Every answer lives i
 | How mutation testing selects, scores, gates, and ratchets | [tests/mutation.md](../tests/mutation.md) |
 | Why a change travels from a branch to `main` this way: end-to-end process and design | [github-workflow.md](github-workflow.md) |
 | Why heavy exists, how it runs end-to-end, and how to debug or roll it back | [heavy-run.md](heavy-run.md) |
-| Who executes work, how stages are dispatched, and how changes are reviewed and merged | [agent-teams.md](agent-teams.md) |
+| Who executes work, how stages are dispatched, and how changes are reviewed and merged | [dispatcher-sessions](../.agents/skills/dispatcher-sessions/SKILL.md); the compatibility pointer page is [agent-teams.md](agent-teams.md) |
 | Why a failure happened, and how to classify and reproduce it | [postmortem/README.md](postmortem/README.md) |
 | Which problems stay unfixed, and when to revisit them | [KNOWN_ISSUES.md](KNOWN_ISSUES.md) |
 | The engineering rules and command entry points | [AGENTS.md](../AGENTS.md) |

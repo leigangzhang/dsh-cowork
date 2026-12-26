@@ -285,6 +285,52 @@ function oneMemberProblems(path, profileName, member, index) {
   ]
 }
 
+/**
+ * Problems with any configured fallback route in profile assets.
+ *
+ * @param {Array<{path: string, text: string}>} profileAssets Profile YAML texts.
+ * @param {{parseYaml: (text: string) => unknown}} tools YAML parser.
+ * @returns {string[]} One problem per fallback at config, profile, or member level.
+ */
+export function fallbackRouteProblems(profileAssets, tools) {
+  const problems = []
+  for (const asset of profileAssets) {
+    const entry = profileEntryOf(asset, tools.parseYaml)
+    if (entry instanceof Error) continue
+    problems.push(...configFallbackProblems(asset.path, entry?.config))
+    for (const [name, profile] of Object.entries(profilesOfEntry(entry))) {
+      problems.push(...profileFallbackProblems(asset.path, name, profile))
+    }
+  }
+  return problems
+}
+
+/** Fallback problems on the top-level config. */
+function configFallbackProblems(path, config) {
+  if (!hasOwnFallback(config)) return []
+  return [`${path}: config.fallback is forbidden; the plugin switches routes on fallback and clears the reasoning effort, so a judging member can silently downgrade`]
+}
+
+/** Fallback problems on one profile and its members. */
+function profileFallbackProblems(path, profileName, profile) {
+  const problems = []
+  if (hasOwnFallback(profile)) {
+    problems.push(`${path}: profile ${profileName} fallback is forbidden; the plugin switches routes on fallback and clears the reasoning effort, so a judging member can silently downgrade`)
+  }
+  const members = Array.isArray(profile?.members) ? profile.members : []
+  members.forEach((member, index) => {
+    if (hasOwnFallback(member)) {
+      problems.push(`${path}: profile ${profileName} member ${memberLabel(member, index)} fallback is forbidden; the plugin switches routes on fallback and clears the reasoning effort, so a judging member can silently downgrade`)
+    }
+  })
+  return problems
+}
+
+/** Whether an object literally carries a fallback key. */
+function hasOwnFallback(value) {
+  return typeof value === 'object' && value !== null && Object.hasOwn(value, 'fallback')
+}
+
 /** The display label of one member row. */
 function memberLabel(member, index) {
   if (typeof member?.name === 'string' && member.name !== '') return member.name
@@ -526,6 +572,7 @@ function profileLintProblems(input) {
   const problems = [
     ...protocolProblems(input.profileAssets, input.yaml),
     ...profileMemberProblems(input.profileAssets, input.yaml),
+    ...fallbackRouteProblems(input.profileAssets, input.yaml),
   ]
   const agentTeam = agentTeamAsset(input.assets)
   if (agentTeam !== undefined) problems.push(...profileTableProblems(input.profileAssets, agentTeam.text, input.yaml))

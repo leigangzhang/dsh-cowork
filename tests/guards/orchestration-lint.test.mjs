@@ -10,6 +10,7 @@ import {
   PROTOCOL_LIMITS,
   STAGE_FIELDS,
   contextCapProblems,
+  fallbackRouteProblems,
   orchestrationLintProblems,
   profileDriftProblems,
   profileMemberProblems,
@@ -161,6 +162,37 @@ function memberProfileAsset(memberRows) {
   }
 }
 
+/** A synthetic profile asset with optional fallback blocks at each level. */
+function fallbackProfileAsset({ top = '', profile = '', member = '' } = {}) {
+  return {
+    path: '.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml',
+    text: `- id: agent-teams\n  config:\n    memberLlmProvider: deepseek-account\n${top}    profiles:\n      demo:\n${profile}        members:\n          - name: worker\n            provider: deepseek-account\n            model: deepseek-flash\n            reasoning_effort: high\n${member}`,
+  }
+}
+
+test('a top-level config fallback route is red', () => {
+  const asset = fallbackProfileAsset({ top: '    fallback:\n      provider: deepseek-account\n      model: deepseek-flash\n' })
+  const problems = fallbackRouteProblems([asset], { parseYaml: parseYamlSubset }).join('\n')
+  assert.match(problems, /config\.fallback is forbidden/u)
+  assert.match(problems, /switches routes on fallback and clears the reasoning effort/u)
+})
+
+test('a profile-level fallback route is red', () => {
+  const asset = fallbackProfileAsset({ profile: '        fallback:\n          provider: deepseek-account\n          model: deepseek-flash\n' })
+  const problems = fallbackRouteProblems([asset], { parseYaml: parseYamlSubset }).join('\n')
+  assert.match(problems, /profile demo fallback is forbidden/u)
+})
+
+test('a member-level fallback route is red', () => {
+  const asset = fallbackProfileAsset({ member: '            fallback:\n              provider: deepseek-account\n              model: deepseek-flash\n' })
+  const problems = fallbackRouteProblems([asset], { parseYaml: parseYamlSubset }).join('\n')
+  assert.match(problems, /profile demo member worker fallback is forbidden/u)
+})
+
+test('a profile without any fallback route is green for the fallback check', () => {
+  assert.deepEqual(fallbackRouteProblems([fallbackProfileAsset()], { parseYaml: parseYamlSubset }), [])
+})
+
 test('every profile member declares provider, model, reasoning_effort, and the account provider', () => {
   assert.deepEqual(PROFILE_MEMBER_FIELDS, ['provider', 'model', 'reasoning_effort'])
   assert.equal(PROFILE_MEMBER_PROVIDER, 'deepseek-account')
@@ -227,6 +259,7 @@ test('the live profile members and selection table satisfy the lint', () => {
     text: read('.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml'),
   }
   assert.deepEqual(profileMemberProblems([profileAsset], { parseYaml: parseYamlSubset }), [])
+  assert.deepEqual(fallbackRouteProblems([profileAsset], { parseYaml: parseYamlSubset }), [])
   assert.deepEqual(profileTableProblems(
     [profileAsset],
     read('.agents/skills/dispatcher-sessions/references/agent-team.md'),

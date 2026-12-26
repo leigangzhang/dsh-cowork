@@ -27,6 +27,7 @@ Class: process
   - `lib/members.js:729-737` 在 fallback 未配置时直接 `next()`，把失败交回宿主；因此移除 fallback 后成员遇到这些失败会报错停下。
   - `lib/tools.js:2507` 用 `template.fallback ?? profile.fallback ?? input.config.fallback` 解析成员 fallback，成员不写时会继承顶层 `deepseek-flash`；`lib/profiles.js:331-337` 只接受对象或省略，无法用 null 让单个成员退出继承。因此只删 pro 成员的 fallback 不足以阻止降级，必须同时去掉顶层 fallback 和所有成员 fallback。
   - 最终取舍：所有成员都不自动切换路由，评审、裁决成员不会静默降到 flash；代价是这些成员遇到配额/鉴权类失败时不再自动重试到 flash，而是失败上报。
+  - `orchestration-lint` 在顶层 `config`、任一 profile、任一成员三层检查 `fallback`：出现该键即报错，并说明插件会切换路由、清空档位，评审成员可能静默降级。
 - **注释只留约束，实测记录移到本记录。** `maxMembers` 的报错文案改为由配置值决定，依据 `lib/tools.js:1240-1241`。旧注释中的实测经验保留在这里，数字都没有可回查的来源，标「未核实」：
   - 每个成员起步约 2.7 万 tokens、首轮无缓存折扣、3 人合适且 4 人留余量 — 未核实（来源仅旧配置注释）。
   - 三轮实测中端到端缺失是复发率最高的一类缺陷 — 未核实（来源仅旧配置注释）。
@@ -64,3 +65,4 @@ Class: process
 - [A2] `agent-team.md` 选择表与 profile 名单双向一致：表缺模板或表多出未声明模板都会报错；live profile 与 live 表通过检查 — `agent-skills`、`tests`
 - [A3] profile 经 `apply-profile.mjs` 的 YAML 子集解析后，6 个模板的成员模型与 `reasoning_effort` 与改动前相同，provider 全部为 `deepseek-account`，没有 `fallback` 配置 — `source`、`tests`（`tests/orchestration/apply-profile.test.mjs`）
 - [A4] 三个被删除模板的名字不再出现在当前仓库文件；`agent-team.md` 已写明对应工作改用 `ad-hoc` 或调度会话 — `agent-skills`、`decisions`
+- [A5] 顶层 `config`、任一 profile、任一成员出现 `fallback` 时 `orchestration-lint` 报错并说明切路由/清档位原因；live profile 无 fallback 通过检查 — `workflow`、`tests`
