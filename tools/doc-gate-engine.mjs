@@ -269,11 +269,67 @@ function addLocalLinkTarget(targets, rawTarget, fromRel) {
   targets.push({ target, path: normalize(join(dirname(fromRel), decoded)) })
 }
 
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/
+const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
+const LINK_DESTINATION = '(?:<[^>\\n]*>|(?:[^\\s()]|\\([^\\s()]*\\))+)'
+const LINK_TITLE = '(?:[ \\t]+(?:"[^"\\n]*"|\'[^\'\\n]*\'|\\([^)\\n]*\\)))?'
+const REFERENCE_SAME_LINE = new RegExp(`^ {0,3}\\[[^\\]]+\\]:[ \\t]*(${LINK_DESTINATION})${LINK_TITLE}[ \\t]*$`)
+const REFERENCE_NEXT_LINE = new RegExp(`^ {0,3}(${LINK_DESTINATION})${LINK_TITLE}[ \\t]*$`)
+const REFERENCE_BARE = /^ {0,3}\[[^\]]+\]:[ \t]*$/
+const CSS_PSEUDO_SELECTOR = /^ {0,3}\[[^\]]+\]:has\(/
+
+/**
+ * Markdown text with fenced code block content replaced by blank lines.
+ *
+ * Line count is preserved so callers can scan line-by-line, but examples inside
+ * fences are not mistaken for real links or inline code references.
+ *
+ * @param {string} text Markdown text.
+ * @returns {string} Text with every fenced code block blanked out.
+ */
+export function markdownOutsideFences(text) {
+  const lines = []
+  let fence = null
+  for (const line of text.split('\n')) {
+    if (fence === null) {
+      const open = FENCE_OPEN.exec(line)
+      if (open !== null && !(open[1][0] === '`' && open[2].includes('`'))) {
+        fence = { char: open[1][0], length: open[1].length }
+        lines.push('')
+        continue
+      }
+      lines.push(line)
+    } else {
+      const close = FENCE_CLOSE.exec(line)
+      if (close !== null && close[1][0] === fence.char && close[1].length >= fence.length) fence = null
+      lines.push('')
+    }
+  }
+  return lines.join('\n')
+}
+
+/** The reference definition starting on one line, if any, and the next line index. */
+function referenceDefinition(lines, index) {
+  const line = lines[index]
+  if (CSS_PSEUDO_SELECTOR.test(line)) return null
+  if (REFERENCE_BARE.test(line)) {
+    const next = lines[index + 1]
+    if (next === undefined) return null
+    const match = REFERENCE_NEXT_LINE.exec(next)
+    return match === null ? null : { target: match[1], next: index + 2 }
+  }
+  const match = REFERENCE_SAME_LINE.exec(line)
+  return match === null ? null : { target: match[1], next: index + 1 }
+}
+
 /**
  * Local link targets in Markdown text, resolved from the linking file.
  *
- * Reference-style definitions count as links only when the colon is followed by
- * whitespace, so CSS attribute selectors such as `[attr]:has(...)` are not links.
+ * Inline links and reference-style definitions share one decoding and path
+ * normalization pass. A reference definition accepts the colon with or without
+ * whitespace and a destination on the following line; the whole line must be the
+ * definition, so CSS attribute selectors such as `[attr]:has(...)` and other
+ * selector lines are not links. Fenced code blocks are ignored.
  *
  * @param {string} text Markdown text.
  * @param {string} fromRel Repo-relative path of the file the links appear in.
@@ -281,8 +337,15 @@ function addLocalLinkTarget(targets, rawTarget, fromRel) {
  */
 export function localLinkTargets(text, fromRel) {
   const targets = []
-  for (const match of text.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)) addLocalLinkTarget(targets, match[1], fromRel)
-  for (const match of text.matchAll(/^ {0,3}\[[^\]]+\]:[ \t]+(.+)$/gm)) addLocalLinkTarget(targets, match[1], fromRel)
+  const body = markdownOutsideFences(text)
+  for (const match of body.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)) addLocalLinkTarget(targets, match[1], fromRel)
+  const lines = body.split('\n')
+  for (let index = 0; index < lines.length; index += 1) {
+    const definition = referenceDefinition(lines, index)
+    if (definition === null) continue
+    addLocalLinkTarget(targets, definition.target, fromRel)
+    index = definition.next - 1
+  }
   return targets
 }
 
@@ -763,13 +826,17 @@ function linkPrefixProbeFailures() {
   const documents = targets.flatMap((target) => [
     `# A\n\nSee [the plan](${target}).\n`,
     `# A\n\nSee [the plan][p].\n\n[p]: ${target}\n`,
+    `# A\n\nSee [the plan][p].\n\n[p]:${target}\n`,
+    `# A\n\nSee [the plan][p].\n\n[p]:\n${target}\n`,
   ])
   const missed = documents.filter((text) => withFixtures(
     { 'AGENTS.md': text },
     (dir) => checkForbiddenRegex(dir, check).length === 0,
   ))
   const clean = withFixtures(
-    { 'AGENTS.md': '# A\n\nSee [the guide](docs/planning/README.md).\n' },
+    {
+      'AGENTS.md': '# A\n\n[data-conversation-scroll]:has(.cwi-viewer) > [data-composer-seat] { display: none }\n\n```md\n[p]: docs/plan/README.md\n```\n\nSee [the guide](docs/planning/README.md).\n',
+    },
     (dir) => checkForbiddenRegex(dir, check),
   )
   if (missed.length === 0 && clean.length === 0) {

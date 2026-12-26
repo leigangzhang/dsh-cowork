@@ -17,7 +17,7 @@ M11 的验收要求面板显示主题列表/详情/活动、无 thread 行与 re
 
 ## Decision
 
-**1) Wire v2（`src/panel/api-contract.ts`，17,046 B）。** 用 v2 类型替换 thread 形态，v1 类型与 `HANDOFF_PATH` 随 M11 删除（0.2.0 破坏性变更，M12 README 记录）：
+**1) Wire v2（src/api-contract.ts，17,046 B，当时的路径；现为 `src/panel/api-contract.ts`）。** 用 v2 类型替换 thread 形态，v1 类型与 `HANDOFF_PATH` 随 M11 删除（0.2.0 破坏性变更，M12 README 记录）：
 
 - 六条路径：`OVERVIEW_PATH`、`ACTIVITY_PATH`、`TOPIC_PATH`、`RESOLVE_PATH`、`REOPEN_PATH`、`ROUTE_MOVE_PATH`（`/api/cowork.*`）。
 - `PanelTopic`：`topicId/title/status(active|idle|resolved)/blocked/awaitingReview/reviewStatus/latestReviewRequestId/digest(≤200)/scope/ownedPaths(≤50)/lastActiveAt/updatedAt/lastDeliveryConfirmedAt/resolvedAt/resolvedBy/activeWorkItems`。

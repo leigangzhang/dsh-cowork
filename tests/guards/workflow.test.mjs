@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { resolve, dirname, join, relative, sep } from 'node:path'
+import { basename, resolve, dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -391,6 +391,19 @@ test('implemented note paths must exist or carry a registered exception', () => 
     writeNote('Use `src/here.ts`, `src/*.ts`, `src/<id>.ts`, and `src/a b.ts`.')
     assert.deepEqual(implementedNotePathErrors(dir, catalog()), [])
     assert.deepEqual(noteFilePaths('`src/*.ts` `src/<id>.ts` `src/a b.ts`'), [])
+    assert.deepEqual(noteFilePaths('`src/a.jsonc` `src/b.py`'), ['src/a.jsonc', 'src/b.py'])
+
+    writeNote('Use `src/here.ts:41`, `src/here.ts:10-20`, and `src/here.ts#symbol`.')
+    assert.deepEqual(implementedNotePathErrors(dir, catalog()), [], 'line and anchor suffixes resolve to the file')
+    writeNote('Missing `tools/missing.jsonc` and `scripts/missing.py`.')
+    const shapes = implementedNotePathErrors(dir, catalog())
+    assert.ok(shapes.some((error) => error.includes('tools/missing.jsonc')))
+    assert.ok(shapes.some((error) => error.includes('scripts/missing.py')))
+    writeNote('Escaped \\` literal and `src/gone.ts`.')
+    assert.ok(implementedNotePathErrors(dir, catalog()).some((error) => error.includes('src/gone.ts')),
+      'an escaped backtick earlier on the line must not hide a real code span')
+    writeNote('```md\n`src/fenced-missing.ts`\n```\nReal `src/here.ts`.')
+    assert.deepEqual(implementedNotePathErrors(dir, catalog()), [], 'fenced code blocks are not path references')
 
     writeNote('History: `src/gone.ts`.')
     const missing = implementedNotePathErrors(dir, catalog())
@@ -415,6 +428,24 @@ test('implemented note paths must exist or carry a registered exception', () => 
     const brace = implementedNotePathErrors(dir, catalog())
     assert.ok(brace.some((error) => error.includes('src/platform/artifact-{files,events}.ts')),
       'brace shorthand must be checked literally, not expanded into candidate paths')
+
+    mkdirSync(join(dir, 'src/folder.ts'), { recursive: true })
+    writeNote('Directory `src/folder.ts`.')
+    assert.ok(implementedNotePathErrors(dir, catalog()).some((error) => error.includes('not a file') && error.includes('src/folder.ts')))
+    const outside = mkdtempSync(join(tmpdir(), 'note-paths-outside-'))
+    try {
+      writeFileSync(join(outside, 'escaped.ts'), 'export const escaped = 1\n')
+      const escapedPath = `src/../../${basename(outside)}/escaped.ts`
+      writeNote(`Escaped \`${escapedPath}\`.`)
+      assert.ok(implementedNotePathErrors(dir, catalog()).some((error) => error.includes('escapes the repository')))
+    } finally {
+      rmSync(outside, { recursive: true, force: true })
+    }
+
+    assert.ok(implementedNotePathErrors(dir, { version: 2, why: 'fixture', exceptions: [] })
+      .some((error) => error.includes('unsupported version')))
+    assert.ok(implementedNotePathErrors(dir, { version: 1, why: 'fixture', exceptions: {} })
+      .some((error) => error.includes('exceptions must be a list')))
 
     const archivedPath = '.agents/notes/archived/feature/2026-01-02-old.md'
     mkdirSync(dirname(join(dir, archivedPath)), { recursive: true })
@@ -556,11 +587,35 @@ test('skills do not require four sections and reject frozen plan references', ()
       'See [plan](../../../docs/x/../plan/README.md).',
       'See [plan][plan-link].\n\n[plan-link]: ../../../docs/plan/README.md',
       'See [plan][plan-link].\n\n[plan-link]: ../../../docs/%70lan/README.md',
+      'See [plan][plan-link].\n\n[plan-link]:../../../docs/%70lan/README.md',
+      'See [plan][plan-link].\n\n[plan-link]:\n../../../docs/%70lan/README.md',
       'See [plan][plan-link].\n\n[plan-link]: <../../../docs/%70lan/README.md>',
     ]) {
       writeFileSync(skill, `${front}${body}\n`)
       assert.ok(checkForbiddenRegex(dir, planCheck).some((error) => /forbidden/.test(error)), `plan reference was accepted: ${body}`)
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('markdown link checks ignore fenced examples and CSS selectors while blocking real references', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'markdown-links-'))
+  const check = { id: 'links', kind: 'link-target', patterns: ['*.md'] }
+  try {
+    mkdirSync(join(dir, 'docs/plan/v0.2/design/work-item'), { recursive: true })
+    writeFileSync(join(dir, 'docs/target.md'), '# target\n')
+    writeFileSync(
+      join(dir, 'docs/plan/v0.2/design/work-item/demo.md'),
+      '# Demo\n\n  [data-conversation-scroll]:has(.cwi-viewer) > [data-composer-seat] { display: none }\n\n```md\n[ref]: docs/missing-example.md\n[broken](missing-in-fence.md)\n```\n',
+    )
+    writeFileSync(join(dir, 'docs/ok.md'), 'See [ok](target.md).\n')
+    assert.deepEqual(checkLinkTarget(dir, check), [])
+    writeFileSync(join(dir, 'docs/no-space.md'), 'See [ok][r].\n\n[r]:missing-no-space.md\n')
+    assert.ok(checkLinkTarget(dir, check).some((error) => error.includes('missing-no-space.md')))
+    rmSync(join(dir, 'docs/no-space.md'))
+    writeFileSync(join(dir, 'docs/next-line.md'), 'See [ok][r].\n\n[r]:\n  missing-next-line.md\n')
+    assert.ok(checkLinkTarget(dir, check).some((error) => error.includes('missing-next-line.md')))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

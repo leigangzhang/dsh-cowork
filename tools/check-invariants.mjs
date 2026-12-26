@@ -1636,6 +1636,23 @@ function notePathSelfTestCases() {
           && dup.some((error) => error.includes('duplicate exception'))
       },
     },
+    {
+      name: 'note paths: a wrong catalog version or non-list exceptions is red',
+      fail: () => {
+        const badVersion = notePathErrors({
+          entries: entry('See `src/gone.ts`.\n'),
+          catalog: { version: 2, why: 'self-test', exceptions: [] },
+          exists: () => false,
+        })
+        const badExceptions = notePathErrors({
+          entries: entry('See `src/gone.ts`.\n'),
+          catalog: { version: 1, why: 'self-test', exceptions: {} },
+          exists: () => false,
+        })
+        return badVersion.some((error) => error.includes('unsupported version'))
+          && badExceptions.some((error) => error.includes('exceptions must be a list'))
+      },
+    },
   ]
 }
 

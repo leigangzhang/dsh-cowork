@@ -28,7 +28,7 @@ M12 按以下六部分交付。需求与验收由 [PLAN-V0.2](../../../../docs/p
 - 每步记录 `{ step, startedAt, endedAt, ok, evidence }`；证据 `.dsh-cowork/e2e/M12_E2E.json` 带 artifact identity（`git rev-parse HEAD`、`git diff <base>..HEAD | shasum -a 256`、`git status --porcelain`、pluginVersion）与 cleanup 报告；cleanup 归档本次创建的全部会话、删除 fixture 与 workspace。
 - 面板侧断言用进程内探针：在私有 connection 上注册真实 `registerCoworkApi` handler，用 `panelProbeRequest` 显式带 `host=127.0.0.1`/`origin`（同源门要求），用 `panelRoutePathname` 按裸路径查表；`tests/m12-e2e.test.mjs` 钉住步骤清单、证据形状与 persist-before-delete 不变量，`tests/guards/dev-gate.test.mjs`/`tests/panel/api-write.test.mjs` 钉住两条探针回归（F1/F4）。
 
-**3) 迁移演练与回滚（M12.4）。** 新增 `tools/m12-migration-drill.mjs`（11 步、`--evidence`/`--keep`/`--seed`、exit 0/1/2）与 `tests/guards/m12-migration-drill.test.mjs`：
+**3) 迁移演练与回滚（M12.4）。** 新增 `tools/m12-migration-drill.mjs`（11 步、`--evidence`/`--keep`/`--seed`、exit 0/1/2）与当时的 tests/m12-migration-drill.test.mjs（现为 `tests/guards/m12-migration-drill.test.mjs`）：
 
 - 内置全字段 v1 快照（六态 thread、`reviewStatus`/`reviewerSessionId`/`latestReviewPath`、pending 评审）；默认只在 `os.tmpdir()` 新建临时仓库，不写真实 `.dsh-cowork`。
 - 经 `ProjectStore.updateThread` 的 on-write 路径触发迁移；断言 v2 形状（`projectIndexV2Problems`）、`index.v1.backup.json` 与输入逐字节一致、活动行、二次读/写不再迁移（`migrations=1`、备份 mtime 不变）、reviewer 归档失败进 `archiveFailures` 且 v2 仍提交、备份回滚后 `store.readIndex` 读回 v1 且目录字节回到迁移前。
@@ -36,7 +36,7 @@ M12 按以下六部分交付。需求与验收由 [PLAN-V0.2](../../../../docs/p
 
 **4) 打包与正式安装路径（M12.5）。** `package.json` 0.2.0；`npm run build` 后 `npm pack`，清单只含 `lib/**`、`cordis.patch.yml`、`README.md`、`LICENSE`、`package.json`；干净 `m12verify` profile 安装、独立端口 3091 宿主、boot 列表 client 来自安装包；四个 preset/15 工具/六条 `/api/cowork.*` 路由由已安装包真实 E2E 与面板已认证 200 证明（未认证 401 不作注册证据）；同一 profile 以 `enableDevRoutes: true` + 临时 fixture 跑一次真实 E2E；卸载后 `.dsh-cowork` hash 不变。仓库无 lockfile 的事实记入 M12_RESULT 而不凭空加锁文件。第二个宿主的认证使用启动输出的已认证 URL，不读取/转述 cookie/token。
 
-**5) 文档发布面（M12.2）。** `README.md` 重写为 0.2.0 用户指南（破坏性变更、首次写路径迁移与 `index.v1.backup.json`、升级/回滚、KI-28 可见性上限）；`docs/subsystems/routing.md`/`docs/subsystems/context.md` 按 v2 重写；`docs/glossary.md`/`.agents/skills/write-docs/references/plain-language.md` 补 v2 术语并把 thread 标为 0.1.0；`docs/KNOWN_ISSUES.md` 关闭 KI-22/29/31/32/33、把 KI-18/27/30/34/35/36/37/38 指派到 V0.3 或待确认；新增 `docs/plan/v0.2/handoff/M12_RESULT.md`，`docs/plan/v0.2/handoff/M12_HANDOFF.md` 只做事实更正；`tools/publish.json` 与 `docs/README.md` 同步；两份 0.1.0 记录迁 implemented。收口顺序按 [agent-teams](../../../../docs/agent-teams.md) R10：实现/文档 → integration-ready → verification → review → 一次性修复 + 文档同步 → final integration → delivery。
+**5) 文档发布面（M12.2）。** `README.md` 重写为 0.2.0 用户指南（破坏性变更、首次写路径迁移与 `index.v1.backup.json`、升级/回滚、KI-28 可见性上限）；当时的 docs/routing.md/docs/context.md 按 v2 重写（现为 `docs/subsystems/routing.md`/`docs/subsystems/context.md`）；`docs/glossary.md`/`.agents/skills/write-docs/references/plain-language.md` 补 v2 术语并把 thread 标为 0.1.0；`docs/KNOWN_ISSUES.md` 关闭 KI-22/29/31/32/33、把 KI-18/27/30/34/35/36/37/38 指派到 V0.3 或待确认；新增 `docs/plan/v0.2/handoff/M12_RESULT.md`，`docs/plan/v0.2/handoff/M12_HANDOFF.md` 只做事实更正；`tools/publish.json` 与 `docs/README.md` 同步；两份 0.1.0 记录迁 implemented。收口顺序按 [agent-teams](../../../../docs/agent-teams.md) R10：实现/文档 → integration-ready → verification → review → 一次性修复 + 文档同步 → final integration → delivery。
 
 **6) 发布边界。** 不发布 GitHub Release、不打 tag、不部署生产；只交付可安装 tgz 与 PR（[PR #18](https://github.com/leigangzhang/dsh-cowork/pull/18)），合并等用户确认。
 
@@ -56,7 +56,7 @@ M12 按以下六部分交付。需求与验收由 [PLAN-V0.2](../../../../docs/p
 
 ## Consequences
 
-- **交付面**：新增 `src/m12-e2e.ts`（50,961 B）、`src/m12-e2e-support.ts`（50,924 B）、`src/dev/panel-probe.ts`（1,742 B）、`tests/m12-e2e.test.mjs`、`tools/m12-migration-drill.mjs`（37,796 B）与测试；`package.json` 0.2.0；测试 732 → 773；client 未改（`lib/client.js` 89,235 B、sha256 `3b1b3588…`）。
+- **交付面**：新增 `src/m12-e2e.ts`（50,961 B）、`src/m12-e2e-support.ts`（50,924 B）、src/panel-probe.ts（当时的路径，现为 `src/dev/panel-probe.ts`，1,742 B）、`tests/m12-e2e.test.mjs`、`tools/m12-migration-drill.mjs`（37,796 B）与测试；`package.json` 0.2.0；测试 732 → 773；client 未改（`lib/client.js` 89,235 B、sha256 `3b1b3588…`）。
 - **与提案的执行差异**：面板探针没有走提案假设的 `connection.fetch` 共享 handler（插件没有该 client 通道），改为注册真实 handler 后用 `Request` 直接调用。真机首跑因此暴露两个探针缺陷：F1（用带查询串的完整 path 查路由表）、F4（构造的 `Request` 不带 Host/Origin 被同源门 403）；两者都补 host-free 回归后修复并重跑真实 E2E 通过。F2 让失败路径也记录自动归档与 fixture 清理结果。
 - **dev 面遗留**：m2/m3 驱动保留为 dev-only、非验收（KI-29 关闭）。
 - **升级行为**：首次写路径（含打开 CoWork 面板的 overview）执行 on-write 迁移并写 `index.v1.backup.json`；README 写明升级/回滚，真实数据事故记录见 M12_RESULT。

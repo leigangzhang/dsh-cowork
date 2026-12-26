@@ -5,14 +5,12 @@
     "architecture/2026-11-13-code-health-optimization.md": "sha256:f50e3e3397fc54bdcdf98c9b90393f2e144993f789ef15ddb8bd74ce6ed93cca",
     "bug-fix/2026-11-07-review-verdict-delivery.md": "sha256:588110219f5b103a679091cef6825d7cbf909d3c95dd0cc7e157665bddaaf399",
     "process/2026-11-06-agentteam-integration-wait-optimization.md": "sha256:7889643f4cde6d14fc6c104ba7112e827f5c67b8f3c9eddb52d5a09e3e02abd5",
-    "process/2026-11-06-browser-panel-verification-optimization.md": "sha256:bb36bb9975da21c28a29fd24bfd72d2fbc8d2f1be990dc26980e93baf304647b",
     "process/2026-11-13-executable-test-lanes.md": "sha256:7f9b66ccdb0ed503d523e99162de0de5baa3f31cbb927810b67ed102c6e62a28",
     "process/2026-11-14-fallow-code-health.md": "sha256:83dfe95c4b8238f263375ecb92718ff72a749e7a5f1f984491f47cd8c28b5ff4",
     "process/2026-11-15-fallow-health-baseline-refresh.md": "sha256:75e11b062824ca678e994f723d5d2492d410380aa2739e7fb88fe7a5715e33dd",
     "process/2026-11-20-heavy-lane-head-bound-gate.md": "sha256:5474714846bd3f3d02bddbdc7388a661359bf7bb0d6df932a38290cd864447a6",
     "process/2026-12-03-reduced-load-switches-and-restore.md": "sha256:bef28b2d4fa2c459d9be6f9b47f7aa9ca4d1569210573fb7095feba7e8e3eeac",
     "process/2026-12-05-dispatcher-and-execution-sessions.md": "sha256:21a1ebe903150b36358be2a4d1544f77d5525339df228f723465f436f4e76c80",
-    "simplification/2026-11-13-stale-code-retirement.md": "sha256:0c896903cec1be6b84ead40001c9091f6e11b8769db857917459ee72eb394d45",
     "testing/2026-11-15-coverage-debt-paydown.md": "sha256:ab325b3680d6598ecd1e73310d0b1670d8db88fa50624ee685c49a6a1d3e085c"
   }
 }

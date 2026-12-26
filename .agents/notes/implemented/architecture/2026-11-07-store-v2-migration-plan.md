@@ -17,11 +17,11 @@ M6 补的两条约束至今成立：取消在途 reviewer 必须 `archiveSession
 - `src/store/schema.ts` 是纯类型与纯校验，无 I/O：常量 `INDEX_VERSION_V2 = 2`、`INDEX_VERSION_V1 = 1`、`ACTIVITY_MAX_EVENTS = 500`、`ACTIVITY_MAX_BYTES = 524288`、`INBOX_MAX_ITEMS = 50`；枚举 `TOPIC_STATUSES`、`WORK_ITEM_STATUSES`、`INBOX_KINDS`、`REVIEW_STATUSES`、`ACTIVITY_TYPES`、`LEGACY_THREAD_STATUSES`、`LEGACY_STATUS_MARKERS`；接口 `TopicRecordV2`、`WorkItemRecordV2`、`ProjectIndexV2`、`ActivityEvent`、`InboxItem`、`ThreadRecordV1`、`ProjectIndexV1`；函数 `normalizeProjectIndexV1`、`normalizeProjectIndexV2`、`projectIndexV1Problems`、`projectIndexV2Problems`、`activityEventProblems`、`inboxItemProblems`、`threadV1Problems`。handoff/review 记录的纯校验（`handoffRecordProblems`、`reviewRecordProblems`）也从 `store.ts` 迁到这里，为 `store.ts` 腾出预算。
 - `src/store/migration.ts` 是纯函数，不读文件、不加锁、不取时间：`migrateV1ToV2(document)` 返回 `{document, report}`；`MigrationError` 的 `code` 为 `migration/unknown-status` 或 `migration/invalid`，message 带位置；`MigrationReport` 字段为 `fromVersion`、`toVersion`、`migrated`、`statusCounts`（六态逐项）、`resolvedTopics`、`pendingReviewerArchives`、`archiveFailures`、`unknownFields`、`legacyFieldsPreserved`；另有 `legacyViewOf`、`applyLegacyView`、`isLegacyIndexDocument`。
 - `src/store/project-store.ts` 仍是索引、handoff、review、activity、inbox 的唯一写者：新增 `backupFile`、`activityFile`、`inboxFile`、`lastMigrationReport` getter，`ProjectStoreOptions` 新增可选 `archiveSession` 端口。
-- A1 的宿主接线（`6cb294c`）：`SessionSlicePorts['workspaces'].archiveSession` 增加可选 `{stopActivity}` 并由 `SessionSlice.archiveSession` 原样转发；`src/app/tools.ts` 的单一 `projectStoreFor` helper（`openProject` 与 `cowork_project_init` 共用，`src/tools.ts:100-106`）与 `src/index.ts` 的 `panelPorts.createStore` 都把 `workspaceRegistry.archiveSession` 注入 `ProjectStoreOptions.archiveSession`。真实迁移取消在途评审时，执行的是宿主归档，而不是记录一次「端口缺失」。
+- A1 的宿主接线（`6cb294c`）：`SessionSlicePorts['workspaces'].archiveSession` 增加可选 `{stopActivity}` 并由 `SessionSlice.archiveSession` 原样转发；`src/platform/tool-runtime.ts` 的单一 `projectStoreFor` helper（`openProject` 与 `cowork_project_init` 共用）与 `src/index.ts` 的 `panelPorts.createStore` 都把 `workspaceRegistry.archiveSession` 注入 `ProjectStoreOptions.archiveSession`。真实迁移取消在途评审时，执行的是宿主归档，而不是记录一次「端口缺失」。
 
 **磁盘格式。** `index.json` 只写 `{version: 2, projectId, masterSessionId, createdAt, topics, workItems}`，不再写 `threads`。topic 字段按 PLAN-V0.2 §4.3，另加四个容忍的 v1 附加字段（`lastHandoffAt`、`reviewRequestedAt`、`reviewedAt`、`latestReviewPath`）与 `legacyStatus`（只允许 `new`/`archived`）。M7 的 `workItems` 恒为 `[]`。
 
-**六态映射与兼容视图。** 迁移逐态映射：`new`/`active` → `active`；`awaiting_review` → `active` 且 `awaitingReview=false`、`reviewStatus=null`、`reviewerSessionId=null`，原 reviewer 进 `pendingReviewerArchives`；`blocked` → `active` + `blocked=true`；`done`/`archived` → `resolved`，`resolvedBy='master'`、`resolvedAt` 与 `lastDeliveryConfirmedAt` 取 v1 `updatedAt`。`legacyStatus` 保留 `new`/`archived` 这两个 v2 三态无法表达的原始状态，`legacyViewOf` 优先用它还原，其余按 `resolved→done`、`blocked→blocked`、`awaitingReview→awaiting_review`、否则 `active` 派生；四个附加字段原样带回。`applyLegacyView` 把 view 当**完整文档**：view 未提及的 topic 被删除（覆盖 `src/tools.ts:386-390` 的建线程失败回滚）、legacy 新增线程按迁移默认值追加、按传入 status 同步 `awaitingReview`/`blocked`/`resolvedAt`/`resolvedBy`/`lastDeliveryConfirmedAt` 并维护 `legacyStatus`，而 `scope`、`ownedPaths`、`aliases`、`digest`、`lastActiveAt`、`latestReviewRequestId`、`workItems` 与文档信封不被 legacy 覆盖。`migrateV1ToV2` 对 v2 文档是恒等，重复调用不产生第二次备份；未知状态与损坏文档一律 fail closed。
+**六态映射与兼容视图。** 迁移逐态映射：`new`/`active` → `active`；`awaiting_review` → `active` 且 `awaitingReview=false`、`reviewStatus=null`、`reviewerSessionId=null`，原 reviewer 进 `pendingReviewerArchives`；`blocked` → `active` + `blocked=true`；`done`/`archived` → `resolved`，`resolvedBy='master'`、`resolvedAt` 与 `lastDeliveryConfirmedAt` 取 v1 `updatedAt`。`legacyStatus` 保留 `new`/`archived` 这两个 v2 三态无法表达的原始状态，`legacyViewOf` 优先用它还原，其余按 `resolved→done`、`blocked→blocked`、`awaitingReview→awaiting_review`、否则 `active` 派生；四个附加字段原样带回。`applyLegacyView` 把 view 当**完整文档**：view 未提及的 topic 被删除（覆盖 M7 时 src/tools.ts 的建线程失败回滚，当时的路径）、legacy 新增线程按迁移默认值追加、按传入 status 同步 `awaitingReview`/`blocked`/`resolvedAt`/`resolvedBy`/`lastDeliveryConfirmedAt` 并维护 `legacyStatus`，而 `scope`、`ownedPaths`、`aliases`、`digest`、`lastActiveAt`、`latestReviewRequestId`、`workItems` 与文档信封不被 legacy 覆盖。`migrateV1ToV2` 对 v2 文档是恒等，重复调用不产生第二次备份；未知状态与损坏文档一律 fail closed。
 
 **读写路径。** `readIndex()` 保持现有签名并返回 v1 兼容视图：v1 文档只做归一化（不迁移、不备份、不改字节与 mtime，保留 `awaiting_review`/`reviewStatus` 原值）；v2 文档归一化后经 `legacyViewOf` 派生。`initIndex`、`rebindMaster`、`mutateIndex`、`addThread`、`updateThread` 最终都只写 v2；`mutateIndex` 在锁内执行 `readIndexForWrite` → `legacyViewOf` → mutator → `applyLegacyView` → `projectIndexV2Problems` → 原子写。
 
@@ -29,7 +29,7 @@ M6 补的两条约束至今成立：取消在途 reviewer 必须 `archiveSession
 
 **锁与原子写。** index、activity、inbox、handoff、review 共用 `.write.lock` 的 `withFileLock`；写入走 `writeFileAtomic`（0600 文件、0700 目录）后 `fsyncDirectory`。`appendActivity` 在锁内读现有行（损坏行跳过并计数）→ 追加 → 按 500 条与 524288 字节裁剪最旧 → 整文件原子重写，`readActivity(limit = 50)` 返回尾部事件与 `skippedLines`。inbox 整读整写：`readInbox` 对损坏 JSON 或非法 item 抛 `store/corrupt`；`writeInbox` 逐项校验后保留最新 50 条并原子重写。M7 只做文件层，合并、投递与重放属 M8。
 
-**测试先行与拆分。** 实现提交 `73d4083`，测试拆分提交 `a262273`，A1 接线与 E2E 索引 v2 兼容提交 `6cb294c`，基线 `9eeec16`（未 push、无 PR）。原先 `tests/store/store.test.mjs` 在 M7 后到 55,363 B，超过 P2 的 50 KiB 单文件读取线，因此新增的 15 组 v2 store 测试移入 `tests/store/store-v2.test.mjs`，原 23 条测试与断言留在 `tests/store/store.test.mjs`；拆分后两文件分别为 34,625 B 与 23,623 B。
+**测试先行与拆分。** 实现提交 `73d4083`，测试拆分提交 `a262273`，A1 接线与 E2E 索引 v2 兼容提交 `6cb294c`，基线 `9eeec16`（未 push、无 PR）。原先的 tests/store.test.mjs 在 M7 后到 55,363 B，超过 P2 的 50 KiB 单文件读取线，因此新增的 15 组 v2 store 测试移入 tests/store-v2.test.mjs，原 23 条测试与断言留在 tests/store.test.mjs（当时的路径）；拆分后两文件分别为 34,625 B 与 23,623 B。
 
 ## Alternatives considered
 
@@ -45,7 +45,7 @@ M6 补的两条约束至今成立：取消在途 reviewer 必须 `archiveSession
 
 **M7 同时建 `activity.ts`/`inbox.ts` 空壳。** 否决：规则在 M8 才定义，空壳会制造「已存在」的错觉并增加类型面。实现后确认 M7 只需要文件 I/O：上限、坏行、原子重写在这里；合并与投递留在 M8。
 
-**兼容视图保留 view 未提及的 topic（实现中否决的初版）。** 否决：`src/tools.ts:386-390` 用 `mutateIndex` 过滤线程来回滚失败的建线程；若视图当补丁合并，磁盘会留下孤儿 topic。视图必须当完整文档，删除即删除。
+**兼容视图保留 view 未提及的 topic（实现中否决的初版）。** 否决：M7 时 src/tools.ts 用 `mutateIndex` 过滤线程来回滚失败的建线程（当时的路径）；若视图当补丁合并，磁盘会留下孤儿 topic。视图必须当完整文档，删除即删除。
 
 ## Consequences
 

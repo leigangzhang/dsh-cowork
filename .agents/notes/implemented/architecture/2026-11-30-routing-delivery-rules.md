@@ -10,7 +10,7 @@ Class: architecture
 
 2026-11-30 的真实宿主测试（[侦察记录](../../../../docs/plan/v0.3/handoff/REDESIGN_R1_HOMEPAGE_RECON.md) L1）中：
 
-- 第二条需求「写 `tools/wordcount.py`」与上一条「做静态主页」毫无关系，却按 `last-route` 被投给了主页主题；
+- 第二条需求「写 tools/wordcount.py」与上一条「做静态主页」毫无关系，却按 `last-route` 被投给了主页主题；
 - 主页主题照做，建了工作项；master 事后又新建主题，两个分支实现了同一个文件。
 
 第 2 层的结构化匹配本该拦住这种情况，但它依赖主题的 `scope`、`ownedPaths`、`aliases`。路由新建的主题这三项都是空的，标题也只是原话的前 24 个码点（L8、H8）。所以第 2 层几乎总是没有候选，只剩第 1 层在起作用。

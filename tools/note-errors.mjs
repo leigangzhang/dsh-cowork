@@ -10,9 +10,9 @@
  * imports these checks so the executable check and its self-test cases share one home.
  */
 
-import { existsSync, readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-import { MAX_FILE_BYTES, iterPaths } from './doc-gate-engine.mjs'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { isAbsolute, relative, resolve } from 'node:path'
+import { MAX_FILE_BYTES, iterPaths, markdownOutsideFences } from './doc-gate-engine.mjs'
 
 function sectionBodyLines(doc, heading) {
   const lines = doc.split('\n')
@@ -360,31 +360,93 @@ function validDate(value) {
 }
 
 const NOTE_PATH_PREFIXES = ['src/', 'tests/', 'tools/', 'docs/', 'scripts/']
-const NOTE_PATH_EXTENSIONS = new Set(['ts', 'tsx', 'mjs', 'js', 'cjs', 'json', 'md', 'yml', 'yaml', 'sh', 'css', 'html'])
 const NOTE_PATH_EXCEPTION_FIELDS = ['note', 'path', 'reason']
+const NOTE_PATH_SUFFIX = /(?::\d+(?:-\d+)?|#[^\s`]*)$/
+const ESCAPABLE_PUNCTUATION = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/
+
+/** Drop a trailing `:line`, `:start-end`, or `#anchor` from a path token. */
+function stripPathLocation(token) {
+  let path = token
+  for (;;) {
+    const next = path.replace(NOTE_PATH_SUFFIX, '')
+    if (next === path) return path
+    path = next
+  }
+}
+
+/** Whether the last path segment looks like a filename with an extension. */
+function hasExtensionShape(path) {
+  const base = path.slice(path.lastIndexOf('/') + 1)
+  const dot = base.lastIndexOf('.')
+  if (dot <= 0 || dot >= base.length - 1) return false
+  return /^[A-Za-z][A-Za-z0-9]*$/.test(base.slice(dot + 1))
+}
+
+/** End index of the closing backtick run matching `length`, or -1 when none. */
+function closingBacktickRun(line, from, length) {
+  let index = from
+  while (index < line.length) {
+    if (line[index] !== '`') {
+      index += 1
+      continue
+    }
+    let run = 1
+    while (line[index + run] === '`') run += 1
+    if (run === length) return index
+    index += run
+  }
+  return -1
+}
+
+/** Trimmed contents of the inline code spans on one line, ignoring escaped backticks. */
+function inlineCodeContents(line) {
+  const contents = []
+  let index = 0
+  while (index < line.length) {
+    const char = line[index]
+    if (char === '\\' && index + 1 < line.length && ESCAPABLE_PUNCTUATION.test(line[index + 1])) {
+      index += 2
+      continue
+    }
+    if (char !== '`') {
+      index += 1
+      continue
+    }
+    let run = 1
+    while (line[index + run] === '`') run += 1
+    const end = closingBacktickRun(line, index + run, run)
+    if (end < 0) {
+      index += run
+      continue
+    }
+    contents.push(line.slice(index + run, end).trim())
+    index = end + run
+  }
+  return contents
+}
 
 /**
  * Inline-code repository file paths written in one note body.
  *
- * Only full inline-code spans are candidates: a path must start with a repo
- * prefix, carry a known file extension, and contain no whitespace, `*`, or `<`.
- * Braces are not expanded, so a brace shorthand such as `src/a-{x,y}.ts` is
- * checked as a literal path and fails unless that literal file exists.
+ * Only complete inline-code spans outside fenced blocks are candidates. A path
+ * must start with a repo prefix, end its last segment in an extension, and
+ * contain no whitespace, `*`, or `<`; a trailing `:line`, `:start-end`, or
+ * `#anchor` is dropped before the existence check. Braces are not expanded, so
+ * a brace shorthand such as `src/a-{x,y}.ts` is checked as a literal path.
  *
  * @param {string} text Note Markdown.
  * @returns {string[]} Deduplicated repo-relative file paths.
  */
 export function noteFilePaths(text) {
   const paths = new Set()
-  for (const match of text.matchAll(/`([^`\n]+)`/g)) {
-    const token = match[1].trim()
-    if (!NOTE_PATH_PREFIXES.some((prefix) => token.startsWith(prefix))) continue
-    if (/[\s*<]/.test(token)) continue
-    const base = token.slice(token.lastIndexOf('/') + 1)
-    const dot = base.lastIndexOf('.')
-    if (dot <= 0) continue
-    if (!NOTE_PATH_EXTENSIONS.has(base.slice(dot + 1))) continue
-    paths.add(token)
+  for (const line of markdownOutsideFences(text).split('\n')) {
+    for (const token of inlineCodeContents(line)) {
+      if (!NOTE_PATH_PREFIXES.some((prefix) => token.startsWith(prefix))) continue
+      if (/[\s*<]/.test(token)) continue
+      const path = stripPathLocation(token)
+      if (!hasExtensionShape(path)) continue
+      paths.add(path)
+    }
   }
   return [...paths]
 }
@@ -425,12 +487,44 @@ function notePathExceptionFields(entry, label) {
   return { problems: [], note, path, reason: trimmedField(entry.reason), key: `${note}\0${path}` }
 }
 
+/** The probe result as a state, accepting boolean probes for callers and tests. */
+function pathState(probe) {
+  if (probe === true) return 'file'
+  if (probe === false) return 'missing'
+  return probe
+}
+
+/** Repository path state: file inside the repo, missing, not a file, or escaping. */
+function notePathState(rootDir, rel) {
+  const resolved = resolve(rootDir, rel)
+  const lexical = relative(rootDir, resolved)
+  if (lexical === '' || lexical.startsWith('..') || isAbsolute(lexical)) return 'outside'
+  const realRoot = realpathSync(rootDir)
+  let real
+  try {
+    real = realpathSync(resolved)
+  } catch (error) {
+    if (/** @type {{ code?: string }} */ (error).code === 'ENOENT' || /** @type {{ code?: string }} */ (error).code === 'ENOTDIR') return 'missing'
+    throw error
+  }
+  const resolvedRel = relative(realRoot, real)
+  if (resolvedRel === '' || resolvedRel.startsWith('..') || isAbsolute(resolvedRel)) return 'outside'
+  try {
+    return statSync(real).isFile() ? 'file' : 'not-file'
+  } catch (error) {
+    if (/** @type {{ code?: string }} */ (error).code === 'ENOENT' || /** @type {{ code?: string }} */ (error).code === 'ENOTDIR') return 'missing'
+    throw error
+  }
+}
+
 /** State problems of a shape-valid exception entry. */
 function notePathExceptionStateProblems(entry, label, records, exists) {
   const scope = `${label} (${entry.note} -> ${entry.path})`
   const problems = []
   if (entry.reason === '') problems.push(`${scope}: reason must be a non-empty string`)
-  if (exists(entry.path)) problems.push(`${scope}: exception path already exists`)
+  const state = pathState(exists(entry.path))
+  if (state === 'outside') problems.push(`${scope}: exception path escapes the repository`)
+  else if (state !== 'missing') problems.push(`${scope}: exception path already exists`)
   const text = records.get(entry.note)
   if (text === undefined) problems.push(`${scope}: exception note does not exist or is not an implemented record`)
   else if (!noteFilePaths(text).includes(entry.path)) problems.push(`${scope}: exception note does not mention path`)
@@ -481,9 +575,12 @@ export function notePathErrors({ entries, catalog, exists }) {
   const { problems, allowed } = notePathExceptionProblems(catalog.exceptions, records, exists)
   for (const entry of entries) {
     for (const path of noteFilePaths(entry.text)) {
-      if (exists(path)) continue
-      if (allowed.has(`${entry.path}\0${path}`)) continue
-      problems.push(`${entry.path}: backtick repository path does not exist: ${path}`)
+      const state = pathState(exists(path))
+      if (state === 'file') continue
+      if (state === 'missing' && allowed.has(`${entry.path}\0${path}`)) continue
+      if (state === 'missing') problems.push(`${entry.path}: backtick repository path does not exist: ${path}`)
+      else if (state === 'outside') problems.push(`${entry.path}: backtick repository path escapes the repository: ${path}`)
+      else problems.push(`${entry.path}: backtick repository path is not a file: ${path}`)
     }
   }
   return problems
@@ -505,5 +602,5 @@ export function implementedNotePathErrors(rootDir, catalog) {
     if ('error' in decoded) continue
     entries.push({ path: rel, text: decoded.text })
   }
-  return notePathErrors({ entries, catalog, exists: (rel) => existsSync(resolve(rootDir, rel)) })
+  return notePathErrors({ entries, catalog, exists: (rel) => notePathState(rootDir, rel) })
 }

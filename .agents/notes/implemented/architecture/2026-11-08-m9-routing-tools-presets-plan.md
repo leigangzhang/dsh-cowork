@@ -24,7 +24,7 @@ M9 的范围、工具角色表、预设与配置默认值由 [PLAN-V0.2](../../.
 - `src/store/schema.ts` 的 `ProjectIndexV2` 在文档根增加可选 `masterFocusTopicId: string | null` 与 `lastRouteTopicId: string | null`。缺省视为 `null`：`normalizeProjectIndexV2` 补默认，`projectIndexV2Problems` 接受 `null`/缺省、非法非空字符串报错；`initIndex` 与 `migrateV1ToV2`（含只读投影）写 `null`；`applyLegacyView` 保留文档信封。**不做数据迁移**：旧 v2 文档缺字段时按 `null` 读，第一次写入自然带上（`src/store/project-store.ts` 只增加两个 `null` 根字段，基线 48,524 → 48,590 B）。
 - 写入者：M9 的 `cowork_route` 写 `lastRouteTopicId`；M11 的「打开主题」写 `masterFocusTopicId`。纯函数 `withRouteTargets(document, {focusTopicId?, lastRouteTopicId?})` 供两条路径共用，只写给定目标、拒绝空串。
 
-**2) 路由纯层（`src/domains/routing/routing.ts`，替换并删除 `src/router.ts`）。**
+**2) 路由纯层（当时的 src/routing.ts，现为 `src/domains/routing/routing.ts`；替换并删除 `src/router.ts`）。**
 
 - 纯函数、无 I/O、不读时钟：`tokenize`、`decideRoute`、`decideExplicitRoute`、`applyRouteCorrection`、`routeCreateTitle`、`withRouteTargets`；常量 `ROUTE_THRESHOLD=4`、`ROUTE_MARGIN=1`、`ROUTE_MAX_CANDIDATES=3`、`TOPIC_TITLE_MAX_CHARS=24`、`ALIAS_MAX_ITEMS=50`、`ALIAS_MAX_LENGTH=32`。
 - 第一层：显式 `topicId` 由工具层先处理；否则 `focusTopicId`、再 `lastRouteTopicId`，`active`/`idle` 且不含新主题信号时直接复用。第二层：路径/别名/标题/`scope`/`digest` 打分与 `reasons`，排除 `resolved`，0 个过线→`create`，明确领先→`reuse`，并列/紧邻→`needs_model` 且只带前 3 个候选。第三层只接收这 1–3 个候选。
@@ -38,8 +38,8 @@ M9 的范围、工具角色表、预设与配置默认值由 [PLAN-V0.2](../../.
 
 **4) 工具面与模块拆分（PLAN §5.7/§6 M9）。**
 
-- `src/app/tools.ts` 只剩 **2,489 B** 注册编排；共享 helper 移到 `src/platform/tool-runtime.ts`（`callerOf`、`openProject`、`evaluateProjectLifecycle`、index/mutate 包装、错误映射、有界视图、`BRIEF_MAX_CHARS=2000`）。
-- 新模块：`src/tools/project.ts`（`cowork_project_init`/`cowork_project_status`）、`src/tools/topic.ts`（`cowork_topic_create`/`cowork_topic_list`/`cowork_topic_resolve`/`cowork_handoff`）、`src/tools/route.ts`（`cowork_route`）、`src/tools/memory.ts`（两个 memory 工具）、`src/tools/isolation.ts`（`cowork_checkout_merge` 原样迁移；工作项在 M10）；`src/tools/review.ts` 原样保留，语义变更属 M10。共 14 个工具。
+- 当时的 src/tools.ts 只剩 **2,489 B** 注册编排；共享 helper 移到 src/tool-runtime.ts（`callerOf`、`openProject`、`evaluateProjectLifecycle`、index/mutate 包装、错误映射、有界视图、`BRIEF_MAX_CHARS=2000`）。
+- 新模块（当时的路径）：src/project-tools.ts（`cowork_project_init`/`cowork_project_status`）、src/topic-tools.ts（`cowork_topic_create`/`cowork_topic_list`/`cowork_topic_resolve`/`cowork_handoff`）、src/route-tools.ts（`cowork_route`）、src/memory-tools.ts（两个 memory 工具）、src/checkout-tools.ts（`cowork_checkout_merge` 原样迁移；工作项在 M10）；src/review-tools.ts 原样保留，语义变更属 M10。共 14 个工具。
 - 别名：`cowork_topic_create`/`cowork_topic_list` 是 canonical 名；`cowork_thread_create`/`cowork_thread_list` 是同 execute、同 schema、同 payload（topic 键）的弃用别名，description 标 deprecated。`cowork_route` 移除旧 `subject`/`isolated` 参数。
 - `cowork_handoff` 只保留 `blocked`/`done`，`awaiting_review` 保留一个版本并标 deprecated（M10 替换）；`done` 写 `digest`（≤200 字）与 `lastDeliveryConfirmedAt`、清 `blocked`，不再把主题标 resolved；`blocked` 置标记；投递失败保持可重放。
 - 角色守卫：`cowork_route`/`cowork_topic_*`/`cowork_handoff` 维持 master/topic 规则；reviewer 仍只能用 review verdict 与搜索/命令（M10 再收紧）；`cowork_project_status` 允许 master/topic，返回有界摘要。

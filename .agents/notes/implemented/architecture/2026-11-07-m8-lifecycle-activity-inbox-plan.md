@@ -10,7 +10,7 @@ M7 把索引落到 v2（`topics[]`/`workItems[]`）、实现迁移事务与 acti
 
 M8 的主需求规则由 [主题三态与已解决规则](../feature/2026-11-07-three-state-lifecycle.md) 拥有，数据模型由 [索引 v2 与迁移](2026-11-07-topic-store-v2.md) 拥有，状态机与验收见 [PLAN-V0.2](../../../../docs/plan/v0.2/PLAN.md) §2.3/§5.1/§5.6/§6 M8。本记录固定执行层：模块边界、store 扩展、评估时机、KI 处置与测试归属。
 
-写提案时核对过的 M7 执行缺口，M8 已全部补上：store 只有 v1 兼容视图而没有 canonical v2 文档读写；`ACTIVITY_TYPES` 没有 `topic-reopened`；`src/domains/topic/topic.ts`、`src/platform/topic-events.ts`、`src/store/activity.ts`、`src/store/inbox.ts` 不存在；迁移 activity 先于 index 写（KI-20，已在 M8 修复并从 [KNOWN_ISSUES](../../../../docs/KNOWN_ISSUES.md) 删除）。
+写提案时核对过的 M7 执行缺口，M8 已全部补上：store 只有 v1 兼容视图而没有 canonical v2 文档读写；`ACTIVITY_TYPES` 没有 `topic-reopened`；当时的 src/topic.ts、src/topic-events.ts、src/activity.ts、src/inbox.ts 不存在（当时的路径）；迁移 activity 先于 index 写（KI-20，已在 M8 修复并从 [KNOWN_ISSUES](../../../../docs/KNOWN_ISSUES.md) 删除）。
 
 ## Decision
 
@@ -67,7 +67,7 @@ M8 的主需求规则由 [主题三态与已解决规则](../feature/2026-11-07-
 - 读取点尚未接入：`cowork_project_status`/`cowork_route`/面板读取不会主动评估，主题可能显示旧 `idle` 或满足条件却未标记，直到 M9/M11。重审条件：M9 未按计划接入读取点，或用户报告状态长期不更新。
 - `workItems` 在 M8 恒为 `[]`，第三个已解决条件恒真；M10 必须把真实 active 工作项计数传入 `evaluateTopicLifecycle`，否则可能误标还在进行的主题。
 - KI-20 已修复：迁移先写 v2 再写活动，`MigrationReport.activityFailure` 记录活动失败且不推翻迁移，重试不再重复归档或重复事件；KI-20 行已从 [KNOWN_ISSUES](../../../../docs/KNOWN_ISSUES.md) 删除。KI-19（`lastMigrationReport` 只在内存）保持不变，重启后证据仍是 activity 与 `index.v1.backup.json`。
-- 预算：`src/store/project-store.ts` 48,524 B（< 49,152 B）；`src/**/*.ts` 最大 49,923 B（`src/m2-e2e.ts`，< 51,200 B）；新增模块 `src/domains/topic/topic.ts`、`src/platform/topic-events.ts`、`src/store/activity.ts`、`src/store/inbox.ts` 都独立成文件，`src/store/project-store.ts` 只保留存储与锁。
+- 预算（当时的路径）：src/store.ts 48,524 B（< 49,152 B）；`src/**/*.ts` 最大 49,923 B（`src/m2-e2e.ts`，< 51,200 B）；新增模块 src/topic.ts、src/topic-events.ts、src/activity.ts、src/inbox.ts 都独立成文件，src/store.ts 只保留存储与锁。
 - v1 兼容层继续存在，M8 的新代码一律用 canonical v2 API；v1 未知扩展字段在 v1 兼容视图里不再透出（canonical v2 文档与 legacy 写回仍保留，不丢数据）；v1 磁盘上 `mutateIndexDocument(null)` 仍先完成 M7 迁移写盘。
 - 已知 low 级偏差（均不阻塞 M8，归属已定）：F1 `activity.ts` builder 暂时无生产调用者、`topic-events.ts` 内联同名事件，M9 统一；F2 事件监听的 `session.header.cwd` 依赖未在 M6 探针记录，M12 真实 E2E 首验；F3 `Inbox.flush` 的 at-least-once 重复投递风险，M9 接线前处理。
 - 范围与未验证：不改 tools/api/api-contract/presets/panel；不建 M9–M12 模块；真实宿主 E2E 与真实 v1 数据迁移未跑（KI-22，M12）；`turn/end`/`user/message` 的宿主行为只在 M6 探针的进程内与 host-free fake 事件源上验证过（每会话 500 条缓冲上限未验证）。

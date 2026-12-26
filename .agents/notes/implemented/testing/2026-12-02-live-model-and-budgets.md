@@ -47,7 +47,7 @@ V8 只建 live 评测与预算证据，不修复产品行为（`src/**` 不动�
 - `INV-NOISE-1` `progress-rows-per-delivery`：`metric: count`，target 1；真实宿主的 report→handoff 交付序列当前写 2 条 `topic-reported`，按真实样本登记 `missing`，修复归 R12。
 - `INV-COST-1` `tool-schema-bytes`：`metric: bytes`，baseline/target 由 `tests/guards/tool-schema-budget.test.mjs` 的 `TOOL_SCHEMA_BUDGET_BYTES` 拥有；budget runner 运行同一守卫并拒绝与目录 target 不一致。
 
-`tests/acceptance/invariants.json` 的 budget check 用 `metric` + `baselineMs`/`targetMs`（latency）或 `baseline`/`target`（count/bytes）；blocked check 允许 `baselineMs: null`。`budget` 环境登记可执行 fixture（`tests/e2e/support/fixture.mjs#createDefaultFixture`）。
+`tests/acceptance/invariants.json` 的 budget check 用 `metric` + `baselineMs`/`targetMs`（latency）或 `baseline`/`target`（count/bytes）；blocked check 允许 `baselineMs: null`。`budget` 环境登记可执行 fixture（`scripts/lib/fixture.mjs#createDefaultFixture`）。
 
 `scripts/lanes/negative-controls.mjs` 新增 `budget-fixture` runner：`budget.mjs --fault <id>` 用受控超预算 fixture 跑同一指标，必须非零退出并打印 `EXPECTED-FAILURE <metric>:`；每个 passing budget check 都有该控制。
 

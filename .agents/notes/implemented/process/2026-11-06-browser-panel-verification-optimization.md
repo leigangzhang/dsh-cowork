@@ -1,7 +1,6 @@
 # Decision: 浏览器与面板验证优化（真实 UI / fixture）
 
 Status: implemented
-Archived: 2026-12-25
 Date: 2026-11-06
 Class: process
 
@@ -36,7 +35,7 @@ M3 主会话里，浏览器操作 **797.1s / 103 次调用**、面板 fixture **
 
 ## Consequences
 
-收益：浏览器验证从“遇到问题就重开”变成“先证明宿主/API ready，再复用一条 session”；fixture 从改 live 数据变成隔离 fixture 视图；离群调用有明确归因，不再把宿主卡顿误判为 fixture 慢。代价：需要准备专用小 profile/测试 repo 或隔离 DSH_HOME；fixture 脚本要维护备份/恢复；首次搭建比直接改 live 数据多一步。
+收益：浏览器验证从“遇到问题就重开”变成“先证明宿主/API ready，再复用一条 session”；R9 把 fixture 隔离写成规则，但当时落地的 `tools/panel-fixture.mjs` 仍备份并覆写真实 `.dsh-cowork` 的 index/handoffs/reviews 后 restore，隔离 fixture 视图尚未实现；离群调用有明确归因，不再把宿主卡顿误判为 fixture 慢。代价：需要准备专用小 profile/测试 repo 或隔离 DSH_HOME；fixture 脚本要维护备份/恢复；首次搭建比直接改 live 数据多一步。
 
 没有改变：最终真实 Chrome + 真实 API 的截图要求；BrowserSkill 本身的能力边界；产品代码。规则只在本项目生效；稳定两个阶段后再考虑提升到用户级 AGENTS/skill。若 BrowserSkill 支持稳定 tab/选择器、或宿主提供隔离测试 profile 的正式入口，重估 R8/R9。
 
@@ -44,5 +43,5 @@ M3 主会话里，浏览器操作 **797.1s / 103 次调用**、面板 fixture **
 
 - [P1] AGENTS.md 的 `## AgentTeams` 段链接规则文档，并写明 R8/R9 的宿主健康、复用 session、隔离 fixture 要求 — `context-rules`
 - [P2] 规则文档在 `tools/publish.json` 分类为 internal，且包含 R8/R9 的验收指标 — `publication`
-- [P3] `tools/panel-fixture.mjs` 提供 apply/restore 且直接写 fixture 目录，不调用 host API/project lock；此条由本次代码审查确认，尚无自动化测试 — `decisions`（unpinned）
+- [P3] `tools/panel-fixture.mjs` 提供 apply/restore 且直接 fs 写入、不调用 host API/project lock；实际脚本备份真实 `.dsh-cowork` 的 index/handoffs/reviews 后删除并覆写，restore 再还原；此条由本次代码审查确认，尚无自动化测试 — `decisions`（unpinned）
 - [P4] 下一次真实 Chrome 验证的 `bsk_session` 次数、最长等待、fixture apply/restore 耗时被记录并与基线对照 — `decisions`（下一次运行前 unpinned；收口报告是证据）
