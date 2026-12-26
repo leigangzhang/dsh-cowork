@@ -34,7 +34,7 @@ import { dirname, resolve } from 'node:path'
 import './loader.mjs'
 import { validateEvents } from './events.mjs'
 import { describeValue, memberPath } from './format.mjs'
-import { canonicalJson, compareCodePoints, snapshotChecksum, snapshotContentDigest } from './snapshot.mjs'
+import { canonicalJson, compareCodePoints, snapshotChecksum } from './snapshot.mjs'
 import { writeTableIssues } from './lease.mjs'
 
 const { EMPTY_PROJECTION, projectEvents } = await import(
@@ -1102,9 +1102,11 @@ function recordSnapshotLocked(db, snapshot) {
   }
   setMetaValue(db, 'plan_key', snapshot.key)
   setMetaValue(db, 'snapshot_checksum', checksum)
-  setMetaValue(db, 'snapshot_content_digest', snapshotContentDigest(snapshot))
+  // Keep the v4 digest key equal to the checksum so a store registered by the
+  // previous checksum algorithm can still be refreshed when its digest matches.
+  setMetaValue(db, 'snapshot_content_digest', checksum)
   verifyWrittenMeta(db, snapshot)
-  if (readMeta(db, 'snapshot_content_digest') !== snapshotContentDigest(snapshot)) {
+  if (readMeta(db, 'snapshot_content_digest') !== checksum) {
     throw new Error('write verification failed: meta.snapshot_content_digest does not match')
   }
   return checksum
@@ -1324,7 +1326,7 @@ function checkSnapshotChecksumMeta(meta, snapshot, issues) {
     issues,
     'snapshot_checksum_mismatch',
     'meta:snapshot_checksum',
-    `索引过期: expected ${expected}, got ${describeValue(meta.get('snapshot_checksum'))}`,
+    `索引过期: expected ${expected}, got ${describeValue(meta.get('snapshot_checksum'))}; 请用 Plan 租约命令刷新登记（例如 lease renew --scope plan）`,
   )
 }
 

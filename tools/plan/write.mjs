@@ -4,9 +4,10 @@
  * Every write opens the store, runs one `BEGIN IMMEDIATE` transaction, checks
  * optional idempotency, validates lease fencing (holder, generation, unreleased,
  * unexpired), performs the writes, and reads the written rows back before
- * commit. Plan-scope writes compare snapshot checksums: a finish-only change
- * re-registers the snapshot, while any other change is rejected for the later
- * snapshot/sync flow (PT6). The clock is injectable and read once after the
+ * commit. Plan-scope writes compare snapshot checksums: a checksum change whose
+ * content digest still matches re-registers the snapshot (an older checksum
+ * algorithm), while any other change is rejected for the later snapshot/sync
+ * flow (PT6). The clock is injectable and read once after the
  * write lock is held; timestamps are UTC ISO.
  */
 import { createHash } from 'node:crypto'
@@ -20,7 +21,7 @@ import {
   recordSnapshotInTransaction, runWriteTransaction,
 } from './store.mjs'
 import {
-  canonicalJson, convertScopePath, featureIdOf, snapshotChecksum, snapshotContentDigest,
+  canonicalJson, convertScopePath, featureIdOf, snapshotChecksum,
 } from './snapshot.mjs'
 import { appendReadyEventsInTransaction } from './ready.mjs'
 import './loader.mjs'
@@ -356,7 +357,7 @@ function ensurePlanSnapshot(db, snapshot, now) {
     recordSnapshotInTransaction(db, snapshot)
     return { initialized: false, refreshed: false }
   }
-  if (meta.digest === snapshotContentDigest(snapshot)) {
+  if (meta.digest === meta.checksum) {
     recordSnapshotInTransaction(db, snapshot)
     return { initialized: false, refreshed: true }
   }
@@ -373,7 +374,7 @@ export function assertPlanSnapshotCurrent(db, planKey, snapshot, snapshotFailure
   if (meta.storedKey === undefined) throw new PlanWriteError('snapshot_not_registered', '数据库已有事件但没有登记快照')
   assertPlanKeyMatch(meta.storedKey, document.key)
   ensureSnapshotDigest(meta)
-  if (meta.storedChecksum === meta.checksum || meta.digest === snapshotContentDigest(document)) return
+  if (meta.storedChecksum === meta.checksum || meta.digest === meta.checksum) return
   throw snapshotConflict(meta)
 }
 /** Return the stored idempotent result for this request, if one exists. */

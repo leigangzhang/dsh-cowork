@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import Database from 'better-sqlite3'
-import { snapshotChecksum } from '../../tools/plan/snapshot.mjs'
+import { finishChecksum, snapshotChecksum } from '../../tools/plan/snapshot.mjs'
 import { runCli as runPlanCli } from '../../tools/plan/cli.mjs'
 import { openReadOnlyStore, openStore, STORE_SCHEMA_VERSION } from '../../tools/plan/store.mjs'
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -38,6 +38,9 @@ function snapshotWith(tasks, overrides = {}) {
     approval: null, tasks, ...overrides,
   }
   return { ...body, checksum: snapshotChecksum(body) }
+}
+function finishOf(taskKey, fields) {
+  return { ...fields, checksum: finishChecksum('PT', taskKey, fields) }
 }
 function writeSnapshot(directory, snapshot) {
   mkdirSync(join(directory, '.plan'), { recursive: true })
@@ -526,7 +529,7 @@ test('dispatch rejects missing Plan authority, unfinished dependencies, unapprov
       snapshotTask('T1'),
       snapshotTask('T2', { dependsOn: ['T1'] }),
       snapshotTask('T3', { sensitivity: 'high' }),
-      snapshotTask('T4', { finish: { at: '2026-12-26T05:00:00.000Z', by: 'session', headSha: HEAD1 } }),
+      snapshotTask('T4', { finish: finishOf('T4', { at: '2026-12-26T05:00:00.000Z', by: 'session', headSha: HEAD1 }) }),
     ]))
     await acquirePlan(directory, clock)
     const dbPath = runtimeDb(directory)

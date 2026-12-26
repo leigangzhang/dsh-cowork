@@ -57,7 +57,8 @@ const TASK_FIELDS = [
 ]
 
 const APPROVAL_FIELDS = ['decision', 'by', 'at', 'note']
-const FINISH_FIELDS = ['at', 'by', 'headSha']
+const FINISH_FIELDS = ['at', 'by', 'headSha', 'checksum']
+const SHA256_CHECKSUM = /^sha256:[0-9a-f]{64}$/u
 const TASK_STRING_FIELDS = ['key', 'title', 'brief', 'dimension']
 const TASK_STRING_LIST_FIELDS = ['dependsOn', 'acceptance']
 const TASK_SCOPE_LIST_FIELDS = ['scope', 'outOfScope']
@@ -100,30 +101,33 @@ export function canonicalJson(value) {
   return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`
 }
 
+function withoutFinish(task) {
+  if (!isPlainObject(task)) return task
+  const { finish: _finish, ...rest } = task
+  return rest
+}
+
 /**
  * The checksum of a snapshot body: sha256 over its canonical JSON without the
- * top-level `checksum` field, formatted as `sha256:<hex>`.
+ * top-level `checksum` field and every task's `finish` block, formatted as
+ * `sha256:<hex>`. Parallel Task branches that only add a Finish therefore keep
+ * the same top-level checksum and merge without a conflict; each Finish carries
+ * its own checksum instead.
  */
 export function snapshotChecksum(snapshot) {
   const { checksum: _checksum, ...body } = snapshot
+  if (Array.isArray(body.tasks)) body.tasks = body.tasks.map(withoutFinish)
   const hex = createHash('sha256').update(canonicalJson(body), 'utf8').digest('hex')
   return `sha256:${hex}`
 }
 
 /**
- * Digest of a snapshot body ignoring the top-level checksum and each task's
- * finish block. Plan-scope writes compare this digest to decide whether a
- * checksum change is only completion progress.
+ * Checksum of one task Finish: sha256 over the canonical JSON of
+ * `{ planKey, taskKey, at, by, headSha }`, formatted as `sha256:<hex>`.
+ * Binding both keys prevents copying a Finish from another plan or task.
  */
-export function snapshotContentDigest(snapshot) {
-  const { checksum: _checksum, ...body } = snapshot
-  if (Array.isArray(body.tasks)) {
-    body.tasks = body.tasks.map((task) => {
-      if (!isPlainObject(task)) return task
-      const { finish: _finish, ...rest } = task
-      return rest
-    })
-  }
+export function finishChecksum(planKey, taskKey, finish) {
+  const body = { planKey, taskKey, at: finish.at, by: finish.by, headSha: finish.headSha }
   const hex = createHash('sha256').update(canonicalJson(body), 'utf8').digest('hex')
   return `sha256:${hex}`
 }
@@ -314,12 +318,57 @@ function checkHeadSha(finish, path, issues) {
   )
 }
 
-function checkFinish(finish, path, issues) {
+function checkFinishChecksum(finish, path, planKey, taskKey, issues) {
+  const checksumPath = `${path}.checksum`
+  if (!Object.hasOwn(finish, 'checksum')) {
+    const expected = finishChecksum(planKey, taskKey, finish)
+    pushIssue(
+      issues,
+      'error',
+      'finish_checksum_mismatch',
+      checksumPath,
+      `finish checksum is missing; expected ${boundedQuote(expected)}`,
+    )
+    return
+  }
+  const value = finish.checksum
+  if (typeof value !== 'string') {
+    pushIssue(issues, 'error', 'invalid_type', checksumPath, 'expected a string')
+    return
+  }
+  if (!SHA256_CHECKSUM.test(value)) {
+    pushIssue(
+      issues,
+      'error',
+      'invalid_value',
+      checksumPath,
+      `expected sha256:<64 lowercase hex>, got ${boundedQuote(value)}`,
+    )
+    return
+  }
+  const expected = finishChecksum(planKey, taskKey, finish)
+  if (value === expected) return
+  pushIssue(
+    issues,
+    'error',
+    'finish_checksum_mismatch',
+    checksumPath,
+    `expected ${expected}, got ${boundedQuote(value)}`,
+  )
+}
+
+function checkFinish(finish, path, issues, planKey, taskKey) {
   if (finish === null) return
-  if (!checkObjectShape(finish, path, FINISH_FIELDS, issues)) return
+  if (!isPlainObject(finish)) {
+    pushIssue(issues, 'error', 'invalid_type', path, 'expected an object')
+    return
+  }
+  reportMissingFields(finish, path, ['at', 'by', 'headSha'], issues)
+  reportUnknownFields(finish, path, FINISH_FIELDS, issues)
   checkTimestampField(finish, path, 'at', issues)
   checkPresentStrings(finish, path, ['by'], issues)
   checkHeadSha(finish, path, issues)
+  checkFinishChecksum(finish, path, planKey, taskKey, issues)
 }
 
 function checkScopeValue(entry, path, issues) {
@@ -412,18 +461,18 @@ function checkSensitivity(task, path, issues) {
   )
 }
 
-function checkTaskOptionalFields(task, path, issues) {
+function checkTaskOptionalFields(task, path, issues, planKey) {
   if (Object.hasOwn(task, 'resources')) checkResources(task.resources, `${path}.resources`, issues)
   if (Object.hasOwn(task, 'approval')) checkApproval(task.approval, `${path}.approval`, issues)
-  if (Object.hasOwn(task, 'finish')) checkFinish(task.finish, `${path}.finish`, issues)
+  if (Object.hasOwn(task, 'finish')) checkFinish(task.finish, `${path}.finish`, issues, planKey, task.key)
 }
 
-function checkTaskFields(task, path, issues) {
+function checkTaskFields(task, path, issues, planKey) {
   checkTaskStrings(task, path, issues)
   checkTaskLists(task, path, issues)
   checkAcceptance(task, path, issues)
   checkSensitivity(task, path, issues)
-  checkTaskOptionalFields(task, path, issues)
+  checkTaskOptionalFields(task, path, issues, planKey)
 }
 
 function checkTaskKey(task, path, issues, seen) {
@@ -440,19 +489,19 @@ function checkTaskKey(task, path, issues, seen) {
   seen.add(task.key)
 }
 
-function checkTask(task, path, issues, seen) {
+function checkTask(task, path, issues, seen, planKey) {
   if (!checkObjectShape(task, path, TASK_FIELDS, issues)) return
-  checkTaskFields(task, path, issues)
+  checkTaskFields(task, path, issues, planKey)
   checkTaskKey(task, path, issues, seen)
 }
 
-function checkTasks(tasks, issues) {
+function checkTasks(tasks, issues, planKey) {
   if (!Array.isArray(tasks)) {
     pushIssue(issues, 'error', 'invalid_type', '$.tasks', 'expected an array of tasks')
     return
   }
   const seen = new Set()
-  tasks.forEach((task, index) => checkTask(task, `$.tasks[${index}]`, issues, seen))
+  tasks.forEach((task, index) => checkTask(task, `$.tasks[${index}]`, issues, seen, planKey))
 }
 
 function checkRequiredStrings(snapshot, issues) {
@@ -466,7 +515,7 @@ function checkRequiredStrings(snapshot, issues) {
 function checkOptionalSections(snapshot, issues) {
   if (Object.hasOwn(snapshot, 'source')) checkSource(snapshot.source, issues)
   if (Object.hasOwn(snapshot, 'approval')) checkApproval(snapshot.approval, '$.approval', issues)
-  if (Object.hasOwn(snapshot, 'tasks')) checkTasks(snapshot.tasks, issues)
+  if (Object.hasOwn(snapshot, 'tasks')) checkTasks(snapshot.tasks, issues, snapshot.key)
 }
 
 function checkChecksumField(snapshot, issues) {
