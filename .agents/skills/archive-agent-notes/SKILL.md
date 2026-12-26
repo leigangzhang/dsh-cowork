@@ -13,7 +13,7 @@ Read [the Agent Note rules](../../notes/README.md), [the archive instructions](.
 
 ## Check supersession when adding a note
 
-Every new Agent Note triggers a scoped audit of active notes covering the same decision, mechanism, or rejected alternative. Classify each full or partial supersession while writing the new note: archive qualifying implemented notes in the same PR, retain and cross-link partial supersessions or independently useful rationale, reject obsolete proposals, and delete rejected notes that no longer prevent a plausible mistake. When the new owner absorbs every unique proposition, apply the consolidation rule in the Agent Note rules rather than deferring a known match.
+Every new Agent Note triggers a scoped audit of active notes covering the same decision, mechanism, or rejected alternative. Classify each full or partial supersession while writing the new note: archive qualifying implemented notes in the same PR, retain and cross-link partial supersessions or independently useful rationale, record and delete proposals that a plan absorbed or another decision superseded, and delete rejected notes that no longer prevent a plausible mistake. When the new owner absorbs every unique proposition, apply the [consolidation rule](../../notes/README.md#consolidation) rather than deferring a known match.
 
 ## Classify by future value
 
@@ -22,7 +22,7 @@ Apply these lifecycle-specific outcomes:
 - **Implemented — keep active:** retain a note when its rationale, alternatives, negative guarantees, durable/wire semantics, ownership boundary, security rule, or reintroduction condition is likely to guide a future change. Length does not matter.
 - **Implemented — archive:** archive a note when the shipped decision is complete and its body is unlikely to guide future work, such as one-off UI chrome, a narrow adapter, a minor closed bug, superseded implementation detail, or process history whose current behavior is obvious elsewhere.
 - **Implemented — delete:** delete a note that only records a small UI adjustment or a purely mechanical change.
-- **Proposed — never archive:** keep a live proposal active; if it is no longer worth pursuing, reject it with an honest reason and satisfy the rejected lifecycle format.
+- **Proposed — never archive:** keep a live proposal active. If a plan absorbed it or another decision superseded it, record its disposition in the disposition record and delete it directly; never move it to `rejected/`. If it was declined for reasons that still warn against a tempting mistake, reject it with an honest reason and satisfy the rejected lifecycle format.
 - **Rejected — keep only as a guardrail:** retain a rejection only when the losing proposal remains a tempting, meaningful mistake and the note explains why it loses.
 - **Rejected — delete:** delete the note when the rejected idea is obsolete, superseded, no longer plausible, or unlikely to prevent re-litigation. Repair or delete inbound links.
 
@@ -41,4 +41,4 @@ After a note is sealed, never edit, move, reformat, or delete it. Archived notes
 
 Run the archive verifier's focused test, `node tools/archived-notes.mjs`, `npm run check:repo-rules`, and `npm run check:rules-self-test`; select any additional evidence through [pre-push-checks](../pre-push-checks/SKILL.md).
 
-Report implemented notes kept, archived, and deleted; rejected notes kept and deleted; proposed notes rejected if any; and every genuinely borderline case with its word count and chosen outcome. Do not claim archived outbound links are valid: the archive verifier intentionally never checks them.
+Report implemented notes kept, archived, and deleted; rejected notes kept and deleted; proposed notes deleted by disposition or rejected if any; and every genuinely borderline case with its word count and chosen outcome. Do not claim archived outbound links are valid: the archive verifier intentionally never checks them.

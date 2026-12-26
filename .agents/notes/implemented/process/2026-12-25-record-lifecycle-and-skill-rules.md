@@ -12,7 +12,7 @@ Class: process
 
 ## Decision
 
-- [.agents/notes/README.md](../../README.md) 按参考仓库章节重写为 Layout and naming、Classification、Archiving and deletion、When to write one、The file format；明确只记小界面调整或纯机械改动的记录删除，已完成但仍有历史价值的归档，仍约束安全、存储格式或架构边界的保留，`proposed/` 不归档，没有警示作用的 `rejected/` 删除。
+- [.agents/notes/README.md](../../README.md) 按参考仓库章节重写为 Layout and naming、Classification、Archiving and deletion、When to write one、The file format；明确只记小界面调整或纯机械改动的记录删除，已完成但仍有历史价值的归档，仍约束安全、存储格式或架构边界的保留，`proposed/` 不归档；已并入计划或被取代的提案在裁决记录写清去向后直接删除，不进入 `rejected/`；没有警示作用的 `rejected/` 删除。
 - 归档保留单个文件，路径为 `archived/{class}/yyyy-mm-dd-topic-title.md`，正文不改，只在 `Status: implemented` 下加一行 `Archived: YYYY-MM-DD`；`archived/manifest.json` 记录每个归档文件的 SHA-256 且只能追加，`tools/archived-notes.mjs` 负责校验和 `--write` 追加。面向 Markdown 的文档检查跳过 `.agents/notes/archived/**`，包括其中的向外链接。
 - 每份新 Agent Note 先做取代检查；已落地的记录只就地更新事实，改变决定要新写一份并与旧记录互相链接。同一规则写在 [AGENTS.md](../../../../AGENTS.md)、[.agents/notes/README.md](../../README.md)、[implemented/AGENTS.md](../AGENTS.md) 和 [implemented/TEMPLATE.md](../TEMPLATE.md)，删除「不可修改」的旧说法。本记录取代 [2026-11-13 文档管理与撰写标准](2026-11-13-documentation-and-writing-standard.md) 中「三个 skill 固定四节」的部分、[2026-11-13 review/PR/skill 工作流](2026-11-13-review-pr-and-skill-workflow.md) 测试 A2 的四段式技能骨架部分，以及 [2026-12-03 交付协议 v2](2026-12-03-delivery-protocol-v2.md) 测试 A3 的四个必填小节部分；这些记录的其他决定保持不变，并已互相链接。
 - 技能只写流程、事实和规则；固定四节要求及 `skill-record` 检查删除，保留 `skill-trigger`；新增检查禁止技能引用 `docs/plan/` 下的文件。`write-docs` 不再写预算上限数值或所在文件。

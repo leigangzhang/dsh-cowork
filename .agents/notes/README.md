@@ -9,7 +9,7 @@ Every Agent Note has two axes, both encoded in its **path** — `{lifecycle}/{cl
 - **Lifecycle** (the top-level folder) is the Agent Note's status, and an Agent Note moves between folders as that status changes:
   - **`proposed/`** — proposals reviewed before implementation; not yet built (or only partly).
   - **`implemented/`** — the decision shipped. The file records what was decided and what was rejected, and is **kept current with what actually shipped**: when the code later moves a file, renames a symbol, or changes a key/default, the Agent Note is updated in the same change to match (facts only — paths, names, structure — not the decision itself). See [implemented/AGENTS.md](implemented/AGENTS.md).
-  - **`rejected/`** — the proposal was considered and declined. Keep it only while its rationale prevents a tempting, meaningful mistake; otherwise delete it.
+  - **`rejected/`** — the proposal was considered and declined. Keep it only while its rationale prevents a tempting, meaningful mistake; otherwise delete it. A proposal absorbed by a plan or superseded by another decision is not declined here: record its disposition in the disposition record and delete it directly.
 - **Class** (the nested folder) is the *kind* of decision — see [Classification](#classification) below.
 
 The date in the filename is when the topic was **first proposed** (per git history). Cross-references between Agent Notes use relative markdown links such as `../../implemented/<class>/yyyy-mm-dd-topic.md` — never bare prose or numbers — so they are mechanically checkable and survive moves between folders.
@@ -35,7 +35,7 @@ The `architecture` / `process` line: **architecture** is about the source we shi
 
 ## Archiving and deletion
 
-Delete an implemented Agent Note when it only records a small UI adjustment or a purely mechanical change. Archive an implemented Agent Note when the shipped decision is complete, its rationale is unlikely to guide future work, and the record still has historical value. Keep it active when its alternatives, ownership boundary, negative guarantee, durable or wire semantics, security rule, or reintroduction condition remains useful. Never archive a proposed note: reject an obsolete proposal. Keep a rejected note only while it prevents a plausible mistake; otherwise delete it. Use the [archive-agent-notes](../skills/archive-agent-notes/SKILL.md) workflow rather than word count, age, or a target quota.
+Delete an implemented Agent Note when it only records a small UI adjustment or a purely mechanical change. Archive an implemented Agent Note when the shipped decision is complete, its rationale is unlikely to guide future work, and the record still has historical value. Keep it active when its alternatives, ownership boundary, negative guarantee, durable or wire semantics, security rule, or reintroduction condition remains useful. Never archive a proposed note. A proposal that was merged into a plan or superseded is not rejected: record its disposition in the disposition record and delete it directly. `rejected/` holds only rejections whose rationale still prevents a tempting, meaningful mistake; delete a rejected note once it loses that warning value. Use the [archive-agent-notes](../skills/archive-agent-notes/SKILL.md) workflow rather than word count, age, or a target quota.
 
 The archive is path-encoded as `archived/{class}/yyyy-mm-dd-topic-title.md`; `implemented` is deliberately absent because only implemented notes can enter it. An archival change moves the single file, retains `Status: implemented`, inserts an `Archived: YYYY-MM-DD` line immediately below that status, and repairs or deletes inbound links. These are the only permitted content changes during archival.
 
@@ -47,7 +47,11 @@ Write an Agent Note on user request or when a change introduces a public tool, a
 
 Updating the Agent Note that already owns the decision satisfies the rule; do not create a duplicate. Routine fixes, wording changes, individual commits, review rounds, and subtasks do not need a record. One workflow gets at most one record; consolidate related decisions instead of creating a family of fine-grained records.
 
-Facts may be corrected in place; the decision itself may not be rewritten — a changed decision gets a new record cross-linked with the old one. An implemented record that is fully superseded is not silently replaced: the new record says what it supersedes and both link each other.
+Facts may be corrected in place; the decision itself may not be rewritten — a changed decision gets a new record cross-linked with the old one. An implemented record that is fully superseded is not silently replaced: the new record says what it supersedes and both link each other, unless it is consolidated and deleted under [Consolidation](#consolidation).
+
+### Consolidation
+
+An implemented Agent Note that is fully superseded may be consolidated into the current owning note and deleted. Before deletion, the owner must preserve every unique rationale, alternative, consequence, required verification, and named coverage gap from the old record, repair every inbound link, and state in the owning note what it absorbed. Partial supersession does not qualify: keep both notes active and cross-linked, and keep every fact that remains current up to date. Consolidation must not rely on git history as the only copy of the old rationale.
 
 ## The file format
 
