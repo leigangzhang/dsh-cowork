@@ -96,6 +96,58 @@ function exemptionProblem(entry, known) {
 }
 
 /**
+ * Problems in the skills index: every skill directory is linked from the
+ * skills README, and every skill link resolves to an existing directory.
+ *
+ * @param {object} input Skill catalog input.
+ * @param {string[]} input.skillNames Skill directory names under `.agents/skills/`.
+ * @param {string} input.readmeText The `.agents/skills/README.md` text.
+ * @param {(path: string) => boolean} input.exists Directory probe for repo-relative paths.
+ * @param {string} [input.readmePath] Repo-relative skills README path.
+ * @returns {string[]} One problem per missing or dangling skill link.
+ */
+export function skillCatalogProblems({
+  skillNames,
+  readmeText,
+  exists,
+  readmePath = '.agents/skills/README.md',
+}) {
+  const directories = new Set(skillNames)
+  const linked = linkedSkillNames(readmeText, readmePath)
+  const problems = []
+  for (const name of [...directories].sort()) {
+    if (!linked.has(name)) problems.push(`${readmePath}: missing link to skill directory ${name}`)
+  }
+  for (const name of [...linked].sort()) {
+    if (!exists(`.agents/skills/${name}`)) problems.push(`${readmePath}: links missing skill directory ${name}`)
+  }
+  return problems
+}
+
+/** Skill directory names linked by the skills README. */
+function linkedSkillNames(readmeText, readmePath) {
+  const names = new Set()
+  const root = posix.dirname(readmePath)
+  for (const match of readmeText.matchAll(LOCAL_LINK)) {
+    const target = localTarget(match[1])
+    if (target === null) continue
+    const name = skillNameFromTarget(posix.normalize(posix.join(root, target)), root)
+    if (name !== null) names.add(name)
+  }
+  return names
+}
+
+/** The skill directory a local link targets, or null when it is not a skill link. */
+function skillNameFromTarget(resolved, root) {
+  const relative = posix.relative(root, resolved)
+  if (relative === '' || relative.startsWith('..') || relative.startsWith('/')) return null
+  const parts = relative.split('/')
+  if (parts.length === 2 && parts[1] === 'SKILL.md') return parts[0]
+  if (parts.length === 1 && !parts[0].includes('.')) return parts[0]
+  return null
+}
+
+/**
  * Problems in the eight directory indexes and the files they cover.
  *
  * @param {object} input Index input.

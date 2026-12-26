@@ -13,6 +13,7 @@ const { MODES } = await import('../../tools/gates/modes.mjs')
 const { implementedNotePathErrors, noteErrors, noteFilePaths, notePathErrors, noteTreeErrors, noteTreeRootErrors } = await import('../../tools/note-errors.mjs')
 const { MAX_FILE_BYTES, checkForbiddenRegex, checkLinkTarget, checkSkillTrigger } = await import('../../tools/doc-gate-engine.mjs')
 const { invariantCatalogProblems } = await import('../../tools/invariant-catalog.mjs')
+const { skillCatalogProblems } = await import('../../tools/index-coverage.mjs')
 const { syntheticInvariantContract } = await import('../../tools/invariant-catalog-selftest.mjs')
 const {
   archiveBaseRef,
@@ -584,15 +585,9 @@ test('the dispatcher-sessions structure check, rule budgets, and pointer budget 
   assert.ok(pointer.maxWords < 2000, 'pointer page budget must be lowered from the old rule-page ceiling')
 })
 
-test('skills carry a load trigger and an index entry', () => {
+test('skills carry a load trigger and the skills README indexes every skill directory', () => {
   const skillsDir = resolve(root, '.agents/skills')
   const skills = readdirSync(skillsDir).filter((name) => statSync(join(skillsDir, name)).isDirectory())
-  assert.ok(skills.includes('write-docs'), 'write-docs skill is missing')
-  assert.ok(skills.includes('prose-standard'), 'prose-standard skill is missing')
-  assert.ok(skills.includes('trim-cot-leakage'), 'trim-cot-leakage skill is missing')
-  for (const name of ['code-review', 'pre-push-checks', 'pr-description', 'find-simplifications', 'archive-agent-notes']) {
-    assert.ok(skills.includes(name), `${name} skill is missing`)
-  }
   assert.ok(!skills.includes('merging-stacked-prs'), 'stacked PR automation is manual; the skill must stay removed')
   assert.equal(skills.some((name) => name.startsWith('dsh-')), false, 'skill directories must not use a dsh- prefix')
   assert.ok(!skills.includes('trim-prose'), 'trim-prose must be renamed, not duplicated')
@@ -605,16 +600,26 @@ test('skills carry a load trigger and an index entry', () => {
     assert.match(description, /^Use (?:when|before|after|during)\b/, `${rel} description is not a load trigger`)
   }
   const index = read('docs/README.md')
-  assert.ok(index.includes('.agents/skills/write-docs/SKILL.md'), 'docs index does not route to write-docs')
-  assert.ok(index.includes('.agents/skills/prose-standard/SKILL.md'), 'docs index does not route to prose-standard')
-  assert.ok(index.includes('.agents/skills/trim-cot-leakage/SKILL.md'), 'docs index does not route to trim-cot-leakage')
-  for (const name of ['code-review', 'pre-push-checks', 'pr-description', 'find-simplifications']) {
-    assert.ok(index.includes(`.agents/skills/${name}/SKILL.md`), `docs index does not route to ${name}`)
-  }
+  assert.ok(index.includes('.agents/skills/README.md'), 'docs index does not route to the skills index')
   const skillsIndex = read('.agents/skills/README.md')
-  for (const name of ['code-review', 'pre-push-checks', 'pr-description', 'find-simplifications', 'archive-agent-notes']) {
-    assert.ok(skillsIndex.includes(`(${name}/SKILL.md)`), `skills index does not route to ${name}`)
+  const isDirectory = (rel) => {
+    try {
+      return statSync(resolve(root, rel)).isDirectory()
+    } catch {
+      return false
+    }
   }
+  assert.deepEqual(skillCatalogProblems({ skillNames: skills, readmeText: skillsIndex, exists: isDirectory }), [])
+  assert.ok(skillCatalogProblems({
+    skillNames: [...skills, 'unregistered-skill'],
+    readmeText: skillsIndex,
+    exists: isDirectory,
+  }).some((problem) => problem.includes('unregistered-skill')), 'an unregistered skill directory must be red')
+  assert.ok(skillCatalogProblems({
+    skillNames: skills,
+    readmeText: `${skillsIndex}\n[Ghost](ghost-skill/SKILL.md)\n`,
+    exists: isDirectory,
+  }).some((problem) => problem.includes('ghost-skill')), 'a skills README link to a missing skill must be red')
 })
 
 test('skills do not require four sections and reject frozen plan references', () => {

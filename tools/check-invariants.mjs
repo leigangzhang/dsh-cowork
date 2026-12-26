@@ -64,6 +64,7 @@ import {
   SOURCE_MAP_READMES,
   architectureMapProblems,
   indexCoverageProblems,
+  skillCatalogProblems,
 } from './index-coverage.mjs'
 import { kiEvidenceProblems } from './ki-evidence.mjs'
 import { CURRENT_STATE, restatementProblems } from './restatement-check.mjs'
@@ -632,7 +633,7 @@ function missingReadmePointers(readme) {
 
 function missingIndexPointers(index) {
   const errors = []
-  for (const token of ['docs/plan/README.md', 'docs/architecture.md', 'docs/subsystems/', 'docs/AGENTS.md', 'docs/testing.md', 'tools/publish.json', '.agents/skills/write-docs/SKILL.md', '.agents/skills/prose-standard/SKILL.md', '.agents/skills/trim-cot-leakage/SKILL.md', '.agents/skills/code-review/SKILL.md', '.agents/skills/pre-push-checks/SKILL.md', '.agents/skills/pr-description/SKILL.md', '.agents/skills/find-simplifications/SKILL.md']) {
+  for (const token of ['docs/plan/README.md', 'docs/architecture.md', 'docs/subsystems/', 'docs/AGENTS.md', 'docs/testing.md', 'tools/publish.json', '.agents/skills/README.md']) {
     if (!hasIndexPointer(index, token)) errors.push(`docs/README.md is missing pointer: ${token}`)
   }
   return errors
@@ -649,13 +650,25 @@ function hasIndexPointer(index, token) {
   }))
 }
 
-/** Skill directory presence and per-directory SKILL.md presence. */
+/** Skill directory presence, per-directory SKILL.md presence, and the catalog links. */
 function skillDirectoryErrors() {
   const skillsDir = resolve(root, '.agents/skills')
   if (!existsSync(skillsDir)) return ['.agents/skills is missing']
   const skillNames = readdirSync(skillsDir).filter((name) => statSync(join(skillsDir, name)).isDirectory())
   if (skillNames.length === 0) return ['.agents/skills contains no skill directory']
-  return skillFileErrors(skillNames)
+  const readme = '.agents/skills/README.md'
+  if (!exists(readme)) return [...skillFileErrors(skillNames), `${readme} is missing`]
+  const isDirectory = (rel) => {
+    try {
+      return statSync(resolve(root, rel)).isDirectory()
+    } catch {
+      return false
+    }
+  }
+  return [
+    ...skillFileErrors(skillNames),
+    ...skillCatalogProblems({ skillNames, readmeText: read(readme), exists: isDirectory }),
+  ]
 }
 
 /** A missing `SKILL.md` inside each skill directory. */
@@ -1819,6 +1832,29 @@ function toolOwnershipSelfTestCases() {
   ]
 }
 
+/** Negative controls for the skills catalog links. */
+function skillCatalogSelfTestCases() {
+  const exists = (rel) => rel === '.agents/skills/known'
+  return [
+    {
+      name: 'skill catalog: an unregistered skill directory is red',
+      fail: () => skillCatalogProblems({
+        skillNames: ['known', 'unregistered'],
+        readmeText: '[`known`](known/SKILL.md)\n',
+        exists,
+      }).some((problem) => problem.includes('unregistered')),
+    },
+    {
+      name: 'skill catalog: a README link to a missing skill directory is red',
+      fail: () => skillCatalogProblems({
+        skillNames: ['known'],
+        readmeText: '[`known`](known/SKILL.md) and [`ghost`](ghost/SKILL.md)\n',
+        exists,
+      }).some((problem) => problem.includes('ghost')),
+    },
+  ]
+}
+
 /** Negative controls for the stale-name rule. */
 function staleNameSelfTestCases() {
   return [
@@ -2313,6 +2349,7 @@ function projectSelfTest() {
     ...exportAuditSelfTestCases(),
     ...hostReExportSelfTestCases(),
     ...toolOwnershipSelfTestCases(),
+    ...skillCatalogSelfTestCases(),
     ...staleNameSelfTestCases(),
     ...uiStyleSelfTestCases(),
     ...pointerSelfTestCases(),
