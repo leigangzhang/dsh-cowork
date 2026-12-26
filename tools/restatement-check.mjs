@@ -10,11 +10,17 @@
  * other current document links it and states only the part that is specific to
  * its job.
  *
- * The checks are deliberately narrow and phrase-based: a co-located pre-push
- * command list, a retry count, a secret-handling instruction, and the cap,
- * permission, base-sync, and host-budget statements. A pointer such as "follow
- * the root hard rule" or a Markdown link does not match. History (plans, notes,
- * postmortems) is exempt because it records what was true then.
+ * The first three checks are phrase-based: a co-located pre-push command list,
+ * a retry count, and a secret-handling instruction. The four orchestration
+ * rules match concept combinations per paragraph: normalized numbers and
+ * synonymous wording grouped by concept, with Markdown links, reference links,
+ * images, link definitions, and code fences removed first. A pointer such as
+ * "follow the root hard rule" or a Markdown link does not match.
+ *
+ * Boundary: these matchers guarantee only those concept combinations. A
+ * restatement that replaces every term is left to review; this check does not
+ * claim to catch all copies. History (plans, notes, postmortems) is exempt
+ * because it records what was true then.
  *
  * The module is pure for `npm run check:repo-rules`, the guard test, and the self-test.
  */
@@ -185,124 +191,212 @@ function secretHandlingProblems(text) {
 }
 
 /**
- * A context-cap pair stated outside its owning skill.
+ * Normalize one cap-like number token to its numeric value.
  *
- * Only slash-separated pairs and comma/k-suffixed numbers match, including
- * the compact `30/40 万` and `45/50 万` forms; the profile protocol keeps its
- * Chinese numbers under a separate consistency check, and event names such as
- * `context-450k` are not a pair.
+ * @param {string} raw Number text, optionally comma/underscore grouped.
+ * @param {string|undefined} unit `k`, `K`, `万`, or `w`.
+ * @returns {number} Numeric token count.
+ */
+export function capNumberValue(raw, unit) {
+  const value = Number(raw.replace(/[,_]/gu, ''))
+  if (unit === 'k' || unit === 'K') return value * 1000
+  if (unit === '万' || unit === 'w' || unit === 'W') return value * 10_000
+  return value
+}
+
+/**
+ * Cap-like numbers in document order, normalized across `k` and `万` forms.
+ * Shared slash pairs take the unit from either side; the `context-450k` event
+ * name is excluded because its number follows a hyphen.
+ *
+ * @param {string} text Document text.
+ * @returns {number[]} Normalized token values in source order.
+ */
+function isCapToken(value, unit) {
+  return unit !== undefined || value >= 10_000
+}
+
+export function scanCapTokens(text) {
+  const tokens = []
+  const pattern = /(?<![\w-])(\d[\d,_]*)\s*(k|K|万|w|W)?(?:\s*\/\s*(\d[\d,_]*)\s*(k|K|万|w|W)?)?/gu
+  for (const match of text.matchAll(pattern)) {
+    const firstUnit = match[2] ?? match[4]
+    const first = capNumberValue(match[1], firstUnit)
+    if (isCapToken(first, firstUnit)) tokens.push(first)
+    if (match[3] === undefined) continue
+    const secondUnit = match[4] ?? match[2]
+    const second = capNumberValue(match[3], secondUnit)
+    if (isCapToken(second, secondUnit)) tokens.push(second)
+  }
+  return tokens
+}
+
+/** Whether one paragraph states the default or execution cap pair. */
+function hasContextCapPair(text) {
+  const numbers = new Set(scanCapTokens(text))
+  return (numbers.has(300_000) && numbers.has(400_000)) || (numbers.has(450_000) && numbers.has(500_000))
+}
+
+const CONTEXT_CAP_WORDS = /\bhand(?:s|ed|ing)?\s*(?:over|off)\b|\bhandoff\b|\bstop(?:s|ped|ping)?\b|\bcaps?\b|\bcapped\b|\blimit(?:s|ed)?\b|\bceiling\b|\bdefault\b|\bexecution\b|\bmarker\b|交接|停止|上限|封顶|默认|执行/u
+
+/**
+ * Remove Markdown links, reference links, images, link definitions, and
+ * fenced code blocks while preserving line numbers and paragraph breaks.
+ *
+ * @param {string} text Document text.
+ * @returns {string} Prose with link syntax and code fences removed.
+ */
+function stripMarkdownNoise(text) {
+  const lines = text.split('\n')
+  const out = []
+  let fenced = false
+  let fenceChar = ''
+  for (const line of lines) {
+    const fence = /^\s*(```+|~~~+)/u.exec(line)
+    if (fence !== null) {
+      if (!fenced) {
+        fenced = true
+        fenceChar = fence[1][0]
+      } else if (fence[1][0] === fenceChar) {
+        fenced = false
+      }
+      out.push('')
+      continue
+    }
+    if (fenced || /^\s*\[[^\]]+\]:\s*\S+/u.test(line)) {
+      out.push('')
+      continue
+    }
+    const cleaned = line
+      .replace(/!\[[^\]]*\]\((?:[^()\\]|\\.)*\)/gu, ' ')
+      .replace(/!\[[^\]]*\]\[[^\]]*\]/gu, ' ')
+      .replace(/\[[^\]]*\]\((?:[^()\\]|\\.)*\)/gu, ' ')
+      .replace(/\[[^\]]*\]\[[^\]]*\]/gu, ' ')
+    out.push(cleaned)
+  }
+  return out.join('\n')
+}
+
+/**
+ * Paragraphs split on blank lines or a new list item, after stripping
+ * link syntax and code fences.
+ *
+ * @param {string} text Document text.
+ * @returns {Array<{line: number, text: string}>} Paragraph segments.
+ */
+function paragraphs(text) {
+  const result = []
+  let start = null
+  let buffer = []
+  const flush = () => {
+    if (buffer.length > 0) result.push({ line: start, text: buffer.join('\n') })
+    buffer = []
+    start = null
+  }
+  stripMarkdownNoise(text).split('\n').forEach((line, index) => {
+    if (line.trim() === '') {
+      flush()
+      return
+    }
+    if (/^\s*(?:[-*+]|\d+[.)])\s+/u.test(line) || /^\s*\|/u.test(line)) flush()
+    if (buffer.length === 0) start = index + 1
+    buffer.push(line)
+  })
+  flush()
+  return result
+}
+
+/**
+ * Hits for one rule when every concept group matches in the same paragraph.
+ *
+ * @param {string} text Document text.
+ * @param {Array<(text: string) => boolean>} groups Concept predicates.
+ * @param {string} detail Human-readable concept summary.
+ * @returns {Array<{line: number, detail: string}>} Copied statements.
+ */
+function conceptHits(text, groups, detail) {
+  const hits = []
+  for (const paragraph of paragraphs(text)) {
+    if (groups.every((group) => group(paragraph.text))) hits.push({ line: paragraph.line, detail })
+  }
+  return hits
+}
+
+/**
+ * A context-cap pair stated outside its owning skill.
  *
  * @param {string} text Document text.
  * @returns {Array<{line: number, detail: string}>} Copied cap statements.
  */
 function contextCapProblems(text) {
-  const hits = []
-  const pair = /(?:300k\s*\/\s*400k|450k\s*\/\s*500k|300,?000\s*\/\s*400,?000|450,?000\s*\/\s*500,?000|30(?:\s*万)?\s*\/\s*40\s*万|45(?:\s*万)?\s*\/\s*50\s*万)/iu
-  const codeContext = /\b(?:caps?|handoff|hand over|stop|default|execution|marker)\b|【执行】|上限|交接|停止|默认|执行/u
-  text.split('\n').forEach((line, index) => {
-    const prose = stripLinks(line)
-    const matched = pair.exec(prose)
-    if (matched === null || !codeContext.test(prose)) return
-    const detail = /30|40/.test(matched[0]) ? 'default context cap pair' : 'execution context cap pair'
-    hits.push({ line: index + 1, detail })
-  })
-  return hits
+  return conceptHits(text, [
+    hasContextCapPair,
+    (paragraph) => CONTEXT_CAP_WORDS.test(paragraph),
+  ], 'cap pair plus handoff/stop wording')
 }
+
+/** Super mode or its preset name. */
+const SUPER_MODE_SUBJECT = /(?<![\w-])(?:super[- ]?mode|danger-full-access)(?![\w-])|超级权限/iu
+/** Removing, skipping, or disabling a protection. */
+const REMOVAL_WORD = '(?:remove[sd]?|removing|disable[sd]?|disabling|drop(?:s|ped)?|skip(?:s|ped)?|turn(?:s|ed)?\\s+off|shut(?:s|ting)?\\s+off|gone|without|no\\s+longer|\\bnever\\b|\\bno\\b|取消|去掉|移除(?:了)?|关闭|跳过|免掉|免去|省去|无需|不启用|不弹出?|绕过)'
+/** The sandbox or host approval a super mode removes. */
+const PROTECTION_TARGET = '(?:file-sandbox|file\\s+sandbox|sandbox|沙箱|(?:host\\s+)?approval(?:\\s+prompts?)?|审批(?:提示|弹窗)?|询问)'
+const SUPER_MODE_REMOVAL = new RegExp(`${REMOVAL_WORD}.{0,40}${PROTECTION_TARGET}|${PROTECTION_TARGET}.{0,40}${REMOVAL_WORD}`, 'isu')
 
 /**
  * The super-mode definition or its limits stated outside the owning skill.
- *
- * Requires the preset plus `never` or the rule phrase, so an operational
- * mention of the preset name alone does not match.
  *
  * @param {string} text Document text.
  * @returns {Array<{line: number, detail: string}>} Copied super-mode statements.
  */
 function superModeProblems(text) {
-  const rules = [
-    { pattern: /super mode.{0,80}danger-full-access|danger-full-access.{0,80}super mode/iu, detail: 'super mode definition' },
-    { pattern: /danger-full-access.{0,80}\bnever\b|\bnever\b.{0,80}danger-full-access/iu, detail: 'super mode preset pair' },
-    { pattern: /超级权限.{0,80}(?:danger-full-access|never)|(?:danger-full-access|never).{0,80}超级权限/u, detail: 'super mode definition' },
-    { pattern: /(?:去掉|移除|关闭).{0,8}(?:文件)?沙箱.{0,80}(?:去掉|移除|关闭).{0,8}(?:宿主)?审批/u, detail: 'super mode removes sandbox and approval' },
-    { pattern: /removes? (?:the )?file sandbox.{0,80}removes? host approval/iu, detail: 'super mode removes sandbox and approval' },
-    { pattern: /super mode.{0,20}never covers.{0,20}merge/iu, detail: 'super mode merge exception' },
-    { pattern: /超级权限.{0,20}不得用于合并/u, detail: 'super mode merge exception' },
-  ]
-  return proseHits(text, rules)
+  return conceptHits(text, [
+    (paragraph) => SUPER_MODE_SUBJECT.test(paragraph),
+    (paragraph) => SUPER_MODE_REMOVAL.test(paragraph),
+  ], 'super mode or preset plus sandbox or approval removal')
 }
+
+/** The target branch advancing. */
+const BASELINE_BRANCH_MOVED = /\bbase\s+(?:branch\s+)?(?:advance(?:s|d)?|move(?:s|d)?|update(?:s|d)?|change(?:s|d)?)\b|\btarget\s+branch\s+(?:move(?:s|d)?|advance(?:s|d)?|update(?:s|d)?|change(?:s|d)?)\b|\b(?:main|plan\s+branch|origin\/main)\s+(?:move(?:s|d)?|advance(?:s|d)?|update(?:s|d)?|change(?:s|d)?)\b|(?:base|基线|目标分支|主干|main|Plan\s*分支)\s*(?:前进|更新|移动|变化|推进)/iu
+/** Reviewed content, paths, or the diff. */
+const BASELINE_REVIEWED_MATERIAL = /\breviewed\b|\balready\s+reviewed\b|\bdiff\b|\boverlap(?:s|ping)?\b|已审|审查过的|审过的|重叠/iu
+/** How the review is kept, reused, or reviewed again. */
+const BASELINE_REVIEW_DISPOSITION = /re-?review|review\s+again|delta[- ]review|incremental\s+review|keep\s+(?:the\s+)?(?:existing\s+|old\s+|current\s+)?(?:verdict|review|approval|conclusion)|reuse\s+(?:the\s+)?(?:existing\s+|old\s+|current\s+)?(?:verdict|review|approval|conclusion)|remains?\s+valid|still\s+(?:valid|applies)|沿用|复用|保留(?:原|现有|已有)?.{0,4}(?:结论|评审|审查)|重新评审|重审|复审|增量评审|无需重审|审查结论仍适用|结论继续有效/iu
 
 /**
  * Baseline-sync handling stated outside the owning skill.
- *
- * A bare phrase such as "base advance" is not enough; the copy must state a
- * re-review, reviewed-path, recheck, merge-main, or delta-review rule. Markdown
- * link targets are stripped before matching, so a link to the owning section
- * stays green.
  *
  * @param {string} text Document text.
  * @returns {Array<{line: number, detail: string}>} Copied baseline-sync statements.
  */
 function baselineSyncProblems(text) {
-  const rules = [
-    { pattern: /\bbase advance\b.{0,80}(?:re-?review|delta[- ]review|reviewed[- ]paths?|overlap|recheck|git merge|merge origin\/main)/iu, detail: 'base advance recheck or delta review' },
-    { pattern: /(?:re-?review|delta[- ]review|reviewed[- ]paths?|overlap|recheck|git merge|merge origin\/main).{0,80}\bbase advance\b/iu, detail: 'base advance recheck or delta review' },
-    { pattern: /\bgit merge origin\/main\b/u, detail: 'merge the base instead of rebasing' },
-    { pattern: /\bmerge current main into\b/iu, detail: 'merge the base instead of rebasing' },
-    { pattern: /\bdelta[- ]review\b/iu, detail: 'delta review at the new head' },
-    { pattern: /reviewed[- ]paths?.{0,80}(?:overlap|conflict|recheck|delta[- ]review)/iu, detail: 'reviewed-path overlap handling' },
-    { pattern: /(?:overlap|conflict).{0,80}reviewed[- ]paths?/iu, detail: 'reviewed-path overlap handling' },
-    { pattern: /(?:base|基线)\s*前进.{0,80}(?:重新评审|不重审|增量评审|delta[- ]review)/u, detail: 'base advance recheck or delta review' },
-  ]
-  return proseHits(text, rules)
+  return conceptHits(text, [
+    (paragraph) => BASELINE_BRANCH_MOVED.test(paragraph),
+    (paragraph) => BASELINE_REVIEWED_MATERIAL.test(paragraph),
+    (paragraph) => BASELINE_REVIEW_DISPOSITION.test(paragraph),
+  ], 'target-branch advance plus reviewed material and review disposition')
 }
+
+/** Per-host or per-machine scope. */
+const HOST_SCOPE = /\b(?:per|each|every|one|a|single)\s+(?:host|machine)\b|每台\s*(?:宿主|机器|主机)|每个宿主|单台(?:宿主|机器)|单机/iu
+/** A capacity cap of two. */
+const HOST_CAP_WORD = /\b(?:at\s+most|no\s+more\s+than|up\s+to|max(?:imum)?|limit(?:ed)?|cap(?:ped)?)\b|最多|至多|不超过|上限/iu
+const HOST_CAP_COUNT = /(?:\btwo\b|\b2\b)|两|二/u
+/** Heavy execution sessions. */
+const HEAVY_SESSION = /\bheavy\s+(?:execution\s+)?sessions?\b|\bheavy\s+execution\b|重(?:执行|负载)?会话|重会话|高负载(?:执行)?会话/iu
 
 /**
  * The two-host heavy-session budget stated outside the owning skill.
- *
- * The machine lock alone belongs to heavy-run.md and is not matched here.
  *
  * @param {string} text Document text.
  * @returns {Array<{line: number, detail: string}>} Copied host-budget statements.
  */
 function hostBudgetProblems(text) {
-  const rules = [
-    { pattern: /\btwo heavy execution sessions\b/iu, detail: 'two heavy execution sessions per host' },
-    { pattern: /\bheavy execution sessions?\b.{0,80}(?:per host|127\.0\.0\.1:3081|second host|2\.5)/iu, detail: 'two heavy execution sessions per host' },
-    { pattern: /127\.0\.0\.1:3081/u, detail: 'second host inspector address' },
-    { pattern: /2\.5\s*[–-]\s*3\s*GB/iu, detail: 'main host footprint limit' },
-    { pattern: /(?:最多|至多)\s*(?:两|2)\s*个?\s*重执行会话/u, detail: 'two heavy execution sessions per host' },
-    { pattern: /重执行会话/u, detail: 'heavy execution session budget' },
-  ]
-  return proseHits(text, rules)
-}
-
-/**
- * Remove Markdown inline links so a link to the owning section, including its
- * label and target anchor, does not read as a copied statement.
- *
- * @param {string} line One document line.
- * @returns {string} The line with inline links removed.
- */
-function stripLinks(line) {
-  return line.replace(/\[[^\]]*\]\([^)]*\)/gu, '')
-}
-
-/**
- * Line matches for prose rules, with Markdown inline links stripped before
- * matching so a plain link stays green.
- *
- * @param {string} text Document text.
- * @param {Array<{pattern: RegExp, detail: string}>} rules Patterns to test.
- * @returns {Array<{line: number, detail: string}>} One hit per matching line and rule.
- */
-function proseHits(text, rules) {
-  const hits = []
-  text.split('\n').forEach((line, index) => {
-    const prose = stripLinks(line)
-    const rule = rules.find((candidate) => candidate.pattern.test(prose))
-    if (rule !== undefined) hits.push({ line: index + 1, detail: rule.detail })
-  })
-  return hits
+  return conceptHits(text, [
+    (paragraph) => HOST_SCOPE.test(paragraph),
+    (paragraph) => HOST_CAP_WORD.test(paragraph) && HOST_CAP_COUNT.test(paragraph),
+    (paragraph) => HEAVY_SESSION.test(paragraph),
+  ], 'per-host scope plus a quantity cap and heavy sessions')
 }
 
 /**

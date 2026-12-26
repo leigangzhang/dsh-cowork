@@ -684,13 +684,12 @@ export function isTargetSessionNotFoundMessage(message, sessionId) {
 	const text = String(message)
 	return text.includes(`session "${String(sessionId)}" not found`) || text.includes('session/not-found')
 }
-export async function inspectSessions(wsUrl, sessionIds, options = {}) {
-	if (sessionIds.length === 0) throw new OrchestrationError('at least one --session is required', WATCH_EXIT.usage)
-	const allowMissing = options.allowMissing === true
-	return callController(wsUrl, `
+export function buildInspectSessionsExpression(sessionIds, allowMissing = false) {
+	if (!Array.isArray(sessionIds) || sessionIds.length === 0) throw new OrchestrationError('at least one --session is required', WATCH_EXIT.usage)
+	return `
 		${queueCollectorSource()}
 		const ids = ${JSON.stringify(sessionIds)}
-		const allowMissing = ${JSON.stringify(allowMissing)}
+		const allowMissing = ${JSON.stringify(allowMissing === true)}
 		const listed = await sc.list({}, signal)
 		const byId = new Map((listed?.items ?? []).map((item) => [item.sessionId, item]))
 		const sessions = []
@@ -708,7 +707,7 @@ export async function inspectSessions(wsUrl, sessionIds, options = {}) {
 				}
 			}
 			if (!exists) {
-				sessions.push({ sessionId, exists: false, meta: null, running: false, eventCount: 0, last: null, lastTurnEnd: null, pendingApprovals: [], queued: [] })
+				sessions.push({ sessionId, exists: false, meta: null, running: false, eventCount: 0, last: null, lastTurnStart: null, lastTurnEnd: null, pendingApprovals: [], queued: [] })
 				continue
 			}
 			if (inspection === null || typeof inspection !== 'object' || !Array.isArray(inspection.events)) throw new Error('inspect returned no events for ' + sessionId)
@@ -718,14 +717,20 @@ export async function inspectSessions(wsUrl, sessionIds, options = {}) {
 				.filter((e) => e.type === 'approval/asked' && e.data?.id !== undefined && !decided.has(e.data.id))
 				.map((e) => ({ id: e.data.id, toolName: e.data.toolName ?? null, time: e.time, seq: e.seq }))
 			const last = events.length === 0 ? null : events[events.length - 1]
+			const turnStart = [...events].reverse().find((e) => e.type === 'turn/start')
 			const turnEnd = [...events].reverse().find((e) => e.type === 'turn/end')
 			const queued = collectQueuedItems(events, null).pending
 			sessions.push({ sessionId, exists: true, meta: inspection?.meta ?? null, running: summary?.running === true,
 				eventCount: events.length, last: last === null ? null : { seq: last.seq, type: last.type, time: last.time },
+				lastTurnStart: turnStart === undefined ? null : { seq: turnStart.seq, time: turnStart.time, turn: turnStart.data?.turn ?? null },
 				lastTurnEnd: turnEnd === undefined ? null : { seq: turnEnd.seq, time: turnEnd.time, turn: turnEnd.data?.turn ?? null },
 				pendingApprovals, queued })
 		}
-		return sessions`)
+		return sessions`
+}
+export async function inspectSessions(wsUrl, sessionIds, options = {}) {
+	if (sessionIds.length === 0) throw new OrchestrationError('at least one --session is required', WATCH_EXIT.usage)
+	return callController(wsUrl, buildInspectSessionsExpression(sessionIds, options.allowMissing === true))
 }
 
 function watcherMeta(previous, { pid, startedAt, startedAtMs, now, pollMs, ws, lastPollOk }) {
@@ -1347,19 +1352,21 @@ function validateWaitThreshold(threshold) {
 	if (!Number.isSafeInteger(threshold) || threshold < 0) throw new OrchestrationError('wait-idle after-seq must be a non-negative integer', WATCH_EXIT.failed)
 	return threshold
 }
-function waitTurnEndSeq(snapshot) {
-	if (snapshot.lastTurnEnd === null || snapshot.lastTurnEnd === undefined) return null
-	const seq = snapshot.lastTurnEnd?.seq
+function waitTurnSeq(value, label) {
+	if (value === null || value === undefined) return null
+	const seq = value?.seq
 	if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0) {
-		throw new OrchestrationError('wait-idle snapshot turn/end seq is missing', WATCH_EXIT.failed)
+		throw new OrchestrationError(`wait-idle snapshot ${label} seq is missing`, WATCH_EXIT.failed)
 	}
 	return seq
 }
 export function evaluateWaitIdleSnapshot(snapshot, threshold) {
 	const checked = validateWaitSnapshot(snapshot)
 	const minSeq = validateWaitThreshold(threshold)
-	const turnEndSeq = waitTurnEndSeq(checked)
-	const idle = checked.running === false && turnEndSeq !== null && turnEndSeq > minSeq && checked.queued.length === 0
+	const turnEndSeq = waitTurnSeq(checked.lastTurnEnd, 'turn/end')
+	const turnStartSeq = waitTurnSeq(checked.lastTurnStart, 'turn/start')
+	const turnActive = turnStartSeq !== null && (turnEndSeq === null || turnStartSeq > turnEndSeq)
+	const idle = !turnActive && checked.running !== true && turnEndSeq !== null && turnEndSeq > minSeq && checked.queued.length === 0
 	return { idle, turnEndSeq, queued: checked.queued.length }
 }
 function waitIdleFailureMessage(error) {

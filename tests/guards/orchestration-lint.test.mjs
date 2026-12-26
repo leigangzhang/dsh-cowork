@@ -204,6 +204,41 @@ test('context caps must match event-watch and the profile', () => {
   assert.match(contextCapProblems({ ...consistent, skillText: 'The default cap pair is 300k/400k.\n' }).join('\n'), /do not match|must state/u)
 })
 
+
+test('profile cap numbers are checked per captain protocol in order and normalized', () => {
+  const path = '.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml'
+  const skillText = 'The default cap pair is 300k/400k; a marked execution session runs 450k/500k.\n'
+  const eventWatchText = 'export const CONTEXT_WARN = 450_000\nexport const CONTEXT_STOP = 500_000\n'
+  const profileText = (protocols) => [
+    '- id: agent-teams',
+    '  config:',
+    '    profiles:',
+    ...protocols.flatMap(([name, protocol]) => [`      ${name}:`, `        protocol: "${protocol}"`]),
+    '',
+  ].join('\n')
+  const problemsFor = (protocols) => {
+    const text = profileText(protocols)
+    return orchestrationLintProblems({
+      assets: [],
+      profileAssets: [{ path, text }],
+      contextCaps: { skillText, eventWatchText, profileText: text },
+      yaml: { parseYaml: parseYamlSubset },
+      catalogues: liveCatalogues(),
+    }).problems
+  }
+  assert.deepEqual(problemsFor([['one', '【队长】30/40 万轮换。'], ['two', '【队长】30/40 万轮换。']]), [])
+  assert.match(
+    problemsFor([['one', '【队长】30/40 万轮换。'], ['two', '【队长】40/30 万轮换。']]).join('\n'),
+    /profile two cap numbers \(40\/30 万\)/u,
+  )
+  assert.match(
+    problemsFor([['one', '【队长】30/40 万轮换。'], ['two', '【队长】20k/50k 轮换。']]).join('\n'),
+    /profile two cap numbers \(2\/5 万\)/u,
+  )
+  assert.deepEqual(problemsFor([['one', '【队长】30/40 万轮换。'], ['two', '【队长】300k/400k 轮换。']]), [])
+  assert.deepEqual(problemsFor([['one', '【队长】同角色<30 万续用，30 万换对象，40 万硬停。']]), [])
+})
+
 test('a profile asset still resolves npm scripts, node paths, workflows, and gate ids', () => {
   const profilePath = '.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml'
   const problems = orchestrationLintProblems({

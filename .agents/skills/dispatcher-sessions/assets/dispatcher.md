@@ -57,9 +57,8 @@
 3. 阶段要调用前面阶段已合并的代码时，先在基点提交的检出上生成接口摘要（命令与读取纪律见 [references/dispatch.md](../references/dispatch.md#dispatch-a-stage)）：
    `node .agents/skills/dispatcher-sessions/scripts/api-digest.mjs --root <检出路径> --budget 40000 --out <项目根>/.dsh-cowork/orchestration/<run>/digests/<阶段 id>.md <目录或文件>...`
 4. 只引用仓库里真实存在的命令、门禁 id 和工作流；不确定时只写检查目标（例如「PR 已合并」），不写具体命令，也不要把计划中的检查写成已存在。
-5. 投递任务文件：
-   `node .agents/skills/dispatcher-sessions/scripts/dsh-orch.mjs prompt <WS> <sessionId> <阶段任务文件>`
-   使用阶段任务的幂等键作为 `requestId`；输出 `accepted: true` 后结束本轮，等事件唤醒。
+5. 投递前用 `inspect` 记下会话当前最后的 `turn/end` seq；投递任务文件后，用 `node .agents/skills/dispatcher-sessions/scripts/event-watch.mjs --wait-idle <sessionId> --after-seq <seq>` 等待该任务结束，避免快速任务在首次检查前结束而被当作起始基线。
+   投递命令：`node .agents/skills/dispatcher-sessions/scripts/dsh-orch.mjs prompt <WS> <sessionId> <阶段任务文件>`；使用阶段任务的幂等键作为 `requestId`；输出 `accepted: true` 后结束本轮，等事件唤醒。
 
 ## 五、评审与合并
 
@@ -82,9 +81,9 @@
 
 - 执行会话出现的审批提示，调度会话不代答，也不把用户的普通回复伪造成审批结果；通知用户到 Web GUI 的对应会话处理。
 - 用户给出书面决定后，原话转发给同一个执行会话：第一行写「【用户原话转发】」，后面一字不改，不加自己的判断。
-- 审批边界见 [references/dispatch.md](../references/dispatch.md#approval-boundary)；调度会话不授予任何仓库变量、开关、合并、重跑、刷新基线或安装软件的许可。
+- 审批边界见 [references/dispatch.md](../references/dispatch.md#approval-boundary)；调度会话不授予任何仓库变量、开关、合并、重跑、刷新基线或安装软件的许可，本次合并是否已获授权按 [Review and merge](../SKILL.md#review-and-merge) 判断。
 - 超级权限按 [Permission modes](../SKILL.md#permission-modes) 操作：用 `permission <WS> <sessionId> <preset> <本会话 id>` 设置并回读 `permissions.currentValue`，每次调用写入 `.dsh-cowork/orchestration/permission-log.jsonl`；阶段结束切回 `workspace-write`，会话已关闭则记 `archived`，并核对 closeout 检查。
-- 合并授权与条件见 [Review and merge](../SKILL.md#review-and-merge) 和 [references/review-and-merge.md](../references/review-and-merge.md#merge-handoff)。
+- 合并授权与条件见 [Review and merge](../SKILL.md#review-and-merge) 和 [references/review-and-merge.md](../references/review-and-merge.md#merge-handoff)；高敏感路径需按该节单独获得用户批准。
 
 ## 八、阶段边界复核
 

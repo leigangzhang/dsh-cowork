@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import vm from 'node:vm'
 import { EXIT, OrchestrationError } from '../../.agents/skills/dispatcher-sessions/scripts/dsh-orch.mjs'
 import {
   CONTEXT_STOP,
@@ -7,6 +8,7 @@ import {
   DEFAULT_WAIT_IDLE_TIMEOUT_MINUTES,
   HELP,
   WATCH_EXIT,
+  buildInspectSessionsExpression,
   evaluateWaitIdleSnapshot,
   isTargetSessionNotFoundMessage,
   parseOptions,
@@ -50,6 +52,43 @@ function waitIdleOptions(overrides = {}) {
     ...overrides,
   }
 }
+
+
+/** Run a host expression in an isolated context with a fake sessionController. */
+async function runHostExpression(expression, sc) {
+  const context = vm.createContext({ sc, AbortController })
+  return await new vm.Script(`(async () => {
+    const signal = new AbortController().signal
+    ${expression}
+  })()`).runInContext(context)
+}
+
+test('inspect expression derives queued items and turn state from raw events in an isolated context', async () => {
+  const events = [
+    { type: 'turn/start', seq: 13, time: NOW, data: { turn: 2 } },
+    {
+      type: 'agent/inbox/spliced',
+      seq: 14,
+      time: NOW,
+      data: {
+        target: 'next-turn',
+        start: 0,
+        removedCount: 0,
+        inserted: [{ id: 'q1', source: { kind: 'user', rpcId: 'r1' } }],
+      },
+    },
+  ]
+  const sc = {
+    async list() { return { items: [{ sessionId: 'session-a', running: false }] } },
+    async inspect() { return { meta: { id: 'session-a' }, events } },
+  }
+  const snapshots = JSON.parse(JSON.stringify(await runHostExpression(buildInspectSessionsExpression(['session-a'], true), sc)))
+  assert.equal(snapshots.length, 1)
+  assert.deepEqual(snapshots[0].queued, [{ itemId: 'q1', requestId: 'r1', target: 'next-turn' }])
+  assert.equal(snapshots[0].lastTurnStart.seq, 13)
+  assert.equal(snapshots[0].lastTurnEnd, null)
+  assert.equal(evaluateWaitIdleSnapshot(snapshots[0], 9).idle, false)
+})
 
 test('wait-idle keeps waiting on a session that never had a turn and succeeds only after a turn/end', async () => {
   const sequence = [
@@ -243,6 +282,43 @@ test('wait-idle does not treat the previous turn end as the new task finishing',
   })
   assert.equal(code, WATCH_EXIT.ok)
   assert.equal(polls, 4)
+})
+
+
+test('wait-idle treats a newer turn/start in the same inspect snapshot as still running even when list says idle', async () => {
+  const staleListNewTurn = waitSnapshot({
+    running: false,
+    last: { seq: 13, type: 'turn/start', time: NOW },
+    lastTurnStart: { seq: 13, time: NOW, turn: 2 },
+    lastTurnEnd: { seq: 10, time: NOW, turn: 1 },
+    queued: [],
+  })
+  assert.equal(evaluateWaitIdleSnapshot(staleListNewTurn, 9).idle, false)
+  const finished = waitSnapshot({
+    running: false,
+    last: { seq: 15, type: 'turn/end', time: NOW },
+    lastTurnStart: { seq: 13, time: NOW, turn: 2 },
+    lastTurnEnd: { seq: 15, time: NOW, turn: 2 },
+    queued: [],
+  })
+  assert.equal(evaluateWaitIdleSnapshot(finished, 9).idle, true)
+
+  const sequence = [staleListNewTurn, finished]
+  let polls = 0
+  let clock = NOW
+  const code = await runWaitIdle(waitIdleOptions({ afterSeq: 9 }), {
+    now: () => clock,
+    sleep: async (milliseconds) => { clock += Math.max(1, milliseconds) },
+    discover: async () => 'ws://host',
+    inspect: async () => {
+      const snapshot = sequence[Math.min(polls, sequence.length - 1)]
+      polls += 1
+      return [snapshot]
+    },
+    log: () => {},
+  })
+  assert.equal(code, WATCH_EXIT.ok)
+  assert.equal(polls, 2)
 })
 
 test('wait-idle --after-seq requires a strictly newer turn/end', async () => {

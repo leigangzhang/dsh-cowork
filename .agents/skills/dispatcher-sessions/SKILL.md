@@ -54,11 +54,11 @@ Rules: the task must name the out-of-scope paths and commands, the stage it cove
 
 ## Baseline sync and delta review
 
-- A base advance is not a re-review. When `main` moves, compare the reviewed paths with `main`'s new hunks: no shared path and no conflict → recheck the unchanged head (rerun the affected checks and let `pr-gate` re-evaluate the unchanged head (after a push to `main`, `base-recheck` re-adds `recheck`)) and keep the existing verdict; the reviewed diff did not change.
-- A shared path or a conflict → `git merge origin/main` (never rebase), resolve on the branch, rerun the checks the merge invalidates, and request a delta review at the new head. The request's first line names the previous full-review head; its scope is the conflict resolution plus every new `main` hunk touching a reviewed path — not a full re-review. The reviewer stays independent.
-- The head created by merging `main` needs its own gate artifact and verdict; the previous verdict is void. Base freshness alone never needs a review.
+- A base advance is not a re-review. When the PR's target branch moves (`main`, or a Task PR's Plan branch), compare the reviewed paths with the target branch's new hunks: no shared path and no conflict → recheck the unchanged head (rerun the affected checks and let `pr-gate` re-evaluate the unchanged head; after a push to `main`, `base-recheck` re-adds `recheck`; after a Plan branch advance, manually re-add `recheck` to open Task PRs) and keep the existing verdict; the reviewed diff did not change.
+- A shared path or a conflict → merge the target branch into the PR branch (`git merge origin/main` or `git merge origin/<plan-branch>`, never rebase), resolve on the branch, rerun the checks the merge invalidates, and request a delta review at the new head. The request's first line names the previous full-review head; its scope is the conflict resolution plus every new target-branch hunk touching a reviewed path — not a full re-review. The reviewer stays independent.
+- The head created by merging the target branch needs its own gate artifact and verdict; the previous verdict is void. Base freshness alone never needs a review.
 - Before dispatching the sync, read the original execution session's `contextPressure.pressureTokens`. If the session is idle or at a turn boundary and the reading is below its stop line ([Context caps](#context-caps)), send the sync to that same session — same stage, same session — with the task's first line stating it is a same-session continuation, and write the pressure reading in the dispatch log. Create a new session only when it is at or above the stop line, unavailable, or the sync would leave its original scope. A sync already under way is never interrupted and redone: finishing is cheaper than repeating (C4).
-- Record: old head, `main` head, overlapping files, conflict resolution, new head, pressure reading, the decision, delta scope, marker head, and the gate result.
+- Record: old head, target branch head, overlapping files, conflict resolution, new head, pressure reading, the decision, delta scope, marker head, and the gate result.
 
 ## Host budget
 
@@ -75,6 +75,7 @@ Rules: the task must name the out-of-scope paths and commands, the stage it cove
   - the owner starts super mode, which delegates authorization and merge execution to the dispatcher or the AgentTeam captain.
 - Execution sessions and team members never merge; they hand the PR, head, and checks to the dispatcher or the owner.
 - Both session-merge cases still require the current-head conditions and respect the hand-to-owner PR categories in [references/review-and-merge.md](references/review-and-merge.md#merge-handoff). A previous run's permission, a stage not forbidding a merge, or a green gate is not authorization.
+- High-sensitivity paths need the owner's separate approval: `tools/**`, guards, E2E, workflows (`.github/**`), the testing policy, skills, concurrency or storage, security, and merge rules. The current authorization must explicitly include that PR, and the super-mode delegation above does not include it.
 - Independent review, verdict publication, review rounds, reviewer routing, and the merge and rollback steps live in [references/review-and-merge.md](references/review-and-merge.md). The implementer never reviews its own change; a new commit needs a new verdict; a base advance follows [Baseline sync and delta review](#baseline-sync-and-delta-review).
 
 ## Dispatch and AgentTeam

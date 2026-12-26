@@ -90,10 +90,11 @@
 
 ## 预先授权的动作
 
-- 允许：工作树内改文件；`git add`、`git commit`、`git push`；`gh pr create`、`gh pr edit`、`gh pr checks`、`gh pr view`。
-- 允许：运行 `npm run check:repo-rules`、`npm run gates -- pr --base <verified-base>`、`npm run dev:review-marker ...`。
-- 不授权：合并 PR、改 main、force push、改仓库变量/开关、安装软件、改 `.env`。
-- 仓库外写入：`<无 | 在 PR 之后运行 node .agents/skills/dispatcher-sessions/scripts/apply-profile.mjs --check 与安装>`。
+- 授权出处：`<用户当次授权>`；以下为条件占位条目，只有用户当次授权点名包含的动作才抄入，模板本身不产生授权。
+- 条件条目（仅当用户当次授权包含时才写入）：工作树内改文件；`git add`、`git commit`、`git push`；`gh pr create`、`gh pr edit`、`gh pr checks`、`gh pr view`。
+- 条件条目（仅当用户当次授权包含时才写入）：运行 `npm run check:repo-rules`、`npm run gates -- pr --base <verified-base>`、`npm run dev:review-marker ...`。
+- 不授权（始终列出）：合并 PR、改 main、force push、改仓库变量/开关、安装软件、改 `.env`。
+- 仓库外写入（仅当用户当次授权包含安装时才写入）：`<无 | 在 PR 之后运行 node .agents/skills/dispatcher-sessions/scripts/apply-profile.mjs --check 与安装>`。
 
 ## 完成检查
 

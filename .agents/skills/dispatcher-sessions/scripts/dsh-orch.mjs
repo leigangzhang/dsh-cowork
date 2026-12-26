@@ -151,46 +151,63 @@ export function resolveCallTimeout(args, env = process.env) {
 export async function connectInspector(wsUrl, timeoutMs = defaultCallTimeout()) {
   const ws = new WebSocket(wsUrl)
   const pending = new Map()
+  const close = () => {
+    try {
+      ws.close()
+    } catch {
+      // The socket may already be closed; closing twice is harmless.
+    }
+  }
   let nextId = 0
-  await new Promise((resolvePromise, reject) => {
-    const timer = setTimeout(() => reject(new Error(`connect timed out: ${wsUrl}`)), CONNECT_TIMEOUT_MS)
-    ws.onopen = () => {
-      clearTimeout(timer)
-      resolvePromise()
-    }
-    ws.onerror = (event) => {
-      clearTimeout(timer)
-      reject(new Error(`websocket error: ${event?.message ?? 'unknown'}`))
-    }
-  })
-  ws.onclose = () => {
-    for (const entry of pending.values()) entry.reject(new Error('websocket closed'))
-    pending.clear()
-  }
-  ws.onmessage = (event) => {
-    const message = JSON.parse(event.data)
-    const entry = message.id === undefined ? undefined : pending.get(message.id)
-    if (entry === undefined) return
-    pending.delete(message.id)
-    entry.resolve(message)
-  }
-  const send = (method, params = {}) => new Promise((resolvePromise, reject) => {
-    const id = ++nextId
-    const timer = setTimeout(() => reject(new Error(`${method} timed out`)), timeoutMs)
-    pending.set(id, {
-      resolve: (message) => {
+  try {
+    await new Promise((resolvePromise, reject) => {
+      const timer = setTimeout(() => reject(new Error(`connect timed out: ${wsUrl}`)), CONNECT_TIMEOUT_MS)
+      ws.onopen = () => {
         clearTimeout(timer)
-        resolvePromise(message)
-      },
-      reject: (error) => {
+        resolvePromise()
+      }
+      ws.onerror = (event) => {
         clearTimeout(timer)
-        reject(error)
-      },
+        reject(new Error(`websocket error: ${event?.message ?? 'unknown'}`))
+      }
     })
-    ws.send(JSON.stringify({ id, method, params }))
-  })
-  await send('Runtime.enable')
-  return { send, close: () => ws.close() }
+    ws.onclose = () => {
+      for (const entry of pending.values()) entry.reject(new Error('websocket closed'))
+      pending.clear()
+    }
+    ws.onmessage = (event) => {
+      const message = JSON.parse(event.data)
+      const entry = message.id === undefined ? undefined : pending.get(message.id)
+      if (entry === undefined) return
+      pending.delete(message.id)
+      entry.resolve(message)
+    }
+    const send = (method, params = {}) => new Promise((resolvePromise, reject) => {
+      const id = ++nextId
+      const timer = setTimeout(() => {
+        pending.delete(id)
+        const error = new Error(`${method} timed out`)
+        error.code = 'call-timeout'
+        reject(error)
+      }, timeoutMs)
+      pending.set(id, {
+        resolve: (message) => {
+          clearTimeout(timer)
+          resolvePromise(message)
+        },
+        reject: (error) => {
+          clearTimeout(timer)
+          reject(error)
+        },
+      })
+      ws.send(JSON.stringify({ id, method, params }))
+    })
+    await send('Runtime.enable')
+    return { send, close }
+  } catch (error) {
+    close()
+    throw error
+  }
 }
 
 /**
@@ -255,9 +272,32 @@ export async function bindSessionController(send) {
  * @param {number} [timeoutMs] Upper bound for each inspector call.
  * @returns {Promise<any>} The expression's value.
  */
-export async function callController(wsUrl, body, timeoutMs = defaultCallTimeout()) {
-  const { send, close } = await connectInspector(wsUrl, timeoutMs)
+async function inspectorCall(wsUrl, timeoutMs, action) {
+  let connection
   try {
+    connection = await connectInspector(wsUrl, timeoutMs)
+    return await action(connection.send)
+  } catch (error) {
+    if (error instanceof OrchestrationError) throw error
+    if (error?.code === 'call-timeout' || connection !== undefined) {
+      throw new OrchestrationError(`call failed: ${error instanceof Error ? error.message : String(error)}`, EXIT.callFailed)
+    }
+    throw error
+  } finally {
+    connection?.close()
+  }
+}
+
+/**
+ * Run one sessionController expression in a fresh connection.
+ *
+ * @param {string} wsUrl Inspector websocket URL.
+ * @param {string} body Expression that uses `sc` and `signal` and returns a value.
+ * @param {number} [timeoutMs] Upper bound for each inspector call.
+ * @returns {Promise<any>} The expression's value.
+ */
+export async function callController(wsUrl, body, timeoutMs = defaultCallTimeout()) {
+  return inspectorCall(wsUrl, timeoutMs, async (send) => {
     await bindSessionController(send)
     return await evaluateInHost(send, `(async () => {
       const sc = globalThis.__orchSC
@@ -265,12 +305,7 @@ export async function callController(wsUrl, body, timeoutMs = defaultCallTimeout
       const signal = new AbortController().signal
       ${body}
     })()`)
-  } catch (error) {
-    if (error instanceof OrchestrationError) throw error
-    throw new OrchestrationError(`call failed: ${error instanceof Error ? error.message : String(error)}`, EXIT.callFailed)
-  } finally {
-    close()
-  }
+  })
 }
 
 /** Shared validation for `sc.prompt` requests in queue and steer modes. */
@@ -476,18 +511,41 @@ function catalogDefault(selection) {
   }
 }
 
-/** Drop models from the tail until the pretty-printed JSON fits the budget. */
-function fitCatalogToBudget(output, groups, totalModels, maxChars) {
+/** Recompute the included/omitted counters after one whole entry is dropped. */
+function syncCatalogCounts(output, groups, totals) {
+  output.includedModels = groups.reduce((count, group) => count + group.models.length, 0)
+  output.omittedModels = totals.models - output.includedModels
+  output.includedFailures = output.failures.length
+  output.omittedFailures = totals.failures - output.includedFailures
+  output.includedProviders = output.routableProviders.length
+  output.omittedProviders = totals.providers - output.includedProviders
+  output.includedGroups = groups.length
+  output.omittedGroups = totals.groups - output.includedGroups
+  output.truncated = output.omittedModels > 0 || output.omittedFailures > 0
+    || output.omittedProviders > 0 || output.omittedGroups > 0
+}
+
+/** Drop whole entries from the tail until the pretty-printed JSON fits the budget. */
+function fitCatalogToBudget(output, groups, totals, maxChars) {
   let size = JSON.stringify(output, null, 2).length
   while (size > maxChars) {
-    let groupIndex = groups.length - 1
-    while (groupIndex >= 0 && groups[groupIndex].models.length === 0) groupIndex -= 1
-    if (groupIndex < 0) break
-    groups[groupIndex].models.pop()
-    const included = groups.reduce((count, group) => count + group.models.length, 0)
-    output.includedModels = included
-    output.omittedModels = totalModels - included
-    output.truncated = output.omittedModels > 0
+    if (groups.some((group) => group.models.length > 0)) {
+      let groupIndex = groups.length - 1
+      while (groupIndex >= 0 && groups[groupIndex].models.length === 0) groupIndex -= 1
+      groups[groupIndex].models.pop()
+    } else if (output.failures.length > 0) {
+      output.failures.pop()
+    } else if (output.routableProviders.length > 0) {
+      output.routableProviders.pop()
+    } else if (groups.length > 0) {
+      groups.pop()
+    } else {
+      throw new OrchestrationError(
+        `model catalog summary cannot fit ${String(maxChars)} characters even after dropping every entry`,
+        EXIT.callFailed,
+      )
+    }
+    syncCatalogCounts(output, groups, totals)
     size = JSON.stringify(output, null, 2).length
   }
 }
@@ -519,18 +577,29 @@ export function summarizeModelCatalog(catalog, maxChars = MODEL_CATALOG_MAX_CHAR
   const defaultSelection = catalogDefault(root.default)
   const failures = root.failures.map(catalogFailure)
   const groups = root.groups.map(catalogGroup)
+  const routableProviders = root.routableProviders.filter((provider) => typeof provider === 'string')
   const totalModels = groups.reduce((count, group) => count + group.models.length, 0)
+  const totals = { models: totalModels, failures: failures.length, providers: routableProviders.length, groups: groups.length }
   const output = {
     default: defaultSelection,
-    routableProviders: root.routableProviders.filter((provider) => typeof provider === 'string'),
+    routableProviders,
     failures,
     groups,
+    totalProviders: totals.providers,
+    includedProviders: totals.providers,
+    omittedProviders: 0,
+    totalFailures: totals.failures,
+    includedFailures: totals.failures,
+    omittedFailures: 0,
     totalModels,
     includedModels: totalModels,
     omittedModels: 0,
+    totalGroups: totals.groups,
+    includedGroups: totals.groups,
+    omittedGroups: 0,
     truncated: false,
   }
-  fitCatalogToBudget(output, groups, totalModels, maxChars)
+  fitCatalogToBudget(output, groups, totals, maxChars)
   return output
 }
 
@@ -868,17 +937,21 @@ function readRequestFile(path) {
 }
 
 /** List inspector targets on the given ports. */
-async function targets(ports) {
+async function targets(ports, timeoutMs = DEFAULT_CALL_TIMEOUT_MS, fetchImpl = fetch) {
   const results = []
   for (const port of ports) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(new Error(`targets request timed out after ${String(timeoutMs)}ms`)), timeoutMs)
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/list`)
+      const response = await fetchImpl(`http://127.0.0.1:${port}/json/list`, { signal: controller.signal })
       const list = await response.json()
       for (const target of list) {
         results.push({ port, id: target.id, title: target.title, type: target.type, ws: target.webSocketDebuggerUrl })
       }
     } catch (error) {
       results.push({ port, error: error instanceof Error ? error.message : String(error) })
+    } finally {
+      clearTimeout(timer)
     }
   }
   if (results.length > 0 && results.every((entry) => entry.error !== undefined)) {
@@ -889,26 +962,21 @@ async function targets(ports) {
 
 /** Return the host facts needed to confirm the right process, without argv. */
 async function where(wsUrl, timeoutMs) {
-  const { send, close } = await connectInspector(wsUrl, timeoutMs)
-  try {
-    return await evaluateInHost(send, `(() => {
-      const entry = ${hostEntryExpression()}
-      const req = process.getBuiltinModule('module').createRequire(entry)
-      const resolvePackage = (name) => { try { return req.resolve(name) } catch (error) { return 'unresolved: ' + error.message } }
-      const profileIndex = process.argv.indexOf('--profile')
-      return {
-        pid: process.pid,
-        execPath: process.execPath,
-        cwd: process.cwd(),
-        profile: process.env.DSH_PROFILE ?? (profileIndex >= 0 ? process.argv[profileIndex + 1] : null),
-        entry,
-        cordis: resolvePackage('@deepseek-ai/cordis'),
-        sessionController: resolvePackage('@deepseek-ai/dsh-api-session-controller/package.json'),
-      }
-    })()`)
-  } finally {
-    close()
-  }
+  return inspectorCall(wsUrl, timeoutMs, (send) => evaluateInHost(send, `(() => {
+    const entry = ${hostEntryExpression()}
+    const req = process.getBuiltinModule('module').createRequire(entry)
+    const resolvePackage = (name) => { try { return req.resolve(name) } catch (error) { return 'unresolved: ' + error.message } }
+    const profileIndex = process.argv.indexOf('--profile')
+    return {
+      pid: process.pid,
+      execPath: process.execPath,
+      cwd: process.cwd(),
+      profile: process.env.DSH_PROFILE ?? (profileIndex >= 0 ? process.argv[profileIndex + 1] : null),
+      entry,
+      cordis: resolvePackage('@deepseek-ai/cordis'),
+      sessionController: resolvePackage('@deepseek-ai/dsh-api-session-controller/package.json'),
+    }
+  })()`))
 }
 
 /** List visible sessions as a bounded array. */
@@ -1015,9 +1083,9 @@ function requireArg(args, index, usage) {
 
 /** Command handlers, keyed by CLI verb. */
 const HANDLERS = Object.freeze({
-  targets(args) {
+  targets(args, ctx) {
     if (args.length === 0) throw new OrchestrationError('usage: targets <port>...', EXIT.usage)
-    return targets(args)
+    return targets(args, ctx.timeoutMs, ctx.fetch)
   },
   where(args, ctx) {
     return where(requireArg(args, 0, 'usage: where <WS>'), ctx.timeoutMs)
@@ -1158,6 +1226,7 @@ function commandContext(deps, timeoutMs) {
     timeoutMs,
     callController: deps.callController ?? callController,
     readFileSync: deps.readFileSync ?? readFileSync,
+    fetch: deps.fetch ?? fetch,
     cwd: deps.cwd ?? process.cwd(),
   }
 }

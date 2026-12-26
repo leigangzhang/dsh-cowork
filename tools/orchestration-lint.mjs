@@ -15,6 +15,7 @@
  * repository-external write; the strict owner of that comparison stays
  * `.agents/skills/dispatcher-sessions/scripts/apply-profile.mjs --check`.
  */
+import { scanCapTokens } from './restatement-check.mjs'
 
 /** How much of a protocol the AgentTeams plugin shows to each reader. */
 export const PROTOCOL_LIMITS = Object.freeze({ captain: 240, member: 400 })
@@ -244,8 +245,38 @@ export function contextCapProblems(input) {
     problems.push(`context caps: .agents/skills/dispatcher-sessions/SKILL.md must state one default pair beside the event-watch pair ${String(eventPair.first)}/${String(eventPair.second)}; found ${String(remaining.length)}`)
     return problems
   }
-  problems.push(...profileCapProblems(remaining[0], input.profileText))
+  problems.push(...profileCapProblems(remaining[0], input))
   return problems
+}
+
+/** Every non-empty profile protocol with its profile name, parsed from profile assets. */
+function parsedProfileProtocols(profileAssets, yaml) {
+  if (!Array.isArray(profileAssets) || yaml === undefined) return null
+  const protocols = []
+  for (const asset of profileAssets) {
+    const profiles = profileMapOf(asset, yaml.parseYaml)
+    if (profiles instanceof Error) return null
+    for (const [name, profile] of Object.entries(profiles)) {
+      if (typeof profile?.protocol !== 'string' || profile.protocol.trim() === '') continue
+      protocols.push({ name, protocol: profile.protocol.replace(/\s+/gu, ' ').trim() })
+    }
+  }
+  return protocols
+}
+
+/** Ordered distinct cap tokens in one captain protocol text. */
+function orderedProtocolCaps(protocol) {
+  const captain = protocol.split('【成员】')[0]
+  const ordered = []
+  for (const value of scanCapTokens(captain)) {
+    if (!ordered.includes(value)) ordered.push(value)
+  }
+  return ordered
+}
+
+/** Display one normalized cap token as 万 when whole. */
+function formatCapToken(value) {
+  return value % 10_000 === 0 ? String(value / 10_000) : String(value)
 }
 
 /** Whether two cap pairs carry the same numbers. */
@@ -253,16 +284,40 @@ function samePair(left, right) {
   return left.first === right.first && left.second === right.second
 }
 
-/** Profile consistency for the default pair that sits beside the event pair. */
-function profileCapProblems(defaultPair, profileText) {
-  if (defaultPair.first % 10_000 !== 0 || defaultPair.second % 10_000 !== 0) {
-    return [`context caps: default pair ${String(defaultPair.first)}/${String(defaultPair.second)} in .agents/skills/dispatcher-sessions/SKILL.md is not expressible as 万`]
-  }
+/** Ordered per-protocol problems for parsed profile protocols. */
+function orderedProfileCapProblems(defaultPair, profileProtocols) {
+  const expected = `${String(defaultPair.first / 10_000)}/${String(defaultPair.second / 10_000)} 万`
+  const stated = profileProtocols
+    .map((entry) => ({ name: entry.name, tokens: orderedProtocolCaps(entry.protocol) }))
+    .filter((entry) => entry.tokens.length > 0)
+  if (stated.length === 0) return ['context caps: AgentTeams profile protocols must state the default cap pair']
+  return stated.flatMap((entry) => {
+    if (entry.tokens.length < 2) {
+      return [`context caps: AgentTeams profile ${entry.name} must state ordered handoff and stop cap numbers`]
+    }
+    if (entry.tokens[0] === defaultPair.first && entry.tokens[1] === defaultPair.second) return []
+    const actual = `${formatCapToken(entry.tokens[0])}/${formatCapToken(entry.tokens[1])} 万`
+    return [`context caps: AgentTeams profile ${entry.name} cap numbers (${actual}) do not match .agents/skills/dispatcher-sessions/SKILL.md (${expected})`]
+  })
+}
+
+/** Legacy whole-text profile cap comparison for callers that pass no parsed protocols. */
+function legacyProfileCapProblems(defaultPair, profileText) {
   const expected = new Set([defaultPair.first / 10_000, defaultPair.second / 10_000])
   const actual = profileCapNumbers(profileText)
   if (actual.size === 0) return ['context caps: AgentTeams profile protocols must state the default cap pair']
   if (sameNumberSet(actual, expected)) return []
   return [`context caps: AgentTeams profile cap numbers (${[...actual].sort((a, b) => a - b).join('/')} 万) do not match .agents/skills/dispatcher-sessions/SKILL.md (${[...expected].sort((a, b) => a - b).join('/')} 万)`]
+}
+
+/** Profile consistency for the default pair that sits beside the event pair. */
+function profileCapProblems(defaultPair, input) {
+  if (defaultPair.first % 10_000 !== 0 || defaultPair.second % 10_000 !== 0) {
+    return [`context caps: default pair ${String(defaultPair.first)}/${String(defaultPair.second)} in .agents/skills/dispatcher-sessions/SKILL.md is not expressible as 万`]
+  }
+  return Array.isArray(input.profileProtocols)
+    ? orderedProfileCapProblems(defaultPair, input.profileProtocols)
+    : legacyProfileCapProblems(defaultPair, input.profileText)
 }
 
 /** Cap pairs stated as slash-separated token counts in prose. */
@@ -312,6 +367,14 @@ function sameNumberSet(left, right) {
   return true
 }
 
+/** Context-cap consistency problems, using parsed profile protocols when available. */
+function contextCapSection(input) {
+  if (input.contextCaps === undefined) return []
+  const profileProtocols = parsedProfileProtocols(input.profileAssets, input.yaml)
+  const caps = profileProtocols === null ? input.contextCaps : { ...input.contextCaps, profileProtocols }
+  return contextCapProblems(caps)
+}
+
 /**
  * The full lint verdict.
  *
@@ -337,7 +400,7 @@ export function orchestrationLintProblems(input) {
   if (Array.isArray(input.profileAssets) && input.yaml !== undefined) {
     problems.push(...protocolProblems(input.profileAssets, input.yaml))
   }
-  if (input.contextCaps !== undefined) problems.push(...contextCapProblems(input.contextCaps))
+  problems.push(...contextCapSection(input))
   const drift = profileDriftProblems(catalogues.installedProfile, catalogues.strictProfile === true)
   return { problems: [...problems, ...drift.problems], notes: drift.notes }
 }

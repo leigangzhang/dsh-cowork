@@ -21,7 +21,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, posix, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   MAX_FILE_BYTES,
@@ -577,6 +577,7 @@ function kiEvidence() {
 function restatement() {
   const history = ['docs/plan/', '.agents/notes/', 'docs/postmortem/']
   const files = iterFiles(root, CURRENT_STATE)
+    .filter(([path]) => /\.(?:md|ya?ml)$/u.test(path))
     .filter(([path]) => !history.some((prefix) => path.startsWith(prefix)))
     .map(([path, text]) => ({ path, text }))
   return { problems: restatementProblems(files), notes: [] }
@@ -1030,10 +1031,57 @@ function toolReferenceFiles() {
   return iterFiles(root, TOOL_REFERENCE_PATTERNS).filter(([rel]) => /\.(?:mjs|ts|tsx)$/.test(rel))
 }
 
+/** Skill scripts claim a tool only through a resolved import or a path-bearing command. */
+const SKILL_SCRIPT_PREFIX = '.agents/skills/dispatcher-sessions/scripts/'
+
+/** Remove comments from JS/TS source while leaving string literals intact. */
+function stripCodeComments(text) {
+  const literalOrComment = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|(\/\/[^\n]*)|(\/\*[\s\S]*?\*\/)/gu
+  return text.replace(literalOrComment, (match, literal, lineComment, blockComment) => {
+    if (literal !== undefined) return literal
+    if (lineComment !== undefined) return ''
+    return blockComment.replace(/[^\n]/gu, ' ')
+  })
+}
+
+/** Normalize one repo-relative path token, resolving relative specifiers from a file. */
+function resolveReferencePath(fromRel, raw) {
+  const value = raw.replace(/[?#].*$/u, '').replace(/:\d+$/u, '')
+  if (value.startsWith('./') || value.startsWith('../')) {
+    return posix.normalize(posix.join(posix.dirname(fromRel), value))
+  }
+  return posix.normalize(value.replace(/^\.\//u, ''))
+}
+
+/** Import and export-from specifiers in comment-free source. */
+function moduleSpecifiers(code) {
+  const pattern = /(?:\bimport\s+(?:[^'";\n]*?\s+from\s+)?|\bexport\s+[^'";\n]*?\s+from\s+)(['"])([^'"]+)\1|\bimport\s*\(\s*(['"])([^'"]+)\3\s*\)/gu
+  const specifiers = []
+  for (const match of code.matchAll(pattern)) specifiers.push(match[2] ?? match[4])
+  return specifiers
+}
+
+/** Path-bearing tokens in comment-free source. */
+function pathTokens(code) {
+  return [...code.matchAll(/(?<![\w/])((?:\.{1,2}\/)*(?:[\w.-]+\/)+[\w.-]+\.(?:mjs|js|cjs|ts|tsx))/gu)].map((match) => match[1])
+}
+
+/** Whether one skill script really imports or runs a tool path in code, not a comment. */
+function skillScriptClaimsTool(fromRel, text, toolRel) {
+  const code = stripCodeComments(text)
+  const imported = moduleSpecifiers(code)
+    .filter((specifier) => specifier.startsWith('.'))
+    .some((specifier) => resolveReferencePath(fromRel, specifier) === toolRel)
+  if (imported) return true
+  return pathTokens(code).some((token) => resolveReferencePath(fromRel, token) === toolRel)
+}
+
 /**
  * Every `tools/*.mjs` is an executable asset and needs an owner. A matching
  * workflow surface pattern, or another script/test that names it, claims the
- * file; an unclaimed tool is a stale fixture.
+ * file; an unclaimed tool is a stale fixture. A dispatcher-session script
+ * counts only a resolved import or a path-bearing command in code, because a
+ * comment that happens to contain the basename is not a real caller.
  *
  * @param {Array<[string, string]>} toolFiles `tools/*.mjs` files as [relative path, text].
  * @param {string[]} patterns Every `patterns[]` entry from `tools/workflow.json`.
@@ -1045,7 +1093,11 @@ function unownedToolErrors(toolFiles, patterns, references) {
   for (const [rel] of toolFiles) {
     const name = rel.split('/').pop()
     const claimed = patterns.some((pattern) => patternMatches(pattern, rel))
-      || references.some(([other, text]) => other !== rel && text.includes(name))
+      || references.some(([other, text]) => {
+        if (other === rel) return false
+        if (other.startsWith(SKILL_SCRIPT_PREFIX)) return skillScriptClaimsTool(other, text, rel)
+        return text.includes(name)
+      })
     if (!claimed) {
       errors.push(`${rel}: no owner; add it to a tools/workflow.json surface, import it from a script/test, or delete it`)
     }
@@ -1810,6 +1862,22 @@ function hostReExportSelfTestCases() {
   ]
 }
 
+/** Negative control: skill scripts claim tools only through resolved imports or path commands. */
+function skillScriptOwnershipSelfTest() {
+  const live = toolReferenceFiles().filter(([rel]) => rel.startsWith(SKILL_SCRIPT_PREFIX))
+  if (live.length === 0) return false
+  const script = `${SKILL_SCRIPT_PREFIX}fixture.mjs`
+  const probe = (text, toolRel) => unownedToolErrors([[toolRel, '']], [], [...live, [script, text]]).length
+  const cases = [
+    ["import '../../../../tools/fixture-tool.mjs'\n", 'tools/fixture-tool.mjs', 0],
+    ["run('node', ['tools/fixture-tool.mjs'])\n", 'tools/fixture-tool.mjs', 0],
+    ['// fixture-tool.mjs\nconst x = 1\n', 'tools/fixture-tool.mjs', 1],
+    ['// node tools/fixture-tool.mjs\n', 'tools/fixture-tool.mjs', 1],
+    ["import '../../../../tools/fixture-tool.mjs'\n", 'tools/unclaimed-tool.mjs', 1],
+  ]
+  return cases.every(([text, toolRel, expected]) => probe(text, toolRel) === expected)
+}
+
 /** Negative controls for the `tools/*.mjs` ownership rule. */
 function toolOwnershipSelfTestCases() {
   return [
@@ -1830,13 +1898,8 @@ function toolOwnershipSelfTestCases() {
       },
     },
     {
-      name: 'tools ownership: dispatcher-session scripts are scanned as tool references',
-      fail: () => {
-        const references = toolReferenceFiles().filter(([rel]) => rel.startsWith('.agents/skills/dispatcher-sessions/scripts/'))
-        return references.length > 0
-          && unownedToolErrors([['tools/dsh-orch.mjs', '']], [], references).length === 0
-          && unownedToolErrors([['tools/unclaimed-tool.mjs', '']], [], references).length === 1
-      },
+      name: 'tools ownership: dispatcher-session scripts are scanned as tool references only through resolved imports or path commands',
+      fail: skillScriptOwnershipSelfTest,
     },
   ]
 }

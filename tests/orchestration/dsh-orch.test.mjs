@@ -8,11 +8,13 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import vm from 'node:vm'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   DEFAULT_CALL_TIMEOUT_MS,
+  MODEL_CATALOG_MAX_CHARS,
   EXIT,
   OrchestrationError,
   PERMISSION_LOG_RELATIVE_PATH,
@@ -27,6 +29,7 @@ import {
   buildQueueScanExpression,
   buildRenameRequest,
   buildSteerRequest,
+  callController,
   collectQueuedItems,
   formatPermissionLogLine,
   permissionLogEntry,
@@ -183,6 +186,86 @@ test('appending one entry writes one JSONL line under the repository', async () 
 /* ------------------------------------------------------------------ */
 
 
+
+test('an inspector call timeout closes the connection and exits 3 during initialization', async () => {
+  const previous = globalThis.WebSocket
+  const sockets = []
+  class SilentWebSocket {
+    constructor(url) {
+      this.url = url
+      this.closed = false
+      this.sent = []
+      sockets.push(this)
+      queueMicrotask(() => this.onopen?.())
+    }
+    send(data) {
+      this.sent.push(JSON.parse(data))
+    }
+    close() {
+      this.closed = true
+      this.onclose?.()
+    }
+  }
+  globalThis.WebSocket = SilentWebSocket
+  try {
+    await assert.rejects(callController('ws://fake', 'return 1', 5), (error) => {
+      assert.equal(error.exitCode, EXIT.callFailed)
+      return true
+    })
+    assert.equal(sockets[0].closed, true)
+    assert.equal(sockets[0].sent[0].method, 'Runtime.enable')
+
+    class EnablingWebSocket extends SilentWebSocket {
+      send(data) {
+        const message = JSON.parse(data)
+        super.send(data)
+        if (message.method === 'Runtime.enable') {
+          queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ id: message.id, result: {} }) }))
+        }
+      }
+    }
+    globalThis.WebSocket = EnablingWebSocket
+    await assert.rejects(callController('ws://fake', 'return 1', 5), (error) => {
+      assert.equal(error.exitCode, EXIT.callFailed)
+      return true
+    })
+    assert.equal(sockets[1].closed, true)
+    assert.ok(sockets[1].sent.some((message) => message.method === 'Runtime.evaluate'))
+  } finally {
+    globalThis.WebSocket = previous
+  }
+})
+
+test('targets applies the call timeout to each fetch and reports the timed-out target', async () => {
+  let abortedSignal = null
+  const fakeFetch = async (url, init) => {
+    if (url.includes(':1/')) {
+      return { json: async () => [{ id: 'a', title: 't', type: 'page', webSocketDebuggerUrl: 'ws://x' }] }
+    }
+    abortedSignal = init?.signal ?? null
+    return await new Promise((_resolve, reject) => {
+      abortedSignal?.addEventListener('abort', () => reject(abortedSignal.reason ?? new Error('aborted')), { once: true })
+    })
+  }
+  const result = await runCommand('targets', ['1', '2', '--timeout-ms', '20'], { fetch: fakeFetch })
+  assert.equal(result.length, 2)
+  assert.equal(result[0].id, 'a')
+  assert.equal(typeof result[1].error, 'string')
+  assert.ok(abortedSignal instanceof AbortSignal)
+  assert.equal(abortedSignal.aborted, true)
+
+  const started = Date.now()
+  await assert.rejects(runCommand('targets', ['2', '--timeout-ms', '10'], {
+    fetch: async (_url, init) => await new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(init.signal.reason ?? new Error('aborted')), { once: true })
+    }),
+  }), (error) => {
+    assert.equal(error.exitCode, EXIT.usage)
+    return true
+  })
+  assert.ok(Date.now() - started < 2000)
+})
+
 test('call timeout defaults to 30s, the flag wins over the environment, and invalid values exit 1', async () => {
   assert.deepEqual(resolveCallTimeout([], {}), { args: [], timeoutMs: DEFAULT_CALL_TIMEOUT_MS })
   assert.deepEqual(
@@ -295,15 +378,52 @@ test('models output stays valid JSON, drops entries before exceeding the budget,
     assert.equal(summary.groups[0].models[0].description.length, 120)
     assert.equal(summary.groups[0].models[0].name, longName)
   }
-  const tight = summarizeModelCatalog(catalog, 10)
-  assert.equal(tight.includedModels, 0)
-  assert.equal(tight.omittedModels, 4)
-  assert.deepEqual(JSON.parse(JSON.stringify(tight)), tight)
+  assert.throws(() => summarizeModelCatalog(catalog, 10), (error) => {
+    assert.equal(error.exitCode, EXIT.callFailed)
+    return true
+  })
   assert.throws(() => summarizeModelCatalog({ groups: [] }), (error) => {
     assert.equal(error.exitCode, EXIT.callFailed)
     return true
   })
   assert.throws(() => summarizeModelCatalog({ default: { provider: 'p', model: 'm' }, routableProviders: [], failures: [], groups: [{ id: 'g', name: 'G' }] }), (error) => {
+    assert.equal(error.exitCode, EXIT.callFailed)
+    return true
+  })
+})
+
+
+test('models bounds the whole output by dropping complete entries and exits 3 when the minimum structure cannot fit', () => {
+  const failureCatalog = {
+    default: { provider: 'p1', model: 'm1' },
+    routableProviders: ['p1'],
+    failures: [{ id: 'p2', name: 'Broken', message: 'f'.repeat(6200) }],
+    groups: [{ id: 'p1', name: 'Provider', models: [] }],
+  }
+  const summary = summarizeModelCatalog(failureCatalog)
+  const serialized = JSON.stringify(summary, null, 2)
+  assert.ok(serialized.length <= MODEL_CATALOG_MAX_CHARS, `serialized length ${String(serialized.length)}`)
+  assert.equal(summary.truncated, true)
+  assert.equal(summary.failures.length, 0)
+  assert.equal(summary.totalFailures, 1)
+  assert.equal(summary.includedFailures, 0)
+  assert.equal(summary.omittedFailures, 1)
+
+  const manyProviders = {
+    default: { provider: 'p0', model: 'm0' },
+    routableProviders: Array.from({ length: 200 }, (_, index) => `provider-${String(index)}`),
+    failures: [],
+    groups: [],
+  }
+  const bounded = summarizeModelCatalog(manyProviders, 500)
+  const boundedJson = JSON.stringify(bounded, null, 2)
+  assert.ok(boundedJson.length <= 500, `serialized length ${String(boundedJson.length)}`)
+  assert.equal(bounded.truncated, true)
+  assert.equal(bounded.totalProviders, 200)
+  assert.equal(bounded.includedProviders + bounded.omittedProviders, 200)
+  assert.ok(bounded.omittedProviders > 0)
+
+  assert.throws(() => summarizeModelCatalog(manyProviders, 10), (error) => {
     assert.equal(error.exitCode, EXIT.callFailed)
     return true
   })
@@ -327,6 +447,37 @@ test('models command returns the bounded catalog and refuses a missing shape wit
     assert.equal(error.exitCode, EXIT.callFailed)
     return true
   })
+})
+
+
+/** Run a host expression in an isolated context with a fake sessionController. */
+async function runHostExpression(expression, sc) {
+  const context = vm.createContext({ sc, AbortController })
+  return await new vm.Script(`(async () => {
+    const signal = new AbortController().signal
+    ${expression}
+  })()`).runInContext(context)
+}
+
+test('model expression reads the newest model/selection event from raw inspect events', async () => {
+  const request = buildModelRequest({ sessionId: 'session-1', provider: 'deepseek', model: 'deepseek-v4-pro', effort: 'high' })
+  const sc = {
+    async selectModel(selected) {
+      return { selected: { provider: selected.provider, model: selected.model, reasoningEffort: selected.reasoningEffort } }
+    },
+    async inspect() {
+      return {
+        events: [
+          { type: 'model/selection', seq: 1, data: { provider: 'deepseek', model: 'old-model', reasoningEffort: 'high' } },
+          { type: 'model/selection', seq: 2, data: { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'high' } },
+          { type: 'turn/start', seq: 3 },
+        ],
+      }
+    },
+  }
+  const value = JSON.parse(JSON.stringify(await runHostExpression(buildModelExpression(request), sc)))
+  assert.deepEqual(value.selected, { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'high' })
+  assert.deepEqual(value.readback, { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'high' })
 })
 
 test('model requires an explicit effort and rejects default, missing readback, and mismatches', async () => {

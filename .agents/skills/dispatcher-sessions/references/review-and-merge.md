@@ -18,7 +18,7 @@ Rules for independent review, review rounds, reviewer routing, and the merge han
 
 ## Review routing
 
-Prefer Codex for review: routine effort is medium, and high-sensitivity paths (guards, `tools/**`, `.github/**`, concurrency or storage, security, merge rules) use high. If Codex is unavailable or its quota is exhausted, fall back to DeepSeek under its peak/off-peak route: off-peak `deepseek-v4-pro` at `high`, peak `deepseek-flash` at `max`, and a high-sensitivity PR may use Claude at peak. Peak hours are Monday–Friday UTC 01:00–04:00 and 06:00–10:00; all other hours are off-peak, and weekends, Chinese statutory holidays, and compensatory working weekends are off-peak throughout. Never switch to a costlier model automatically. The route is chosen at review start and does not change mid-review; an incremental review follows the same rule at its start. Record the actual model in the marker's `--model`.
+Prefer Codex for review: routine effort is medium, and high-sensitivity paths as listed in [Review and merge](../SKILL.md#review-and-merge) use high. If Codex is unavailable or its quota is exhausted, fall back to DeepSeek under its peak/off-peak route: off-peak `deepseek-v4-pro` at `high`, peak `deepseek-flash` at `max`, and a high-sensitivity PR may use Claude at peak. Peak hours are Monday–Friday UTC 01:00–04:00 and 06:00–10:00; all other hours are off-peak, and weekends, Chinese statutory holidays, and compensatory working weekends are off-peak throughout. Never switch to a costlier model automatically. The route is chosen at review start and does not change mid-review; an incremental review follows the same rule at its start. Record the actual model in the marker's `--model`.
 
 ## Merge handoff
 
@@ -31,7 +31,7 @@ A session may merge only under the authorization in [Review and merge](../SKILL.
 
 A new commit resets every condition. Wait for `pr-gate` on the final head, then merge with `gh pr merge --merge --match-head-commit <head>` (never `--auto`, never admin).
 
-Hand the PR to the owner instead when it raises any budget, threshold, coverage floor, or score floor; deletes or relaxes a check; changes a `docs/KNOWN_ISSUES.md` row marked 人工决策; or its verdict was not published by the review session itself (a repost missing `转贴自 <会话 id>`). Without a named merge authorization or super-mode delegation, a merge is a manual owner action, and a high-sensitivity path needs its own explicit approval.
+Hand the PR to the owner instead when it raises any budget, threshold, coverage floor, or score floor; deletes or relaxes a check; changes a `docs/KNOWN_ISSUES.md` row marked 人工决策; or its verdict was not published by the review session itself (a repost missing `转贴自 <会话 id>`). Without a named merge authorization or super-mode delegation, a merge is a manual owner action. A high-sensitivity PR needs the owner's separate approval, as [Review and merge](../SKILL.md#review-and-merge) defines.
 
 The AgentTeam captain follows the same conditions. If the execution guard refuses the captain's merge, the captain hands the PR, head, and checks to the dispatcher or the owner and does not bypass the refusal.
 

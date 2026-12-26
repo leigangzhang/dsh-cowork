@@ -76,6 +76,59 @@ test('compact cap pairs are red outside the owner and the profile is excluded on
   assert.match(problemsIn(profilePath, 'Super mode is `danger-full-access` with approval `never`.\n'), /restates super-mode/u)
 })
 
+
+test('the four orchestration rules match concept combinations across wordings, not fixed phrases', () => {
+  const cases = [
+    // context caps: a known pair of normalized numbers plus handoff/stop/cap wording
+    ['context-caps', 'Hand over at 300,000 tokens and stop at 400,000 tokens.\n'],
+    ['context-caps', 'The session stops at 450k; hand it over at 500k.\n'],
+    ['context-caps', 'Cap the default run at 300000 and the hard stop at 400000.\n'],
+    ['context-caps', '到 30 万交接，到 40 万停止。\n'],
+    ['context-caps', '默认上限 300,000，达到 400,000 就停止。\n'],
+    ['context-caps', '执行会话 45/50 万：到 45 万交接，到 50 万停止。\n'],
+    // super mode: the preset or super mode plus removing the sandbox or approval
+    ['super-mode', 'Super mode turns off the file sandbox and skips host approval.\n'],
+    ['super-mode', 'danger-full-access disables sandbox checks and never asks for approval.\n'],
+    ['super-mode', 'In super mode there is no file sandbox and no approval prompt.\n'],
+    ['super-mode', '超级权限模式下可取消文件沙箱，同时跳过宿主审批。\n'],
+    ['super-mode', '开启超级权限会关闭沙箱并省去审批提示。\n'],
+    ['super-mode', 'danger-full-access 移除了文件沙箱和宿主审批。\n'],
+    // baseline sync: the target branch moved + reviewed content/diff + how the review is handled
+    ['baseline-sync', 'When the target branch moves, keep the existing verdict if none of the files already reviewed changed.\n'],
+    ['baseline-sync', 'After main advances, reuse the existing review when the reviewed diff did not change.\n'],
+    ['baseline-sync', 'The base branch updated: if no reviewed path overlaps, keep the old verdict.\n'],
+    ['baseline-sync', 'When the plan branch advances, request a delta review only for the reviewed files that changed.\n'],
+    ['baseline-sync', '目标分支前进后，若已审文件没有变化就沿用原结论。\n'],
+    ['baseline-sync', 'main 前进时，检查重叠的已审路径，没有重叠就保留评审结论。\n'],
+    ['baseline-sync', '基线更新后需要重新评审已审改动涉及的增量部分。\n'],
+    // host budget: per host + a quantity cap + heavy sessions
+    ['host-budget', 'Each host runs at most two heavy sessions.\n'],
+    ['host-budget', 'No more than 2 heavy execution sessions can run concurrently on a single host.\n'],
+    ['host-budget', 'Limit every host to two heavy execution sessions; the rest wait.\n'],
+    ['host-budget', '每台宿主机最多并发两个高负载会话，第三个换机器或等待\n'],
+    ['host-budget', '每个宿主机上限是两个重执行会话。\n'],
+    ['host-budget', '单台机器最多同时跑 2 个重负载会话。\n'],
+  ]
+  for (const [rule, text] of cases) {
+    assert.match(problemsIn('docs/other.md', text), new RegExp(`restates ${rule}`, 'u'), text.trim())
+  }
+  const unrelated = [
+    'The screenshot delta review shows a shifted button.\n',
+    'The reference [delta review][baseline] explains the screenshot.\n',
+    '[delta review][baseline] 只是一条引用。\n',
+    '截图差异评审显示按钮偏了。\n',
+    'The build ran for 20 minutes and produced three files.\n',
+    '本机内存占用约 2.5 GB。\n',
+    'AgentTeam members never merge; they hand the PR to the captain.\n',
+    'Never approve a wider command to unblock a session.\n',
+    'A host process was restarted after the update.\n',
+    '审批边界见审批一节，调度会话只做第一道判断。\n',
+  ]
+  for (const text of unrelated) {
+    assert.deepEqual(restatementProblems([{ path: 'docs/other.md', text }]), [], text.trim())
+  }
+})
+
 test('the CLI prints a PASS for restatement on this tree', () => {
   const result = spawnSync(process.execPath, ['tools/check-invariants.mjs'], { cwd: root, encoding: 'utf8', timeout: 180_000 })
   assert.equal(result.error, undefined)
