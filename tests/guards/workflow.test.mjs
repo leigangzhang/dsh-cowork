@@ -115,6 +115,7 @@ function declaredSurface(workflow, name) {
 function assertSourceSurface(workflow) {
   const source = declaredSurface(workflow, 'source')
   assert.deepEqual(source.evidence, ['gates:pr'], 'source evidence is the pr aggregate marker')
+  assert.ok(source.patterns.includes('.agents/skills/dispatcher-sessions/scripts/**'), 'source surface must cover dispatcher-session scripts')
   for (const gate of ['test-unit', 'check-typescript', 'build', 'test-host-smoke']) {
     assert.ok(MODES.pr.includes(gate), `the pr aggregate is missing source gate ${gate}`)
   }
@@ -370,6 +371,20 @@ test('notes structure rejects archived Markdown larger than the document scan li
     }))
     assert.ok(noteTreeRootErrors(dir).some((error) => error.includes('exceeds') && error.includes('scan limit')))
     assert.ok(verifyArchivedNotes(dir, {}, {}).errors.some((error) => error.includes('exceeds') && error.includes('scan limit')))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('implemented note paths under .agents/skills are checked', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'note-skill-paths-'))
+  const notePath = '.agents/notes/implemented/feature/2026-01-01-x.md'
+  try {
+    mkdirSync(dirname(join(dir, notePath)), { recursive: true })
+    writeFileSync(join(dir, notePath), '# Decision: x\n\nStatus: implemented\nDate: 2026-01-01\nClass: feature\n\n## Problem\n\nUse `.agents/skills/dispatcher-sessions/scripts/missing.mjs`.\n')
+    assert.deepEqual(noteFilePaths('`.agents/skills/dispatcher-sessions/scripts/missing.mjs`'), ['.agents/skills/dispatcher-sessions/scripts/missing.mjs'])
+    assert.ok(implementedNotePathErrors(dir, { version: 1, why: 'fixture', exceptions: [] })
+      .some((error) => error.includes('.agents/skills/dispatcher-sessions/scripts/missing.mjs')))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

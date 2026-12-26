@@ -233,7 +233,7 @@ test('candidateTests follows literal, .js-to-.ts, extensionless, and index impor
 })
 
 test('copyProject shares node_modules, copies the source tree, and removeProjectCopy cleans up', () => {
-  const root = makeProject({ 'src/a.ts': 'export const a = 1\n' })
+  const root = makeProject({ 'src/a.ts': 'export const a = 1\n', '.agents/skills/dispatcher-sessions/scripts/probe.mjs': 'export const probe = 1\n' })
   mkdirSync(join(root, 'node_modules', 'pkg'), { recursive: true })
   writeFileSync(join(root, 'node_modules', 'pkg', 'index.js'), 'export default 1\n')
   const copyRoot = project.copyProject({ root })
@@ -241,6 +241,7 @@ test('copyProject shares node_modules, copies the source tree, and removeProject
     assert.equal(readFileSync(join(copyRoot, 'src', 'a.ts'), 'utf8'), 'export const a = 1\n')
     assert.equal(readFileSync(join(copyRoot, 'node_modules', 'pkg', 'index.js'), 'utf8'), 'export default 1\n')
     assert.equal(readFileSync(join(copyRoot, 'tests', 'support', 'ts-hook.mjs'), 'utf8'), readFileSync(TYPESCRIPT_HOOK, 'utf8'))
+    assert.equal(readFileSync(join(copyRoot, '.agents/skills/dispatcher-sessions/scripts', 'probe.mjs'), 'utf8'), 'export const probe = 1\n')
   } finally {
     project.removeProjectCopy(copyRoot)
   }

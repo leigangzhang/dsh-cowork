@@ -16,8 +16,9 @@
     "@deepseek-ai/schemastery"
   ],
   // Fallow's built-in **/build/** ignore would hide scripts/build; the client
-  // build script is first-party source and stays in scope.
-  "ignorePatterns": ["!scripts/build/**"],
+  // build script is first-party source and stays in scope. Hidden directories
+  // (.agents/) are skipped by default, so negate the dispatcher scripts too.
+  "ignorePatterns": ["!scripts/build/**", "!.agents/skills/dispatcher-sessions/scripts/**"],
   // npm runs these through `node scripts/dev/heavy-lock.mjs -- <command>`, so
   // fallow cannot follow the nested node invocation from package.json and would
   // report the real entry files as unreachable. They are support entry points:

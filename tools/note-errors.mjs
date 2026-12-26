@@ -359,7 +359,7 @@ function validDate(value) {
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
 }
 
-const NOTE_PATH_PREFIXES = ['src/', 'tests/', 'tools/', 'docs/', 'scripts/']
+const NOTE_PATH_PREFIXES = ['src/', 'tests/', 'tools/', 'docs/', 'scripts/', '.agents/skills/']
 const NOTE_PATH_EXCEPTION_FIELDS = ['note', 'path', 'reason']
 const NOTE_PATH_SUFFIX = /(?::\d+(?:-\d+)?|#[^\s`]*)$/
 const ESCAPABLE_PUNCTUATION = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/

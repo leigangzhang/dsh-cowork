@@ -7,7 +7,7 @@
  * directory may be exempted only with a written reason, and a stale exemption
  * is red.
  *
- * `index-coverage` checks the seven directory indexes: every local link and
+ * `index-coverage` checks the eight directory indexes: every local link and
  * repo path written in them exists; every file under tools/ or scripts/ that
  * package scripts, workflows, or other tools/scripts files reference appears in
  * its index; every guard test appears in tests/guards/README.md; and each of
@@ -25,6 +25,7 @@ export const INDEX_READMES = Object.freeze([
   'src/domains/document/README.md',
   'src/store/README.md',
   'src/platform/README.md',
+  '.agents/skills/dispatcher-sessions/assets/README.md',
 ])
 
 /** The indexes that carry a `## Source map` table. */
@@ -34,6 +35,9 @@ export const SOURCE_MAP_READMES = Object.freeze([
   'src/store/README.md',
   'src/platform/README.md',
 ])
+
+/** Skill-local scripts that must all be registered in their index. */
+const REQUIRED_SKILL_SCRIPTS = '.agents/skills/dispatcher-sessions/scripts/'
 
 /** Directories the architecture map may omit, each with its reason. */
 export const ARCHITECTURE_EXEMPTIONS = Object.freeze([
@@ -92,7 +96,7 @@ function exemptionProblem(entry, known) {
 }
 
 /**
- * Problems in the seven directory indexes and the files they cover.
+ * Problems in the eight directory indexes and the files they cover.
  *
  * @param {object} input Index input.
  * @param {Array<{path: string, text: string}>} input.readmes Index texts.
@@ -145,10 +149,11 @@ function referencedIndexProblems({ byPath, packageScripts, workflowTexts, indexS
   return problems
 }
 
-/** The index that owns a tools/ or scripts/ path, or null for other paths. */
+/** The index that owns a tools/, scripts/, or skill-scripts path, or null for other paths. */
 function indexOwner(file) {
   if (file.startsWith('tools/')) return 'tools/README.md'
   if (file.startsWith('scripts/')) return 'scripts/README.md'
+  if (file.startsWith(REQUIRED_SKILL_SCRIPTS)) return '.agents/skills/dispatcher-sessions/assets/README.md'
   return null
 }
 
@@ -195,12 +200,8 @@ function directorySources(sourceFiles, dir) {
 function referencedFiles({ packageScripts, workflowTexts, sources }) {
   const candidates = sources.map((source) => source.path)
   const candidateSet = new Set(candidates)
-  const referenced = new Set(candidates.filter((path) => literalReference({
-    path,
-    packageScripts,
-    workflowTexts,
-    sources,
-  })))
+  const referenced = new Set(candidates.filter((path) => path.startsWith(REQUIRED_SKILL_SCRIPTS)
+    || literalReference({ path, packageScripts, workflowTexts, sources })))
   for (const source of sources) {
     for (const target of relativeImportTargets(source, candidateSet)) {
       if (target !== source.path) referenced.add(target)

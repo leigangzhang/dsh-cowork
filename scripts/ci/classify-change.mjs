@@ -14,6 +14,8 @@
  * `src/platform`, `src/tools`, `src/index.ts`) or a manifest that assembles a
  * host. Any change to `package.json`, `package-lock.json`, or
  * `cordis.patch.yml` leaves the tier even when every other path is allowed.
+ * Skill-local scripts under `.agents/skills/<skill>/scripts/` also leave the tier:
+ * they can reach the host, so they take the full source lane.
  * Docs-only remains a separate, narrower category with the same heavy exemption.
  *
  * The same command decides whether the heavy job is required and whether it
@@ -54,6 +56,9 @@ const CORE_ONLY_PREFIXES = Object.freeze([
   '.agents/',
 ])
 
+/** Skill-local scripts that keep the full source lane. */
+const SKILL_SCRIPTS_DIR = /^\.agents\/skills\/[^/]+\/scripts\//u
+
 /** Whole-file paths a core-only change may touch. */
 const CORE_ONLY_FILES = new Set(['README.md'])
 
@@ -68,6 +73,7 @@ const CORE_ONLY_RESERVED = new Set(['package.json', 'package-lock.json', 'cordis
  */
 export function isCoreOnlyPath(path) {
   if (CORE_ONLY_RESERVED.has(path)) return false
+  if (SKILL_SCRIPTS_DIR.test(path)) return false
   return CORE_ONLY_FILES.has(path) || CORE_ONLY_PREFIXES.some((prefix) => path.startsWith(prefix))
 }
 

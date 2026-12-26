@@ -513,10 +513,10 @@ function architectureMap() {
   }
 }
 
-/** The `index-coverage` verdict over the seven maintained directory indexes. */
+/** The `index-coverage` verdict over the eight maintained directory indexes. */
 function indexCoverage() {
   const readmes = INDEX_READMES.map((path) => ({ path, text: read(path) }))
-  const indexSources = iterFiles(root, ['tools/**', 'scripts/**'])
+  const indexSources = iterFiles(root, ['tools/**', 'scripts/**', '.agents/skills/dispatcher-sessions/scripts/**'])
     .filter(([path]) => !path.endsWith('.md'))
     .map(([path, text]) => ({ path, text }))
   const guardTests = iterFiles(root, ['tests/guards/*.test.mjs']).map(([path]) => path)
@@ -2028,6 +2028,12 @@ function indexCoverageSelfTestCases() {
         packageScripts: { check: 'node tools/needed.mjs' },
         indexSources: [{ path: 'tools/needed.mjs', text: '' }],
       })).some((problem) => problem.includes('tools/needed.mjs')),
+    },
+    {
+      name: 'index-coverage: an unregistered dispatcher-session script is red',
+      fail: () => indexCoverageProblems(indexCoverageFixture({
+        indexSources: [{ path: '.agents/skills/dispatcher-sessions/scripts/new.mjs', text: '' }],
+      })).some((problem) => problem.includes('.agents/skills/dispatcher-sessions/scripts/new.mjs')),
     },
     {
       name: 'index-coverage: a path entry that does not exist is red',
