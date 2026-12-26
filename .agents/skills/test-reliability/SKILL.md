@@ -55,12 +55,10 @@ Prefer an injected dependency or an instance-local adapter. When mutation is req
 
 ## Respect platform-owned semantics
 
-CI runs the same suite on Windows and on POSIX hosts, and a value the operating system owns does not always come back the way a test wrote it.
+CI runs on Linux (`ubuntu-latest`, `ubuntu-24.04`) and self-hosted macOS runners (`heavy`, `mutation`); no workflow configures a Windows job. The heavy and visual runs documented in [docs/testing.md](../../../docs/testing.md) and [docs/heavy-run.md](../../../docs/heavy-run.md) use macOS (darwin), and a value the operating system owns does not always come back the way a test wrote it.
 
-- Writing a value back is safe only when the assertion tolerates the write-back failing. Restoring a file's `mtime` to prove that a fingerprint invalidates anyway holds everywhere; restoring it to prove that a record stays valid assumes a lossless round trip, which NTFS's 100-nanosecond ticks do not give a fractional millisecond. When the assertion depends on the restoration, take the expected value from a fresh read rather than from the remembered one.
-- Windows matches environment variable names case-insensitively, so a fixture seeding `http_proxy` and `HTTP_PROXY` as separate keys holds one entry there.
-- Windows releases file handles asynchronously, so a rename or removal that completes at once on a POSIX host needs a bounded retry sized to the observed contention.
-- Windows has no POSIX permission or signal semantics. A case that depends on them takes an explicit platform skip naming the reason, rather than an assertion weakened everywhere.
+- Writing a value back is safe only when the assertion tolerates the write-back failing. Restoring a file's `mtime` to prove that a fingerprint invalidates anyway holds everywhere; restoring it to prove that a record stays valid assumes a lossless round trip, which filesystem timestamp precision (for example NTFS's 100-nanosecond ticks) does not guarantee. When the assertion depends on the restoration, take the expected value from a fresh read rather than from the remembered one.
+- Where a case depends on an operating-system rule such as POSIX permissions or signals, skip it explicitly on that platform with the reason rather than weakening the assertion everywhere.
 
 Prefer an observation that holds on every platform. When a case genuinely cannot, exclude it on that platform explicitly.
 
@@ -111,7 +109,7 @@ Do not present these as root-cause fixes for deterministic local tests:
 - normalizing away unstable behavior;
 - adding a sleep before cleanup or assertion.
 
-Retries remain valid for documented transient external-provider tests under the real-API policy. Keep that exception at the external boundary.
+Retries remain valid only for documented transient external-provider failures under the [Flake policy](../../../docs/testing.md#flake-policy). Keep that exception at the external boundary.
 
 Restoring a budget is not masking. Raising a suite to the timeout the gate already granted, or sizing a bounded retry to the contention actually measured on the runner, names the awaited work and returns what the gate granted; neither invents headroom around an unexamined wait.
 
