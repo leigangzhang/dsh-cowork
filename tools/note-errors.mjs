@@ -409,23 +409,40 @@ function notePathCatalogProblems(catalog) {
   return []
 }
 
-/** Field and state problems of one exception entry, plus whether it suppresses a missing path. */
-function notePathExceptionEntry(entry, label, records, exists) {
-  if (!isObjectRecord(entry)) return { problems: [`${label}: must be an object`], key: null }
+/** Trimmed string field value, or an empty string for a non-string. */
+function trimmedField(value) {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+/** Parsed exception entry fields or the shape problem that rejects it. */
+function notePathExceptionFields(entry, label) {
+  if (!isObjectRecord(entry)) return { problems: [`${label}: must be an object`] }
   const extra = Object.keys(entry).filter((field) => !NOTE_PATH_EXCEPTION_FIELDS.includes(field))
-  if (extra.length > 0) return { problems: [`${label}: unexpected fields ${extra.join(', ')}`], key: null }
-  const note = typeof entry.note === 'string' ? entry.note.trim() : ''
-  const path = typeof entry.path === 'string' ? entry.path.trim() : ''
-  const reason = typeof entry.reason === 'string' ? entry.reason.trim() : ''
-  if (note === '' || path === '') return { problems: [`${label}: note and path must be non-empty strings`], key: null }
-  const key = `${note}\0${path}`
+  if (extra.length > 0) return { problems: [`${label}: unexpected fields ${extra.join(', ')}`] }
+  const note = trimmedField(entry.note)
+  const path = trimmedField(entry.path)
+  if (note === '' || path === '') return { problems: [`${label}: note and path must be non-empty strings`] }
+  return { problems: [], note, path, reason: trimmedField(entry.reason), key: `${note}\0${path}` }
+}
+
+/** State problems of a shape-valid exception entry. */
+function notePathExceptionStateProblems(entry, label, records, exists) {
+  const scope = `${label} (${entry.note} -> ${entry.path})`
   const problems = []
-  if (reason === '') problems.push(`${label} (${note} -> ${path}): reason must be a non-empty string`)
-  if (exists(path)) problems.push(`${label} (${note} -> ${path}): exception path already exists`)
-  const text = records.get(note)
-  if (text === undefined) problems.push(`${label} (${note} -> ${path}): exception note does not exist or is not an implemented record`)
-  else if (!noteFilePaths(text).includes(path)) problems.push(`${label} (${note} -> ${path}): exception note does not mention path`)
-  return { problems, key: problems.length === 0 ? key : null }
+  if (entry.reason === '') problems.push(`${scope}: reason must be a non-empty string`)
+  if (exists(entry.path)) problems.push(`${scope}: exception path already exists`)
+  const text = records.get(entry.note)
+  if (text === undefined) problems.push(`${scope}: exception note does not exist or is not an implemented record`)
+  else if (!noteFilePaths(text).includes(entry.path)) problems.push(`${scope}: exception note does not mention path`)
+  return problems
+}
+
+/** Field and state problems of one exception entry, plus its suppression key when valid. */
+function notePathExceptionEntry(entry, label, records, exists) {
+  const fields = notePathExceptionFields(entry, label)
+  if (fields.problems?.length > 0 || fields.key === undefined) return { problems: fields.problems, key: null }
+  const problems = notePathExceptionStateProblems(fields, label, records, exists)
+  return { problems, key: problems.length === 0 ? fields.key : null }
 }
 
 /** Validate exception entries, returning the suppression keys and every problem. */
