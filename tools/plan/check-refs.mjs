@@ -9,70 +9,106 @@ import { GATES } from '../gates/graph.mjs'
 import { MODES } from '../gates/modes.mjs'
 import { PLAN_COMMANDS } from './cli.mjs'
 import { boundedQuote } from './format.mjs'
+
 const PLACEHOLDER = /[<>*$…]/u
-const MODE_GATE_SHAPE = /^[a-z][a-z0-9-]*$/u
+const SCRIPT_NAME = /[A-Za-z0-9:_.-]/u
+const COMMAND_NAME = /[a-z0-9-]/u
 const TEST_SUFFIXES = ['.test.mjs', '.test.js', '.test.ts', '.test.tsx']
-const EDGE_PUNCTUATION = /^[`"'([{]+|[`"')\]}.,;:!?，。、；：！？）】」』]+$/gu
+const QUOTES = new Set(["'", '"', '`'])
 const GATE_IDS = new Set(GATES.map((gate) => gate.id))
 const COMMANDS = new Set(PLAN_COMMANDS)
 const NPM_COMMAND = /\bnpm\s+(run(?=\s)|test(?![A-Za-z0-9:_-]))/gu
 const GATES_MARKER = /gates:/gu
 const TEST_PATH = /tests\/[A-Za-z0-9_./-]*/gu
-function stripPunctuation(text) {
-  return text.replace(EDGE_PUNCTUATION, '')
-}
-function tokenAt(line, start) {
+
+function skipSpace(line, start) {
   let pos = start
   while (pos < line.length && /\s/u.test(line[pos])) pos += 1
+  return pos
+}
+
+function skipQuote(line, start) {
+  return start < line.length && QUOTES.has(line[start]) ? start + 1 : start
+}
+
+function tokenAt(line, start) {
+  const pos = skipSpace(line, start)
   if (pos >= line.length) return null
   let end = pos
   while (end < line.length && !/\s/u.test(line[end])) end += 1
   return { raw: line.slice(pos, end), start: pos, end }
 }
-function afterSeparator(line, start) {
+
+function separatorEnd(line, start) {
   const separator = tokenAt(line, start)
-  if (separator === null || separator.raw !== '--') return null
-  return tokenAt(line, separator.end)
+  return separator !== null && separator.raw === '--' ? separator.end : null
 }
-function parseNpmScriptToken(line, start) {
+
+function readRawName(line, pos, pattern) {
+  let end = pos
+  while (end < line.length && pattern.test(line[end])) end += 1
+  if (end === pos || PLACEHOLDER.test(line[end] ?? '')) return null
+  const raw = line.slice(pos, end).replace(/[.:]+$/u, '')
+  return raw === '' ? null : { name: raw, end }
+}
+
+function readName(line, start, pattern, { quote = false } = {}) {
+  const pos = quote ? skipQuote(line, start) : start
+  if (pos >= line.length || PLACEHOLDER.test(line[pos])) return null
+  return readRawName(line, pos, pattern)
+}
+
+function parseNpmScript(line, start) {
   let pos = start
   let token = tokenAt(line, pos)
   while (token !== null && token.raw.startsWith('-')) {
     pos = token.end
     token = tokenAt(line, pos)
   }
-  if (token === null || PLACEHOLDER.test(token.raw)) return null
-  const name = stripPunctuation(token.raw)
-  return name === '' ? null : { name, after: token.end }
+  return readName(line, skipSpace(line, pos), SCRIPT_NAME, { quote: true })
 }
-function gatesRefs(line, lineNumber, index, after) {
-  const arg = afterSeparator(line, after)
-  if (arg === null) return [{ ref: { kind: 'npm-script', name: 'gates', text: 'npm run gates', line: lineNumber }, index }]
-  if (PLACEHOLDER.test(arg.raw)) return []
-  const word = stripPunctuation(arg.raw)
-  if (word === 'run') {
-    const gateToken = tokenAt(line, arg.end)
-    if (gateToken === null || PLACEHOLDER.test(gateToken.raw)) return []
-    const gate = stripPunctuation(gateToken.raw)
-    if (!MODE_GATE_SHAPE.test(gate)) return []
-    return [{ ref: { kind: 'gates', gate, text: `npm run gates -- run ${gate}`, line: lineNumber }, index }]
+
+function parseModeAlternatives(line, start) {
+  const names = []
+  let pos = skipSpace(line, start)
+  while (true) {
+    const current = readName(line, pos, COMMAND_NAME, { quote: true })
+    if (current === null) return null
+    names.push(current.name)
+    pos = current.end
+    if (line[pos] !== '|') return { names, end: pos }
+    pos = skipSpace(line, pos + 1)
   }
-  if (word.startsWith('-')) return [{ ref: { kind: 'npm-script', name: 'gates', text: 'npm run gates', line: lineNumber }, index }]
-  const parts = word.split('|')
-  if (!parts.every((part) => MODE_GATE_SHAPE.test(part))) return []
-  return parts.map((mode) => ({
+}
+
+function gatesRefs(line, lineNumber, index, after) {
+  const sepEnd = separatorEnd(line, after)
+  if (sepEnd === null) return [{ ref: { kind: 'npm-script', name: 'gates', text: 'npm run gates', line: lineNumber }, index }]
+  if (line[skipSpace(line, sepEnd)] === '-') {
+    return [{ ref: { kind: 'npm-script', name: 'gates', text: 'npm run gates', line: lineNumber }, index }]
+  }
+  const parsed = parseModeAlternatives(line, sepEnd)
+  if (parsed === null) return []
+  if (parsed.names.length === 1 && parsed.names[0] === 'run') {
+    const gate = readName(line, skipSpace(line, parsed.end), COMMAND_NAME, { quote: true })
+    if (gate === null) return []
+    return [{ ref: { kind: 'gates', gate: gate.name, text: `npm run gates -- run ${gate.name}`, line: lineNumber }, index }]
+  }
+  return parsed.names.map((mode) => ({
     ref: { kind: 'gates', mode, gate: null, text: `npm run gates -- ${mode}`, line: lineNumber },
     index,
   }))
 }
+
 function devPlanRefs(line, lineNumber, index, after) {
-  const arg = afterSeparator(line, after)
-  if (arg === null) return [{ ref: { kind: 'npm-script', name: 'dev:plan', text: 'npm run dev:plan', line: lineNumber }, index }]
-  if (PLACEHOLDER.test(arg.raw)) return []
-  const command = stripPunctuation(arg.raw)
-  if (!MODE_GATE_SHAPE.test(command)) return []
-  return [{ ref: { kind: 'dev-plan', command, text: `npm run dev:plan -- ${command}`, line: lineNumber }, index }]
+  const sepEnd = separatorEnd(line, after)
+  if (sepEnd === null) return [{ ref: { kind: 'npm-script', name: 'dev:plan', text: 'npm run dev:plan', line: lineNumber }, index }]
+  if (line[skipSpace(line, sepEnd)] === '-') return []
+  const command = readName(line, skipSpace(line, sepEnd), COMMAND_NAME, { quote: true })
+  if (command === null) return []
+  return [{ ref: { kind: 'dev-plan', command: command.name, text: `npm run dev:plan -- ${command.name}`, line: lineNumber }, index }]
 }
+
 function scanNpmCommands(line, lineNumber) {
   const refs = []
   NPM_COMMAND.lastIndex = 0
@@ -82,10 +118,10 @@ function scanNpmCommands(line, lineNumber) {
     if (match[1] === 'test') {
       refs.push({ ref: { kind: 'npm-script', name: 'test', text: 'npm test', line: lineNumber }, index })
     } else {
-      const parsed = parseNpmScriptToken(line, match.index + match[0].length)
+      const parsed = parseNpmScript(line, match.index + match[0].length)
       if (parsed !== null) {
-        if (parsed.name === 'gates') refs.push(...gatesRefs(line, lineNumber, index, parsed.after))
-        else if (parsed.name === 'dev:plan') refs.push(...devPlanRefs(line, lineNumber, index, parsed.after))
+        if (parsed.name === 'gates') refs.push(...gatesRefs(line, lineNumber, index, parsed.end))
+        else if (parsed.name === 'dev:plan') refs.push(...devPlanRefs(line, lineNumber, index, parsed.end))
         else refs.push({ ref: { kind: 'npm-script', name: parsed.name, text: `npm run ${parsed.name}`, line: lineNumber }, index })
       }
     }
@@ -93,52 +129,67 @@ function scanNpmCommands(line, lineNumber) {
   }
   return refs
 }
-function markerScanEnd(line, start) {
-  let end = start
-  while (end < line.length && /[A-Za-z0-9<>*$…/_-]/u.test(line[end])) end += 1
-  return end
+
+function parseMarker(line, pos, lineNumber) {
+  const mode = readName(line, pos, COMMAND_NAME, { quote: true })
+  if (mode === null) return null
+  if (line[mode.end] === '/') {
+    const gate = readName(line, mode.end + 1, COMMAND_NAME, { quote: true })
+    if (gate === null || line[gate.end] === '/') return null
+    return {
+      ref: { kind: 'gates-marker', mode: mode.name, gate: gate.name, text: `gates:${mode.name}/${gate.name}`, line: lineNumber },
+      end: gate.end,
+    }
+  }
+  return {
+    ref: { kind: 'gates-marker', mode: mode.name, gate: null, text: `gates:${mode.name}`, line: lineNumber },
+    end: mode.end,
+  }
 }
-function markerReference(raw, lineNumber) {
-  if (raw === '' || PLACEHOLDER.test(raw)) return null
-  const parts = raw.split('/')
-  if (parts.length > 2 || !parts.every((part) => MODE_GATE_SHAPE.test(part))) return null
-  return { kind: 'gates-marker', mode: parts[0], gate: parts[1] ?? null, text: `gates:${raw}`, line: lineNumber }
-}
+
 function scanGatesMarkers(line, lineNumber) {
   const refs = []
   GATES_MARKER.lastIndex = 0
   let match = GATES_MARKER.exec(line)
   while (match !== null) {
     const start = match.index
-    const end = markerScanEnd(line, start + match[0].length)
-    GATES_MARKER.lastIndex = end
+    const afterColon = start + match[0].length
     const insideWord = start > 0 && /[A-Za-z0-9_]/u.test(line[start - 1])
-    if (!insideWord) {
-      const ref = markerReference(line.slice(start + match[0].length, end), lineNumber)
-      if (ref !== null) refs.push({ ref, index: start })
+    if (insideWord) {
+      GATES_MARKER.lastIndex = afterColon
+    } else {
+      const parsed = parseMarker(line, afterColon, lineNumber)
+      if (parsed === null) {
+        GATES_MARKER.lastIndex = afterColon
+      } else {
+        refs.push({ ref: parsed.ref, index: start })
+        GATES_MARKER.lastIndex = parsed.end
+      }
     }
     match = GATES_MARKER.exec(line)
   }
   return refs
 }
+
 function scanTestPaths(line, lineNumber) {
   const refs = []
   TEST_PATH.lastIndex = 0
   let match = TEST_PATH.exec(line)
   while (match !== null) {
     const start = match.index
-    if (start > 0 && /[A-Za-z0-9_./-]/u.test(line[start - 1])) {
-      match = TEST_PATH.exec(line)
-      continue
-    }
-    const path = match[0].replace(/\.+$/u, '')
-    if (TEST_SUFFIXES.some((suffix) => path.endsWith(suffix))) {
-      refs.push({ ref: { kind: 'test-path', path, text: path, line: lineNumber }, index: start })
+    const previous = start > 0 ? line[start - 1] : ''
+    const next = line[start + match[0].length] ?? ''
+    if (!/[A-Za-z0-9_./-]/u.test(previous) && !PLACEHOLDER.test(next)) {
+      const path = match[0].replace(/\.+$/u, '')
+      if (TEST_SUFFIXES.some((suffix) => path.endsWith(suffix))) {
+        refs.push({ ref: { kind: 'test-path', path, text: path, line: lineNumber }, index: start })
+      }
     }
     match = TEST_PATH.exec(line)
   }
   return refs
 }
+
 /**
  * Extract every recognized reference from text, in line and column order.
  *
@@ -161,16 +212,20 @@ export function extractReferences(text) {
   }
   return refs
 }
+
 function factSet(value) {
   if (value instanceof Set) return value
   return new Set(Array.isArray(value) ? value : [])
 }
+
 function modeMissing(mode) {
   return `mode ${boundedQuote(mode)} 不存在`
 }
+
 function gateMissing(gate) {
   return `gate ${boundedQuote(gate)} 不存在`
 }
+
 function gatesReasons(ref, scripts) {
   const reasons = []
   if (!scripts.has('gates')) reasons.push('package.json 的 scripts 没有 "gates"')
@@ -182,6 +237,7 @@ function gatesReasons(ref, scripts) {
   if (!Object.hasOwn(MODES, ref.mode)) reasons.push(modeMissing(ref.mode))
   return reasons
 }
+
 function markerReasons(ref) {
   if (!Object.hasOwn(MODES, ref.mode)) return [modeMissing(ref.mode)]
   if (ref.gate === null || ref.gate === undefined) return []
@@ -191,12 +247,14 @@ function markerReasons(ref) {
   }
   return []
 }
+
 function devPlanReasons(ref, scripts) {
   const reasons = []
   if (!scripts.has('dev:plan')) reasons.push('package.json 的 scripts 没有 "dev:plan"')
   if (!COMMANDS.has(ref.command)) reasons.push(`dev:plan 命令 ${boundedQuote(ref.command)} 不存在`)
   return reasons
 }
+
 function reasonList(ref, scripts, existingPaths) {
   if (ref.kind === 'npm-script') {
     return scripts.has(ref.name) ? [] : [`package.json 的 scripts 没有 ${boundedQuote(ref.name)}`]
@@ -207,6 +265,7 @@ function reasonList(ref, scripts, existingPaths) {
   if (ref.kind === 'test-path' && !existingPaths.has(ref.path)) return ['合并后的树里没有这个文件']
   return []
 }
+
 /**
  * Check extracted references against the merged tree and current code.
  *

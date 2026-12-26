@@ -7,6 +7,9 @@ const NAME_TOKEN = /[A-Za-z0-9_$.\/@:-]+/gu
 const INDENT = /^[ \t]*/u
 const BLANK_RUN = /[ \t]+/gu
 const HAS_LETTER = /[A-Za-z]/u
+const DIGIT_START = /^[0-9]/u
+const SEGMENT_SPLIT = /[.:/@-]/u
+const LITERAL_NAMES = new Set(['true', 'false', 'null', 'undefined', 'NaN', 'Infinity'])
 const KEYWORDS = new Set([
   'await', 'break', 'case', 'catch', 'class', 'const', 'continue', 'debugger',
   'default', 'delete', 'do', 'else', 'enum', 'export', 'extends', 'false',
@@ -16,11 +19,13 @@ const KEYWORDS = new Set([
   'throw', 'true', 'try', 'typeof', 'undefined', 'var', 'void', 'while',
   'with', 'yield', 'async', 'Infinity', 'NaN',
 ])
+
 function toBytes(value) {
   if (Buffer.isBuffer(value)) return value
   if (value === undefined || value === null) return Buffer.alloc(0)
   return Buffer.from(value)
 }
+
 function isBinary(bytes) {
   if (bytes.includes(0)) return true
   try {
@@ -30,6 +35,7 @@ function isBinary(bytes) {
     return true
   }
 }
+
 function splitLine(line) {
   const indent = INDENT.exec(line)[0]
   const rest = line.slice(indent.length).replace(BLANK_RUN, ' ')
@@ -44,9 +50,11 @@ function splitLine(line) {
   other.push(rest.slice(last))
   return { indent, names, other }
 }
+
 function sameStrings(left, right) {
   return left.length === right.length && left.every((value, index) => value === right[index])
 }
+
 function compareText(file, oldText, newText) {
   const problems = []
   const pairs = []
@@ -82,7 +90,9 @@ function compareText(file, oldText, newText) {
   }
   return { problems, pairs }
 }
+
 const STATUS_REASONS = new Map([['A', '新增文件'], ['D', '删除文件'], ['T', '文件类型变化']])
+
 function entryProblem(entry) {
   const status = typeof entry.status === 'string' ? entry.status : ''
   if (status !== 'M' && !status.startsWith('R')) {
@@ -93,18 +103,38 @@ function entryProblem(entry) {
   if (entry.oldMode === '160000' || entry.newMode === '160000') return 'submodule 改动'
   return entry.oldMode !== entry.newMode ? '文件类型或权限变化' : null
 }
+
 function nameProblem(name) {
   if (!HAS_LETTER.test(name)) return '只由数字和标点组成'
   if (KEYWORDS.has(name)) return '是 JavaScript 关键字或字面量'
   return null
 }
-function collectPair(pair, problems, mapping, renames) {
+
+function significantSegments(name) {
+  return name.split(SEGMENT_SPLIT).filter((segment) => DIGIT_START.test(segment) || LITERAL_NAMES.has(segment))
+}
+
+function shapeProblems(pair) {
   const issues = []
   for (const [side, name] of [['旧名称', pair.oldName], ['新名称', pair.newName]]) {
     const problem = nameProblem(name)
     if (problem !== null) issues.push({ file: pair.file, line: pair.line, reason: `${side} ${JSON.stringify(name)} ${problem}` })
   }
-  const previous = mapping.get(pair.oldName)
+  return issues
+}
+
+function segmentProblem(pair) {
+  if (sameStrings(significantSegments(pair.oldName), significantSegments(pair.newName))) return null
+  return { file: pair.file, line: pair.line, reason: '数值或字面量变化' }
+}
+
+function pairIssues(pair, oldNames, previous) {
+  const issues = shapeProblems(pair)
+  const segment = segmentProblem(pair)
+  if (segment !== null) issues.push(segment)
+  if (oldNames.has(pair.newName)) {
+    issues.push({ file: pair.file, line: pair.line, reason: '名称互换或连锁改名，机器分不清' })
+  }
   if (previous !== undefined && previous !== pair.newName) {
     issues.push({
       file: pair.file,
@@ -112,25 +142,12 @@ function collectPair(pair, problems, mapping, renames) {
       reason: `同一旧名称 ${JSON.stringify(pair.oldName)} 同时改成 ${JSON.stringify(previous)} 和 ${JSON.stringify(pair.newName)}`,
     })
   }
-  if (issues.length > 0) {
-    problems.push(...issues)
-    return
-  }
-  if (previous === undefined) {
-    mapping.set(pair.oldName, pair.newName)
-    renames.push({ oldName: pair.oldName, newName: pair.newName })
-  }
+  return issues
 }
-/**
- * Evaluate naming-dimension diff entries against steps 1-6 of rule 20.
- *
- * @param {Array<{status: string, oldMode: string, newMode: string, oldPath: string, newPath: string, oldBytes?: Buffer, newBytes?: Buffer}>} entries
- * @returns {{ok: boolean, problems: Array<{file: string, line: number, reason: string}>, renames: Array<{oldName: string, newName: string}>}}
- */
-export function evaluateNamingEntries(entries) {
+
+function collectEntries(entries) {
   const problems = []
-  const mapping = new Map()
-  const renames = []
+  const pairs = []
   for (const entry of entries) {
     const file = entry.newPath ?? entry.oldPath ?? ''
     const problem = entryProblem(entry)
@@ -147,7 +164,39 @@ export function evaluateNamingEntries(entries) {
     }
     const compared = compareText(file, oldBytes.toString('utf8'), newBytes.toString('utf8'))
     problems.push(...compared.problems)
-    for (const pair of compared.pairs) collectPair(pair, problems, mapping, renames)
+    pairs.push(...compared.pairs)
   }
+  return { problems, pairs }
+}
+
+function validatePairs(pairs, problems, mapping, renames) {
+  const oldNames = new Set(pairs.map((pair) => pair.oldName))
+  for (const pair of pairs) {
+    const previous = mapping.get(pair.oldName)
+    const issues = pairIssues(pair, oldNames, previous)
+    if (issues.length > 0) {
+      problems.push(...issues)
+      continue
+    }
+    if (previous === undefined) {
+      mapping.set(pair.oldName, pair.newName)
+      renames.push({ oldName: pair.oldName, newName: pair.newName })
+    }
+  }
+}
+
+/**
+ * Evaluate naming-dimension diff entries against steps 1-6 of rule 20.
+ *
+ * @param {Array<{status: string, oldMode: string, newMode: string, oldPath: string, newPath: string, oldBytes?: Buffer, newBytes?: Buffer}>} entries
+ * @returns {{ok: boolean, problems: Array<{file: string, line: number, reason: string}>, renames: Array<{oldName: string, newName: string}>}}
+ */
+export function evaluateNamingEntries(entries) {
+  const problems = []
+  const mapping = new Map()
+  const renames = []
+  const collected = collectEntries(entries)
+  problems.push(...collected.problems)
+  validatePairs(collected.pairs, problems, mapping, renames)
   return { ok: problems.length === 0, problems, renames }
 }

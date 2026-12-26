@@ -107,6 +107,20 @@ test('rules 17-18: recognition rejects placeholders and trims punctuation while 
     'npm run x$y gates:<mode> gates:<mode>/<gate> gates:pr/… tests/<name>.test.mjs tests/*.test.mjs tests/$x.test.mjs',
   ].join('\n')), [])
 })
+test('rules 17-18: names end at the first non-name character and keep adjacent references apart', () => {
+  const one = (text) => extractReferences(text).map((ref) => ref.text)
+  assert.deepEqual(one('运行 npm run build，然后看结果'), ['npm run build'])
+  assert.deepEqual(one('`npm run build`和'), ['npm run build'])
+  assert.deepEqual(one('先 npm run gates -- quick，再推送'), ['npm run gates -- quick'])
+  assert.deepEqual(one('npm run dev:plan -- validate通过'), ['npm run dev:plan -- validate'])
+  assert.deepEqual(one('npm run a&&npm run b'), ['npm run a', 'npm run b'])
+  assert.deepEqual(one('npm run a/npm run b'), ['npm run a', 'npm run b'])
+  assert.deepEqual(one('npm run a；npm run b'), ['npm run a', 'npm run b'])
+  assert.deepEqual(one('npm run "build" npm run \'lint\' npm run `check:typescript`'), ['npm run build', 'npm run lint', 'npm run check:typescript'])
+  const modes = extractReferences('npm run gates -- quick|pr')
+  assert.deepEqual(modes.map((ref) => ref.mode), ['quick', 'pr'])
+  assert.deepEqual(extractReferences('npm run dev:<name> npm run build$foo npm run build… npm run gates -- quick$ gates:pr…'), [])
+})
 test('rules 17-18: every reference form has an existing and a missing case', () => {
   const facts = {
     scripts: new Set(['build', 'test', 'gates', 'dev:plan']),
@@ -227,6 +241,8 @@ test('rule 20: identifier renames, file renames, and same-name local edits pass'
     naming('const a = 1\nconst b = 2\n', 'const x = 1\nconst b = 2\n'),
   ]).ok, true)
   assert.equal(evaluateNamingEntries([naming('const  x = 1\n', 'const x = 1\n')]).ok, true)
+  assert.equal(evaluateNamingEntries([naming('const x = check-import\n', 'const x = check-imports\n')]).ok, true)
+  assert.equal(evaluateNamingEntries([naming('const p = docs/v1/a\n', 'const p = docs/v2/a\n')]).ok, true)
   assert.equal(evaluateNamingEntries([
     naming('', '', { status: 'R100', oldPath: 'a.bin', newPath: 'b.bin', oldBytes: Buffer.from([0, 1]), newBytes: Buffer.from([0, 1]) }),
   ]).ok, true)
@@ -239,6 +255,13 @@ test('rule 20: every forbidden content, entry, and mapping change fails with a r
     ['indent changed', [naming('  const x = 1\n', '\tconst x = 1\n')], /缩进不同/u],
     ['operator changed', [naming('const x = a + b\n', 'const x = a * b\n')], /其他字符不同/u],
     ['name count changed', [naming('const x = a + b\n', 'const x = a - b\n')], /名称数量不同/u],
+    ['object number change', [naming('const x = {timeout:300}\n', 'const x = {timeout:600}\n')], /数值或字面量变化/u],
+    ['object literal change', [naming('const x = {ok:true}\n', 'const x = {ok:false}\n')], /数值或字面量变化/u],
+    ['ternary literal swap', [naming('const y = a?true:false\n', 'const y = a?false:true\n')], /数值或字面量变化/u],
+    ['numeric suffix change', [naming('const d = y-1\n', 'const d = y-2\n')], /数值或字面量变化/u],
+    ['version change', [naming('const v = left@1.2.3\n', 'const v = left@2.0.0\n')], /数值或字面量变化/u],
+    ['name swap', [naming('f(a, b)\n', 'f(b, a)\n')], /名称互换或连锁改名，机器分不清/u],
+    ['rename chain', [naming('const a = 1\nconst b = 2\n', 'const b = 1\nconst c = 2\n')], /名称互换或连锁改名，机器分不清/u],
     ['same old two new', [
       naming('const a = 1\n', 'const b = 1\n'),
       naming('const a = 2\n', 'const c = 2\n', { oldPath: 'b.mjs', newPath: 'b.mjs' }),
@@ -271,6 +294,31 @@ test('rule 20: the check reports only rule 20 and the warning caps at twenty pai
   const warning = pass.warnings.find((entry) => entry.rule === 20)
   assert.ok(warning)
   assert.match(warning.message, /另有 2 对未列出/u)
+})
+test('rules 17, 18, and 20 cap itemized failures at ten with a remaining count', () => {
+  const acceptance = Array.from({ length: 12 }, (_, index) => `npm run missing${String(index)}`)
+  const r17 = evaluatePlanCheck(pairInput({ acceptance }, ['.plan/PT.lock.json'], {
+    refFacts: { scripts: new Set(), existingPaths: new Set() },
+  }))
+  assertOnlyRule(r17, 17)
+  assert.equal(r17.errors.length, 10)
+  assert.match(r17.errors[9].message, /另有 2 条/u)
+  const skillText = acceptance.join('\n')
+  const r18 = evaluatePlanCheck(pairInput({}, ['.plan/PT.lock.json'], {
+    skillFiles: [{ path: '.agents/skills/demo/SKILL.md', text: skillText }],
+    refFacts: { scripts: new Set(), existingPaths: new Set() },
+  }))
+  assertOnlyRule(r18, 18)
+  assert.equal(r18.errors.length, 10)
+  assert.match(r18.errors[9].message, /另有 2 条/u)
+  const oldLine = Array.from({ length: 12 }, (_, index) => `a.${String(index + 1)}`).join(' ')
+  const newLine = Array.from({ length: 12 }, (_, index) => `a.${String(index + 101)}`).join(' ')
+  const r20 = evaluatePlanCheck(pairInput({ dimension: 'naming' }, ['.plan/PT.lock.json'], {
+    namingEntries: [naming(`${oldLine}\n`, `${newLine}\n`)],
+  }))
+  assertOnlyRule(r20, 20)
+  assert.equal(r20.errors.length, 10)
+  assert.match(r20.errors[9].message, /另有 2 条/u)
 })
 // --- real git: shallow-clone merges for rules 17, 18, and 20 ----------------
 function git(args, cwd, options = {}) {

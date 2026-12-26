@@ -432,6 +432,13 @@ function applyRule16(result, target, input, base, entries) {
   if (missing.length > 0) failRule(result, 16, formatRule16Message(target.key, sensitive, missing))
 }
 
+function failRuleMessages(result, rule, messages) {
+  const shown = messages.slice(0, MAX_REPORTED_DIFFS)
+  const rest = messages.length - shown.length
+  if (rest > 0) shown[shown.length - 1] = `${shown[shown.length - 1]}；另有 ${String(rest)} 条失败未列出`
+  for (const message of shown) failRule(result, rule, message)
+}
+
 function applyRule17(result, target, input) {
   const refs = []
   target.acceptance.forEach((item, index) => {
@@ -445,9 +452,10 @@ function applyRule17(result, target, input) {
     })
     return
   }
-  for (const missing of checkReferences(refs, input.refFacts)) {
-    failRule(result, 17, `规则 17：目标 Task ${boundedQuote(target.key)} 的 acceptance 第 ${missing.ref.acceptanceIndex} 条引用的 ${boundedQuote(missing.ref.text)} 不存在：${missing.reasons.join('；')}；下一步：改掉这个引用，或补上对应的脚本、gate、命令或测试文件`)
-  }
+  const messages = checkReferences(refs, input.refFacts).map((missing) => (
+    `规则 17：目标 Task ${boundedQuote(target.key)} 的 acceptance 第 ${missing.ref.acceptanceIndex} 条引用的 ${boundedQuote(missing.ref.text)} 不存在：${missing.reasons.join('；')}；下一步：改掉这个引用，或补上对应的脚本、gate、命令或测试文件`
+  ))
+  failRuleMessages(result, 17, messages)
 }
 
 function applyRule18(result, input) {
@@ -455,10 +463,10 @@ function applyRule18(result, input) {
   for (const file of input.skillFiles ?? []) {
     for (const ref of extractReferences(file.text)) refs.push({ ...ref, skillPath: file.path })
   }
-  for (const missing of checkReferences(refs, input.refFacts)) {
-    const ref = missing.ref
-    failRule(result, 18, `规则 18：skill 文件 ${boundedQuote(ref.skillPath)} 第 ${ref.line} 行的引用 ${boundedQuote(ref.text)} 不存在：${missing.reasons.join('；')}；下一步：修正 skill 里的引用，或补上对应的脚本、gate、命令或测试文件`)
-  }
+  const messages = checkReferences(refs, input.refFacts).map((missing) => (
+    `规则 18：skill 文件 ${boundedQuote(missing.ref.skillPath)} 第 ${missing.ref.line} 行的引用 ${boundedQuote(missing.ref.text)} 不存在：${missing.reasons.join('；')}；下一步：修正 skill 里的引用，或补上对应的脚本、gate、命令或测试文件`
+  ))
+  failRuleMessages(result, 18, messages)
 }
 
 function formatNamingWarning(renames) {
@@ -479,9 +487,10 @@ function applyRule20(result, target, input, key) {
     entries.filter((entry) => entry.oldPath !== snapshotPath && entry.newPath !== snapshotPath),
   )
   if (!checked.ok) {
-    for (const problem of checked.problems) {
-      failRule(result, 20, `规则 20：${boundedQuote(problem.file)} 第 ${problem.line} 行：${problem.reason}；下一步：naming 维度只允许改名并同步更新引用`)
-    }
+    const messages = checked.problems.map((problem) => (
+      `规则 20：${boundedQuote(problem.file)} 第 ${problem.line} 行：${problem.reason}；下一步：naming 维度只允许改名并同步更新引用`
+    ))
+    failRuleMessages(result, 20, messages)
     return
   }
   result.warnings.push({ rule: 20, code: 'naming_renames', message: formatNamingWarning(checked.renames) })
