@@ -494,27 +494,46 @@ function pathState(probe) {
   return probe
 }
 
+/** Whether one resolved path stays inside a root directory. */
+function isInsideRepo(rootDir, fullPath) {
+  const rel = relative(rootDir, fullPath)
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
+}
+
+/** Whether a filesystem error means the candidate path does not exist. */
+function isMissingError(error) {
+  const code = /** @type {{ code?: string }} */ (error).code
+  return code === 'ENOENT' || code === 'ENOTDIR'
+}
+
+/** The real path of a candidate, or null when it does not exist. */
+function realPathOrNull(fullPath) {
+  try {
+    return realpathSync(fullPath)
+  } catch (error) {
+    if (isMissingError(error)) return null
+    throw error
+  }
+}
+
+/** Whether an existing real path is a regular file. */
+function existingPathState(fullPath) {
+  try {
+    return statSync(fullPath).isFile() ? 'file' : 'not-file'
+  } catch (error) {
+    if (isMissingError(error)) return 'missing'
+    throw error
+  }
+}
+
 /** Repository path state: file inside the repo, missing, not a file, or escaping. */
 function notePathState(rootDir, rel) {
   const resolved = resolve(rootDir, rel)
-  const lexical = relative(rootDir, resolved)
-  if (lexical === '' || lexical.startsWith('..') || isAbsolute(lexical)) return 'outside'
-  const realRoot = realpathSync(rootDir)
-  let real
-  try {
-    real = realpathSync(resolved)
-  } catch (error) {
-    if (/** @type {{ code?: string }} */ (error).code === 'ENOENT' || /** @type {{ code?: string }} */ (error).code === 'ENOTDIR') return 'missing'
-    throw error
-  }
-  const resolvedRel = relative(realRoot, real)
-  if (resolvedRel === '' || resolvedRel.startsWith('..') || isAbsolute(resolvedRel)) return 'outside'
-  try {
-    return statSync(real).isFile() ? 'file' : 'not-file'
-  } catch (error) {
-    if (/** @type {{ code?: string }} */ (error).code === 'ENOENT' || /** @type {{ code?: string }} */ (error).code === 'ENOTDIR') return 'missing'
-    throw error
-  }
+  if (!isInsideRepo(rootDir, resolved)) return 'outside'
+  const real = realPathOrNull(resolved)
+  if (real === null) return 'missing'
+  if (!isInsideRepo(realpathSync(rootDir), real)) return 'outside'
+  return existingPathState(real)
 }
 
 /** State problems of a shape-valid exception entry. */
@@ -558,6 +577,25 @@ function notePathExceptionProblems(exceptions, records, exists) {
   return { problems, allowed }
 }
 
+/** The diagnostic for one candidate path, or null when it is valid or exempt. */
+function notePathProblem(entryPath, path, state, allowed) {
+  if (state === 'file') return null
+  if (state === 'missing' && allowed.has(`${entryPath}\0${path}`)) return null
+  if (state === 'missing') return `${entryPath}: backtick repository path does not exist: ${path}`
+  if (state === 'outside') return `${entryPath}: backtick repository path escapes the repository: ${path}`
+  return `${entryPath}: backtick repository path is not a file: ${path}`
+}
+
+/** Every candidate path problem in one note. */
+function noteEntryPathProblems(entry, allowed, exists) {
+  const problems = []
+  for (const path of noteFilePaths(entry.text)) {
+    const problem = notePathProblem(entry.path, path, pathState(exists(path)), allowed)
+    if (problem !== null) problems.push(problem)
+  }
+  return problems
+}
+
 /**
  * Path problems over implemented notes: every inline-code repository path must
  * exist unless an exception pins this note-path pair with a reason.
@@ -565,7 +603,7 @@ function notePathExceptionProblems(exceptions, records, exists) {
  * @param {object} input Validation input.
  * @param {Array<{path: string, text: string}>} input.entries Implemented notes.
  * @param {unknown} input.catalog Parsed exception catalog.
- * @param {(path: string) => boolean} input.exists Repo-relative path probe.
+ * @param {(path: string) => boolean | string} input.exists Repo-relative path probe.
  * @returns {string[]} One message per missing path or invalid exception.
  */
 export function notePathErrors({ entries, catalog, exists }) {
@@ -573,16 +611,7 @@ export function notePathErrors({ entries, catalog, exists }) {
   if (catalogProblems.length > 0) return catalogProblems
   const records = new Map(entries.map((entry) => [entry.path, entry.text]))
   const { problems, allowed } = notePathExceptionProblems(catalog.exceptions, records, exists)
-  for (const entry of entries) {
-    for (const path of noteFilePaths(entry.text)) {
-      const state = pathState(exists(path))
-      if (state === 'file') continue
-      if (state === 'missing' && allowed.has(`${entry.path}\0${path}`)) continue
-      if (state === 'missing') problems.push(`${entry.path}: backtick repository path does not exist: ${path}`)
-      else if (state === 'outside') problems.push(`${entry.path}: backtick repository path escapes the repository: ${path}`)
-      else problems.push(`${entry.path}: backtick repository path is not a file: ${path}`)
-    }
-  }
+  for (const entry of entries) problems.push(...noteEntryPathProblems(entry, allowed, exists))
   return problems
 }
 
