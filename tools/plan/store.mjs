@@ -20,6 +20,12 @@
  *
  * Caller authority for `recordSnapshot` (who may set the authoritative plan key
  * and snapshot checksum) belongs to the PT2 lease contract, not this module.
+ *
+ * Index splits the finish check deliberately: task-branch hooks (PT4/PT6) write
+ * finish into the snapshot and plan-check (PT3) enforces it in CI. The
+ * coordinator's local snapshot only gains finish after the merge result is
+ * pulled, so a done Task with a merges row and no finish is a warning, while a
+ * done Task without a merges row stays an error.
  */
 import Database from 'better-sqlite3'
 import { createHash } from 'node:crypto'
@@ -35,7 +41,7 @@ const { EMPTY_PROJECTION, projectEvents } = await import(
   new URL('../../src/domains/plan/index.ts', import.meta.url).href
 )
 
-export const STORE_SCHEMA_VERSION = 3
+export const STORE_SCHEMA_VERSION = 4
 
 const GENESIS_HASH = '0'.repeat(64)
 const GENESIS_HEAD_TEXT = canonicalJson({ seq: 0, hash: GENESIS_HASH })
@@ -195,6 +201,66 @@ CREATE TRIGGER reviews_no_delete BEFORE DELETE ON reviews
 BEGIN
   SELECT RAISE(ABORT, 'reviews are append-only');
 END;
+`
+
+const SCHEMA_V4 = `
+CREATE TABLE gates (
+  gate_id TEXT PRIMARY KEY,
+  task_id TEXT,
+  question TEXT NOT NULL,
+  options_json TEXT NOT NULL,
+  opened_by TEXT NOT NULL,
+  opened_at TEXT NOT NULL,
+  answer TEXT,
+  answered_by TEXT,
+  answered_at TEXT
+) STRICT;
+CREATE TRIGGER gates_no_delete BEFORE DELETE ON gates
+BEGIN
+  SELECT RAISE(ABORT, 'gates cannot be deleted');
+END;
+CREATE TRIGGER gates_answer_once BEFORE UPDATE ON gates
+WHEN OLD.answer IS NOT NULL
+  OR NEW.gate_id IS NOT OLD.gate_id
+  OR NEW.task_id IS NOT OLD.task_id
+  OR NEW.question IS NOT OLD.question
+  OR NEW.options_json IS NOT OLD.options_json
+  OR NEW.opened_by IS NOT OLD.opened_by
+  OR NEW.opened_at IS NOT OLD.opened_at
+  OR NEW.answer IS NULL
+  OR NEW.answered_by IS NULL
+  OR NEW.answered_at IS NULL
+BEGIN
+  SELECT RAISE(ABORT, 'gates only allow one answer update');
+END;
+CREATE TABLE merges (
+  task_id TEXT PRIMARY KEY,
+  submission_seq INTEGER NOT NULL CHECK (submission_seq >= 1),
+  pr INTEGER NOT NULL CHECK (pr >= 1),
+  head TEXT NOT NULL,
+  merge_commit TEXT NOT NULL,
+  merged_at TEXT NOT NULL,
+  merged_event_seq INTEGER NOT NULL
+) STRICT;
+CREATE TRIGGER merges_no_update BEFORE UPDATE ON merges
+BEGIN
+  SELECT RAISE(ABORT, 'merges are append-only');
+END;
+CREATE TRIGGER merges_no_delete BEFORE DELETE ON merges
+BEGIN
+  SELECT RAISE(ABORT, 'merges cannot be deleted');
+END;
+CREATE TABLE merge_intents (
+  task_id TEXT PRIMARY KEY,
+  intent_id TEXT NOT NULL,
+  pr INTEGER NOT NULL CHECK (pr >= 1),
+  head TEXT NOT NULL,
+  review_marker TEXT NOT NULL,
+  review_submitted_at TEXT NOT NULL,
+  plan_session TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  idempotency_key TEXT
+) STRICT;
 `
 
 class StoreError extends Error {
@@ -545,6 +611,17 @@ const MIGRATIONS = [
       `).run(String(lastSeq))
     },
   }),
+  Object.freeze({
+    version: 4,
+    apply(db) {
+      db.exec(SCHEMA_V4)
+      const lastSeq = db.prepare('SELECT COALESCE(MAX(seq), 0) AS last FROM events').get().last
+      db.prepare(`
+        INSERT INTO meta (key, value) VALUES ('merge_rows_after_seq', ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+      `).run(String(lastSeq))
+    },
+  }),
 ]
 
 function schemaVersionError(version, label = 'database schema version') {
@@ -617,6 +694,19 @@ export function openReadOnlyStore(dbPath) {
   try {
     db.pragma('busy_timeout = 5000')
     db.pragma('foreign_keys = ON')
+    return db
+  } catch (error) {
+    db.close()
+    throw error
+  }
+}
+
+/** Open a read-only store after checking it matches the current schema version. */
+export function openCurrentReadOnlyStore(dbPath) {
+  const db = openReadOnlyStore(dbPath)
+  try {
+    const version = db.pragma('user_version', { simple: true })
+    if (version !== STORE_SCHEMA_VERSION) throw schemaVersionError(version)
     return db
   } catch (error) {
     db.close()
@@ -1075,35 +1165,76 @@ export function readTaskStatuses(dbPath) {
   }
 }
 
-function readTaskShowStatesLocked(db) {
-  const version = currentVersion(db)
-  if (version !== STORE_SCHEMA_VERSION) throw schemaVersionError(version)
+function gateSortNumber(gateId) {
+  const match = /^G([1-9]\d*)$/u.exec(gateId)
+  return match === null ? Number.MAX_SAFE_INTEGER : Number(match[1])
+}
+function readShowTaskStates(db) {
   const states = new Map()
-  const latestSeq = new Map()
   for (const row of db.prepare('SELECT task_id, status FROM task_state ORDER BY task_id').all()) {
-    states.set(row.task_id, { status: row.status, head: null, verdict: null })
+    states.set(row.task_id, { status: row.status, head: null, verdict: null, pr: null, mergeCommit: null })
   }
+  return states
+}
+function applyShowSubmissions(db, states, latestSeq) {
   for (const row of db.prepare('SELECT task_id, seq, head FROM submissions ORDER BY task_id, seq').all()) {
     const entry = states.get(row.task_id)
-    if (entry !== undefined) {
-      entry.head = row.head
-      latestSeq.set(row.task_id, row.seq)
-    }
+    if (entry === undefined) continue
+    entry.head = row.head
+    latestSeq.set(row.task_id, row.seq)
   }
+}
+function applyShowReviews(db, states, latestSeq) {
   for (const row of db.prepare('SELECT task_id, seq, verdict FROM reviews ORDER BY task_id, seq').all()) {
     const entry = states.get(row.task_id)
     if (entry !== undefined && latestSeq.get(row.task_id) === row.seq) entry.verdict = row.verdict
   }
-  return states
+}
+function applyShowMerges(db, states) {
+  for (const row of db.prepare('SELECT task_id, pr, merge_commit FROM merges ORDER BY task_id').all()) {
+    const entry = states.get(row.task_id)
+    if (entry === undefined) continue
+    entry.pr = row.pr
+    entry.mergeCommit = row.merge_commit
+  }
+}
+function showGateOptions(text) {
+  try {
+    const parsed = JSON.parse(text)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+function readOpenGateShowStates(db) {
+  const gates = db.prepare(`
+    SELECT gate_id, task_id, question, options_json, opened_by, opened_at
+    FROM gates WHERE answer IS NULL
+  `).all().map((row) => ({
+    gateId: row.gate_id, taskId: row.task_id, question: row.question,
+    options: showGateOptions(row.options_json), openedBy: row.opened_by, openedAt: row.opened_at,
+  }))
+  gates.sort((left, right) => gateSortNumber(left.gateId) - gateSortNumber(right.gateId))
+  return gates
+}
+function readTaskShowStatesLocked(db) {
+  const version = currentVersion(db)
+  if (version !== STORE_SCHEMA_VERSION) throw schemaVersionError(version)
+  const states = readShowTaskStates(db)
+  const latestSeq = new Map()
+  applyShowSubmissions(db, states, latestSeq)
+  applyShowReviews(db, states, latestSeq)
+  applyShowMerges(db, states)
+  return { tasks: states, gates: readOpenGateShowStates(db) }
 }
 
 /**
- * Read each task's status plus its latest submission head and the verdict for
- * that submission (null when it has no review yet), read-only, without
+ * Read each task's status, latest submission head, verdict for that submission
+ * (null before a review), merge record, and unanswered gates read-only, without
  * migrating or writing.
  *
  * @param {string} dbPath Existing SQLite database path.
- * @returns {Map<string, { status: string, head: string | null, verdict: string | null }>}
+ * @returns {{ tasks: Map<string, { status: string, head: string | null, verdict: string | null, pr: number | null, mergeCommit: string | null }>, gates: object[] }}
  */
 export function readTaskShowStates(dbPath) {
   const db = openReadOnlyStore(dbPath)
@@ -1226,10 +1357,16 @@ function finishBeforeDone(status, finish) {
   return finish !== null && status !== 'done'
 }
 
-function finishIssues(task, status) {
+function finishIssues(task, status, merged) {
   const finish = task.finish ?? null
   const path = `$.tasks[${task.key}]`
   if (doneWithoutFinish(status, finish)) {
+    if (merged) {
+      return [issueData(
+        'warning', 'finish_not_in_snapshot', path,
+        'task is done and has a merge record, but the local snapshot has no finish yet; pull the merge result into the snapshot',
+      )]
+    }
     return [issueData('error', 'done_without_finish', path, 'task is done in task_state but snapshot has no finish')]
   }
   if (cancelledWithFinish(status, finish)) {
@@ -1241,11 +1378,15 @@ function finishIssues(task, status) {
   return []
 }
 
-function checkFinish(snapshot, projection, issues) {
+function mergedTaskIds(db) {
+  return new Set(db.prepare('SELECT task_id FROM merges').all().map((row) => row.task_id))
+}
+
+function checkFinish(snapshot, projection, issues, merged) {
   const tasks = [...snapshot.tasks].sort((left, right) => compareCodePoints(left.key, right.key))
   for (const task of tasks) {
     const state = projection.tasks.get(task.key)
-    if (state !== undefined) issues.push(...finishIssues(task, state.status))
+    if (state !== undefined) issues.push(...finishIssues(task, state.status, merged.has(task.key)))
   }
 }
 
@@ -1296,7 +1437,7 @@ function verifyProjectionState(snapshot, db, log, issues) {
   compareState(db, projection, issues)
   checkMeta(db, snapshot, issues)
   checkTaskSet(db, snapshot, issues)
-  checkFinish(snapshot, projection, issues)
+  checkFinish(snapshot, projection, issues, mergedTaskIds(db))
 }
 
 function outcomeFromIssues(issues) {

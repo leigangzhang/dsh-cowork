@@ -112,6 +112,7 @@ export function runtimeDbPath(cwd, key, dbOption, resolveCheckoutRoot = mainChec
   return resolve(resolveCheckoutRoot(cwd), '.dsh-cowork', 'plan', `${key}.db`)
 }
 const LEASE_ACTIONS = new Set(['acquire', 'renew', 'release', 'revoke', 'show'])
+export const GATE_ACTIONS = new Set(['open', 'answer', 'list'])
 const WORKFLOW_COMMANDS = new Set(['dispatch', 'done', 'review'])
 const OPTION_FIELDS = new Map(Object.entries({
   '--scope': 'scope', '--session': 'session', '--generation': 'generation',
@@ -119,12 +120,15 @@ const OPTION_FIELDS = new Map(Object.entries({
   '--plan-session': 'planSession', '--plan-generation': 'planGeneration',
   '--task': 'taskId', '--head': 'head', '--base': 'base', '--verdict': 'verdict',
   '--model': 'model', '--reviewer-session': 'reviewerSession', '--review-url': 'reviewUrl',
+  '--question': 'question', '--option': 'options', '--gate': 'gateId', '--answer': 'answer',
+  '--by': 'answeredBy', '--pr': 'pr', '--reason': 'reason',
 }))
 const OPTION_FLAGS = new Map([...OPTION_FIELDS].map(([flag, field]) => [field, flag]))
 const INITIAL_OPTIONS = {
   json: false, scope: null, session: null, generation: null, ttlMinutes: null,
   planSession: null, planGeneration: null, idempotencyKey: null, taskId: null,
   head: null, base: null, verdict: null, model: null, reviewerSession: null, reviewUrl: null,
+  question: null, options: null, gateId: null, answer: null, answeredBy: null, pr: null, reason: null,
 }
 function parsePositiveInteger(text, label) {
   const value = Number(text)
@@ -169,6 +173,8 @@ const OPTION_PARSERS = new Map([
   ['planSession', identity], ['planGeneration', (value) => parsePositiveInteger(value, '--plan-generation')],
   ['taskId', identity], ['head', identity], ['base', identity], ['verdict', identity],
   ['model', identity], ['reviewerSession', identity], ['reviewUrl', identity],
+  ['question', identity], ['options', identity], ['gateId', identity], ['answer', identity],
+  ['answeredBy', identity], ['pr', (value) => parsePositiveInteger(value, '--pr')], ['reason', identity],
 ])
 const LEASE_ALLOWED_FIELDS = Object.freeze({
   acquire: new Set(['scope', 'session', 'ttlMinutes', 'planSession', 'planGeneration', 'idempotencyKey']),
@@ -185,7 +191,7 @@ const WORKFLOW_ALLOWED_FIELDS = Object.freeze({
     'planSession', 'planGeneration', 'idempotencyKey',
   ]),
 })
-function collectOptions(rest) {
+export function collectOptions(rest) {
   const state = { ...INITIAL_OPTIONS }
   for (let index = 0; index < rest.length; index += 1) {
     const argument = rest[index]
@@ -199,17 +205,23 @@ function collectOptions(rest) {
     if (field === undefined) throw new Error(`未知选项: ${argument}`)
     const { value, consumed } = parseOptionValue(rest, index, name)
     index += consumed - 1
-    state[field] = OPTION_PARSERS.get(field)(value)
+    const parsed = OPTION_PARSERS.get(field)(value)
+    if (field === 'options') {
+      if (state.options === null) state.options = []
+      state.options.push(parsed)
+    } else {
+      state[field] = parsed
+    }
   }
   return state
 }
-function rejectUnexpectedOptions(label, allowed, state) {
+export function rejectUnexpectedOptions(label, allowed, state) {
   for (const [field, value] of Object.entries(state)) {
     if (field === 'json' || value === null) continue
     if (!allowed.has(field)) throw new Error(`${label} 不接受 ${OPTION_FLAGS.get(field)}`)
   }
 }
-function requireFlag(value, flag, label) {
+export function requireFlag(value, flag, label) {
   if (value === null || value === '') throw new Error(`${label} 需要 ${flag}`)
 }
 function requireLeaseScope(action, state) {
@@ -285,13 +297,16 @@ export function parseWorkflowArgs(command, rest) {
   }
 }
 export function isWriteCommand(command) {
-  return command === 'lease' || WORKFLOW_COMMANDS.has(command)
+  return command === 'lease' || command === 'gate' || command === 'merge' || command === 'merge.abandon'
+    || command === 'reopen' || WORKFLOW_COMMANDS.has(command)
 }
-function writeJson(payload, stdout) {
+export function writeJson(payload, stdout) {
   stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
 }
 function commandName(parsed) {
-  return parsed.command === 'lease' ? `lease.${parsed.action}` : parsed.command
+  if (parsed.command === 'lease') return `lease.${parsed.action}`
+  if (parsed.command === 'gate') return `gate.${parsed.action}`
+  return parsed.command
 }
 function writeErrorPayload(parsed, error) {
   const payload = { ok: false, command: commandName(parsed), code: error.code, message: error.message }
@@ -307,11 +322,13 @@ function reportJsonError(command, error, fallbackCode, io) {
   const code = typeof error?.code === 'string' ? error.code : fallbackCode
   writeJson({ ok: false, command, code, message: error.message }, io.stdout)
 }
+const JSON_PREFIXED_ACTIONS = new Map([['lease', LEASE_ACTIONS], ['gate', GATE_ACTIONS], ['merge', new Set(['abandon'])]])
+const JSON_PLAIN_COMMANDS = new Set(['merge', 'reopen', ...WORKFLOW_COMMANDS])
 function writeJsonTarget(argv) {
   if (!argv.includes('--json')) return null
-  if (argv[0] === 'lease' && LEASE_ACTIONS.has(argv[1])) return `lease.${argv[1]}`
-  if (WORKFLOW_COMMANDS.has(argv[0])) return argv[0]
-  return null
+  const actions = JSON_PREFIXED_ACTIONS.get(argv[0])
+  if (actions?.has(argv[1])) return `${argv[0]}.${argv[1]}`
+  return JSON_PLAIN_COMMANDS.has(argv[0]) ? argv[0] : null
 }
 export function reportWriteParseError(argv, error, io) {
   const command = writeJsonTarget(argv)
@@ -383,9 +400,13 @@ const WORKFLOW_METHODS = new Map([
   ['done', 'submitDone'],
   ['review', 'recordReview'],
 ])
+const PLAN_SNAPSHOT_COMMANDS = new Set(['merge', 'merge.abandon', 'reopen', 'dispatch', 'review'])
 function needsSnapshot(parsed) {
   if (parsed.command === 'lease') return parsed.scopeInfo.scope === 'plan' && parsed.action !== 'release'
-  return parsed.command === 'dispatch' || parsed.command === 'review'
+  if (parsed.command === 'gate') {
+    return parsed.action === 'answer' || parsed.action === 'open' && parsed.taskId === null
+  }
+  return PLAN_SNAPSHOT_COMMANDS.has(parsed.command)
 }
 function loadWriteSnapshot(write, root, parsed) {
   if (!needsSnapshot(parsed)) return { snapshot: null, failure: null, warnings: [] }
@@ -434,7 +455,7 @@ function reportWriteError(write, parsed, error, io) {
   if (error instanceof write.PlanWriteError) {
     if (parsed.json) writeJson(writeErrorPayload(parsed, error), io.stdout)
     else io.stderr.write(`dev:plan: ${error.message}\n`)
-    return EXIT_INVALID
+    return error.exitCode === EXIT_USAGE ? EXIT_USAGE : EXIT_INVALID
   }
   if (error?.code === 'STORE_SCHEMA_UNSUPPORTED') {
     return reportWriteUsageError(parsed, 'store_schema_unsupported', error.message, io)
@@ -446,7 +467,7 @@ function earlySnapshotFailure(parsed, loaded, dbPath) {
   const idempotencyKey = parsed.idempotencyKey ?? null
   return idempotencyKey === null || !existsSync(dbPath)
 }
-async function executeWriteCli(root, parsed, io, run, textFor) {
+export async function executeWriteCli(root, parsed, io, run, textFor) {
   const write = await import('./write.mjs')
   const loaded = loadWriteSnapshot(write, root, parsed)
   const dbPath = runtimeDbPath(root, parsed.key, null, io.resolveCheckoutRoot)

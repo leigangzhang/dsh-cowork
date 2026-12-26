@@ -8,8 +8,8 @@
  *   show <KEY|file> [--json]  validated tasks, dependencies, completion, runtime status
  *   index <KEY|file> [--db file] [--json]  compare events, state tables and snapshot
  *
- * Write commands (`lease`, `dispatch`, `done`, `review`) are parsed and run by
- * `cli-write.mjs`. A bare KEY always resolves to `.plan/<KEY>.lock.json`; an
+ * Write commands (`lease`, `dispatch`, `done`, `review`, `gate`, `merge`, `reopen`) are parsed and run by
+ * `cli-write.mjs` and `cli-gate.mjs`. A bare KEY always resolves to `.plan/<KEY>.lock.json`; an
  * argument is a file path only when it contains `/` or `\`, or ends with `.json`.
  * Exit codes: 0 pass, 1 validation or consistency failure, 2 usage or IO error.
  * None of the commands writes a snapshot; `index` and `show` never create,
@@ -26,8 +26,9 @@ import {
   reportWriteParseError, resolveSnapshotPath, runLease, runWorkflowCli, runtimeDbPath, validateFile,
 } from './cli-write.mjs'
 import { boundedQuote } from './format.mjs'
+import { parseGateArgs, parseMergeArgs, runGateCli, runMergeCli } from './cli-gate.mjs'
 
-const USAGE = '用法: npm run dev:plan -- <validate [KEY|文件] | show <KEY|文件> [--json] | index <KEY|文件> [--db 文件] [--json] | lease <acquire|renew|release|revoke|show> ... | dispatch|done|review <KEY> ...>'
+const USAGE = '用法: npm run dev:plan -- <validate [KEY|文件] | show <KEY|文件> [--json] | index <KEY|文件> [--db 文件] [--json] | lease <acquire|renew|release|revoke|show> ... | dispatch|done|review <KEY> ... | gate <open|answer|list> ... | merge <KEY> ... | merge abandon <KEY> ... | reopen <KEY> ...>'
 
 function isFilePathArgument(target) {
   return target.includes('/') || target.includes('\\') || target.endsWith('.json')
@@ -105,14 +106,23 @@ function collectIndexPositionals(rest, state) {
   return positionals
 }
 
+const COMMAND_PARSERS = new Map([
+  ['validate', parseValidateArgs],
+  ['show', parseShowArgs],
+  ['index', parseIndexArgs],
+  ['lease', parseLeaseArgs],
+  ['gate', parseGateArgs],
+  ['merge', (rest) => (rest[0] === 'abandon' ? parseMergeArgs('merge.abandon', rest.slice(1)) : parseMergeArgs('merge', rest))],
+  ['reopen', (rest) => parseMergeArgs('reopen', rest)],
+  ['dispatch', (rest) => parseWorkflowArgs('dispatch', rest)],
+  ['done', (rest) => parseWorkflowArgs('done', rest)],
+  ['review', (rest) => parseWorkflowArgs('review', rest)],
+])
 function parseCommand(argv) {
   const [command, ...rest] = argv
-  if (command === 'validate') return parseValidateArgs(rest)
-  if (command === 'show') return parseShowArgs(rest)
-  if (command === 'index') return parseIndexArgs(rest)
-  if (command === 'lease') return parseLeaseArgs(rest)
-  if (command === 'dispatch' || command === 'done' || command === 'review') return parseWorkflowArgs(command, rest)
-  throw new Error('未知命令')
+  const parser = COMMAND_PARSERS.get(command)
+  if (parser === undefined) throw new Error('未知命令')
+  return parser(rest)
 }
 
 function snapshotFiles(root) {
@@ -229,6 +239,8 @@ function showTaskEntry(task, runtime) {
     boardColumn: nullableLabel(status, boardColumn),
     latestHead: entryField(entry, 'head'),
     reviewVerdict: entryField(entry, 'verdict'),
+    pr: entryField(entry, 'pr'),
+    mergeCommit: entryField(entry, 'mergeCommit'),
   }
 }
 function showPayload(snapshot, runtime) {
@@ -237,6 +249,7 @@ function showPayload(snapshot, runtime) {
     title: snapshot.title,
     goal: snapshot.goal,
     runtimeDatabase: runtime.state,
+    openGates: runtime.gates ?? [],
     tasks: snapshot.tasks.map((task) => showTaskEntry(task, runtime)),
   }
 }
@@ -257,6 +270,8 @@ function taskRuntimeLines(task, runtime) {
   ]
   if (entry.head !== null) lines.push(`  最新提交: ${entry.head}`)
   if (entry.verdict !== null) lines.push(`  评审结论: ${entry.verdict}`)
+  if (entry.pr !== null && entry.pr !== undefined) lines.push(`  PR: #${entry.pr}`)
+  if (entry.mergeCommit !== null && entry.mergeCommit !== undefined) lines.push(`  合并提交: ${entry.mergeCommit}`)
   return lines
 }
 
@@ -272,6 +287,10 @@ function printShow(snapshot, json, runtime, stdout) {
     `任务 ${snapshot.tasks.length}`,
     `运行数据库: ${runtimeText(runtime)}`,
   ]
+  for (const gateEntry of runtime.gates ?? []) {
+    const scope = gateEntry.taskId === null ? 'Plan' : gateEntry.taskId
+    lines.push(`未回答 gate ${gateEntry.gateId} (${scope}): ${gateEntry.question} [${gateEntry.options.join(' / ')}]`)
+  }
   for (const task of snapshot.tasks) {
     lines.push(`- ${task.key}: ${task.title}`)
     lines.push(`  依赖: ${task.dependsOn.length === 0 ? '无' : task.dependsOn.join(', ')}`)
@@ -282,7 +301,7 @@ function printShow(snapshot, json, runtime, stdout) {
 }
 
 function missingRuntime() {
-  return { state: 'missing', tasks: new Map() }
+  return { state: 'missing', tasks: new Map(), gates: [] }
 }
 
 function showRuntimeKey(snapshot) {
@@ -293,12 +312,13 @@ function showRuntimeKey(snapshot) {
 async function loadStoreRuntime(dbPath) {
   try {
     const store = await import('./store.mjs')
-    return { state: 'present', tasks: store.readTaskShowStates(dbPath) }
+    const runtime = store.readTaskShowStates(dbPath)
+    return { state: 'present', tasks: runtime.tasks, gates: runtime.gates }
   } catch (error) {
     if (error?.code === 'STORE_SCHEMA_UNSUPPORTED') {
-      return { state: 'unsupported', message: error.message, tasks: new Map() }
+      return { state: 'unsupported', message: error.message, tasks: new Map(), gates: [] }
     }
-    return { state: 'unreadable', tasks: new Map() }
+    return { state: 'unreadable', tasks: new Map(), gates: [] }
   }
 }
 
@@ -395,14 +415,21 @@ async function runIndex(root, parsed, io) {
   return finishIndexOutcome(prepared.key, store.verifyStore(prepared.checked.parsed, dbPath, { clock: io.clock }), parsed.json, io)
 }
 
+const COMMAND_RUNNERS = new Map([
+  ['validate', (root, parsed, io) => runValidate(root, parsed.target, io)],
+  ['show', (root, parsed, io) => runShow(root, parsed.target, parsed.json, io)],
+  ['index', runIndex],
+  ['lease', runLease],
+  ['gate', runGateCli],
+  ['merge', runMergeCli],
+  ['merge.abandon', runMergeCli],
+  ['reopen', runMergeCli],
+  ['dispatch', runWorkflowCli],
+  ['done', runWorkflowCli],
+  ['review', runWorkflowCli],
+])
 async function executeCommand(root, parsed, io) {
-  if (parsed.command === 'validate') return runValidate(root, parsed.target, io)
-  if (parsed.command === 'index') return await runIndex(root, parsed, io)
-  if (parsed.command === 'lease') return await runLease(root, parsed, io)
-  if (parsed.command === 'dispatch' || parsed.command === 'done' || parsed.command === 'review') {
-    return await runWorkflowCli(root, parsed, io)
-  }
-  return await runShow(root, parsed.target, parsed.json, io)
+  return await COMMAND_RUNNERS.get(parsed.command)(root, parsed, io)
 }
 
 /**
@@ -425,6 +452,7 @@ export async function runCli(argv, options = {}) {
     stderr: options.stderr ?? process.stderr,
     resolveCheckoutRoot: options.resolveCheckoutRoot ?? mainCheckoutRoot,
     clock: options.clock ?? (() => new Date()),
+    gh: options.gh,
   }
   let parsed
   try {

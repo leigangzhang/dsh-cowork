@@ -31,6 +31,7 @@ const STORE_URL = pathToFileURL(join(ROOT, 'tools', 'plan', 'store.mjs')).href
 
 const T0 = Date.parse('2026-12-06T06:00:00.000Z')
 const HEAD_SHA = 'a'.repeat(40)
+const MERGE_SHA = 'c'.repeat(40)
 
 function at(seq) {
   return new Date(T0 + seq * 60_000).toISOString()
@@ -135,17 +136,26 @@ function fullSequenceEvents() {
     event('task.status_changed', { taskId: 'T1', from: 'reported', to: 'in_review', cause: 'review_requested', note: null }, 10),
     event('task.status_changed', { taskId: 'T1', from: 'in_review', to: 'merge_ready', cause: 'review_pass', note: null }, 11),
     event('assignment.released', { assignmentId: 'A1', reason: 'done' }, 12),
-    event('task.status_changed', { taskId: 'T1', from: 'merge_ready', to: 'done', cause: 'merged', note: null }, 13),
+    event('task.status_changed', { taskId: 'T1', from: 'merge_ready', to: 'done', cause: 'merged', note: MERGE_SHA }, 13),
   ]
 }
 
 function seedSubmissionRow(db, appended) {
   const reported = appended.find((entry) => entry.type === 'task.status_changed' && entry.payload.to === 'reported')
-  if (reported === undefined) return
-  db.prepare(`
-    INSERT INTO submissions (task_id, seq, assignment_id, head, base, session_id, submitted_at, reported_event_seq)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run('T1', 1, 'A1', HEAD_SHA, 'b'.repeat(40), 'S1', reported.at, reported.seq)
+  if (reported !== undefined) {
+    db.prepare(`
+      INSERT INTO submissions (task_id, seq, assignment_id, head, base, session_id, submitted_at, reported_event_seq)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('T1', 1, 'A1', HEAD_SHA, 'b'.repeat(40), 'S1', reported.at, reported.seq)
+  }
+  const done = appended.find((entry) => entry.type === 'task.status_changed'
+    && entry.payload.from === 'merge_ready' && entry.payload.to === 'done')
+  if (done !== undefined) {
+    db.prepare(`
+      INSERT INTO merges (task_id, submission_seq, pr, head, merge_commit, merged_at, merged_event_seq)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run('T1', 1, 1, HEAD_SHA, MERGE_SHA, done.at, done.seq)
+  }
 }
 
 function finish() {
@@ -322,7 +332,7 @@ async function cleanupChildren(handles) {
 
 // --- schema, migrations, pragmas --------------------------------------------
 
-test('openStore sets WAL, busy_timeout, foreign_keys and migrates user_version to 3', () => {
+test('openStore sets WAL, busy_timeout, foreign_keys and migrates user_version to 4', () => {
   withTempDir((directory) => {
     const dbPath = join(directory, 'schema.db')
     const db = openStore(dbPath)
@@ -332,9 +342,9 @@ test('openStore sets WAL, busy_timeout, foreign_keys and migrates user_version t
       assert.equal(db.pragma('foreign_keys', { simple: true }), 1)
       assert.equal(db.pragma('user_version', { simple: true }), STORE_SCHEMA_VERSION)
       const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map((row) => row.name)
-      assert.deepEqual(tables, ['assignment_state', 'command_log', 'events', 'leases', 'meta', 'plan_state', 'reviews', 'submissions', 'task_state'])
+      assert.deepEqual(tables, ['assignment_state', 'command_log', 'events', 'gates', 'leases', 'merge_intents', 'merges', 'meta', 'plan_state', 'reviews', 'submissions', 'task_state'])
       const tableSql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all()
-      assert.equal(tableSql.length, 9)
+      assert.equal(tableSql.length, 12)
       assert.ok(tableSql.every((row) => row.sql.trimEnd().endsWith('STRICT')))
       assert.throws(
         () => db.prepare(`
@@ -360,9 +370,9 @@ test('openStore refuses a database whose user_version is newer than supported', 
   withTempDir((directory) => {
     const { dbPath } = createClosedStore(directory)
     withWritable(dbPath, (db) => {
-      db.pragma('user_version = 4')
+      db.pragma('user_version = 5')
     })
-    assert.throws(() => openStore(dbPath), /版本不支持: unsupported database schema version: 4/u)
+    assert.throws(() => openStore(dbPath), /版本不支持: unsupported database schema version: 5/u)
   })
 })
 
@@ -419,7 +429,7 @@ test('index matches after every event of a complete task lifecycle', () => {
       assertOk(warning)
       assert.ok(warning.issues.some((issue) => issue.severity === 'warning' && issue.code === 'finish_before_done'))
 
-      appendEvents(db, [events[12]])
+      seedSubmissionRow(db, appendEvents(db, [events[12]]).events)
       const done = verifyStore(finished, dbPath)
       assertOk(done)
       assert.deepEqual(done.issues, [])
@@ -627,7 +637,18 @@ test('index rejects stale checksum, different task set and completion mismatches
   })
   withTempDir((directory) => {
     const { dbPath, snapshot } = createClosedStore(directory, { events: fullSequenceEvents() })
+    withWritable(dbPath, (db) => {
+      db.exec('DROP TRIGGER merges_no_delete; DELETE FROM merges;')
+      const doneSeq = db.prepare('SELECT MAX(seq) AS seq FROM events').get().seq
+      db.prepare("UPDATE meta SET value = ? WHERE key = 'merge_rows_after_seq'").run(String(doneSeq))
+    })
     assertInvalid(verifyStore(snapshot, dbPath), 'done_without_finish')
+  })
+  withTempDir((directory) => {
+    const { dbPath, snapshot } = createClosedStore(directory, { events: fullSequenceEvents() })
+    const result = verifyStore(snapshot, dbPath)
+    assertOk(result)
+    assert.ok(result.issues.some((issue) => issue.severity === 'warning' && issue.code === 'finish_not_in_snapshot'))
   })
   withTempDir((directory) => {
     const finished = snapshotWith([snapshotTask('T1', { finish: finish() })])

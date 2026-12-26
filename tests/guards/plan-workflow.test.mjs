@@ -109,13 +109,20 @@ function downgradeToV2(dbPath) {
   const raw = new Database(dbPath)
   try {
     raw.exec(`
+      DROP TRIGGER gates_answer_once;
+      DROP TRIGGER gates_no_delete;
+      DROP TABLE gates;
+      DROP TRIGGER merges_no_update;
+      DROP TRIGGER merges_no_delete;
+      DROP TABLE merges;
+      DROP TABLE merge_intents;
       DROP TRIGGER submissions_no_update;
       DROP TRIGGER submissions_no_delete;
       DROP TABLE submissions;
       DROP TRIGGER reviews_no_update;
       DROP TRIGGER reviews_no_delete;
       DROP TABLE reviews;
-      DELETE FROM meta WHERE key = 'workflow_rows_after_seq';
+      DELETE FROM meta WHERE key IN ('workflow_rows_after_seq', 'merge_rows_after_seq');
       PRAGMA user_version = 2;
     `)
   } finally {
@@ -377,7 +384,7 @@ test('done rejects a different session than the active assignment even when it h
     assert.deepEqual(stateOf(dbPath), before)
   })
 })
-test('a v2 database upgrades to v3 with unchanged data and empty workflow tables', async () => {
+test('a v2 database upgrades to v4 with unchanged data and empty workflow tables', async () => {
   await withTempDir(async (directory) => {
     const clock = fixedClock(T0)
     writeSnapshot(directory, snapshotWith([snapshotTask('T1')]))
@@ -396,9 +403,11 @@ test('a v2 database upgrades to v3 with unchanged data and empty workflow tables
       upgraded.close()
     }
     const after = v2StateOf(dbPath)
-    const afterMeta = after.meta.filter((row) => row.key !== 'workflow_rows_after_seq')
+    const afterMeta = after.meta.filter((row) => !['workflow_rows_after_seq', 'merge_rows_after_seq'].includes(row.key))
     assert.deepEqual({ ...after, meta: afterMeta, version: 2 }, before)
-    assert.equal(new Map(after.meta.map((row) => [row.key, row.value])).get('workflow_rows_after_seq'), String(before.events.at(-1)?.seq ?? 0))
+    const metaAfter = new Map(after.meta.map((row) => [row.key, row.value]))
+    assert.equal(metaAfter.get('workflow_rows_after_seq'), String(before.events.at(-1)?.seq ?? 0))
+    assert.equal(metaAfter.get('merge_rows_after_seq'), String(before.events.at(-1)?.seq ?? 0))
     await indexOk(directory, clock)
   })
 })
@@ -422,7 +431,7 @@ test('a v2 database with historical reported and review events upgrades without 
     await indexOk(directory, clock)
     const beforeHistoricalReview = stateOf(dbPath)
     const missingReview = assertRejected(await cli(directory, reviewArgs('T1', HEAD1, BASE, 'pass', 'R1'), clock), 'submission_missing')
-    assert.match(jsonOf(missingReview).message, /收回租约/u)
+    assert.match(jsonOf(missingReview).message, /reopen 退回/u)
     assert.deepEqual(stateOf(dbPath), beforeHistoricalReview)
     assertStatus(await cli(directory, doneArgs('T2', 'W2', 1, HEAD2, BASE), clock), 0)
     await indexOk(directory, clock)
@@ -523,7 +532,7 @@ test('dispatch rejects missing Plan authority, unfinished dependencies, unapprov
     const dbPath = runtimeDb(directory)
     let before = stateOf(dbPath)
     const deps = assertRejected(await cli(directory, dispatchArgs('T2', 'W1'), clock), 'dependencies_unfinished')
-    assert.deepEqual(jsonOf(deps).details.unfinished, [{ taskId: 'T1', status: 'pending' }])
+    assert.deepEqual(jsonOf(deps).details.unfinished, [{ taskId: 'T1', status: 'ready' }])
     assert.deepEqual(stateOf(dbPath), before)
     assertRejected(await cli(directory, dispatchArgs('T3', 'W1'), clock), 'approval_required')
     assert.deepEqual(stateOf(dbPath), before)
@@ -623,7 +632,7 @@ test('index checks submission and review rows against events, sequence, shas, an
       SELECT task_id, 2, verdict, model, reviewer_session, review_url, reviewed_at, recorded_event_seq FROM reviews WHERE seq = 1;`, 'review_duplicate'],
     ['verdict mismatch', "DROP TRIGGER reviews_no_update; UPDATE reviews SET verdict = 'pass' WHERE seq = 1;", 'review_event_mismatch'],
     ['submission sequence gap', "DROP TRIGGER submissions_no_update; UPDATE submissions SET seq = 2 WHERE seq = 1;", 'submission_seq_gap'],
-    ['review sequence gap', "DROP TRIGGER reviews_no_update; UPDATE reviews SET seq = 2 WHERE seq = 1;", 'review_seq_gap'],
+    ['review points to missing submission', "DROP TRIGGER reviews_no_update; UPDATE reviews SET seq = 2 WHERE seq = 1;", 'review_submission_missing'],
     ['bad sha and url', `DROP TRIGGER submissions_no_update; UPDATE submissions SET head = 'bad';
       DROP TRIGGER reviews_no_update; UPDATE reviews SET review_url = 'http://example.com/r';`, 'submission_sha_invalid'],
   ]

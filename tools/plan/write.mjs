@@ -16,12 +16,13 @@ import {
   MAX_TTL_MINUTES, MIN_TTL_MINUTES, nowIso, PLAN_LEASE_KEY, writtenRecordIssues,
 } from './lease.mjs'
 import {
-  appendEventsInTransaction, assertTextValue, openReadOnlyStore, openStore,
-  recordSnapshotInTransaction, runWriteTransaction, STORE_SCHEMA_VERSION,
+  appendEventsInTransaction, assertTextValue, openCurrentReadOnlyStore, openStore,
+  recordSnapshotInTransaction, runWriteTransaction,
 } from './store.mjs'
 import {
   canonicalJson, convertScopePath, featureIdOf, snapshotChecksum, snapshotContentDigest,
 } from './snapshot.mjs'
+import { appendReadyEventsInTransaction } from './ready.mjs'
 import './loader.mjs'
 const { DEFAULT_BUDGETS } = await import(new URL('../../src/protocol/index.ts', import.meta.url).href)
 /** A stable business rejection: exit code 1, with `code` and optional details. */
@@ -70,6 +71,30 @@ export function requireOptionalIdempotencyKey(value) {
 }
 export function requireOptionalPlanSession(value) {
   if (value !== null && value !== undefined) requireSessionText(value, 'options.planSession', 'plan session')
+}
+export function assertNoOpenGates(db, taskId) {
+  const rows = db.prepare(`
+    SELECT gate_id FROM gates
+    WHERE answer IS NULL AND (task_id IS NULL OR task_id = ?)
+    ORDER BY CAST(SUBSTR(gate_id, 2) AS INTEGER), gate_id
+  `).all(taskId)
+  if (rows.length === 0) return
+  const gateIds = rows.map((row) => row.gate_id)
+  throw new PlanWriteError('gate_open', `存在未回答的 gate: ${gateIds.join(', ')}`, { gateIds })
+}
+/** Reject commands that need a registered store without creating the file. */
+export function requireExistingStore(dbPath) {
+  if (!existsSync(dbPath)) {
+    throw new PlanWriteError('snapshot_not_registered', '运行数据库不存在，Plan 快照尚未登记')
+  }
+}
+/** A merge intent blocks gates and reopen for the Task until merge reruns. */
+export function assertNoMergeInProgress(db, taskId = null) {
+  const row = taskId === null
+    ? db.prepare('SELECT task_id FROM merge_intents ORDER BY task_id LIMIT 1').get()
+    : db.prepare('SELECT task_id FROM merge_intents WHERE task_id = ?').get(taskId)
+  if (row === undefined) return
+  throw new PlanWriteError('merge_in_progress', `任务 ${row.task_id} 正在合并中，请重跑 merge 收尾`, { taskId: row.task_id })
 }
 function readMetaValue(db, key) {
   return db.prepare('SELECT value FROM meta WHERE key = ?').get(key)?.value
@@ -201,6 +226,25 @@ function verifyWrittenCommand(db, context, result) {
     throw new Error(`write verification failed: ${text}`)
   }
 }
+/** Whether `request` is the merge request whose intent row reserved its key. */
+export function isMergeIntentRequestOwner(command, request, intentRow) {
+  return command === 'merge' && request?.taskId === intentRow.task_id
+    && request?.pr === intentRow.pr && request?.planSession === intentRow.plan_session
+}
+/**
+ * Reject a key already reserved by a live merge intent unless this call is the
+ * owning merge request finishing that intent.
+ */
+export function assertIdempotencyKeyNotReserved(db, command, request, idempotencyKey) {
+  if (idempotencyKey === null) return
+  const row = db.prepare('SELECT task_id, pr, plan_session FROM merge_intents WHERE idempotency_key = ?').get(idempotencyKey)
+  if (row === undefined || isMergeIntentRequestOwner(command, request, row)) return
+  throw new PlanWriteError(
+    'idempotency_conflict',
+    `幂等键 ${idempotencyKey} 正被任务 ${row.task_id} 的合并意向占用`,
+    { idempotencyKey, taskId: row.task_id },
+  )
+}
 /**
  * Run one idempotent write in a single immediate transaction. `request` is
  * hashed as canonical JSON; the clock is read once after `BEGIN IMMEDIATE`
@@ -215,6 +259,7 @@ export function runWriteCommand(db, options, execute) {
     const now = nowIso(clock)
     const replay = readIdempotentResult(db, idempotencyKey, command, requestHash)
     if (replay !== null) return replay
+    assertIdempotencyKeyNotReserved(db, command, request, idempotencyKey)
     if (lease !== null) requireHeldLease(db, { ...lease, now })
     const result = execute(now)
     if (lease !== null && lease.autoRenew !== false) {
@@ -268,39 +313,73 @@ function assertPlanKeyMatch(storedKey, snapshotKey) {
   if (storedKey === undefined || storedKey === snapshotKey) return
   throw new PlanWriteError('plan_key_mismatch', `plan_key 已登记为 ${storedKey}，与快照 ${snapshotKey} 不一致`)
 }
-function ensurePlanSnapshot(db, snapshot, now) {
-  const storedKey = readMetaValue(db, 'plan_key')
-  const checksum = snapshotChecksum(snapshot)
-  const storedChecksum = readMetaValue(db, 'snapshot_checksum')
-  const digest = readMetaValue(db, 'snapshot_content_digest')
-  if (storedChecksum !== undefined && storedChecksum !== checksum && digest === undefined) {
-    throw new PlanWriteError(
-      'snapshot_digest_missing',
-      '数据库缺少 snapshot_content_digest；请先用与登记校验和一致的快照执行一次 Plan 租约命令',
-      { expectedChecksum: storedChecksum, actualChecksum: checksum },
-    )
+function snapshotMeta(db, snapshot) {
+  return {
+    storedKey: readMetaValue(db, 'plan_key'),
+    checksum: snapshotChecksum(snapshot),
+    storedChecksum: readMetaValue(db, 'snapshot_checksum'),
+    digest: readMetaValue(db, 'snapshot_content_digest'),
   }
+}
+function snapshotDigestMissing(meta) {
+  return new PlanWriteError(
+    'snapshot_digest_missing',
+    '数据库缺少 snapshot_content_digest；请先用与登记校验和一致的快照执行一次 Plan 租约命令',
+    { expectedChecksum: meta.storedChecksum, actualChecksum: meta.checksum },
+  )
+}
+function snapshotConflict(meta) {
+  return new PlanWriteError(
+    'snapshot_conflict',
+    '快照除 finish 和校验和外的内容已变化，拒绝写入；请交由后续的 snapshot/sync 处理',
+    { expectedChecksum: meta.storedChecksum, actualChecksum: meta.checksum },
+  )
+}
+function ensureSnapshotDigest(meta) {
+  if (meta.storedChecksum !== undefined && meta.storedChecksum !== meta.checksum && meta.digest === undefined) {
+    throw snapshotDigestMissing(meta)
+  }
+}
+function ensurePlanSnapshot(db, snapshot, now) {
+  const meta = snapshotMeta(db, snapshot)
+  ensureSnapshotDigest(meta)
   if (readEventCount(db) === 0) {
-    assertPlanKeyMatch(storedKey, snapshot.key)
+    assertPlanKeyMatch(meta.storedKey, snapshot.key)
     appendEventsInTransaction(db, [buildPlanCreatedEvent(snapshot, now)])
     recordSnapshotInTransaction(db, snapshot)
+    appendReadyEventsInTransaction(db, snapshot, snapshot.source.project, now)
     return { initialized: true }
   }
-  if (storedKey === undefined) throw new PlanWriteError('snapshot_not_registered', '数据库已有事件但没有登记快照')
-  assertPlanKeyMatch(storedKey, snapshot.key)
-  if (storedChecksum === checksum) {
+  if (meta.storedKey === undefined) throw new PlanWriteError('snapshot_not_registered', '数据库已有事件但没有登记快照')
+  assertPlanKeyMatch(meta.storedKey, snapshot.key)
+  if (meta.storedChecksum === meta.checksum) {
     recordSnapshotInTransaction(db, snapshot)
     return { initialized: false, refreshed: false }
   }
-  if (digest === snapshotContentDigest(snapshot)) {
+  if (meta.digest === snapshotContentDigest(snapshot)) {
     recordSnapshotInTransaction(db, snapshot)
     return { initialized: false, refreshed: true }
   }
-  throw new PlanWriteError(
-    'snapshot_conflict',
-    '快照除 finish 和校验和外的内容已变化，拒绝写入；请交由后续的 snapshot/sync 处理',
-    { expectedChecksum: storedChecksum, actualChecksum: checksum },
-  )
+  throw snapshotConflict(meta)
+}
+/** Read-only snapshot comparison for commands that check before an external call. */
+export function assertPlanSnapshotCurrent(db, planKey, snapshot, snapshotFailure) {
+  if (snapshotFailure !== null && snapshotFailure !== undefined) throw snapshotFailure
+  const document = planScopeSnapshot(snapshot)
+  if (document.key !== planKey) {
+    throw new PlanWriteError('plan_key_mismatch', `快照 key ${document.key} 与 plan_key ${planKey} 不一致`)
+  }
+  const meta = snapshotMeta(db, document)
+  if (meta.storedKey === undefined) throw new PlanWriteError('snapshot_not_registered', '数据库已有事件但没有登记快照')
+  assertPlanKeyMatch(meta.storedKey, document.key)
+  ensureSnapshotDigest(meta)
+  if (meta.storedChecksum === meta.checksum || meta.digest === snapshotContentDigest(document)) return
+  throw snapshotConflict(meta)
+}
+/** Return the stored idempotent result for this request, if one exists. */
+export function replayIdempotentResult(db, { command, request, idempotencyKey }) {
+  if (idempotencyKey === null || idempotencyKey === undefined) return null
+  return readIdempotentResult(db, idempotencyKey, command, requestDigest(request))
 }
 function ensurePlanKey(db, planKey) {
   const storedKey = readMetaValue(db, 'plan_key')
@@ -552,14 +631,8 @@ export function revokeLease(dbPath, options) {
 export function showLeases(dbPath, clock) {
   if (!existsSync(dbPath)) return { database: 'missing', leases: [] }
   const now = nowIso(clock)
-  const db = openReadOnlyStore(dbPath)
+  const db = openCurrentReadOnlyStore(dbPath)
   try {
-    const version = db.pragma('user_version', { simple: true })
-    if (version !== STORE_SCHEMA_VERSION) {
-      const error = new Error(`版本不支持: unsupported database schema version: ${String(version)}`)
-      error.code = 'STORE_SCHEMA_UNSUPPORTED'
-      throw error
-    }
     const rows = db.prepare(`
       SELECT lease_key, holder_session, generation, acquired_at, heartbeat_at, expires_at, released_at
       FROM leases ORDER BY lease_key

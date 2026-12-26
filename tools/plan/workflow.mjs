@@ -11,70 +11,66 @@
 import './loader.mjs'
 import { DEFAULT_RUN_PARAMS, SIZE_ESTIMATE_MINUTES } from '../../src/protocol/index.ts'
 import { isLowerHexSha } from './format.mjs'
-import { defaultTtlMinutes, isHttpsUrl, isLeaseExpired, leaseView } from './lease.mjs'
+import { defaultTtlMinutes, isHttpsUrl, isLeaseExpired } from './lease.mjs'
+import { ACTOR, statusEvent, unfinishedDependencies } from './ready.mjs'
 import { appendEventsInTransaction } from './store.mjs'
 import { convertScopePath } from './snapshot.mjs'
 import {
-  ensurePlanTarget, ensureTaskTarget, latestActiveAssignment, leaseInsert, leaseTakeover, leaseTtlOf,
-  PlanWriteError, readLeaseRow, requireOptionalIdempotencyKey, requireSessionText, requireWriteText,
-  runWriteCommand, takeoverExpiry, withWriteStore, writeResult,
+  assertNoOpenGates, ensurePlanTarget, ensureTaskTarget, latestActiveAssignment, leaseInsert, leaseTakeover, leaseTtlOf,
+  PlanWriteError, readLeaseRow, requireExistingStore, requireOptionalIdempotencyKey, requireSessionText,
+  requireWriteText, runWriteCommand, takeoverExpiry, withWriteStore, writeResult,
 } from './write.mjs'
 const TASK_LEASE_PREFIX = 'task:'
-const ACTOR = 'plugin'
 const SHA_FIELDS = ['head', 'base']
-function planLeaseOption(planSession, planGeneration) {
-  return {
-    leaseKey: 'plan', session: planSession, generation: planGeneration,
-    ttlMinutes: defaultTtlMinutes('plan'), explicitTtl: false, code: 'plan_lease_not_held',
-  }
-}
-
-function requireGeneration(value) {
+export function requireGeneration(value) {
   if (!Number.isSafeInteger(value) || value < 1) {
     throw new PlanWriteError('invalid_request', 'options.generation: generation must be a positive integer')
   }
   return value
 }
-function requireSha(value, label) {
-  if (!isLowerHexSha(value)) throw new PlanWriteError('invalid_sha', `${label} 必须是 40 位小写 hex`)
-  return value
+export function planLeaseOption(planSession, planGeneration) {
+  return {
+    leaseKey: 'plan', session: planSession, generation: planGeneration,
+    ttlMinutes: defaultTtlMinutes('plan'), explicitTtl: false, code: 'plan_lease_not_held',
+  }
 }
-function readTaskRow(db, taskId) {
+export function requirePlanLeaseCredentials(options, dbPath) {
+  requireSessionText(options.planSession, 'options.planSession', 'plan session')
+  requireGeneration(options.planGeneration)
+  requireOptionalIdempotencyKey(options.idempotencyKey)
+  requireExistingStore(dbPath)
+}
+export function readTaskRow(db, taskId) {
   const row = db.prepare(`
     SELECT task_id, plan_id, title, status, attempts, document_id FROM task_state WHERE task_id = ?
   `).get(taskId)
   if (row === undefined) throw new PlanWriteError('task_not_found', `task_state 中没有任务 ${taskId}`)
   return row
 }
-function projectIdOf(db) {
+export function projectIdOf(db) {
   const row = db.prepare('SELECT project_id FROM plan_state ORDER BY plan_id LIMIT 1').get()
   if (row === undefined) throw new PlanWriteError('task_not_found', '运行数据库没有计划状态')
   return row.project_id
 }
-function statusEvent(now, projectId, taskId, from, to, cause, note = null) {
-  return {
-    at: now, projectId, type: 'task.status_changed', actor: ACTOR,
-    payload: { taskId, from, to, cause, note },
-  }
-}
-function snapshotTaskOf(snapshot, taskId) {
+export function snapshotTaskOf(snapshot, taskId) {
   const task = snapshot?.tasks?.find((entry) => entry.key === taskId)
   if (task === undefined) throw new PlanWriteError('task_not_found', `快照中没有任务 ${taskId}`)
   return task
 }
-function ensurePlanTaskWrite(db, options, now) {
+export function latestSubmission(db, taskId) {
+  return db.prepare(`
+    SELECT seq, assignment_id, head, base, session_id FROM submissions WHERE task_id = ?
+    ORDER BY seq DESC LIMIT 1
+  `).get(taskId)
+}
+export function ensurePlanTaskWrite(db, options, now) {
   ensurePlanTarget(db, options.planKey, options.snapshot, options.snapshotFailure ?? null, now)
   ensureTaskTarget(db, options.planKey, options.taskId)
   return readTaskRow(db, options.taskId)
 }
-function unfinishedDependencies(db, snapshotTask) {
-  const unfinished = []
-  for (const taskId of snapshotTask.dependsOn ?? []) {
-    const row = db.prepare('SELECT status FROM task_state WHERE task_id = ?').get(taskId)
-    if (row?.status === 'done') continue
-    unfinished.push({ taskId, status: row?.status ?? 'missing' })
-  }
-  return unfinished
+function requireSha(value, label) {
+  if (!isLowerHexSha(value)) throw new PlanWriteError('invalid_sha', `${label} 必须是 40 位小写 hex`)
+  return value
 }
 function assertDispatchPreconditions(db, snapshotTask) {
   const unfinished = unfinishedDependencies(db, snapshotTask)
@@ -85,6 +81,7 @@ function assertDispatchPreconditions(db, snapshotTask) {
   if (snapshotTask.sensitivity === 'high' && snapshotTask.approval?.decision !== 'approved') {
     throw new PlanWriteError('approval_required', `高敏感任务 ${snapshotTask.key} 需要批准的 approval`)
   }
+  assertNoOpenGates(db, snapshotTask.key)
 }
 function dispatchMode(task) {
   if (task.status === 'pending' || task.status === 'ready') return 'fresh'
@@ -291,12 +288,6 @@ function reviewIndependence(db, taskId, reviewerSession) {
     throw new PlanWriteError('review_not_independent', `reviewer-session ${reviewerSession} 执行过该任务，不能评审自己`, { taskId })
   }
 }
-function latestSubmission(db, taskId) {
-  return db.prepare(`
-    SELECT seq, assignment_id, head, base, session_id FROM submissions WHERE task_id = ?
-    ORDER BY seq DESC LIMIT 1
-  `).get(taskId)
-}
 function assertReviewState(db, task, options) {
   if (task.status !== 'in_review') {
     throw new PlanWriteError('invalid_transition', `任务 ${task.task_id} 当前状态 ${task.status} 不能登记评审`, { status: task.status })
@@ -305,7 +296,7 @@ function assertReviewState(db, task, options) {
   if (submission === undefined) {
     throw new PlanWriteError(
       'submission_missing',
-      `任务 ${task.task_id} 没有提交记录（可能是升级前已进入评审）；请先收回租约并重新派发后再处理`,
+      `任务 ${task.task_id} 没有提交记录（可能是升级前已进入评审）；请用 reopen 退回后重新交付`,
       { taskId: task.task_id },
     )
   }
