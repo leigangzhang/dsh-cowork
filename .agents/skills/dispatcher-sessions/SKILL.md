@@ -34,7 +34,7 @@ Parallel work is permission, not an obligation: coupled ownership, or a second w
 
 ## Context caps
 
-The default cap pair is 300k tokens to hand over and 400k to stop — for a single session, the dispatcher itself, the AgentTeam captain, and every member. A dispatcher-mode execution session marks `【执行】` in its title and runs 450k/500k. Only that title marker selects the second pair; a missing, unmarked, or malformed title keeps the default. The stage id next to the marker is separate and only feeds the runtime line.
+The default cap pair is `300k/400k`: 300k tokens to hand over and 400k to stop — for a single session, the dispatcher itself, the AgentTeam captain, and every member. A dispatcher-mode execution session marks `【执行】` in its title and runs 450k/500k. Only that title marker selects the second pair; a missing, unmarked, or malformed title keeps the default. The stage id next to the marker is separate and only feeds the runtime line.
 
 The marker is a coordination boundary, not an authorization boundary: only the dispatcher renames a stage session. A session renaming itself to `【执行】…` is out of scope; detect it by comparing the current title with the title the dispatcher recorded for that stage, roll back by renaming to `<stage id> …`, treat the session as the default pair, and record the drift in the dispatch log.
 

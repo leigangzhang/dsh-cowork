@@ -554,11 +554,26 @@ test('standing policy homes keep their required sections', () => {
     ['docs/AGENTS.md', ['## Document kinds', '## Directory layout', '## One home per fact', '## Tutorial or reference', '## Generated, mirrored, or linked', '## Budgets', '## Publication', '## The slop checklist', '## Known limits']],
     ['docs/testing.md', ['## Tiers', '## Determinism', '## Flake policy']],
     ['.agents/notes/README.md', ['## Layout and naming', '## Classification', '## Archiving and deletion', '## When to write one', '## The file format']],
+    ['.agents/skills/dispatcher-sessions/SKILL.md', ['## Choose the mode', '## Rules that hold in every mode', '## Context caps', '## Permission modes', '## Baseline sync and delta review', '## Host budget']],
   ]
   for (const [rel, sections] of homes) {
     const doc = read(rel)
     for (const section of sections) assert.ok(doc.includes(section), `${rel} missing ${section}`)
   }
+})
+
+test('the dispatcher-sessions structure check, rule budgets, and pointer budget are declared', () => {
+  const workflow = JSON.parse(read('tools/workflow.json'))
+  const structure = workflow.checks.find((check) => check.id === 'dispatcher-sessions-structure')
+  assert.ok(structure, 'workflow must declare the dispatcher-sessions structure check')
+  assert.equal(structure.kind, 'required-sections')
+  assert.deepEqual(structure.patterns, ['.agents/skills/dispatcher-sessions/SKILL.md'])
+  assert.deepEqual(structure.sections, ['## Choose the mode', '## Rules that hold in every mode', '## Context caps', '## Permission modes', '## Baseline sync and delta review', '## Host budget'])
+  for (const id of ['dispatcher-sessions-skill-budget', 'dispatcher-dispatch-budget', 'dispatcher-review-budget', 'dispatcher-agent-team-budget']) {
+    assert.ok(workflow.checks.some((check) => check.id === id), `workflow missing ${id}`)
+  }
+  const pointer = workflow.checks.find((check) => check.id === 'agent-teams-budget')
+  assert.ok(pointer.maxWords < 2000, 'pointer page budget must be lowered from the old rule-page ceiling')
 })
 
 test('skills carry a load trigger and an index entry', () => {

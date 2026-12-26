@@ -8,13 +8,15 @@ import { restatementProblems } from '../../tools/restatement-check.mjs'
 /**
  * The restatement guard.
  *
- * Three rules keep reappearing in a second wording: how to choose pre-push
- * evidence, how often a failing command may be retried, and how secrets and
- * `.env` are handled. The owner keeps the rule, every other current document
- * links it, and history (plans, notes, postmortems) is exempt because it records
- * what was true then. The guard proves each matcher can go red, that the owner
- * is exempt, that the secret rule is scoped to the orchestration layer, and
- * that the live current-state tree carries no copy.
+ * Rules keep reappearing in a second wording: how to choose pre-push evidence,
+ * how often a failing command may be retried, how secrets and `.env` are
+ * handled, and the four orchestration rules the dispatcher-sessions skill owns
+ * (context caps, super mode, baseline sync, and the host budget). The owner
+ * keeps the rule, every other current document links it, and history (plans,
+ * notes, postmortems) is exempt because it records what was true then. The
+ * guard proves each matcher can go red, that the owner is exempt, that a plain
+ * link stays green, that the secret rule is scoped to the orchestration layer,
+ * and that the live current-state tree carries no copy.
  */
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
@@ -42,6 +44,29 @@ test('a copied secret-handling instruction is red only in the orchestration laye
   const copy = '不读取或回显 .env、secrets/ 与私钥。\n'
   assert.match(problemsIn('.agents/skills/dispatcher-sessions/assets/dispatcher.md', copy), /restates secret-handling \(do not read\/echo \.env\)/u)
   assert.deepEqual(restatementProblems([{ path: 'docs/agent-teams.md', text: copy }]), [])
+})
+
+test('the four orchestration rules reject copies but accept the owner and a link', () => {
+  const copies = [
+    ['docs/other.md', 'The default cap pair is 300k/400k and the execution pair is 450k/500k.\n', 'context-caps'],
+    ['.agents/skills/other/SKILL.md', 'Super mode is `danger-full-access` with approval `never`.\n', 'super-mode'],
+    ['docs/other.md', 'A base advance is not a re-review; overlap needs `git merge origin/main`.\n', 'baseline-sync'],
+    ['AGENTS.md', 'At most two heavy execution sessions per host; the second host is 127.0.0.1:3081.\n', 'host-budget'],
+  ]
+  for (const [path, text, rule] of copies) {
+    assert.match(problemsIn(path, text), new RegExp(`restates ${rule}`, 'u'))
+    assert.deepEqual(restatementProblems([{ path: '.agents/skills/dispatcher-sessions/SKILL.md', text }]), [],
+      `${rule} owner must be exempt`)
+    assert.deepEqual(restatementProblems([{
+      path,
+      text: 'See [the owning section](../.agents/skills/dispatcher-sessions/SKILL.md#choose-the-mode).\n',
+    }]), [], `${rule} link must stay green`)
+  }
+})
+
+test('the four orchestration rules cover other skills and docs but not product subsystem references', () => {
+  assert.match(problemsIn('.agents/skills/other/SKILL.md', 'The default cap pair is 300k/400k.\n'), /restates context-caps/u)
+  assert.deepEqual(restatementProblems([{ path: 'docs/subsystems/context.md', text: '默认上限 300,000 / 400,000；执行会话 450,000 / 500,000。\n' }]), [])
 })
 
 test('the CLI prints a PASS for restatement on this tree', () => {

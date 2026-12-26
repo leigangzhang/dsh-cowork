@@ -66,7 +66,7 @@ import {
   indexCoverageProblems,
 } from './index-coverage.mjs'
 import { kiEvidenceProblems } from './ki-evidence.mjs'
-import { restatementProblems } from './restatement-check.mjs'
+import { CURRENT_STATE, restatementProblems } from './restatement-check.mjs'
 import { closeoutRecordProblems, localCloseoutProblems, permissionLogProblems } from './closeout-verify.mjs'
 import { applyProfile, parseYamlSubset } from '../.agents/skills/dispatcher-sessions/scripts/apply-profile.mjs'
 import { baselineProblems as mutationBaselineProblems } from '../scripts/lanes/mutation/baseline.mjs'
@@ -410,7 +410,7 @@ function projectRuleErrors(config) {
   errors.push(...unownedToolErrors(
     iterFiles(root, ['tools/*.mjs']),
     (config.surfaces ?? []).flatMap((surface) => surface.patterns ?? []),
-    iterFiles(root, ['tests/**', 'scripts/**', 'tools/**']).filter(([rel]) => /\.(?:mjs|ts|tsx)$/.test(rel)),
+    toolReferenceFiles(),
   ))
   errors.push(...staleNameErrors(iterFiles(root, STALE_NAME_SCOPE.patterns, STALE_NAME_SCOPE.exclude)))
   return errors
@@ -469,8 +469,13 @@ function installedProfile() {
  * @returns {{problems: string[], notes: string[]}} Verdict and non-blocking notes.
  */
 function orchestrationLint() {
-  const assets = iterFiles(root, ['.agents/skills/dispatcher-sessions/assets/**']).map(([path, text]) => ({ path, text }))
-  const profileAssets = assets.filter((asset) => asset.path.startsWith('.agents/skills/dispatcher-sessions/assets/profiles/') && /\.ya?ml$/u.test(asset.path))
+  const assets = iterFiles(root, ['.agents/skills/dispatcher-sessions/**'])
+    .filter(([path]) => path.endsWith('.md'))
+    .map(([path, text]) => ({ path, text }))
+  const profileAssets = iterFiles(root, [
+    '.agents/skills/dispatcher-sessions/assets/profiles/*.yml',
+    '.agents/skills/dispatcher-sessions/assets/profiles/*.yaml',
+  ]).map(([path, text]) => ({ path, text }))
   const stageTemplate = assets.find((asset) => asset.path === '.agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md')?.text
   const packageJson = JSON.parse(read('package.json'))
   const workflowNames = readdirSync(resolve(root, '.github/workflows'))
@@ -478,6 +483,11 @@ function orchestrationLint() {
     assets,
     profileAssets,
     stageTemplate,
+    contextCaps: {
+      skillText: read('.agents/skills/dispatcher-sessions/SKILL.md'),
+      eventWatchText: read('.agents/skills/dispatcher-sessions/scripts/event-watch.mjs'),
+      profileText: profileAssets.map((asset) => asset.text).join('\n'),
+    },
     yaml: { parseYaml: parseYamlSubset },
     catalogues: {
       packageScripts: packageJson.scripts ?? {},
@@ -569,7 +579,7 @@ function kiEvidence() {
 /** The restatement verdict over the live current-state tree. */
 function restatement() {
   const history = ['docs/plan/', '.agents/notes/', 'docs/postmortem/']
-  const files = iterFiles(root, ['AGENTS.md', 'README.md', 'docs/*.md', 'docs/subsystems/*.md', '.agents/skills/dispatcher-sessions/assets/**'])
+  const files = iterFiles(root, CURRENT_STATE)
     .filter(([path]) => !history.some((prefix) => path.startsWith(prefix)))
     .map(([path, text]) => ({ path, text }))
   return { problems: restatementProblems(files), notes: [] }
@@ -1008,6 +1018,19 @@ function hostReExportErrors(sources, tests) {
     }
   }
   return errors
+}
+
+/** Code trees whose imports or mentions can claim a `tools/*.mjs` file. */
+const TOOL_REFERENCE_PATTERNS = Object.freeze([
+  'tests/**',
+  'scripts/**',
+  'tools/**',
+  '.agents/skills/dispatcher-sessions/scripts/**',
+])
+
+/** Existing code references that can claim a `tools/*.mjs` file. */
+function toolReferenceFiles() {
+  return iterFiles(root, TOOL_REFERENCE_PATTERNS).filter(([rel]) => /\.(?:mjs|ts|tsx)$/.test(rel))
 }
 
 /**
@@ -1809,6 +1832,15 @@ function toolOwnershipSelfTestCases() {
         return errors.length === 1 && errors[0].includes('tools/orphan.mjs')
       },
     },
+    {
+      name: 'tools ownership: dispatcher-session scripts are scanned as tool references',
+      fail: () => {
+        const references = toolReferenceFiles().filter(([rel]) => rel.startsWith('.agents/skills/dispatcher-sessions/scripts/'))
+        return references.length > 0
+          && unownedToolErrors([['tools/dsh-orch.mjs', '']], [], references).length === 0
+          && unownedToolErrors([['tools/unclaimed-tool.mjs', '']], [], references).length === 1
+      },
+    },
   ]
 }
 
@@ -1973,6 +2005,27 @@ function orchestrationLintSelfTestCases() {
           }).notes.some((note) => note.includes('not-applicable'))
       },
     },
+    {
+      name: 'orchestration-lint: an event-watch or profile context cap mismatch is red',
+      fail: () => {
+        const consistent = {
+          skillText: 'The default pair is 300k/400k; a execution session runs 450k/500k.\n',
+          eventWatchText: 'export const CONTEXT_WARN = 450_000\nexport const CONTEXT_STOP = 500_000\n',
+          profileText: '30/40 万轮换同 role\n',
+        }
+        const eventMismatch = orchestrationLintProblems({
+          ...valid,
+          contextCaps: { ...consistent, eventWatchText: 'export const CONTEXT_WARN = 460_000\nexport const CONTEXT_STOP = 500_000\n' },
+        }).problems
+        const profileMismatch = orchestrationLintProblems({
+          ...valid,
+          contextCaps: { ...consistent, profileText: '35/45 万轮换同 role\n' },
+        }).problems
+        return eventMismatch.some((problem) => problem.includes('event-watch.mjs CONTEXT_WARN/CONTEXT_STOP'))
+          && profileMismatch.some((problem) => problem.includes('profile cap numbers'))
+          && orchestrationLintProblems({ ...valid, contextCaps: consistent }).problems.length === 0
+      },
+    },
   ]
 }
 
@@ -2120,6 +2173,33 @@ function restatementSelfTestCases() {
       name: 'restatement: secret handling copied into the orchestration layer is red',
       fail: () => restatementProblems([{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text: '不读取或回显 .env、secrets/、私钥\n' }])
         .some((problem) => problem.includes('secret-handling')),
+    },
+    {
+      name: 'restatement: a copied context cap pair is red and a link is green',
+      fail: () => restatementProblems([{ path: 'docs/other.md', text: 'The default pair is 300k/400k and the execution pair is 450k/500k.\n' }])
+        .some((problem) => problem.includes('context-caps'))
+        && restatementProblems([{ path: '.agents/skills/dispatcher-sessions/SKILL.md', text: 'The default pair is 300k/400k.\n' }]).length === 0
+        && restatementProblems([{ path: 'docs/other.md', text: 'See [context caps](../.agents/skills/dispatcher-sessions/SKILL.md#context-caps).\n' }]).length === 0,
+    },
+    {
+      name: 'restatement: a copied super-mode definition is red and the owner is exempt',
+      fail: () => restatementProblems([{ path: '.agents/skills/other/SKILL.md', text: 'Super mode is `danger-full-access` with approval `never`.\n' }])
+        .some((problem) => problem.includes('super-mode'))
+        && restatementProblems([{ path: '.agents/skills/dispatcher-sessions/SKILL.md', text: 'Super mode is `danger-full-access` with approval `never`.\n' }]).length === 0
+        && restatementProblems([{ path: '.agents/skills/other/SKILL.md', text: 'See [permission modes](../dispatcher-sessions/SKILL.md#permission-modes).\n' }]).length === 0,
+    },
+    {
+      name: 'restatement: a copied baseline-sync rule is red and a link is green',
+      fail: () => restatementProblems([{ path: 'docs/other.md', text: 'A base advance is not a re-review; overlap needs `git merge origin/main`.\n' }])
+        .some((problem) => problem.includes('baseline-sync'))
+        && restatementProblems([{ path: 'docs/other.md', text: 'For a base advance, follow [Baseline sync](../.agents/skills/dispatcher-sessions/SKILL.md#baseline-sync-and-delta-review).\n' }]).length === 0,
+    },
+    {
+      name: 'restatement: a copied host-budget statement is red and the owner is exempt',
+      fail: () => restatementProblems([{ path: 'docs/other.md', text: 'At most two heavy execution sessions per host; the second host is 127.0.0.1:3081.\n' }])
+        .some((problem) => problem.includes('host-budget'))
+        && restatementProblems([{ path: '.agents/skills/dispatcher-sessions/SKILL.md', text: 'At most two heavy execution sessions per host.\n' }]).length === 0
+        && restatementProblems([{ path: 'docs/other.md', text: 'See [host budget](../.agents/skills/dispatcher-sessions/SKILL.md#host-budget).\n' }]).length === 0,
     },
   ]
 }

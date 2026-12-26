@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import {
   PROTOCOL_LIMITS,
   STAGE_FIELDS,
+  contextCapProblems,
   orchestrationLintProblems,
   profileDriftProblems,
   protocolProblems,
@@ -123,6 +124,11 @@ test('a credential-shaped value is reported by file, line, and kind without echo
     assert.ok(!problem.includes(providerKey) && !problem.includes(githubToken), 'a check log must not contain the value')
   }
   assert.deepEqual(secretProblems([{ path: 'x.md', text: 'npm run check:repo-rules\n' }]), [])
+  const viaProfileAssets = orchestrationLintProblems({
+    assets: [],
+    profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml', text: `key: ${providerKey}\n` }],
+  }).problems
+  assert.ok(viaProfileAssets.some((problem) => problem.includes('credential-shaped')), 'profile credentials must still be scanned when assets are Markdown-only')
 })
 
 test('a protocol longer than the plugin shows is red for the captain and for the member', () => {
@@ -164,15 +170,35 @@ test('installed profile drift is a note by default and a problem only in strict 
 })
 
 test('the live orchestration assets resolve against the real catalogues', () => {
-  const assets = walk('.agents/skills/dispatcher-sessions/assets').map((path) => ({ path, text: read(path) }))
+  const assets = walk('.agents/skills/dispatcher-sessions').filter((path) => path.endsWith('.md')).map((path) => ({ path, text: read(path) }))
+  const profileAssets = walk('.agents/skills/dispatcher-sessions/assets/profiles').filter((path) => /\.ya?ml$/u.test(path)).map((path) => ({ path, text: read(path) }))
+  assert.ok(assets.some((asset) => asset.path === '.agents/skills/dispatcher-sessions/SKILL.md'), 'live lint must scan SKILL.md')
+  assert.ok(assets.some((asset) => asset.path.startsWith('.agents/skills/dispatcher-sessions/references/')), 'live lint must scan the skill references')
   const result = orchestrationLintProblems({
     assets,
-    profileAssets: assets.filter((asset) => asset.path.startsWith('.agents/skills/dispatcher-sessions/assets/profiles/') && /\.ya?ml$/u.test(asset.path)),
+    profileAssets,
     stageTemplate: assets.find((asset) => asset.path === '.agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md')?.text,
+    contextCaps: {
+      skillText: read('.agents/skills/dispatcher-sessions/SKILL.md'),
+      eventWatchText: read('.agents/skills/dispatcher-sessions/scripts/event-watch.mjs'),
+      profileText: profileAssets.map((asset) => asset.text).join('\n'),
+    },
     yaml: { parseYaml: parseYamlSubset },
     catalogues: liveCatalogues(),
   })
   assert.deepEqual(result.problems, [])
+})
+
+test('context caps must match event-watch and the profile', () => {
+  const consistent = {
+    skillText: 'The default cap pair is 300k/400k; a marked execution session runs 450k/500k.\n',
+    eventWatchText: 'export const CONTEXT_WARN = 450_000\nexport const CONTEXT_STOP = 500_000\n',
+    profileText: '30/40 万轮换同 role\n',
+  }
+  assert.deepEqual(contextCapProblems(consistent), [])
+  assert.match(contextCapProblems({ ...consistent, eventWatchText: 'export const CONTEXT_WARN = 460_000\nexport const CONTEXT_STOP = 500_000\n' }).join('\n'), /event-watch\.mjs CONTEXT_WARN\/CONTEXT_STOP/u)
+  assert.match(contextCapProblems({ ...consistent, profileText: '35/45 万轮换同 role\n' }).join('\n'), /profile cap numbers/u)
+  assert.match(contextCapProblems({ ...consistent, skillText: 'The default cap pair is 300k/400k.\n' }).join('\n'), /do not match|must state/u)
 })
 
 test('the aggregation reports every rule at once', () => {
