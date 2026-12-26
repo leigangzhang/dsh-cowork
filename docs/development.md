@@ -189,7 +189,7 @@ npm run dev:hooks-install
 ```
 
 - `pre-commit` 运行 `git diff --cached --check`，暂存内容有行尾空白等错误时阻止提交。
-- `pre-push` 按 stdin 传来的每个 ref 运行 `npm run gates -- quick --affected --base <base>`。`task/<KEY>-*` 与 `sync/<KEY>-*` 用唯一匹配的 `origin/plan/<KEY>-*`，`plan/*` 用 `origin/main`；其他分支和原来一样取 `@{u}`，没有上游时回退 `origin/main`。匹配不到或不唯一时失败并提示先 `git fetch origin`；删除远端分支跳过。
+- `pre-push` 按 stdin 传来的 ref 逐个解析并运行 `npm run gates -- quick --affected --base <base>`。`task/<KEY>-*` 与 `sync/<KEY>-*` 用唯一匹配的完整 ref `refs/remotes/origin/plan/<KEY>-*`，`plan/*` 用 `origin/main`；其他分支和原来一样取 `@{u}`，没有上游时回退 `origin/main`。`task/*`、`sync/*`、`plan/*` 必须指向当前 HEAD，否则失败并提示先检出该分支再单独推送；所有 ref 检查完才开始跑 gate；匹配不到或不唯一时失败并提示先 `git fetch origin`；删除远端分支跳过。
 
 安装器先打开共享仓库配置里的 `extensions.worktreeConfig`（git 读取 per-worktree 配置的前提），再把 `core.hooksPath=.githooks` 写进当前 worktree 的 `config.worktree`。命令幂等，重复执行不改变任何值，也不写共享的 `core.hooksPath`。钩子只对安装它的 worktree 生效；git 在新增 worktree 时会复制主 worktree 的 `config.worktree`，所以安装之后新建的 worktree 会继承这个设置，需要时在那里单独撤销。
 

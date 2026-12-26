@@ -17,6 +17,7 @@ import {
 import { boardColumn } from '../../tools/plan/board.mjs'
 import { runCli as runPlanCli } from '../../tools/plan/cli.mjs'
 import { validateEvents } from '../../tools/plan/events.mjs'
+import { parseLeaseScope } from '../../tools/plan/lease.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../..')
@@ -802,6 +803,41 @@ test('invalid KEY arguments are usage errors', async () => {
       const show = await runCliInProcess(directory, ['show', bad])
       assert.equal(show.status, 2, `show ${bad} must be usage error`)
     }
+  })
+})
+
+test('Plan KEY format rejects PT-OPS in validate, index, and lease with the hyphen reason', async () => {
+  const badSnapshot = snapshot({ key: 'PT-OPS' })
+  const direct = validateSnapshot(badSnapshot, { pathExists: () => true })
+  assert.equal(direct.ok, false)
+  const issue = direct.issues.find((entry) => entry.code === 'invalid_plan_key')
+  assert.ok(issue, `expected invalid_plan_key, got ${direct.issues.map((entry) => entry.code).join(', ')}`)
+  assert.equal(issue.path, '$.key')
+  assert.match(issue.message, /hyphen|连字符/u)
+  await withTempDirAsync(async (directory) => {
+    const file = writePlanFile(directory, 'PT-OPS.lock.json', badSnapshot)
+    const validateBare = await runCliInProcess(directory, ['validate', 'PT-OPS'])
+    assert.equal(validateBare.status, 2)
+    assert.match(validateBare.stderr, /hyphen|连字符/u)
+    const validateFile = await runCliInProcess(directory, ['validate', file])
+    assert.equal(validateFile.status, 1)
+    assert.match(validateFile.stdout, /invalid_plan_key/u)
+    assert.match(validateFile.stdout, /hyphen|连字符/u)
+    const indexBare = await runCliInProcess(directory, ['index', 'PT-OPS'])
+    assert.equal(indexBare.status, 2)
+    assert.match(indexBare.stderr, /hyphen|连字符/u)
+    const indexFile = await runCliInProcess(directory, ['index', file, '--db', join(directory, 'missing.db')])
+    assert.equal(indexFile.status, 1)
+    assert.match(indexFile.stderr, /invalid_plan_key/u)
+    assert.match(indexFile.stderr, /hyphen|连字符/u)
+    const lease = await runCliInProcess(directory, ['lease', 'show', 'PT-OPS'])
+    assert.equal(lease.status, 2)
+    assert.match(lease.stderr, /hyphen|连字符/u)
+    assert.deepEqual(parseLeaseScope('task:PT-1'), {
+      scope: 'task:PT-1', leaseKey: 'task:PT-1', taskId: 'PT-1',
+    })
+    const taskHyphen = validateSnapshot(snapshot({ key: 'PT_2', tasks: [task({ key: 'PT-1' })] }), { pathExists: () => true })
+    assert.equal(taskHyphen.ok, true, taskHyphen.issues.map((entry) => entry.code).join(', '))
   })
 })
 

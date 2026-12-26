@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto'
 import './loader.mjs'
 import { boundedPath, boundedQuote, describeValue, isLowerHexSha, isUtcTimestamp, memberPath } from './format.mjs'
 import { convertScopePath, scopePathProblem } from './scope.mjs'
+import { planKeyProblem } from './format.mjs'
 
 export { convertScopePath }
 
@@ -512,6 +513,12 @@ function checkRequiredStrings(snapshot, issues) {
   }
 }
 
+function checkPlanKeyFormat(snapshot, issues) {
+  if (typeof snapshot.key !== 'string' || snapshot.key === '') return
+  const problem = planKeyProblem(snapshot.key)
+  if (problem !== null) pushIssue(issues, 'error', 'invalid_plan_key', '$.key', problem)
+}
+
 function checkOptionalSections(snapshot, issues) {
   if (Object.hasOwn(snapshot, 'source')) checkSource(snapshot.source, issues)
   if (Object.hasOwn(snapshot, 'approval')) checkApproval(snapshot.approval, '$.approval', issues)
@@ -527,6 +534,7 @@ function checkChecksumField(snapshot, issues) {
 function checkStructure(snapshot, issues) {
   if (!checkTopLevelShape(snapshot, issues)) return
   checkRequiredStrings(snapshot, issues)
+  checkPlanKeyFormat(snapshot, issues)
   checkOptionalSections(snapshot, issues)
   checkChecksumField(snapshot, issues)
 }

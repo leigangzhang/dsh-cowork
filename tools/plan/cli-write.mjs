@@ -10,10 +10,10 @@ import { decodeSnapshotBytes } from './decode.mjs'
 import { MAX_TTL_MINUTES, MIN_TTL_MINUTES, parseLeaseScope } from './lease.mjs'
 import { repoRelativeSegments } from './paths.mjs'
 import { validateSnapshot } from './snapshot.mjs'
+import { PLAN_KEY_PATTERN, planKeyProblem } from './format.mjs'
 export const EXIT_OK = 0
 export const EXIT_INVALID = 1
 export const EXIT_USAGE = 2
-export const KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -25,7 +25,7 @@ function keyFromFileName(file) {
   const name = basename(file)
   if (!name.endsWith('.lock.json')) return null
   const key = name.slice(0, -'.lock.json'.length)
-  return KEY_PATTERN.test(key) ? key : null
+  return PLAN_KEY_PATTERN.test(key) ? key : null
 }
 function expectedKeyForFile(file) {
   if (basename(dirname(file)) !== '.plan') return undefined
@@ -108,7 +108,7 @@ export function mainCheckoutRoot(cwd) {
 }
 export function runtimeDbPath(cwd, key, dbOption, resolveCheckoutRoot = mainCheckoutRoot) {
   if (dbOption !== null) return resolve(cwd, dbOption)
-  if (key === null || !KEY_PATTERN.test(key)) throw new Error('KEY 格式无效，无法定位运行数据库')
+  if (key === null || !PLAN_KEY_PATTERN.test(key)) throw new Error(`KEY 格式无效，无法定位运行数据库：${planKeyProblem(key)}`)
   return resolve(resolveCheckoutRoot(cwd), '.dsh-cowork', 'plan', `${key}.db`)
 }
 const LEASE_ACTIONS = new Set(['acquire', 'renew', 'release', 'revoke', 'show'])
@@ -260,8 +260,8 @@ export function parseLeaseArgs(rest) {
   const [action, key, ...optionArgs] = rest
   if (!LEASE_ACTIONS.has(action)) throw new Error('未知 lease 子命令')
   try {
-    if (typeof key !== 'string' || key.startsWith('-') || !KEY_PATTERN.test(key)) {
-      throw new Error(`lease ${action} 需要一个合法 KEY`)
+    if (typeof key !== 'string' || key.startsWith('-') || !PLAN_KEY_PATTERN.test(key)) {
+      throw new Error(`lease ${action} 需要一个合法 KEY：${planKeyProblem(key)}`)
     }
     const state = collectOptions(optionArgs)
     rejectUnexpectedOptions(action, LEASE_ALLOWED_FIELDS[action], state)
@@ -284,8 +284,8 @@ const WORKFLOW_REQUIRED_FLAGS = Object.freeze({
 export function parseWorkflowArgs(command, rest) {
   const [key, ...optionArgs] = rest
   try {
-    if (typeof key !== 'string' || key.startsWith('-') || !KEY_PATTERN.test(key)) {
-      throw new Error(`${command} 需要一个合法 KEY`)
+    if (typeof key !== 'string' || key.startsWith('-') || !PLAN_KEY_PATTERN.test(key)) {
+      throw new Error(`${command} 需要一个合法 KEY：${planKeyProblem(key)}`)
     }
     const state = collectOptions(optionArgs)
     rejectUnexpectedOptions(command, WORKFLOW_ALLOWED_FIELDS[command], state)

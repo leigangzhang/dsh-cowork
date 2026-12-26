@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { decodeSnapshotBytes } from './decode.mjs'
 import { boundedQuote } from './format.mjs'
+import { PLAN_KEY_PATTERN } from './format.mjs'
 import { validateSnapshot } from './snapshot.mjs'
 
 const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -35,10 +36,12 @@ export const MISSING_SNAPSHOT_WARNING = '这个 Plan 还没有快照'
 export const SYNC_WARNING = '同步规则尚未实现'
 export const REMAINING_RULES_WARNING = '其余快照规则在后续 PR 实现'
 
-const PLAN_BRANCH = /^plan\/([A-Za-z0-9_]+)-([A-Za-z0-9][A-Za-z0-9._-]*)$/u
-const TASK_BRANCH = /^task\/([A-Za-z0-9_]+)-([1-9][0-9]*)-([A-Za-z0-9][A-Za-z0-9._-]*)$/u
-const SYNC_BRANCH = /^sync\/([A-Za-z0-9_]+)-([0-9]{8})$/u
-const DIRECTIONS_TEXT = 'task/<KEY>-<n>-<slug> → plan/<同一个 KEY>-<slug>；plan/<KEY>-<slug> → main；sync/<KEY>-<YYYYMMDD> → plan/<同一个 KEY>-<slug>'
+const KEY_BODY = PLAN_KEY_PATTERN.source.slice(1, -1)
+const PLAN_BRANCH = new RegExp(`^plan\\/(${KEY_BODY})-([A-Za-z0-9][A-Za-z0-9._-]*)$`, 'u')
+const TASK_BRANCH = new RegExp(`^task\\/(${KEY_BODY})-([1-9][0-9]*)-([A-Za-z0-9][A-Za-z0-9._-]*)$`, 'u')
+const SYNC_BRANCH = new RegExp(`^sync\\/(${KEY_BODY})-([0-9]{8})$`, 'u')
+const KEY_RULE_TEXT = `Plan KEY 必须匹配 ${PLAN_KEY_PATTERN.source}，不允许连字符（hyphens are not allowed）`
+const DIRECTIONS_TEXT = `task/<KEY>-<n>-<slug> → plan/<同一个 KEY>-<slug>；plan/<KEY>-<slug> → main；sync/<KEY>-<YYYYMMDD> → plan/<同一个 KEY>-<slug>；${KEY_RULE_TEXT}`
 
 /**
  * Parse one branch name with full-match patterns; KEY is case-sensitive.
@@ -186,11 +189,39 @@ function ruleTwoFailure(result, missing) {
   return result
 }
 
-function applySnapshotRules(result, input, key) {
-  const badPath = planPathProblem(input.changed ?? [], key)
+function evaluateManagedRules(result, input) {
+  const direction = directionOf(input.headBranch, input.baseBranch)
+  if (direction.error !== undefined) return failRule(result, 6, direction.error)
+  result.key = direction.key
+  result.direction = direction.direction
+  if (direction.warning !== undefined) result.warnings.push({ rule: 5, message: direction.warning })
+  const badPath = planPathProblem(input.changed ?? [], direction.key)
   if (badPath !== null) {
-    return failRule(result, 10, `规则 10：改动涉及不允许的 .plan 文件 ${boundedQuote(badPath)}；下一步：只允许改动 .plan/${key}.lock.json`)
+    return failRule(result, 10, `规则 10：改动涉及不允许的 .plan 文件 ${boundedQuote(badPath)}；下一步：只允许改动 .plan/${direction.key}.lock.json`)
   }
+  return result
+}
+
+function evaluateBranchRules(input) {
+  const result = emptyResult()
+  if (!input.prContext) {
+    result.notes.push(input.eventName === undefined || input.eventName === null
+      ? '没有 PR 上下文，不受管'
+      : `没有 PR 上下文（事件 ${input.eventName}），不受管`)
+    return result
+  }
+  const missing = missingEnvNames(input.headBranch, input.baseBranch)
+  if (missing.length > 0) return ruleTwoFailure(result, missing)
+  const management = isManagedChange(input)
+  result.managed = management.managed
+  if (!management.managed) {
+    result.notes.push('不受管，直接通过')
+    return result
+  }
+  return evaluateManagedRules(result, input)
+}
+
+function applySnapshotRules(result, input, key) {
   const baseHas = input.baseSnapshotExists ?? false
   const headHas = input.headSnapshotExists ?? false
   if (!baseHas && !headHas) return missingSnapshotOutcome(result, input, key)
@@ -227,27 +258,9 @@ function validateHeadOutcome(result, input, key) {
  * @returns {object} Structured verdict with warnings, errors, and an exit code.
  */
 export function evaluatePlanCheck(input = {}) {
-  const result = emptyResult()
-  if (!input.prContext) {
-    result.notes.push(input.eventName === undefined || input.eventName === null
-      ? '没有 PR 上下文，不受管'
-      : `没有 PR 上下文（事件 ${input.eventName}），不受管`)
-    return result
-  }
-  const missing = missingEnvNames(input.headBranch, input.baseBranch)
-  if (missing.length > 0) return ruleTwoFailure(result, missing)
-  const management = isManagedChange(input)
-  result.managed = management.managed
-  if (!management.managed) {
-    result.notes.push('不受管，直接通过')
-    return result
-  }
-  const direction = directionOf(input.headBranch, input.baseBranch)
-  if (direction.error !== undefined) return failRule(result, 6, direction.error)
-  result.key = direction.key
-  result.direction = direction.direction
-  if (direction.warning !== undefined) result.warnings.push({ rule: 5, message: direction.warning })
-  return applySnapshotRules(result, input, direction.key)
+  const result = evaluateBranchRules(input)
+  if (!result.ok || result.managed !== true || result.key === null) return result
+  return applySnapshotRules(result, input, result.key)
 }
 
 function git(root, args, { buffer = false } = {}) {
@@ -263,21 +276,11 @@ function git(root, args, { buffer = false } = {}) {
   return result.stdout
 }
 
-function parseNameStatus(output) {
-  const tokens = String(output).split('\0')
-  const paths = []
-  let index = 0
-  while (index < tokens.length) {
-    const status = tokens[index]
-    if (status === '') {
-      index += 1
-      continue
-    }
-    const width = status.startsWith('R') || status.startsWith('C') ? 2 : 1
-    paths.push(...tokens.slice(index + 1, index + 1 + width))
-    index += width + 1
-  }
-  return [...new Set(paths.filter((path) => path !== undefined && path !== ''))]
+function changedPaths(root, baseSha, headSha) {
+  const raw = String(git(root, [
+    'diff-tree', '-r', '-z', '--name-only', '--no-renames', '--ignore-submodules=none', baseSha, headSha,
+  ]))
+  return [...new Set(raw.split('\0').filter((path) => path !== ''))]
 }
 
 function treeHas(root, commit, path) {
@@ -351,10 +354,6 @@ function printHuman(result, stdout, stderr) {
   else stderr.write(`FAIL plan-check: ${String(result.errors.length)} error(s)\n`)
 }
 
-function shouldReadSnapshots(preliminary) {
-  return preliminary.managed === true && preliminary.key !== null && preliminary.errors.length === 0
-}
-
 function attachSnapshots(root, key, baseSha, headSha, input) {
   const snapshotPath = `.plan/${key}.lock.json`
   input.baseSnapshotExists = treeHas(root, baseSha, snapshotPath)
@@ -367,18 +366,29 @@ function attachSnapshots(root, key, baseSha, headSha, input) {
   input.pathExists = treePathExists(root, headSha)
 }
 
-function collectRun(values, env) {
-  const root = values.root
-  const baseSha = String(git(root, ['rev-parse', '--verify', `${values.base}^{commit}`])).trim()
-  const headSha = String(git(root, ['rev-parse', '--verify', `${values.head}^{commit}`])).trim()
-  const changed = baseSha === headSha
-    ? []
-    : parseNameStatus(git(root, ['diff', '--name-status', '-z', '--find-renames', baseSha, headSha]))
+/**
+ * Read git facts and evaluate the check for one repository and branch pair.
+ *
+ * @param {{root: string, base: string, head?: string, env?: object, allowMissingSnapshot?: boolean}} options Check inputs.
+ * @returns {{baseSha: string, headSha: string, changed: string[], result: object}} Git facts and verdict.
+ */
+export function checkRepository({
+  root,
+  base,
+  head = 'HEAD',
+  env = process.env,
+  allowMissingSnapshot = ALLOW_MISSING_SNAPSHOT,
+}) {
+  const rootPath = resolve(root)
+  const baseSha = String(git(rootPath, ['rev-parse', '--verify', `${base}^{commit}`])).trim()
+  const headSha = String(git(rootPath, ['rev-parse', '--verify', `${head}^{commit}`])).trim()
+  const changed = baseSha === headSha ? [] : changedPaths(rootPath, baseSha, headSha)
   const { prContext, eventName } = detectPrContext(env)
-  const input = { prContext, eventName, headBranch: env[HEAD_REF_ENV], baseBranch: env[BASE_REF_ENV], changed }
-  const preliminary = evaluatePlanCheck(input)
-  if (shouldReadSnapshots(preliminary)) attachSnapshots(root, preliminary.key, baseSha, headSha, input)
-  return { baseSha, headSha, changed, result: evaluatePlanCheck(input) }
+  const input = { prContext, eventName, headBranch: env[HEAD_REF_ENV], baseBranch: env[BASE_REF_ENV], changed, allowMissingSnapshot }
+  const result = evaluateBranchRules(input)
+  if (!result.ok || result.managed !== true || result.key === null) return { baseSha, headSha, changed, result }
+  attachSnapshots(rootPath, result.key, baseSha, headSha, input)
+  return { baseSha, headSha, changed, result: applySnapshotRules(result, input, result.key) }
 }
 
 function emitResult(result, structured, values, stdout, stderr) {
@@ -415,7 +425,7 @@ function main(argv, { env = process.env, stdout = process.stdout, stderr = proce
   }
   let run
   try {
-    run = collectRun(values, env)
+    run = checkRepository({ root: values.root, base: values.base, head: values.head, env })
   } catch (error) {
     stderr.write(`FAIL plan-check: ${error instanceof Error ? error.message : String(error)}\n`)
     return EXIT_USAGE

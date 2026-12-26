@@ -21,10 +21,11 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { boardColumn } from './board.mjs'
 import {
-  EXIT_INVALID, EXIT_OK, EXIT_USAGE, KEY_PATTERN, formatIssue, issueView, isUsableKey,
+  EXIT_INVALID, EXIT_OK, EXIT_USAGE, formatIssue, issueView, isUsableKey,
   labelOf, mainCheckoutRoot, parseLeaseArgs, parseWorkflowArgs, reportErrors, reportWriteExecuteError,
   reportWriteParseError, resolveSnapshotPath, runLease, runWorkflowCli, runtimeDbPath, validateFile,
 } from './cli-write.mjs'
+import { PLAN_KEY_PATTERN, planKeyProblem } from './format.mjs'
 import { boundedQuote } from './format.mjs'
 import { parseGateArgs, parseMergeArgs, runGateCli, runMergeCli } from './cli-gate.mjs'
 
@@ -37,7 +38,7 @@ function isFilePathArgument(target) {
 function validateTargetArgument(target) {
   if (target === null) return null
   if (isFilePathArgument(target)) return target
-  if (!KEY_PATTERN.test(target)) throw new Error(`KEY 格式无效: ${boundedQuote(target)}`)
+  if (!PLAN_KEY_PATTERN.test(target)) throw new Error(`KEY 格式无效: ${boundedQuote(target)}（${planKeyProblem(target)}）`)
   return target
 }
 
@@ -306,7 +307,7 @@ function missingRuntime() {
 
 function showRuntimeKey(snapshot) {
   if (!isUsableKey(snapshot)) return null
-  return KEY_PATTERN.test(snapshot.key) ? snapshot.key : null
+  return PLAN_KEY_PATTERN.test(snapshot.key) ? snapshot.key : null
 }
 
 async function loadStoreRuntime(dbPath) {
