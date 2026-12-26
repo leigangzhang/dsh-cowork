@@ -35,7 +35,7 @@ const { EMPTY_PROJECTION, projectEvents } = await import(
   new URL('../../src/domains/plan/index.ts', import.meta.url).href
 )
 
-export const STORE_SCHEMA_VERSION = 2
+export const STORE_SCHEMA_VERSION = 3
 
 const GENESIS_HASH = '0'.repeat(64)
 const GENESIS_HEAD_TEXT = canonicalJson({ seq: 0, hash: GENESIS_HASH })
@@ -153,6 +153,47 @@ END;
 CREATE TRIGGER command_log_no_delete BEFORE DELETE ON command_log
 BEGIN
   SELECT RAISE(ABORT, 'command_log is append-only');
+END;
+`
+
+const SCHEMA_V3 = `
+CREATE TABLE submissions (
+  task_id TEXT NOT NULL,
+  seq INTEGER NOT NULL CHECK (seq >= 1),
+  assignment_id TEXT NOT NULL,
+  head TEXT NOT NULL,
+  base TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  submitted_at TEXT NOT NULL,
+  reported_event_seq INTEGER NOT NULL,
+  PRIMARY KEY (task_id, seq)
+) STRICT;
+CREATE TRIGGER submissions_no_update BEFORE UPDATE ON submissions
+BEGIN
+  SELECT RAISE(ABORT, 'submissions are append-only');
+END;
+CREATE TRIGGER submissions_no_delete BEFORE DELETE ON submissions
+BEGIN
+  SELECT RAISE(ABORT, 'submissions are append-only');
+END;
+CREATE TABLE reviews (
+  task_id TEXT NOT NULL,
+  seq INTEGER NOT NULL CHECK (seq >= 1),
+  verdict TEXT NOT NULL CHECK (verdict IN ('pass', 'needs_revision')),
+  model TEXT NOT NULL,
+  reviewer_session TEXT NOT NULL,
+  review_url TEXT,
+  reviewed_at TEXT NOT NULL,
+  recorded_event_seq INTEGER NOT NULL,
+  PRIMARY KEY (task_id, seq)
+) STRICT;
+CREATE TRIGGER reviews_no_update BEFORE UPDATE ON reviews
+BEGIN
+  SELECT RAISE(ABORT, 'reviews are append-only');
+END;
+CREATE TRIGGER reviews_no_delete BEFORE DELETE ON reviews
+BEGIN
+  SELECT RAISE(ABORT, 'reviews are append-only');
 END;
 `
 
@@ -493,6 +534,17 @@ const MIGRATIONS = [
     },
   }),
   Object.freeze({ version: 2, apply: (db) => db.exec(SCHEMA_V2) }),
+  Object.freeze({
+    version: 3,
+    apply(db) {
+      db.exec(SCHEMA_V3)
+      const lastSeq = db.prepare('SELECT COALESCE(MAX(seq), 0) AS last FROM events').get().last
+      db.prepare(`
+        INSERT INTO meta (key, value) VALUES ('workflow_rows_after_seq', ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+      `).run(String(lastSeq))
+    },
+  }),
 ]
 
 function schemaVersionError(version, label = 'database schema version') {
@@ -1018,6 +1070,45 @@ export function readTaskStatuses(dbPath) {
   const db = openReadOnlyStore(dbPath)
   try {
     return withReadTransaction(db, () => readTaskStatusesLocked(db))
+  } finally {
+    db.close()
+  }
+}
+
+function readTaskShowStatesLocked(db) {
+  const version = currentVersion(db)
+  if (version !== STORE_SCHEMA_VERSION) throw schemaVersionError(version)
+  const states = new Map()
+  const latestSeq = new Map()
+  for (const row of db.prepare('SELECT task_id, status FROM task_state ORDER BY task_id').all()) {
+    states.set(row.task_id, { status: row.status, head: null, verdict: null })
+  }
+  for (const row of db.prepare('SELECT task_id, seq, head FROM submissions ORDER BY task_id, seq').all()) {
+    const entry = states.get(row.task_id)
+    if (entry !== undefined) {
+      entry.head = row.head
+      latestSeq.set(row.task_id, row.seq)
+    }
+  }
+  for (const row of db.prepare('SELECT task_id, seq, verdict FROM reviews ORDER BY task_id, seq').all()) {
+    const entry = states.get(row.task_id)
+    if (entry !== undefined && latestSeq.get(row.task_id) === row.seq) entry.verdict = row.verdict
+  }
+  return states
+}
+
+/**
+ * Read each task's status plus its latest submission head and the verdict for
+ * that submission (null when it has no review yet), read-only, without
+ * migrating or writing.
+ *
+ * @param {string} dbPath Existing SQLite database path.
+ * @returns {Map<string, { status: string, head: string | null, verdict: string | null }>}
+ */
+export function readTaskShowStates(dbPath) {
+  const db = openReadOnlyStore(dbPath)
+  try {
+    return withReadTransaction(db, () => readTaskShowStatesLocked(db))
   } finally {
     db.close()
   }

@@ -48,7 +48,7 @@ function requirementError(message) {
 }
 const MAX_SESSION_LENGTH = 200
 const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F]/u
-function requireWriteText(value, path, label) {
+export function requireWriteText(value, path, label) {
   if (!isNonEmptyString(value)) throw requirementError(`${path}: ${label} must be a non-empty string`)
   try {
     assertTextValue(value, path, label)
@@ -57,7 +57,7 @@ function requireWriteText(value, path, label) {
   }
   return value
 }
-function requireSessionText(value, path, label) {
+export function requireSessionText(value, path, label) {
   requireWriteText(value, path, label)
   if (value.length > MAX_SESSION_LENGTH) {
     throw requirementError(`${path}: ${label} must be at most ${MAX_SESSION_LENGTH} characters`)
@@ -65,16 +65,16 @@ function requireSessionText(value, path, label) {
   if (CONTROL_CHARACTERS.test(value)) throw requirementError(`${path}: ${label} must not contain control characters`)
   return value
 }
-function requireOptionalIdempotencyKey(value) {
+export function requireOptionalIdempotencyKey(value) {
   if (value !== null && value !== undefined) requireWriteText(value, 'options.idempotencyKey', 'idempotency key')
 }
-function requireOptionalPlanSession(value) {
+export function requireOptionalPlanSession(value) {
   if (value !== null && value !== undefined) requireSessionText(value, 'options.planSession', 'plan session')
 }
 function readMetaValue(db, key) {
   return db.prepare('SELECT value FROM meta WHERE key = ?').get(key)?.value
 }
-function readLeaseRow(db, leaseKey) {
+export function readLeaseRow(db, leaseKey) {
   return db.prepare(`
     SELECT lease_key, holder_session, generation, acquired_at, heartbeat_at, expires_at, released_at
     FROM leases WHERE lease_key = ?
@@ -108,11 +108,13 @@ function laterTimestamp(left, right) {
   return Date.parse(left) >= Date.parse(right) ? left : right
 }
 /** Check holder, generation, unreleased and unexpired in one lease row. */
-export function requireHeldLease(db, { leaseKey, session, generation, now }) {
+export function requireHeldLease(db, {
+  leaseKey, session, generation, now, code = 'lease_not_held', message = `调用方不持有有效租约 ${leaseKey}`,
+}) {
   const row = readLeaseRow(db, leaseKey)
   assertClockNotRegressed(row, now)
   if (!leaseIsHeld(row, session, generation, now)) {
-    throw new PlanWriteError('lease_not_held', `调用方不持有有效租约 ${leaseKey}`, { leaseKey })
+    throw new PlanWriteError(code, message, { leaseKey })
   }
   return row
 }
@@ -191,8 +193,8 @@ function verifyWrittenCommand(db, context, result) {
   verifyCommandLogReadBack(db, { ...context, result })
   const expectedLease = leaseViewFromResult(result)
   if (expectedLease !== null) verifyLeaseReadBack(db, expectedLease, context.now)
-  const leaseKey = context.leaseKey ?? expectedLease?.leaseKey ?? null
-  const issues = writtenRecordIssues(db, { leaseKey, idempotencyKey: context.idempotencyKey, now: context.now })
+  const leaseKeys = [context.leaseKey, expectedLease?.leaseKey ?? null]
+  const issues = writtenRecordIssues(db, { leaseKeys, idempotencyKey: context.idempotencyKey, now: context.now })
   const errors = issues.filter((issue) => issue.severity === 'error')
   if (errors.length > 0) {
     const text = errors.map((issue) => `${issue.code} ${issue.path}: ${issue.message}`).join('; ')
@@ -306,20 +308,20 @@ function ensurePlanKey(db, planKey) {
     throw new PlanWriteError('plan_key_mismatch', `plan_key 与 ${planKey} 不一致或尚未登记`)
   }
 }
-function ensureTaskTarget(db, planKey, taskId) {
+export function ensureTaskTarget(db, planKey, taskId) {
   ensurePlanKey(db, planKey)
   if (db.prepare('SELECT task_id FROM task_state WHERE task_id = ?').get(taskId) === undefined) {
     throw new PlanWriteError('task_not_found', `task_state 中没有任务 ${taskId}`)
   }
 }
-function leaseInsert(db, leaseKey, session, now, expiresAt) {
+export function leaseInsert(db, leaseKey, session, now, expiresAt) {
   db.prepare(`
     INSERT INTO leases (lease_key, holder_session, generation, acquired_at, heartbeat_at, expires_at, released_at)
     VALUES (?, ?, 1, ?, ?, ?, NULL)
   `).run(leaseKey, session, now, now, expiresAt)
   return readLeaseRow(db, leaseKey)
 }
-function leaseTakeover(db, leaseKey, session, generation, now, expiresAt) {
+export function leaseTakeover(db, leaseKey, session, generation, now, expiresAt) {
   db.prepare(`
     UPDATE leases
     SET holder_session = ?, generation = ?, acquired_at = ?, heartbeat_at = ?, expires_at = ?, released_at = NULL
@@ -342,7 +344,24 @@ function activeLeaseAcquire(db, existing, params) {
 function requiresPlanAuthority(existing, session) {
   return existing === undefined || existing.holder_session !== session || existing.released_at !== null
 }
-function takeoverExpiry(existing, session, explicitTtl, now, ttlMinutes) {
+export function latestActiveAssignment(db, taskId) {
+  return db.prepare(`
+    SELECT assignment_id, state, session_id, topic_id FROM assignment_state
+    WHERE task_id = ? AND state <> 'released'
+    ORDER BY reserved_at DESC, assignment_id DESC LIMIT 1
+  `).get(taskId)
+}
+function assertTaskLeaseAssignmentMatches(db, scopeInfo, session) {
+  if (scopeInfo.scope === 'plan') return
+  const assignment = latestActiveAssignment(db, scopeInfo.taskId)
+  if (assignment === undefined || assignment.session_id === session) return
+  throw new PlanWriteError(
+    'redispatch_required',
+    `任务 ${scopeInfo.taskId} 有进行中的指派 ${assignment.assignment_id}（执行会话 ${assignment.session_id ?? '无'}）；换执行会话请用 dispatch 重新派发`,
+    { taskId: scopeInfo.taskId, assignmentId: assignment.assignment_id, assignmentSession: assignment.session_id },
+  )
+}
+export function takeoverExpiry(existing, session, explicitTtl, now, ttlMinutes) {
   const candidate = addMinutes(now, ttlMinutes)
   if (existing === undefined || existing.holder_session !== session || explicitTtl) return candidate
   return laterTimestamp(existing.expires_at, candidate)
@@ -351,6 +370,7 @@ function acquireLeaseRow(db, params) {
   const { scopeInfo, session, ttlMinutes, explicitTtl, now, planSession, planGeneration } = params
   const existing = readLeaseRow(db, scopeInfo.leaseKey)
   assertClockNotRegressed(existing, now)
+  assertTaskLeaseAssignmentMatches(db, scopeInfo, session)
   const active = activeLeaseAcquire(db, existing, params)
   if (active !== null) return active
   if (scopeInfo.scope !== 'plan' && requiresPlanAuthority(existing, session)) {
@@ -369,7 +389,7 @@ function requireLeaseInputs(options, needsSession = true) {
   requireWriteText(options.planKey, 'options.planKey', 'plan key')
   if (needsSession) requireSessionText(options.session, 'options.session', 'session')
 }
-function withWriteStore(dbPath, run) {
+export function withWriteStore(dbPath, run) {
   const db = openStore(dbPath)
   try {
     return run(db)
@@ -390,7 +410,7 @@ function leaseGenerationOf(options) {
   if (!hasValidGeneration(options.generation)) throw requirementError('缺少有效的 --generation')
   return options.generation
 }
-function leaseTtlOf(scopeInfo, ttlMinutes) {
+export function leaseTtlOf(scopeInfo, ttlMinutes) {
   const resolved = ttlMinutes ?? defaultTtlMinutes(scopeInfo.scope)
   if (!isValidTtlMinutes(resolved)) {
     throw new PlanWriteError('ttl_out_of_range', `ttl-minutes 必须在 ${MIN_TTL_MINUTES} 到 ${MAX_TTL_MINUTES} 之间`)
@@ -400,19 +420,19 @@ function leaseTtlOf(scopeInfo, ttlMinutes) {
 function leaseRequest(command, planKey, scopeInfo, fields) {
   return { command, key: planKey, scope: scopeInfo.scope, ...fields }
 }
-function ensureLeaseTarget(db, scopeInfo, planKey, snapshot, snapshotFailure, now) {
-  if (scopeInfo.scope === 'plan') {
-    if (snapshotFailure !== null && snapshotFailure !== undefined) throw snapshotFailure
-    const document = planScopeSnapshot(snapshot)
-    if (document.key !== planKey) {
-      throw new PlanWriteError('plan_key_mismatch', `快照 key ${document.key} 与 plan_key ${planKey} 不一致`)
-    }
-    ensurePlanSnapshot(db, document, now)
-    return
+export function ensurePlanTarget(db, planKey, snapshot, snapshotFailure, now) {
+  if (snapshotFailure !== null && snapshotFailure !== undefined) throw snapshotFailure
+  const document = planScopeSnapshot(snapshot)
+  if (document.key !== planKey) {
+    throw new PlanWriteError('plan_key_mismatch', `快照 key ${document.key} 与 plan_key ${planKey} 不一致`)
   }
-  ensureTaskTarget(db, planKey, scopeInfo.taskId)
+  ensurePlanSnapshot(db, document, now)
 }
-function writeResult(command, planKey, scopeInfo, extra, row, now) {
+function ensureLeaseTarget(db, scopeInfo, planKey, snapshot, snapshotFailure, now) {
+  if (scopeInfo.scope === 'plan') ensurePlanTarget(db, planKey, snapshot, snapshotFailure, now)
+  else ensureTaskTarget(db, planKey, scopeInfo.taskId)
+}
+export function writeResult(command, planKey, scopeInfo, extra, row, now) {
   return { ok: true, command, key: planKey, scope: scopeInfo.scope, ...extra, lease: leaseView(row, now) }
 }
 /** Acquire or renew a Plan or Task lease; Task grant/change needs Plan authority. */

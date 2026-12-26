@@ -139,6 +139,15 @@ function fullSequenceEvents() {
   ]
 }
 
+function seedSubmissionRow(db, appended) {
+  const reported = appended.find((entry) => entry.type === 'task.status_changed' && entry.payload.to === 'reported')
+  if (reported === undefined) return
+  db.prepare(`
+    INSERT INTO submissions (task_id, seq, assignment_id, head, base, session_id, submitted_at, reported_event_seq)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run('T1', 1, 'A1', HEAD_SHA, 'b'.repeat(40), 'S1', reported.at, reported.seq)
+}
+
 function finish() {
   return { at: '2026-12-26T10:00:00.000Z', by: 'session', headSha: HEAD_SHA }
 }
@@ -167,7 +176,7 @@ function createClosedStore(directory, options = {}) {
   const dbPath = options.dbPath ?? join(directory, 'runtime.db')
   const db = openStore(dbPath)
   try {
-    if (options.events !== undefined) appendEvents(db, options.events)
+    if (options.events !== undefined) seedSubmissionRow(db, appendEvents(db, options.events).events)
     recordSnapshot(db, snapshot)
   } finally {
     db.close()
@@ -313,7 +322,7 @@ async function cleanupChildren(handles) {
 
 // --- schema, migrations, pragmas --------------------------------------------
 
-test('openStore sets WAL, busy_timeout, foreign_keys and migrates user_version to 2', () => {
+test('openStore sets WAL, busy_timeout, foreign_keys and migrates user_version to 3', () => {
   withTempDir((directory) => {
     const dbPath = join(directory, 'schema.db')
     const db = openStore(dbPath)
@@ -323,9 +332,9 @@ test('openStore sets WAL, busy_timeout, foreign_keys and migrates user_version t
       assert.equal(db.pragma('foreign_keys', { simple: true }), 1)
       assert.equal(db.pragma('user_version', { simple: true }), STORE_SCHEMA_VERSION)
       const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map((row) => row.name)
-      assert.deepEqual(tables, ['assignment_state', 'command_log', 'events', 'leases', 'meta', 'plan_state', 'task_state'])
+      assert.deepEqual(tables, ['assignment_state', 'command_log', 'events', 'leases', 'meta', 'plan_state', 'reviews', 'submissions', 'task_state'])
       const tableSql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all()
-      assert.equal(tableSql.length, 7)
+      assert.equal(tableSql.length, 9)
       assert.ok(tableSql.every((row) => row.sql.trimEnd().endsWith('STRICT')))
       assert.throws(
         () => db.prepare(`
@@ -351,9 +360,9 @@ test('openStore refuses a database whose user_version is newer than supported', 
   withTempDir((directory) => {
     const { dbPath } = createClosedStore(directory)
     withWritable(dbPath, (db) => {
-      db.pragma('user_version = 3')
+      db.pragma('user_version = 4')
     })
-    assert.throws(() => openStore(dbPath), /版本不支持: unsupported database schema version: 3/u)
+    assert.throws(() => openStore(dbPath), /版本不支持: unsupported database schema version: 4/u)
   })
 })
 
@@ -397,7 +406,7 @@ test('index matches after every event of a complete task lifecycle', () => {
       recordSnapshot(db, noFinish)
       const events = fullSequenceEvents()
       for (const next of events.slice(0, 11)) {
-        appendEvents(db, [next])
+        seedSubmissionRow(db, appendEvents(db, [next]).events)
         const result = verifyStore(noFinish, dbPath)
         assertOk(result)
         assert.deepEqual(result.issues, [])
@@ -965,7 +974,7 @@ test('backupStore uses the backup API and the copy keeps events and state', asyn
     const db = openStore(dbPath)
     try {
       recordSnapshot(db, finished)
-      appendEvents(db, fullSequenceEvents())
+      seedSubmissionRow(db, appendEvents(db, fullSequenceEvents()).events)
       const returned = await backupStore(db, backupPath)
       assert.equal(returned, backupPath)
       assert.equal(existsSync(backupPath), true)
