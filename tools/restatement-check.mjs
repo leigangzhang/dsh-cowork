@@ -36,6 +36,21 @@ export const CURRENT_STATE = Object.freeze([
   '.agents/skills/**',
 ])
 
+/**
+ * The legacy rules keep every extension of their original paths, including
+ * `assets/**` fixtures such as `.yml` and `.txt`; the extension restriction
+ * applies only to the added `.agents/skills/**` remainder and the four new
+ * orchestration rules.
+ */
+const LEGACY_PATHS = Object.freeze([
+  'AGENTS.md',
+  'README.md',
+  'docs/*.md',
+  'docs/subsystems/*.md',
+  '.agents/skills/dispatcher-sessions/assets/**',
+])
+const DOCUMENT_FILE = /\.(?:md|ya?ml)$/u
+
 /** The dispatcher-sessions skill owns the four orchestration rule statements. */
 const DISPATCHER_SKILL = '.agents/skills/dispatcher-sessions/SKILL.md'
 
@@ -67,6 +82,8 @@ export const RESTATEMENT_RULES = Object.freeze([
     id: 'pre-push-selection',
     owner: '.agents/skills/pre-push-checks/SKILL.md',
     scope: CURRENT_STATE,
+    legacyPaths: LEGACY_PATHS,
+    documentOnly: true,
     why: 'the pre-push evidence procedure is owned by the pre-push-checks skill',
     matcher: prePushListProblems,
   },
@@ -74,6 +91,8 @@ export const RESTATEMENT_RULES = Object.freeze([
     id: 'retry-count',
     owner: 'AGENTS.md',
     scope: CURRENT_STATE,
+    legacyPaths: LEGACY_PATHS,
+    documentOnly: true,
     why: 'the retry limit is owned by the root AGENTS.md hard rule',
     matcher: retryCountProblems,
   },
@@ -81,6 +100,8 @@ export const RESTATEMENT_RULES = Object.freeze([
     id: 'secret-handling',
     owner: 'AGENTS.md',
     scope: Object.freeze(['.agents/skills/dispatcher-sessions/assets/**']),
+    legacyPaths: LEGACY_PATHS,
+    documentOnly: true,
     why: 'secret handling is owned by the root AGENTS.md hard rule',
     matcher: secretHandlingProblems,
   },
@@ -88,6 +109,7 @@ export const RESTATEMENT_RULES = Object.freeze([
     id: 'context-caps',
     owner: DISPATCHER_SKILL,
     scope: ORCHESTRATION_SCOPE,
+    documentOnly: true,
     exclude: CONTEXT_CAP_EXCLUDE,
     why: 'the context cap pairs and title marker are owned by the dispatcher-sessions skill',
     matcher: contextCapProblems,
@@ -96,6 +118,7 @@ export const RESTATEMENT_RULES = Object.freeze([
     id: 'super-mode',
     owner: DISPATCHER_SKILL,
     scope: ORCHESTRATION_SCOPE,
+    documentOnly: true,
     exclude: ORCHESTRATION_EXCLUDE,
     why: 'the super-mode definition and its limits are owned by the dispatcher-sessions skill',
     matcher: superModeProblems,
@@ -104,6 +127,7 @@ export const RESTATEMENT_RULES = Object.freeze([
     id: 'baseline-sync',
     owner: DISPATCHER_SKILL,
     scope: ORCHESTRATION_SCOPE,
+    documentOnly: true,
     exclude: ORCHESTRATION_EXCLUDE,
     why: 'base-advance handling and delta review are owned by the dispatcher-sessions skill',
     matcher: baselineSyncProblems,
@@ -112,6 +136,7 @@ export const RESTATEMENT_RULES = Object.freeze([
     id: 'host-budget',
     owner: DISPATCHER_SKILL,
     scope: ORCHESTRATION_SCOPE,
+    documentOnly: true,
     exclude: ORCHESTRATION_EXCLUDE,
     why: 'the two-host heavy-session budget is owned by the dispatcher-sessions skill',
     matcher: hostBudgetProblems,
@@ -122,21 +147,29 @@ export const RESTATEMENT_RULES = Object.freeze([
  * Problems for every copied rule statement.
  *
  * @param {Array<{path: string, text: string}>} files Candidate documents.
- * @param {ReadonlyArray<{id: string, owner: string, scope: readonly string[], exclude?: readonly string[], why: string, matcher: (text: string) => Array<{line: number, detail: string}>}>} [rules] Rules to apply.
+ * @param {ReadonlyArray<{id: string, owner: string, scope: readonly string[], exclude?: readonly string[], legacyPaths?: readonly string[], documentOnly?: boolean, why: string, matcher: (text: string) => Array<{line: number, detail: string}>}>} [rules] Rules to apply.
  * @returns {string[]} One problem per copied statement.
  */
 export function restatementProblems(files, rules = RESTATEMENT_RULES) {
   const problems = []
   for (const file of files) {
     for (const rule of rules) {
-      if (file.path === rule.owner || !rule.scope.some((pattern) => patternMatches(pattern, file.path))) continue
-      if (rule.exclude?.some((pattern) => patternMatches(pattern, file.path))) continue
+      if (!ruleAppliesToFile(rule, file.path)) continue
       for (const hit of rule.matcher(file.text)) {
         problems.push(`${file.path}:${String(hit.line)}: restates ${rule.id} (${hit.detail}); ${rule.why}`)
       }
     }
   }
   return problems
+}
+
+/** Whether one rule scans a file: legacy paths keep all extensions; added paths are documents. */
+function ruleAppliesToFile(rule, path) {
+  if (path === rule.owner) return false
+  if (!rule.scope.some((pattern) => patternMatches(pattern, path))) return false
+  if (rule.exclude?.some((pattern) => patternMatches(pattern, path))) return false
+  if (rule.legacyPaths?.some((pattern) => patternMatches(pattern, path))) return true
+  return rule.documentOnly !== true || DOCUMENT_FILE.test(path)
 }
 
 /**
@@ -231,13 +264,19 @@ export function scanCapTokens(text) {
   return tokens
 }
 
-/** Whether one paragraph states the default or execution cap pair. */
+/** Whether one sentence states a default or execution cap pair in domain context. */
 function hasContextCapPair(text) {
+  if (OTHER_UNIT_AFTER_CAP.test(text)) return false
+  if (!CAP_DOMAIN_CONTEXT.test(text)) return false
   const numbers = new Set(scanCapTokens(text))
   return (numbers.has(300_000) && numbers.has(400_000)) || (numbers.has(450_000) && numbers.has(500_000))
 }
 
 const CONTEXT_CAP_WORDS = /\bhand(?:s|ed|ing)?\s*(?:over|off)\b|\bhandoff\b|\bstop(?:s|ped|ping)?\b|\bcaps?\b|\bcapped\b|\blimit(?:s|ed)?\b|\bceiling\b|\bdefault\b|\bexecution\b|\bmarker\b|交接|停止|上限|封顶|默认|执行/u
+/** Domain context that ties a cap pair to a session or handoff, not batch sizes. */
+const CAP_DOMAIN_CONTEXT = /\b(?:tokens?|contexts?|sessions?|conversations?|handoffs?|hand[- ]over|caps?|limits?|thresholds?|ceilings?|(?:default|execution)\s+pairs?)\b|会话|上下文|交接|上限|阈值|token/iu
+/** A token followed by an unrelated unit such as rows, items, lines, or bytes. */
+const OTHER_UNIT_AFTER_CAP = /(?<![\w-])\d[\d,_]*\s*(?:k|K|万|w|W)?(?:\s*\/\s*\d[\d,_]*\s*(?:k|K|万|w|W)?)?(?:\s*(?:,|and|和|与|、|至|到)\s*\d[\d,_]*\s*(?:k|K|万|w|W)?)?\s*(?:rows?|items?|entries|lines?|bytes?|characters?|records?|cells?|users?|requests?|runs?|times?)\b|(?<![\w-])\d[\d,_]*\s*(?:k|K|万|w|W)?\s*(?:行|条|字节|项|次|个)/iu
 
 /**
  * Remove Markdown links, reference links, images, link definitions, and
@@ -306,8 +345,16 @@ function paragraphs(text) {
   return result
 }
 
+/** Sentences inside one paragraph; a concept group must co-occur in one sentence. */
+function sentences(text) {
+  return text
+    .split(/(?:[。！？]+\s*|[.!?]+(?=\s|$)\s*)/u)
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => sentence.length > 0)
+}
+
 /**
- * Hits for one rule when every concept group matches in the same paragraph.
+ * Hits for one rule when every concept group matches in the same sentence.
  *
  * @param {string} text Document text.
  * @param {Array<(text: string) => boolean>} groups Concept predicates.
@@ -317,7 +364,12 @@ function paragraphs(text) {
 function conceptHits(text, groups, detail) {
   const hits = []
   for (const paragraph of paragraphs(text)) {
-    if (groups.every((group) => group(paragraph.text))) hits.push({ line: paragraph.line, detail })
+    for (const sentence of sentences(paragraph.text)) {
+      if (groups.every((group) => group(sentence))) {
+        hits.push({ line: paragraph.line, detail })
+        break
+      }
+    }
   }
   return hits
 }
@@ -337,11 +389,38 @@ function contextCapProblems(text) {
 
 /** Super mode or its preset name. */
 const SUPER_MODE_SUBJECT = /(?<![\w-])(?:super[- ]?mode|danger-full-access)(?![\w-])|超级权限/iu
-/** Removing, skipping, or disabling a protection. */
-const REMOVAL_WORD = '(?:remove[sd]?|removing|disable[sd]?|disabling|drop(?:s|ped)?|skip(?:s|ped)?|turn(?:s|ed)?\\s+off|shut(?:s|ting)?\\s+off|gone|without|no\\s+longer|\\bnever\\b|\\bno\\b|取消|去掉|移除(?:了)?|关闭|跳过|免掉|免去|省去|无需|不启用|不弹出?|绕过)'
-/** The sandbox or host approval a super mode removes. */
-const PROTECTION_TARGET = '(?:file-sandbox|file\\s+sandbox|sandbox|沙箱|(?:host\\s+)?approval(?:\\s+prompts?)?|审批(?:提示|弹窗)?|询问)'
-const SUPER_MODE_REMOVAL = new RegExp(`${REMOVAL_WORD}.{0,40}${PROTECTION_TARGET}|${PROTECTION_TARGET}.{0,40}${REMOVAL_WORD}`, 'isu')
+const REMOVAL_PATTERN = /(?:remove[sd]?|removing|disable[sd]?|disabling|drop(?:s|ped)?|skip(?:s|ped)?|turn(?:s|ed)?\s+off|shut(?:s|ting)?\s+off|gone|without|no\s+longer|\bnever\b|\bno\b|取消|去掉|移除(?:了)?|关闭|跳过|免掉|免去|省去|不启用|不弹出?|绕过)/giu
+const PROTECTION_PATTERN = /(?:file[- ]?sandbox|file\s+sandbox|sandbox|沙箱|(?:host\s+)?approvals?(?:\s+prompts?)?|审批(?:提示|弹窗)?|询问)/giu
+const NEGATION_BEFORE_REMOVAL = /(?:\b(?:do|does|did|will|would|should|can|could|must|may)\s+not\s*|\bnot\s+|n't\s+|\bnever\s+|不要\s*|不能\s*|不得\s*|别\s*|未\s*|不\s*|无需\s*)$/iu
+
+/** Position ranges of every match of a global regex. */
+function matchRanges(sentence, pattern) {
+  return [...sentence.matchAll(pattern)].map((match) => ({ start: match.index, end: match.index + match[0].length }))
+}
+
+/** Whether one removal verb is negated immediately before it. */
+function negatedRemoval(sentence, removal) {
+  const before = sentence.slice(Math.max(0, removal.start - 20), removal.start)
+  return NEGATION_BEFORE_REMOVAL.test(before)
+}
+
+/** Whether one removal word is within 40 characters of a protection target. */
+function removalNearProtection(removal, targets) {
+  return targets.some((target) => {
+    if (target.start >= removal.end) return target.start - removal.end <= 40
+    if (removal.start >= target.end) return removal.start - target.end <= 40
+    return true
+  })
+}
+
+/** Whether one sentence says the sandbox or host approval is removed or skipped. */
+function removesProtection(sentence) {
+  if (/无需\s*(?:宿主)?审批|不需要\s*(?:宿主)?审批/u.test(sentence)) return true
+  const targets = matchRanges(sentence, PROTECTION_PATTERN)
+  if (targets.length === 0) return false
+  return matchRanges(sentence, REMOVAL_PATTERN).some((removal) =>
+    !negatedRemoval(sentence, removal) && removalNearProtection(removal, targets))
+}
 
 /**
  * The super-mode definition or its limits stated outside the owning skill.
@@ -351,13 +430,13 @@ const SUPER_MODE_REMOVAL = new RegExp(`${REMOVAL_WORD}.{0,40}${PROTECTION_TARGET
  */
 function superModeProblems(text) {
   return conceptHits(text, [
-    (paragraph) => SUPER_MODE_SUBJECT.test(paragraph),
-    (paragraph) => SUPER_MODE_REMOVAL.test(paragraph),
+    (sentence) => SUPER_MODE_SUBJECT.test(sentence),
+    (sentence) => removesProtection(sentence),
   ], 'super mode or preset plus sandbox or approval removal')
 }
 
 /** The target branch advancing. */
-const BASELINE_BRANCH_MOVED = /\bbase\s+(?:branch\s+)?(?:advance(?:s|d)?|move(?:s|d)?|update(?:s|d)?|change(?:s|d)?)\b|\btarget\s+branch\s+(?:move(?:s|d)?|advance(?:s|d)?|update(?:s|d)?|change(?:s|d)?)\b|\b(?:main|plan\s+branch|origin\/main)\s+(?:move(?:s|d)?|advance(?:s|d)?|update(?:s|d)?|change(?:s|d)?)\b|(?:base|基线|目标分支|主干|main|Plan\s*分支)\s*(?:前进|更新|移动|变化|推进)/iu
+const BASELINE_BRANCH_MOVED = /\b(?:base|target|main|primary|default|plan)(?:\s+branch)?\s+(?:advance(?:s|d)?|move(?:s|d)?|update(?:s|d)?|change(?:s|d)?)\b|\borigin\/main\s+(?:advance(?:s|d)?|move(?:s|d)?|update(?:s|d)?|change(?:s|d)?)\b|(?:base|基线|主分支|目标分支|主干|main|Plan\s*分支|默认分支)\s*(?:前进|更新|移动|变化|推进)/iu
 /** Reviewed content, paths, or the diff. */
 const BASELINE_REVIEWED_MATERIAL = /\breviewed\b|\balready\s+reviewed\b|\bdiff\b|\boverlap(?:s|ping)?\b|已审|审查过的|审过的|重叠/iu
 /** How the review is kept, reused, or reviewed again. */

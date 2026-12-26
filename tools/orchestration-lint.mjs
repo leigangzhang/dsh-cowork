@@ -291,12 +291,15 @@ function orderedProfileCapProblems(defaultPair, profileProtocols) {
     .map((entry) => ({ name: entry.name, tokens: orderedProtocolCaps(entry.protocol) }))
     .filter((entry) => entry.tokens.length > 0)
   if (stated.length === 0) return ['context caps: AgentTeams profile protocols must state the default cap pair']
+  const expectedValues = new Set([defaultPair.first, defaultPair.second])
   return stated.flatMap((entry) => {
     if (entry.tokens.length < 2) {
       return [`context caps: AgentTeams profile ${entry.name} must state ordered handoff and stop cap numbers`]
     }
-    if (entry.tokens[0] === defaultPair.first && entry.tokens[1] === defaultPair.second) return []
-    const actual = `${formatCapToken(entry.tokens[0])}/${formatCapToken(entry.tokens[1])} 万`
+    const conflicting = entry.tokens.some((token) => !expectedValues.has(token))
+    const ordered = entry.tokens[0] === defaultPair.first && entry.tokens[1] === defaultPair.second
+    if (!conflicting && ordered) return []
+    const actual = `${entry.tokens.map(formatCapToken).join('/')} 万`
     return [`context caps: AgentTeams profile ${entry.name} cap numbers (${actual}) do not match .agents/skills/dispatcher-sessions/SKILL.md (${expected})`]
   })
 }

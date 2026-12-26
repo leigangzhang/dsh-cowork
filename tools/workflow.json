@@ -505,8 +505,8 @@
       "patterns": [
         ".agents/skills/dispatcher-sessions/references/dispatch.md"
       ],
-      "maxWords": 2490,
-      "why": "Dispatcher and single-session details are read together, so the reference carries a word ceiling with about 5% headroom over its measured 2,371 words."
+      "maxWords": 2653,
+      "why": "Dispatcher and single-session details are read together, so the reference carries a word ceiling with about 5% headroom over its measured 2,526 words after the approval and dispatch clarifications."
     },
     {
       "id": "dispatcher-review-budget",

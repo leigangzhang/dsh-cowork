@@ -36,6 +36,7 @@ import {
   resolveCallTimeout,
   runCommand,
   stageIdOfTitle,
+  summarizeInspection,
   summarizeModelCatalog,
 } from '../../.agents/skills/dispatcher-sessions/scripts/dsh-orch.mjs'
 
@@ -79,6 +80,31 @@ test('the permission expression applies the preset and reads the projection back
   assert.match(expression, /snapshot\(session, \['title'\]\)/u)
   assert.match(expression, /previousValue/u)
   assert.match(expression, /return \{ sessionId: "session-abc", preset: "danger-full-access", title, previousValue, currentValue \}/u)
+})
+
+
+test('inspect summary reports lastTurnEndSeq from all events, not the bounded tail', async () => {
+  assert.equal(summarizeInspection({ events: [] }, 5).lastTurnEndSeq, 0)
+  assert.equal(summarizeInspection({ events: [{ seq: 2, type: 'turn/start' }] }, 5).lastTurnEndSeq, 0)
+  assert.equal(summarizeInspection({
+    events: [
+      { seq: 3, type: 'turn/end', time: 1 },
+      { seq: 5, type: 'turn/end', time: 2 },
+      { seq: 6, type: 'turn/start', time: 3 },
+    ],
+  }, 1).lastTurnEndSeq, 5)
+  const events = [
+    { seq: 5, type: 'turn/end', time: 1 },
+    ...Array.from({ length: 201 }, (_, index) => ({ seq: index + 6, type: 'tool/call', time: index + 2 })),
+  ]
+  const summary = summarizeInspection({ meta: { id: 'session-1' }, events }, 20)
+  assert.equal(summary.tail.length, 20)
+  assert.equal(summary.lastTurnEndSeq, 5)
+  const viaCommand = await runCommand('inspect', ['ws://host', 'session-1', '20'], {
+    callController: async () => ({ meta: { id: 'session-1' }, events }),
+  })
+  assert.equal(viaCommand.lastTurnEndSeq, 5)
+  assert.equal(viaCommand.tail.length, 20)
 })
 
 test('a permission result must report the requested preset as current', () => {
@@ -260,10 +286,30 @@ test('targets applies the call timeout to each fetch and reports the timed-out t
       init?.signal?.addEventListener('abort', () => reject(init.signal.reason ?? new Error('aborted')), { once: true })
     }),
   }), (error) => {
-    assert.equal(error.exitCode, EXIT.usage)
+    assert.equal(error.exitCode, EXIT.callFailed)
+    assert.match(error.message, /targets request timed out after 10ms/u)
     return true
   })
   assert.ok(Date.now() - started < 2000)
+
+  await assert.rejects(runCommand('targets', ['1'], {
+    fetch: async () => { throw new Error('connect ECONNREFUSED 127.0.0.1:1') },
+  }), (error) => {
+    assert.equal(error.exitCode, EXIT.usage)
+    assert.match(error.message, /ECONNREFUSED/u)
+    return true
+  })
+  await assert.rejects(runCommand('targets', ['1', '2', '--timeout-ms', '10'], {
+    fetch: async (url, init) => {
+      if (url.includes(':1/')) throw new Error('connect ECONNREFUSED 127.0.0.1:1')
+      return await new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal.reason ?? new Error('aborted')), { once: true })
+      })
+    },
+  }), (error) => {
+    assert.equal(error.exitCode, EXIT.usage)
+    return true
+  })
 })
 
 test('call timeout defaults to 30s, the flag wins over the environment, and invalid values exit 1', async () => {
@@ -408,6 +454,19 @@ test('models bounds the whole output by dropping complete entries and exits 3 wh
   assert.equal(summary.totalFailures, 1)
   assert.equal(summary.includedFailures, 0)
   assert.equal(summary.omittedFailures, 1)
+
+  const mixed = {
+    default: { provider: 'p1', model: 'm1' },
+    routableProviders: ['p1'],
+    failures: [{ id: 'p2', name: 'Broken', message: 'e'.repeat(6200) }],
+    groups: [{ id: 'p1', name: 'Provider', models: [{ id: 'm1', name: 'Model One' }] }],
+  }
+  const mixedSummary = summarizeModelCatalog(mixed)
+  assert.ok(JSON.stringify(mixedSummary, null, 2).length <= MODEL_CATALOG_MAX_CHARS)
+  assert.equal(mixedSummary.failures.length, 0)
+  assert.equal(mixedSummary.omittedFailures, 1)
+  assert.equal(mixedSummary.includedModels, 1)
+  assert.equal(mixedSummary.omittedModels, 0)
 
   const manyProviders = {
     default: { provider: 'p0', model: 'm0' },

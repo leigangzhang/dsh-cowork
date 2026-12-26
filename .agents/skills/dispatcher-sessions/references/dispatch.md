@@ -26,7 +26,7 @@ The dispatcher owns the plan, the owner conversation, the authorization, and whi
 ## Dispatch a stage
 
 1. Write the task as a file from [assets/stages/TEMPLATE.md](../assets/stages/TEMPLATE.md), filling the five fields in order: 目标, 输入, 预先授权的动作, 完成检查, 报告格式. The first line is `【调度会话 <dispatcher session id>】`; the second line says to complete only this stage, reply in the report format, and stop without starting the next stage.
-2. Before delivering, record the last `turn/end` seq from `inspect`; after `prompt`, wait with `event-watch.mjs --wait-idle <sessionId> --after-seq <seq>` so a fast task ending before the first poll is not folded into the baseline. Deliver the file with `prompt`; `accepted: true` is the dispatch, not the result. Use the task's idempotency key as the request id so a retry does not enqueue the stage twice. The prompt points to the task file; do not restate the task in the message.
+2. Before delivering, record `lastTurnEndSeq` from `inspect` (0 for a session that never had a turn); after `prompt`, wait with `event-watch.mjs --wait-idle <sessionId> --after-seq <seq>` so a fast task ending before the first poll is not folded into the baseline. Deliver the file with `prompt`; `accepted: true` is the dispatch, not the result. Use the task's idempotency key as the request id so a retry does not enqueue the stage twice. The prompt points to the task file; do not restate the task in the message.
 3. The task lists every allowed file category, including companion changes required by repository rules; it states the base commit SHA, stop conditions, and report format. If the change adds a file to a budgeted index, name that registration in the task first.
 4. Pre-authorized actions are only those in the owner's current authorization; the template only writes them down and never creates authorization. Actions outside the list go back to the owner first.
 5. Reference only commands, gate ids, and workflows that exist in the repository. When unsure, state the check target (for example "PR is merged") instead of inventing a command, and never present a planned check as existing.
@@ -53,18 +53,20 @@ When one wave runs stages in parallel, keep review and merge serial in the plan'
 
 ## Approval boundary
 
-The dispatcher is the first approver; the owner receives only exceptions. This keeps routine work moving without turning every tool call into a human decision.
+The dispatcher is the first approver for routine actions; the owner receives only exceptions. This keeps routine work moving without turning every tool call into a human decision.
 
-The dispatcher may decide alone only when all of these hold:
+**Routine approval.** The dispatcher may decide alone only when all of these hold:
 
 - the action is listed in the stage task's pre-authorized actions;
 - it is scoped to the stage's own worktree, branch, or PR;
 - it is reversible (file edits, commits, push to the agent branch, PR create/edit, review comment, read-only checks, removing the session's own temporary worktree by its exact path);
-- it carries no secret or personal data, and it is not a merge.
+- it carries no secret or personal data.
 
-The dispatcher must stop and ask the owner when the action is outside that list, or is destructive or irreversible: deleting shared directories or any path outside the session's own worktree, `rm -rf`, force push or history rewrite, merging unless this run is authorized to perform that merge under [Review and merge](../SKILL.md#review-and-merge), changing live profile, switches, queues or other machine configuration, using credentials, or broadening the command to make a failure go away. Quote the exact command and scope, say what is at risk, and offer the narrow alternative.
+The dispatcher must stop and ask the owner when the action is outside that list, or is destructive or irreversible: deleting shared directories or any path outside the session's own worktree, `rm -rf`, force push or history rewrite, changing live profile, switches, queues or other machine configuration, using credentials, or broadening the command to make a failure go away. Quote the exact command and scope, say what is at risk, and offer the narrow alternative.
 
-Before either decision, if a proposed command is broader than the task, ask the execution session to narrow it to exact paths. Never approve a wider command to unblock a session, and never treat the owner's approval of one action as a retry, a wider scope, or a merge.
+**Merge authorization.** A merge is not a routine approval. It runs without asking again only when authorized for this run under [Review and merge](../SKILL.md#review-and-merge); any other merge stops and asks the owner. A green gate, stage completion, or another approval is not merge authorization.
+
+Before a routine approval, if a proposed command is broader than the task, ask the execution session to narrow it to exact paths. Never approve a wider command to unblock a session, and never treat the owner's approval of one action as a retry, a wider scope, or a merge.
 
 The host currently has no API for one session to answer another session's approval prompt. "Self-approval" here is a first-pass decision and a message to the execution session, not a UI click; pre-authorization and narrow commands are what remove the prompt. A pending host approval is still the owner's action. A host-level answerer is future work (K6); the dispatcher must not bypass the UI by editing state.
 

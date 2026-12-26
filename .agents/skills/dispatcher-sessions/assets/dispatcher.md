@@ -23,7 +23,7 @@
 - `targets <port>...`：列出这些端口上的调试目标。
 - `where <WS>`：宿主 pid、execPath、cwd、profile、Cordis 与会话控制器包路径。
 - `list <WS>`：会话 id、是否在运行、cwd、父会话与来源。
-- `inspect <WS> <sessionId> [n]`：会话 header 和最后 n 条事件的类型、时间（默认 20）。
+- `inspect <WS> <sessionId> [n]`：会话 header、从完整事件算出的 `lastTurnEndSeq`（没有 `turn/end` 时为 0）和最后 n 条事件的类型、时间（默认 20）。
 - `create <WS> <request.json>`：调用 `sc.create(request)`。
 - `rename <WS> <sessionId> <title>`：调用 `sc.rename(request)`；用于把 stage 会话标成 `【执行】…`。
 - `prompt <WS> <sessionId> <text-file> [requestId]`：投递一个文本文件（排队到下一回合）；同一个 requestId 重试不会重复插入。
@@ -57,7 +57,7 @@
 3. 阶段要调用前面阶段已合并的代码时，先在基点提交的检出上生成接口摘要（命令与读取纪律见 [references/dispatch.md](../references/dispatch.md#dispatch-a-stage)）：
    `node .agents/skills/dispatcher-sessions/scripts/api-digest.mjs --root <检出路径> --budget 40000 --out <项目根>/.dsh-cowork/orchestration/<run>/digests/<阶段 id>.md <目录或文件>...`
 4. 只引用仓库里真实存在的命令、门禁 id 和工作流；不确定时只写检查目标（例如「PR 已合并」），不写具体命令，也不要把计划中的检查写成已存在。
-5. 投递前用 `inspect` 记下会话当前最后的 `turn/end` seq；投递任务文件后，用 `node .agents/skills/dispatcher-sessions/scripts/event-watch.mjs --wait-idle <sessionId> --after-seq <seq>` 等待该任务结束，避免快速任务在首次检查前结束而被当作起始基线。
+5. 投递前用 `inspect` 输出里的 `lastTurnEndSeq` 作为 seq（从未有回合时用 0）；投递任务文件后，用 `node .agents/skills/dispatcher-sessions/scripts/event-watch.mjs --wait-idle <sessionId> --after-seq <seq>` 等待该任务结束，避免快速任务在首次检查前结束而被当作起始基线。
    投递命令：`node .agents/skills/dispatcher-sessions/scripts/dsh-orch.mjs prompt <WS> <sessionId> <阶段任务文件>`；使用阶段任务的幂等键作为 `requestId`；输出 `accepted: true` 后结束本轮，等事件唤醒。
 
 ## 五、评审与合并

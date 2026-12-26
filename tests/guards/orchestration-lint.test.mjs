@@ -237,6 +237,14 @@ test('profile cap numbers are checked per captain protocol in order and normaliz
   )
   assert.deepEqual(problemsFor([['one', '【队长】30/40 万轮换。'], ['two', '【队长】300k/400k 轮换。']]), [])
   assert.deepEqual(problemsFor([['one', '【队长】同角色<30 万续用，30 万换对象，40 万硬停。']]), [])
+  assert.match(
+    problemsFor([['one', '【队长】30/40 万轮换，50 万硬停。']]).join('\n'),
+    /profile one cap numbers \(30\/40\/50 万\)/u,
+  )
+  assert.match(
+    problemsFor([['one', '【队长】50 万硬停，30/40 万轮换。']]).join('\n'),
+    /profile one cap numbers \(50\/30\/40 万\)/u,
+  )
 })
 
 test('a profile asset still resolves npm scripts, node paths, workflows, and gate ids', () => {

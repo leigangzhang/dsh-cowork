@@ -108,6 +108,11 @@ test('the four orchestration rules match concept combinations across wordings, n
     ['host-budget', '每台宿主机最多并发两个高负载会话，第三个换机器或等待\n'],
     ['host-budget', '每个宿主机上限是两个重执行会话。\n'],
     ['host-budget', '单台机器最多同时跑 2 个重负载会话。\n'],
+    ['host-budget', 'A host runs no more than two heavy sessions\n'],
+    ['baseline-sync', '主分支前进后，已审文件没变就沿用旧结论\n'],
+    ['context-caps', '到 45 万交接，50 万停止\n'],
+    ['context-caps', '会话用到 300k 就交接，400k 必须停\n'],
+    ['super-mode', 'With danger-full-access the sandbox is gone and approvals are never asked\n'],
   ]
   for (const [rule, text] of cases) {
     assert.match(problemsIn('docs/other.md', text), new RegExp(`restates ${rule}`, 'u'), text.trim())
@@ -123,10 +128,36 @@ test('the four orchestration rules match concept combinations across wordings, n
     'Never approve a wider command to unblock a session.\n',
     'A host process was restarted after the update.\n',
     '审批边界见审批一节，调度会话只做第一道判断。\n',
+    'Set the limit to 300k rows.\n',
+    'Import 300,000 rows by default and stop at 400,000 rows.\n',
+    'permission <WS> <id> danger-full-access sets the preset.\n',
+    'The PR diff changed after main moved, so rerun the unit tests.\n',
+    'The default batch sizes are 300,000 and 400,000 rows for CSV imports.\n',
+    'The test matrix includes danger-full-access. Do not disable the CI sandbox for these tests.\n',
+    'Super mode does not disable the sandbox.\n',
+    '超级权限不要关闭沙箱。\n',
   ]
   for (const text of unrelated) {
     assert.deepEqual(restatementProblems([{ path: 'docs/other.md', text }]), [], text.trim())
   }
+})
+
+
+test('the legacy rules still scan every extension under the original asset path', () => {
+  const asset = '.agents/skills/dispatcher-sessions/assets/review-fixture.txt'
+  const yamlAsset = '.agents/skills/dispatcher-sessions/assets/review-fixture.yml'
+  assert.match(problemsIn(asset, '先跑 `npm run dev:change-scope -- --base x`，再跑 `npm run gates -- pr --base x`。\n'), /restates pre-push-selection/u)
+  assert.match(problemsIn(asset, '命令失败后最多重试两次。\n'), /restates retry-count/u)
+  assert.match(problemsIn(asset, '不读取或回显 .env、secrets/ 与私钥。\n'), /restates secret-handling/u)
+  assert.match(problemsIn(yamlAsset, '不读取或回显 .env、secrets/ 与私钥。\n'), /restates secret-handling/u)
+  assert.deepEqual(restatementProblems([{
+    path: '.agents/skills/other/fixture.mjs',
+    text: '命令失败后最多重试两次。\n先跑 `npm run dev:change-scope -- --base x`，再跑 `npm run gates -- pr --base x`。\n',
+  }]), [])
+  assert.deepEqual(restatementProblems([{
+    path: asset,
+    text: 'The default cap pair is 300k/400k and the execution pair is 450k/500k.\n',
+  }]), [], 'the new concept rules stay document-only in assets')
 })
 
 test('the CLI prints a PASS for restatement on this tree', () => {

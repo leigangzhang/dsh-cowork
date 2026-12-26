@@ -529,12 +529,12 @@ function syncCatalogCounts(output, groups, totals) {
 function fitCatalogToBudget(output, groups, totals, maxChars) {
   let size = JSON.stringify(output, null, 2).length
   while (size > maxChars) {
-    if (groups.some((group) => group.models.length > 0)) {
+    if (output.failures.length > 0) {
+      output.failures.pop()
+    } else if (groups.some((group) => group.models.length > 0)) {
       let groupIndex = groups.length - 1
       while (groupIndex >= 0 && groups[groupIndex].models.length === 0) groupIndex -= 1
       groups[groupIndex].models.pop()
-    } else if (output.failures.length > 0) {
-      output.failures.pop()
     } else if (output.routableProviders.length > 0) {
       output.routableProviders.pop()
     } else if (groups.length > 0) {
@@ -899,15 +899,21 @@ export function assertPermissionApplied(result, preset) {
  *
  * @param {any} value Inspection value.
  * @param {number} count Requested event count.
- * @returns {{meta: any, eventCount: number, tail: Array<{seq: number, type: string, time: number}>}} Summary.
+ * @returns {{meta: any, eventCount: number, lastTurnEndSeq: number, tail: Array<{seq: number, type: string, time: number}>}} Summary.
  */
 export function summarizeInspection(value, count = 20) {
   if (value === null || typeof value !== 'object') throw new OrchestrationError('inspect returned no value', EXIT.callFailed)
   const events = Array.isArray(value.events) ? value.events : []
   const size = Math.min(Math.max(1, count), MAX_EVENT_TAIL)
+  const lastTurnEndSeq = events.reduce((latest, event) => {
+    if (event?.type !== 'turn/end') return latest
+    const seq = event.seq
+    return Number.isSafeInteger(seq) && seq >= 0 ? Math.max(latest, seq) : latest
+  }, 0)
   return {
     meta: value.meta ?? null,
     eventCount: events.length,
+    lastTurnEndSeq,
     tail: events.slice(-size).map((event) => ({ seq: event.seq, type: event.type, time: event.time })),
   }
 }
@@ -937,25 +943,42 @@ function readRequestFile(path) {
 }
 
 /** List inspector targets on the given ports. */
+async function probeTargetPort(port, timeoutMs, fetchImpl) {
+  const controller = new AbortController()
+  const timeoutMessage = `targets request timed out after ${String(timeoutMs)}ms`
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort(new Error(timeoutMessage))
+  }, timeoutMs)
+  try {
+    const response = await fetchImpl(`http://127.0.0.1:${port}/json/list`, { signal: controller.signal })
+    const list = await response.json()
+    const targets = list.map((target) => ({ port, id: target.id, title: target.title, type: target.type, ws: target.webSocketDebuggerUrl }))
+    return { targets, error: null, timedOut: false }
+  } catch (error) {
+    const message = timedOut ? timeoutMessage : error instanceof Error ? error.message : String(error)
+    return { targets: [], error: message, timedOut }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function targets(ports, timeoutMs = DEFAULT_CALL_TIMEOUT_MS, fetchImpl = fetch) {
   const results = []
+  let timedOutPorts = 0
   for (const port of ports) {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(new Error(`targets request timed out after ${String(timeoutMs)}ms`)), timeoutMs)
-    try {
-      const response = await fetchImpl(`http://127.0.0.1:${port}/json/list`, { signal: controller.signal })
-      const list = await response.json()
-      for (const target of list) {
-        results.push({ port, id: target.id, title: target.title, type: target.type, ws: target.webSocketDebuggerUrl })
-      }
-    } catch (error) {
-      results.push({ port, error: error instanceof Error ? error.message : String(error) })
-    } finally {
-      clearTimeout(timer)
-    }
+    const probed = await probeTargetPort(port, timeoutMs, fetchImpl)
+    results.push(...probed.targets)
+    if (probed.error === null) continue
+    results.push({ port, error: probed.error })
+    if (probed.timedOut) timedOutPorts += 1
   }
-  if (results.length > 0 && results.every((entry) => entry.error !== undefined)) {
-    throw new OrchestrationError(`no inspector target answered on ${ports.join(', ')}`, EXIT.usage)
+  const allFailed = results.length > 0 && results.every((entry) => entry.error !== undefined)
+  if (allFailed) {
+    const reasons = results.map((entry) => `${entry.port}: ${entry.error}`).join('; ')
+    const message = `no inspector target answered on ${ports.join(', ')} (${reasons})`
+    throw new OrchestrationError(message, timedOutPorts === results.length ? EXIT.callFailed : EXIT.usage)
   }
   return results
 }
