@@ -28,22 +28,45 @@ export function archiveContentHash(content) {
   return `sha256:${createHash('sha256').update(content).digest('hex')}`
 }
 
+/** Whether a parsed JSON value is a plain object record. */
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** Require exactly the closed manifest fields. */
+function requireManifestFields(value) {
+  const fields = Object.keys(value).sort()
+  if (fields.join(',') !== 'files,version') throw new Error('expected exactly the fields `version` and `files`')
+}
+
+/** Require the manifest schema version. */
+function requireManifestVersion(value) {
+  if (value.version !== 1) throw new Error('unsupported manifest version (expected 1)')
+}
+
+/** Whether one manifest entry value is a well-formed content hash. */
+function isContentHash(hash) {
+  return typeof hash === 'string' && HASH_PATTERN.test(hash)
+}
+
+/** Validate and copy the manifest `files` map. */
+function parseManifestFiles(rawFiles) {
+  if (!isRecord(rawFiles)) throw new Error('`files` must be an object')
+  const files = {}
+  for (const [path, hash] of Object.entries(rawFiles)) {
+    if (!isContentHash(hash)) throw new Error(`invalid content hash for ${path}`)
+    files[path] = hash
+  }
+  return files
+}
+
 /** Parse the archive manifest and reject fields or hashes outside its closed schema. */
 export function parseArchiveManifest(content) {
   const value = JSON.parse(content)
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('expected a JSON object')
-  const fields = Object.keys(value).sort()
-  if (fields.join(',') !== 'files,version') throw new Error('expected exactly the fields `version` and `files`')
-  if (value.version !== 1) throw new Error('unsupported manifest version (expected 1)')
-  if (typeof value.files !== 'object' || value.files === null || Array.isArray(value.files)) {
-    throw new Error('`files` must be an object')
-  }
-  const files = {}
-  for (const [path, hash] of Object.entries(value.files)) {
-    if (typeof hash !== 'string' || !HASH_PATTERN.test(hash)) throw new Error(`invalid content hash for ${path}`)
-    files[path] = hash
-  }
-  return { version: 1, files }
+  if (!isRecord(value)) throw new Error('expected a JSON object')
+  requireManifestFields(value)
+  requireManifestVersion(value)
+  return { version: 1, files: parseManifestFiles(value.files) }
 }
 
 /** Render the archive manifest with deterministic path ordering. */
@@ -102,37 +125,47 @@ function gitWorktreeAvailable(rootDir) {
   return runGit(rootDir, ['rev-parse', '--is-inside-work-tree']).ok
 }
 
+/** Read one regular file at the archive root. */
+function readArchiveRootFile(rootDir, entry, rel, archive) {
+  const text = readFileSync(resolve(rootDir, rel), 'utf8')
+  archive.entries.push({ path: rel, text })
+  if (!ROOT_FILES.has(entry.name)) archive.errors.push(`${rel}: unexpected root file`)
+}
+
+/** Read the regular files of one archived kind directory. */
+function readArchiveKindDirectory(rootDir, entry, rel, archive) {
+  for (const child of readdirSync(resolve(rootDir, rel), { withFileTypes: true })) {
+    const childRel = `${rel}/${child.name}`
+    if (!child.isFile()) {
+      archive.errors.push(`${childRel}: archived kind directories contain regular files only`)
+      continue
+    }
+    const content = readFileSync(resolve(rootDir, childRel))
+    archive.artifacts.set(`${entry.name}/${child.name}`, content)
+    archive.entries.push({ path: childRel, text: content.toString('utf8') })
+  }
+}
+
+/** Read one archive root entry into the shared archive state. */
+function readArchiveEntry(rootDir, entry, archive) {
+  const rel = `${ARCHIVE_REL}/${entry.name}`
+  if (entry.isFile()) readArchiveRootFile(rootDir, entry, rel, archive)
+  else if (entry.isDirectory()) readArchiveKindDirectory(rootDir, entry, rel, archive)
+  else archive.errors.push(`${rel}: only regular files and kind directories are allowed`)
+}
+
 /** Read archive files, artifact buffers, and layout entries for structure checks. */
 function readArchive(rootDir) {
   const archiveRoot = resolve(rootDir, ARCHIVE_REL)
-  const artifacts = new Map()
-  const entries = []
-  const errors = []
-  if (!existsSync(archiveRoot)) return { artifacts, entries, errors: [`${ARCHIVE_REL}/ is missing`] }
-  for (const entry of readdirSync(archiveRoot, { withFileTypes: true })) {
-    const rel = `${ARCHIVE_REL}/${entry.name}`
-    if (entry.isFile()) {
-      const text = readFileSync(resolve(rootDir, rel), 'utf8')
-      entries.push({ path: rel, text })
-      if (!ROOT_FILES.has(entry.name)) errors.push(`${rel}: unexpected root file`)
-      continue
-    }
-    if (!entry.isDirectory()) {
-      errors.push(`${rel}: only regular files and kind directories are allowed`)
-      continue
-    }
-    for (const child of readdirSync(resolve(rootDir, rel), { withFileTypes: true })) {
-      const childRel = `${rel}/${child.name}`
-      if (!child.isFile()) {
-        errors.push(`${childRel}: archived kind directories contain regular files only`)
-        continue
-      }
-      const content = readFileSync(resolve(rootDir, childRel))
-      artifacts.set(`${entry.name}/${child.name}`, content)
-      entries.push({ path: childRel, text: content.toString('utf8') })
-    }
+  const archive = { artifacts: new Map(), entries: [], errors: [] }
+  if (!existsSync(archiveRoot)) {
+    archive.errors.push(`${ARCHIVE_REL}/ is missing`)
+    return archive
   }
-  return { artifacts, entries, errors }
+  for (const entry of readdirSync(archiveRoot, { withFileTypes: true })) {
+    readArchiveEntry(rootDir, entry, archive)
+  }
+  return archive
 }
 
 function readBaselineManifest(rootDir, ref) {

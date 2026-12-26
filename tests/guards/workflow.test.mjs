@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { resolve, dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -522,6 +522,21 @@ test('the test suite keeps one definition of its shared setup', () => {
   }
 })
 
+test('archive manifest parsing rejects malformed shapes and hash fields', () => {
+  for (const content of ['[]', 'null', '"x"', '1']) {
+    assert.throws(() => parseArchiveManifest(content), /expected a JSON object/)
+  }
+  assert.throws(() => parseArchiveManifest('{"version":1}'), /expected exactly the fields/)
+  assert.throws(() => parseArchiveManifest('{"version":2,"files":{}}'), /unsupported manifest version/)
+  for (const files of ['[]', 'null', '"x"']) {
+    assert.throws(() => parseArchiveManifest(`{"version":1,"files":${files}}`), /must be an object/)
+  }
+  const badHashes = ['"bad"', '123', JSON.stringify(archiveContentHash(Buffer.from('a')).toUpperCase())]
+  for (const hash of badHashes) {
+    assert.throws(() => parseArchiveManifest(`{"version":1,"files":{"a":${hash}}}`), /invalid content hash for a/)
+  }
+})
+
 test('the archive manifest is append-only and detects tampered seals', () => {
   const hashA = archiveContentHash(Buffer.from('a'))
   const hashB = archiveContentHash(Buffer.from('b'))
@@ -546,6 +561,25 @@ test('the archive manifest is append-only and detects tampered seals', () => {
   assert.deepEqual(appended.errors, [])
   assert.deepEqual(appended.added, ['feature/b.md'])
   assert.equal(appended.files['feature/a.md'], hashA)
+})
+
+test('archive verification rejects unexpected archive entries', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'archived-notes-shapes-'))
+  const archive = join(dir, '.agents/notes/archived')
+  try {
+    mkdirSync(join(archive, 'feature'), { recursive: true })
+    writeFileSync(join(archive, 'AGENTS.md'), '# Archived\n')
+    writeFileSync(join(archive, 'manifest.json'), renderArchiveManifest({}))
+    writeFileSync(join(archive, 'extra.txt'), 'x')
+    symlinkSync(join(dir, 'missing'), join(archive, 'root-link'))
+    symlinkSync(join(dir, 'missing'), join(archive, 'feature', 'nested-link'))
+    const errors = verifyArchivedNotes(dir, {}, {}).errors
+    assert.ok(errors.some((error) => error.includes('unexpected root file')))
+    assert.ok(errors.some((error) => error.includes('only regular files and kind directories are allowed')))
+    assert.ok(errors.some((error) => error.includes('archived kind directories contain regular files only')))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('archive verification handles no-git fixtures and --write without a baseline', () => {
