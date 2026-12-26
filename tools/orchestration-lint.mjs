@@ -34,6 +34,15 @@ const SECRET_PATTERNS = Object.freeze([
 /** The profile entry id the orchestration profile installs. */
 const PROFILE_ENTRY_ID = 'agent-teams'
 
+/** The reference that owns the AgentTeam profile selection table. */
+const AGENT_TEAM_REFERENCE = '.agents/skills/dispatcher-sessions/references/agent-team.md'
+
+/** The provider every AgentTeam profile member must use. */
+export const PROFILE_MEMBER_PROVIDER = 'deepseek-account'
+
+/** The fields every AgentTeam profile member must declare explicitly. */
+export const PROFILE_MEMBER_FIELDS = Object.freeze(['provider', 'model', 'reasoning_effort'])
+
 /**
  * Missing, duplicated, or reordered required fields in the stage template.
  *
@@ -194,13 +203,24 @@ export function protocolProblems(profileAssets, tools) {
 
 /** The named profile map of one YAML asset, or a parse error. */
 function profileMapOf(asset, parseYaml) {
+  const entry = profileEntryOf(asset, parseYaml)
+  if (entry instanceof Error) return entry
+  return profilesOfEntry(entry)
+}
+
+/** The managed profile entry of one YAML asset, or a parse error. */
+function profileEntryOf(asset, parseYaml) {
   let value
   try {
     value = parseYaml(asset.text)
   } catch (error) {
     return error instanceof Error ? error : new Error(String(error))
   }
-  const entry = Array.isArray(value) ? value.find((row) => row?.id === PROFILE_ENTRY_ID) : undefined
+  return Array.isArray(value) ? value.find((row) => row?.id === PROFILE_ENTRY_ID) : undefined
+}
+
+/** The named profiles carried by one parsed entry. */
+function profilesOfEntry(entry) {
   const profiles = entry?.config?.profiles
   return profiles !== null && typeof profiles === 'object' && !Array.isArray(profiles) ? profiles : {}
 }
@@ -221,6 +241,174 @@ function oneProtocolProblems(path, name, protocol) {
     )
   }
   return problems
+}
+
+/**
+ * Problems with the required route fields of every AgentTeam profile member.
+ *
+ * @param {Array<{path: string, text: string}>} profileAssets Profile YAML texts.
+ * @param {{parseYaml: (text: string) => unknown}} tools YAML parser.
+ * @returns {string[]} One problem per missing field or wrong provider.
+ */
+export function profileMemberProblems(profileAssets, tools) {
+  const problems = []
+  for (const asset of profileAssets) {
+    const entry = profileEntryOf(asset, tools.parseYaml)
+    if (entry instanceof Error) continue
+    problems.push(...defaultProviderProblems(asset.path, entry?.config))
+    for (const [name, profile] of Object.entries(profilesOfEntry(entry))) {
+      const members = Array.isArray(profile?.members) ? profile.members : []
+      members.forEach((member, index) => {
+        problems.push(...oneMemberProblems(asset.path, name, member, index))
+      })
+    }
+  }
+  return problems
+}
+
+/** Problems with the top-level default member provider. */
+function defaultProviderProblems(path, config) {
+  const provider = typeof config?.memberLlmProvider === 'string' ? config.memberLlmProvider.trim() : ''
+  if (provider === '') return [`${path}: config.memberLlmProvider is missing`]
+  if (provider !== PROFILE_MEMBER_PROVIDER) {
+    return [`${path}: config.memberLlmProvider ${provider} must be ${PROFILE_MEMBER_PROVIDER}`]
+  }
+  return []
+}
+
+/** Required fields and provider problems for one profile member. */
+function oneMemberProblems(path, profileName, member, index) {
+  const label = memberLabel(member, index)
+  return [
+    ...missingMemberFieldProblems(path, profileName, label, member),
+    ...memberProviderProblems(path, profileName, label, member),
+  ]
+}
+
+/**
+ * Problems with any configured fallback route in profile assets.
+ *
+ * @param {Array<{path: string, text: string}>} profileAssets Profile YAML texts.
+ * @param {{parseYaml: (text: string) => unknown}} tools YAML parser.
+ * @returns {string[]} One problem per fallback at config, profile, or member level.
+ */
+export function fallbackRouteProblems(profileAssets, tools) {
+  const problems = []
+  for (const asset of profileAssets) {
+    const entry = profileEntryOf(asset, tools.parseYaml)
+    if (entry instanceof Error) continue
+    problems.push(...configFallbackProblems(asset.path, entry?.config))
+    for (const [name, profile] of Object.entries(profilesOfEntry(entry))) {
+      problems.push(...profileFallbackProblems(asset.path, name, profile))
+    }
+  }
+  return problems
+}
+
+/** Fallback problems on the top-level config. */
+function configFallbackProblems(path, config) {
+  if (!hasOwnFallback(config)) return []
+  return [`${path}: config.fallback is forbidden; the plugin switches routes on fallback and clears the reasoning effort, so a judging member can silently downgrade`]
+}
+
+/** Fallback problems on one profile and its members. */
+function profileFallbackProblems(path, profileName, profile) {
+  const problems = []
+  if (hasOwnFallback(profile)) {
+    problems.push(`${path}: profile ${profileName} fallback is forbidden; the plugin switches routes on fallback and clears the reasoning effort, so a judging member can silently downgrade`)
+  }
+  const members = Array.isArray(profile?.members) ? profile.members : []
+  members.forEach((member, index) => {
+    if (hasOwnFallback(member)) {
+      problems.push(`${path}: profile ${profileName} member ${memberLabel(member, index)} fallback is forbidden; the plugin switches routes on fallback and clears the reasoning effort, so a judging member can silently downgrade`)
+    }
+  })
+  return problems
+}
+
+/** Whether an object literally carries a fallback key. */
+function hasOwnFallback(value) {
+  return typeof value === 'object' && value !== null && Object.hasOwn(value, 'fallback')
+}
+
+/** The display label of one member row. */
+function memberLabel(member, index) {
+  if (typeof member?.name === 'string' && member.name !== '') return member.name
+  return `#${String(index + 1)}`
+}
+
+/** Required field problems for one member. */
+function missingMemberFieldProblems(path, profileName, label, member) {
+  const problems = []
+  for (const field of PROFILE_MEMBER_FIELDS) {
+    const value = member?.[field]
+    if (typeof value === 'string' && value.trim() !== '') continue
+    problems.push(`${path}: profile ${profileName} member ${label} is missing ${field}`)
+  }
+  return problems
+}
+
+/** Provider problems for one member. */
+function memberProviderProblems(path, profileName, label, member) {
+  const provider = typeof member?.provider === 'string' ? member.provider.trim() : ''
+  if (provider === '' || provider === PROFILE_MEMBER_PROVIDER) return []
+  return [`${path}: profile ${profileName} member ${label} provider ${provider} must be ${PROFILE_MEMBER_PROVIDER}`]
+}
+
+/**
+ * Problems when the agent-team reference table and the profile roster disagree.
+ *
+ * @param {Array<{path: string, text: string}>} profileAssets Profile YAML texts.
+ * @param {string} agentTeamText The agent-team reference Markdown.
+ * @param {{parseYaml: (text: string) => unknown}} tools YAML parser.
+ * @returns {string[]} One problem per profile present on only one side.
+ */
+export function profileTableProblems(profileAssets, agentTeamText, tools) {
+  const declared = declaredProfileNames(profileAssets, tools)
+  const listed = new Set(tableProfileNames(agentTeamText))
+  const problems = []
+  for (const name of [...declared].sort()) {
+    if (!listed.has(name)) problems.push(`${AGENT_TEAM_REFERENCE}: profile table is missing profile ${name}`)
+  }
+  for (const name of [...listed].sort()) {
+    if (!declared.has(name)) problems.push(`${AGENT_TEAM_REFERENCE}: profile table names ${name}, which is not declared in the profile asset`)
+  }
+  return problems
+}
+
+/** Profile names declared by every profile asset. */
+function declaredProfileNames(profileAssets, tools) {
+  const names = new Set()
+  for (const asset of profileAssets) {
+    const profiles = profileMapOf(asset, tools.parseYaml)
+    if (profiles instanceof Error) continue
+    for (const name of Object.keys(profiles)) names.add(name)
+  }
+  return names
+}
+
+/** Profile names listed in the reference's `## Choose the profile` table. */
+function tableProfileNames(text) {
+  const names = new Set()
+  for (const line of profileTableLines(text)) {
+    const cells = line.split('|')
+    if (cells.length < 4) continue
+    for (const match of cells[2].matchAll(/`([a-z0-9-]+)`/gu)) names.add(match[1])
+  }
+  return [...names]
+}
+
+/** Lines of the profile selection table, or none when the section or table is absent. */
+function profileTableLines(text) {
+  const lines = text.split('\n')
+  const start = lines.findIndex((line) => /^## Choose the profile\s*$/u.test(line))
+  if (start < 0) return []
+  const table = []
+  for (let index = start + 1; index < lines.length; index += 1) {
+    if (/^##\s/u.test(lines[index])) break
+    if (lines[index].trimStart().startsWith('|')) table.push(lines[index])
+  }
+  return table
 }
 
 /**
@@ -378,6 +566,25 @@ function contextCapSection(input) {
   return contextCapProblems(caps)
 }
 
+/** Profile protocol, member field, provider, and table problems. */
+function profileLintProblems(input) {
+  if (!Array.isArray(input.profileAssets) || input.yaml === undefined) return []
+  const problems = [
+    ...protocolProblems(input.profileAssets, input.yaml),
+    ...profileMemberProblems(input.profileAssets, input.yaml),
+    ...fallbackRouteProblems(input.profileAssets, input.yaml),
+  ]
+  const agentTeam = agentTeamAsset(input.assets)
+  if (agentTeam !== undefined) problems.push(...profileTableProblems(input.profileAssets, agentTeam.text, input.yaml))
+  return problems
+}
+
+/** The agent-team reference asset from the supplied assets, if present. */
+function agentTeamAsset(assets) {
+  if (!Array.isArray(assets)) return undefined
+  return assets.find((asset) => asset.path === AGENT_TEAM_REFERENCE)
+}
+
 /**
  * The full lint verdict.
  *
@@ -400,9 +607,7 @@ export function orchestrationLintProblems(input) {
     if (!secretTargets.some((target) => target.path === asset.path)) secretTargets.push(asset)
   }
   problems.push(...secretProblems(secretTargets))
-  if (Array.isArray(input.profileAssets) && input.yaml !== undefined) {
-    problems.push(...protocolProblems(input.profileAssets, input.yaml))
-  }
+  problems.push(...profileLintProblems(input))
   problems.push(...contextCapSection(input))
   const drift = profileDriftProblems(catalogues.installedProfile, catalogues.strictProfile === true)
   return { problems: [...problems, ...drift.problems], notes: drift.notes }

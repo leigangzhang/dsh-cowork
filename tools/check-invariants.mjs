@@ -64,6 +64,7 @@ import {
   SOURCE_MAP_READMES,
   architectureMapProblems,
   indexCoverageProblems,
+  skillCatalogProblems,
 } from './index-coverage.mjs'
 import { kiEvidenceProblems } from './ki-evidence.mjs'
 import { CURRENT_STATE, restatementProblems } from './restatement-check.mjs'
@@ -632,7 +633,7 @@ function missingReadmePointers(readme) {
 
 function missingIndexPointers(index) {
   const errors = []
-  for (const token of ['docs/plan/README.md', 'docs/architecture.md', 'docs/subsystems/', 'docs/AGENTS.md', 'docs/testing.md', 'tools/publish.json', '.agents/skills/write-docs/SKILL.md', '.agents/skills/prose-standard/SKILL.md', '.agents/skills/trim-cot-leakage/SKILL.md', '.agents/skills/code-review/SKILL.md', '.agents/skills/pre-push-checks/SKILL.md', '.agents/skills/pr-description/SKILL.md', '.agents/skills/find-simplifications/SKILL.md']) {
+  for (const token of ['docs/plan/README.md', 'docs/architecture.md', 'docs/subsystems/', 'docs/AGENTS.md', 'docs/testing.md', 'tools/publish.json', '.agents/skills/README.md']) {
     if (!hasIndexPointer(index, token)) errors.push(`docs/README.md is missing pointer: ${token}`)
   }
   return errors
@@ -649,13 +650,25 @@ function hasIndexPointer(index, token) {
   }))
 }
 
-/** Skill directory presence and per-directory SKILL.md presence. */
+/** Skill directory presence, per-directory SKILL.md presence, and the catalog links. */
 function skillDirectoryErrors() {
   const skillsDir = resolve(root, '.agents/skills')
   if (!existsSync(skillsDir)) return ['.agents/skills is missing']
   const skillNames = readdirSync(skillsDir).filter((name) => statSync(join(skillsDir, name)).isDirectory())
   if (skillNames.length === 0) return ['.agents/skills contains no skill directory']
-  return skillFileErrors(skillNames)
+  const readme = '.agents/skills/README.md'
+  if (!exists(readme)) return [...skillFileErrors(skillNames), `${readme} is missing`]
+  const isDirectory = (rel) => {
+    try {
+      return statSync(resolve(root, rel)).isDirectory()
+    } catch {
+      return false
+    }
+  }
+  return [
+    ...skillFileErrors(skillNames),
+    ...skillCatalogProblems({ skillNames, readmeText: read(readme), exists: isDirectory }),
+  ]
 }
 
 /** A missing `SKILL.md` inside each skill directory. */
@@ -1819,6 +1832,29 @@ function toolOwnershipSelfTestCases() {
   ]
 }
 
+/** Negative controls for the skills catalog links. */
+function skillCatalogSelfTestCases() {
+  const exists = (rel) => rel === '.agents/skills/known'
+  return [
+    {
+      name: 'skill catalog: an unregistered skill directory is red',
+      fail: () => skillCatalogProblems({
+        skillNames: ['known', 'unregistered'],
+        readmeText: '[`known`](known/SKILL.md)\n',
+        exists,
+      }).some((problem) => problem.includes('unregistered')),
+    },
+    {
+      name: 'skill catalog: a README link to a missing skill directory is red',
+      fail: () => skillCatalogProblems({
+        skillNames: ['known'],
+        readmeText: '[`known`](known/SKILL.md) and [`ghost`](ghost/SKILL.md)\n',
+        exists,
+      }).some((problem) => problem.includes('ghost')),
+    },
+  ]
+}
+
 /** Negative controls for the stale-name rule. */
 function staleNameSelfTestCases() {
   return [
@@ -1999,6 +2035,94 @@ function orchestrationLintSelfTestCases() {
         return eventMismatch.some((problem) => problem.includes('event-watch.mjs CONTEXT_WARN/CONTEXT_STOP'))
           && profileMismatch.some((problem) => problem.includes('profile cap numbers'))
           && orchestrationLintProblems({ ...valid, contextCaps: consistent }).problems.length === 0
+      },
+    },
+    {
+      name: 'orchestration-lint: a profile member missing provider, model, or reasoning_effort is red',
+      fail: () => {
+        const text = `- id: agent-teams\n  config:\n    profiles:\n      demo:\n        members:\n          - name: worker\n`
+        const problems = orchestrationLintProblems({
+          ...valid,
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text }],
+          yaml: { parseYaml: parseYamlSubset },
+        }).problems
+        return ['provider', 'model', 'reasoning_effort']
+          .every((field) => problems.some((problem) => problem.includes(`missing ${field}`)))
+      },
+    },
+    {
+      name: 'orchestration-lint: a profile member provider other than deepseek-account is red',
+      fail: () => {
+        const text = `- id: agent-teams\n  config:\n    profiles:\n      demo:\n        members:\n          - name: worker\n            provider: deepseek-official\n            model: deepseek-flash\n            reasoning_effort: high\n`
+        return orchestrationLintProblems({
+          ...valid,
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text }],
+          yaml: { parseYaml: parseYamlSubset },
+        }).problems.some((problem) => problem.includes('must be deepseek-account'))
+      },
+    },
+    {
+      name: 'orchestration-lint: a profile selection table mismatch is red',
+      fail: () => {
+        const text = `- id: agent-teams\n  config:\n    profiles:\n      demo:\n        members:\n          - name: worker\n            provider: deepseek-account\n            model: deepseek-flash\n            reasoning_effort: high\n`
+        const agentTeam = {
+          path: '.agents/skills/dispatcher-sessions/references/agent-team.md',
+          text: '# AgentTeam\n\n## Choose the profile\n\n| Work shape | Profile |\n|---|---|\n| routine | `other` |\n',
+        }
+        const problems = orchestrationLintProblems({
+          ...valid,
+          assets: [agentTeam],
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text }],
+          yaml: { parseYaml: parseYamlSubset },
+        }).problems
+        return problems.some((problem) => problem.includes('missing profile demo'))
+          && problems.some((problem) => problem.includes('names other'))
+      },
+    },
+    {
+      name: 'orchestration-lint: a top-level config fallback route is red',
+      fail: () => {
+        const text = `- id: agent-teams\n  config:\n    memberLlmProvider: deepseek-account\n    fallback:\n      provider: deepseek-account\n      model: deepseek-flash\n    profiles:\n      demo:\n        members:\n          - name: worker\n            provider: deepseek-account\n            model: deepseek-flash\n            reasoning_effort: high\n`
+        return orchestrationLintProblems({
+          ...valid,
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text }],
+          yaml: { parseYaml: parseYamlSubset },
+        }).problems.some((problem) => problem.includes('config.fallback is forbidden'))
+      },
+    },
+    {
+      name: 'orchestration-lint: quoted fallback keys are still red',
+      fail: () => {
+        const text = `- id: agent-teams\n  config:\n    memberLlmProvider: deepseek-account\n    "fallback":\n      provider: deepseek-account\n      model: deepseek-flash\n    profiles:\n      demo:\n        members:\n          - { "name": "worker", "provider": "deepseek-account", "model": "deepseek-flash", "reasoning_effort": "high", "fallback": { "provider": "deepseek-account", "model": "deepseek-flash" } }\n`
+        const problems = orchestrationLintProblems({
+          ...valid,
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text }],
+          yaml: { parseYaml: parseYamlSubset },
+        }).problems.join('\n')
+        return problems.includes('config.fallback is forbidden')
+          && problems.includes('profile demo member worker fallback is forbidden')
+      },
+    },
+    {
+      name: 'orchestration-lint: a profile-level fallback route is red',
+      fail: () => {
+        const text = `- id: agent-teams\n  config:\n    memberLlmProvider: deepseek-account\n    profiles:\n      demo:\n        fallback:\n          provider: deepseek-account\n          model: deepseek-flash\n        members:\n          - name: worker\n            provider: deepseek-account\n            model: deepseek-flash\n            reasoning_effort: high\n`
+        return orchestrationLintProblems({
+          ...valid,
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text }],
+          yaml: { parseYaml: parseYamlSubset },
+        }).problems.some((problem) => problem.includes('profile demo fallback is forbidden'))
+      },
+    },
+    {
+      name: 'orchestration-lint: a member-level fallback route is red',
+      fail: () => {
+        const text = `- id: agent-teams\n  config:\n    memberLlmProvider: deepseek-account\n    profiles:\n      demo:\n        members:\n          - name: worker\n            provider: deepseek-account\n            model: deepseek-flash\n            reasoning_effort: high\n            fallback:\n              provider: deepseek-account\n              model: deepseek-flash\n`
+        return orchestrationLintProblems({
+          ...valid,
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text }],
+          yaml: { parseYaml: parseYamlSubset },
+        }).problems.some((problem) => problem.includes('profile demo member worker fallback is forbidden'))
       },
     },
   ]
@@ -2313,6 +2437,7 @@ function projectSelfTest() {
     ...exportAuditSelfTestCases(),
     ...hostReExportSelfTestCases(),
     ...toolOwnershipSelfTestCases(),
+    ...skillCatalogSelfTestCases(),
     ...staleNameSelfTestCases(),
     ...uiStyleSelfTestCases(),
     ...pointerSelfTestCases(),

@@ -13,10 +13,10 @@ Files in `tools/` called, imported, or read by repository checks, gates, evidenc
 | [ki-evidence.mjs](ki-evidence.mjs) | Closed known issues must cite committed evidence. | [check-invariants.mjs](check-invariants.mjs) |
 | [note-errors.mjs](note-errors.mjs) | Decision-record lifecycle and tree rules for `.agents/notes/`; [note-path-exceptions.json](note-path-exceptions.json) pins deleted-file paths. | [check-invariants.mjs](check-invariants.mjs) |
 | [archived-notes.mjs](archived-notes.mjs) | Frozen archive verifier and append-only manifest sealer. | [check-invariants.mjs](check-invariants.mjs); `node tools/archived-notes.mjs --write` |
-| [orchestration-lint.mjs](orchestration-lint.mjs) | Orchestration-asset protocol lint. | [check-invariants.mjs](check-invariants.mjs) |
+| [orchestration-lint.mjs](orchestration-lint.mjs) | Orchestration-asset protocol and profile lint. | [check-invariants.mjs](check-invariants.mjs) |
 | [closeout-verify.mjs](closeout-verify.mjs) | Closeout numbers reproduce from their sources. | [check-invariants.mjs](check-invariants.mjs), [closeout-record.mjs](../scripts/dev/closeout-record.mjs) |
 | [check-ui-style.mjs](check-ui-style.mjs) | UI style guard over modules and baseline. | [check-invariants.mjs](check-invariants.mjs); [ui-style-baseline.json](ui-style-baseline.json) |
-| [index-coverage.mjs](index-coverage.mjs) | Architecture map and index coverage gates. | [check-invariants.mjs](check-invariants.mjs) |
+| [index-coverage.mjs](index-coverage.mjs) | Architecture map, index coverage, and skill catalog. | [check-invariants.mjs](check-invariants.mjs) |
 | [e2e-coverage.mjs](e2e-coverage.mjs) | Versioned E2E catalog checker. | [check-invariants.mjs](check-invariants.mjs) |
 | [check-evidence-marker.mjs](check-evidence-marker.mjs) | Evidence-marker check for closeout records. | `tests/guards/marker-check.test.mjs` |
 | [m12-migration-drill.mjs](m12-migration-drill.mjs) | v1-to-v2 migration and rollback drill. | `node tools/m12-migration-drill.mjs`; its guard test |

@@ -10,17 +10,10 @@ This page routes; it states no rule and no fact of its own. Every answer lives i
 | Which version is current, and where its plans and records are | [plan/README.md](plan/README.md) |
 | A feature's design intent, research, and template assets | [plan/README.md](plan/README.md) (the current version's `design/`) |
 | How to set up, build, and link the package locally; GitHub Actions index for agents | [development.md](development.md#github-actions-与-ci) |
-| How to change the UI: rules, components, geometry, states | [client-ui-write](../.agents/skills/client-ui-write/SKILL.md) and its [references](../.agents/skills/client-ui-write/references/cowork-ui.md) |
-| How a UI change is judged: impact scope, evidence, findings, verdict | [client-ui-review](../.agents/skills/client-ui-review/SKILL.md) and its [cases](../.agents/skills/client-ui-review/references/review-cases.md) |
-| Current panel screens, style homes, and UI verification | [cowork-ui.md](../.agents/skills/client-ui-write/references/cowork-ui.md); width, touch, and truncation rules are in [responsive-ui](../.agents/skills/responsive-ui/SKILL.md) |
-| How to write, place, budget, and publish a document | [docs/AGENTS.md](AGENTS.md), with the procedure in [write-docs](../.agents/skills/write-docs/SKILL.md) |
+| Which skill applies to this kind of task, and when each skill loads | [.agents/skills/README.md](../.agents/skills/README.md) |
+| Current panel screens, style homes, and UI verification | [cowork-ui.md](../.agents/skills/client-ui-write/references/cowork-ui.md) |
+| How to write, place, budget, and publish a document | [docs/AGENTS.md](AGENTS.md) |
 | How the check system is defined: gate, mode, job, lane, naming, and evidence rules | [checks.md](checks.md) |
-| Which contracts prose must keep, and which narration to cut | [prose-standard](../.agents/skills/prose-standard/SKILL.md) and [trim-cot-leakage](../.agents/skills/trim-cot-leakage/SKILL.md) |
-| How to review a change, or judge whether a finding is fixed | [code-review](../.agents/skills/code-review/SKILL.md) |
-| How to keep tests reliable under concurrent processes and shared host resources | [test-reliability](../.agents/skills/test-reliability/SKILL.md) |
-| Which checks to run before pushing, and how to confirm `lib/` is current | [pre-push-checks](../.agents/skills/pre-push-checks/SKILL.md) |
-| How to write a PR's motivation, changes, tests, evidence, and AI usage | [pr-description](../.agents/skills/pr-description/SKILL.md) |
-| What can be deleted safely, and which obligations remain | [find-simplifications](../.agents/skills/find-simplifications/SKILL.md) |
 | What a word means in this repository | [glossary.md](glossary.md); a plainer phrasing is in [plain-language.md](../.agents/skills/write-docs/references/plain-language.md) |
 | What "verified" means here | [testing.md](testing.md) |
 | How a product promise becomes release evidence: invariants, environments, transcripts | [tests/acceptance.md](../tests/acceptance.md) |

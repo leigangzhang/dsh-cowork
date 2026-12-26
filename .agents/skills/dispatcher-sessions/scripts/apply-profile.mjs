@@ -216,7 +216,7 @@ function indentOf(line) {
 }
 
 /** Find the first `key: value` split outside quotes and flow collections. */
-function splitPair(text) {
+function splitPair(text, { flow = false } = {}) {
   const masked = maskQuoted(text)
   let depth = 0
   for (let index = 0; index < masked.length; index += 1) {
@@ -224,11 +224,53 @@ function splitPair(text) {
     depth = trackDepth(char, depth)
     if (char !== ':' || depth !== 0) continue
     const next = masked[index + 1]
-    if (next === undefined || /\s/u.test(next)) {
-      return { key: text.slice(0, index).trim(), value: text.slice(index + 1) }
+    const prefix = text.slice(0, index).trim()
+    const quotedKey = prefix.startsWith('"') || prefix.startsWith("'")
+    if (next === undefined || /\s/u.test(next) || (flow && quotedKey)) {
+      return { key: prefix, value: text.slice(index + 1) }
     }
   }
   return null
+}
+
+/** Parse one mapping key, rejecting unsupported key syntax instead of guessing. */
+function parseKey(rawKey, context) {
+  const raw = rawKey.trim()
+  if (raw === '') throw new Error(`empty key ${context}`)
+  let key
+  if (raw.startsWith('"') || raw.startsWith("'")) {
+    key = parseQuotedKey(raw, context)
+  } else {
+    if (/["']/u.test(raw)) throw new Error(`unsupported quoted key ${raw} ${context}`)
+    if (/^[?&*!|>\[\]{}#]/u.test(raw) || raw.includes('#')) {
+      throw new Error(`unsupported key syntax ${raw} ${context}`)
+    }
+    key = raw
+  }
+  if (key === '') throw new Error(`empty key ${context}`)
+  return key
+}
+
+/** Parse one fully quoted mapping key. */
+function parseQuotedKey(raw, context) {
+  if (raw.startsWith('"')) {
+    let key
+    try {
+      key = JSON.parse(raw)
+    } catch {
+      throw new Error(`invalid double-quoted key ${raw} ${context}`)
+    }
+    if (typeof key !== 'string') throw new Error(`invalid double-quoted key ${raw} ${context}`)
+    return key
+  }
+  if (!/^'(?:[^']|'')*'$/u.test(raw)) throw new Error(`invalid single-quoted key ${raw} ${context}`)
+  return raw.slice(1, -1).replace(/''/gu, "'")
+}
+
+/** Record one key once; repeated keys are ambiguous YAML and are rejected. */
+function assignUnique(record, key, value, context) {
+  if (Object.hasOwn(record, key)) throw new Error(`duplicate key "${key}" ${context}`)
+  record[key] = value
 }
 
 /** Split a flow collection body on top-level commas. */
@@ -289,9 +331,9 @@ function parseFlowOrScalar(text) {
     if (!value.endsWith('}')) throw new Error(`unterminated flow mapping: ${value}`)
     const result = {}
     for (const part of splitFlow(value.slice(1, -1))) {
-      const pair = splitPair(part)
+      const pair = splitPair(part, { flow: true })
       if (pair === null) throw new Error(`invalid flow mapping entry: ${part}`)
-      result[parseScalar(pair.key)] = parseFlowOrScalar(pair.value)
+      assignUnique(result, parseKey(pair.key, 'in flow mapping'), parseFlowOrScalar(pair.value), 'in flow mapping')
     }
     return result
   }
@@ -342,24 +384,35 @@ class YamlSubsetParser {
     const current = this.current()
     if (current === null) throw new Error('expected a YAML node')
     if (current.text === '-' || current.text.startsWith('- ')) return this.parseSequence(indent)
+    if (current.text.startsWith('{') || current.text.startsWith('[')) {
+      this.index += 1
+      return parseFlowOrScalar(this.collectFlow(current.text))
+    }
     return this.parseMapping(indent)
   }
 
   /** Parse a block mapping. */
   parseMapping(indent) {
     const result = {}
+    this.parseMappingEntries(result, indent)
+    return result
+  }
+
+  /** Parse mapping entries into an existing mapping, rejecting duplicate keys. */
+  parseMappingEntries(result, indent) {
     for (;;) {
       const current = this.current()
       if (current === null || current.indent < indent) break
       if (current.indent > indent) throw new Error(`unexpected indentation at line ${String(this.index + 1)}`)
       if (current.text === '-' || current.text.startsWith('- ')) break
+      const line = this.index + 1
       const pair = splitPair(current.text)
-      if (pair === null) throw new Error(`expected "key: value" at line ${String(this.index + 1)}`)
-      if (pair.key === '') throw new Error(`empty key at line ${String(this.index + 1)}`)
+      if (pair === null) throw new Error(`expected "key: value" at line ${String(line)}`)
+      const key = parseKey(pair.key, `at line ${String(line)}`)
       this.index += 1
-      result[pair.key] = this.foldContinuation(this.parseValue(pair.value, indent), indent)
+      const value = this.foldContinuation(this.parseValue(pair.value, indent), indent)
+      assignUnique(result, key, value, `at line ${String(line)}`)
     }
-    return result
   }
 
   /**
@@ -406,9 +459,13 @@ class YamlSubsetParser {
     if (rest.startsWith('{') || rest.startsWith('[')) return parseFlowOrScalar(this.collectFlow(rest))
     const pair = splitPair(rest)
     if (pair === null) return parseFlowOrScalar(rest)
+    const line = this.index
     const item = {}
-    item[pair.key] = this.foldContinuation(this.parseValue(pair.value, indent + 2), indent + 2)
-    return Object.assign(item, this.parseMapping(indent + 2))
+    const key = parseKey(pair.key, `at line ${String(line)}`)
+    const value = this.foldContinuation(this.parseValue(pair.value, indent + 2), indent + 2)
+    assignUnique(item, key, value, `at line ${String(line)}`)
+    this.parseMappingEntries(item, indent + 2)
+    return item
   }
 
   /** Collect one flow collection that may span indented lines. */

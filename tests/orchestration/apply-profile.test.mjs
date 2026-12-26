@@ -9,6 +9,8 @@ import {
   applyProfile,
   extractSourceEntry,
   findEntryBounds,
+  parseEntry,
+  parseYamlSubset,
   replaceEntry,
   semanticEqual,
 } from '../../.agents/skills/dispatcher-sessions/scripts/apply-profile.mjs'
@@ -142,5 +144,67 @@ test('installed entry parses back to the source value', () => {
     assert.ok(bounds !== null)
     const span = installed.split('\n').slice(bounds.begin, bounds.end).join('\n')
     assert.equal(semanticEqual(span, sourceEntry), true)
+  })
+})
+
+test('parseYamlSubset unquotes single- and double-quoted keys in block and flow mappings', () => {
+  const block = [
+    '"fallback":',
+    '  provider: deepseek-account',
+    "'profile':",
+    '  "members":',
+    '    - "provider": deepseek-account',
+    "      'model': deepseek-flash",
+  ].join('\n')
+  assert.deepEqual(parseYamlSubset(block), {
+    fallback: { provider: 'deepseek-account' },
+    profile: { members: [{ provider: 'deepseek-account', model: 'deepseek-flash' }] },
+  })
+  assert.deepEqual(parseYamlSubset(`{ "fallback": { 'provider': 'deepseek-account' }, 'k': [1, 2] }`), {
+    fallback: { provider: 'deepseek-account' },
+    k: [1, 2],
+  })
+  assert.deepEqual(parseYamlSubset('{"fallback":{"provider":"deepseek-account"}}'), {
+    fallback: { provider: 'deepseek-account' },
+  })
+  assert.deepEqual(parseYamlSubset('"a\\"b": 1\n\'a\'\'b\': 2\n'), { 'a"b': 1, "a'b": 2 })
+})
+
+test('parseYamlSubset rejects duplicate keys across plain and quoted forms', () => {
+  assert.throws(() => parseYamlSubset('fallback: 1\n"fallback": 2\n'), /duplicate key "fallback"/u)
+  assert.throws(() => parseYamlSubset("'a': { b: 1 }\n\"a\": 2\n"), /duplicate key "a"/u)
+  assert.throws(() => parseYamlSubset('{ fallback: 1, "fallback": 2 }'), /duplicate key "fallback" in flow mapping/u)
+  assert.throws(() => parseYamlSubset('- name: a\n  "name": b\n'), /duplicate key "name"/u)
+})
+
+test('parseYamlSubset rejects unparseable or ambiguous key syntax', () => {
+  for (const text of [
+    '"fallback" extra: 1\n',
+    "'fallback' extra: 1\n",
+    'bad\'key\': 1\n',
+    'fallback: 1\n"": 2\n',
+    '? fallback\n: 1\n',
+    '{ "fallback" extra: 1 }',
+  ]) {
+    assert.throws(() => parseYamlSubset(text), /key|mapping/u)
+  }
+})
+
+test('the current profile source parses without duplicates and semantic equality stays stable', () => {
+  const parsed = parseEntry(sourceEntry)
+  assert.equal(parsed.id, 'agent-teams')
+  assert.equal(parsed.config.memberLlmProvider, 'deepseek-account')
+  assert.ok(parsed.config.profiles['impl-review'], 'impl-review profile is missing')
+  assert.equal(parsed.config.fallback, undefined)
+  assert.equal(semanticEqual(sourceEntry, sourceEntry), true)
+})
+
+test('installing the current source entry keeps the exact replacement output', () => {
+  withProfile(FIXTURE, (path) => {
+    const before = readFileSync(path, 'utf8')
+    const result = applyProfile({ profileFile: path, templatePath: template })
+    assert.equal(result.status, 'installed')
+    assert.equal(readFileSync(path, 'utf8'), replaceEntry(before, sourceEntry))
+    assert.equal(applyProfile({ profileFile: path, templatePath: template, check: true }).status, 'consistent')
   })
 })
