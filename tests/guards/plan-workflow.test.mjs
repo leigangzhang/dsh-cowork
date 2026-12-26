@@ -115,6 +115,7 @@ function downgradeToV2(dbPath) {
       DROP TRIGGER reviews_no_update;
       DROP TRIGGER reviews_no_delete;
       DROP TABLE reviews;
+      DELETE FROM meta WHERE key = 'workflow_rows_after_seq';
       PRAGMA user_version = 2;
     `)
   } finally {
@@ -278,6 +279,9 @@ test('dispatch, done, review lifecycle updates state, show, and replays idempote
     assert.equal(JSON.parse(recorded.payload).sessionId, 'W1')
     assert.equal(JSON.parse(recorded.payload).topicId, 'T1')
     await indexOk(directory, clock)
+    const needsRevisionShow = assertStatus(await cli(directory, ['show', 'PT', '--json'], clock), 0)
+    assert.equal(jsonOf(needsRevisionShow).tasks[0].latestHead, HEAD1)
+    assert.equal(jsonOf(needsRevisionShow).tasks[0].reviewVerdict, 'needs_revision')
     const replayReview = assertStatus(await cli(directory, reviewArgs('T1', HEAD1, BASE, 'needs_revision', 'R1', ['--key', 'rev1']), clock), 0)
     assert.deepEqual(jsonOf(replayReview), review1Json)
     assert.deepEqual(stateOf(runtimeDb(directory)), state)
@@ -286,6 +290,12 @@ test('dispatch, done, review lifecycle updates state, show, and replays idempote
     const done2 = assertStatus(await cli(directory, doneArgs('T1', 'W1', 1, HEAD2, BASE), clock), 0)
     assert.equal(jsonOf(done2).seq, 2)
     await indexOk(directory, clock)
+    const pendingReviewShow = assertStatus(await cli(directory, ['show', 'PT', '--json'], clock), 0)
+    assert.equal(jsonOf(pendingReviewShow).tasks[0].latestHead, HEAD2)
+    assert.equal(jsonOf(pendingReviewShow).tasks[0].reviewVerdict, null)
+    const pendingReviewText = assertStatus(await cli(directory, ['show', 'PT'], clock), 0)
+    assert.match(pendingReviewText.stdout, /^  最新提交: c{40}$/mu)
+    assert.doesNotMatch(pendingReviewText.stdout, /评审结论/u)
     const review2 = assertStatus(await cli(directory, reviewArgs('T1', HEAD2, BASE, 'pass', 'R1', ['--key', 'rev2', '--review-url', 'https://example.com/reviews/2']), clock), 0)
     assert.equal(jsonOf(review2).status, 'merge_ready')
     state = stateOf(runtimeDb(directory))
@@ -330,6 +340,43 @@ test('an expired task lease can be re-dispatched to a new session and fences the
     assert.deepEqual(stateOf(runtimeDb(directory)), state)
   })
 })
+test('revoking a task lease does not let another session take it over without redispatch', async () => {
+  await withTempDir(async (directory) => {
+    const clock = fixedClock(T0)
+    writeSnapshot(directory, snapshotWith([snapshotTask('T1')]))
+    await acquirePlan(directory, clock)
+    assertStatus(await cli(directory, dispatchArgs('T1', 'W1'), clock), 0)
+    const dbPath = runtimeDb(directory)
+    assertStatus(await cli(directory, ['lease', 'revoke', 'PT', '--scope', 'task:T1', '--plan-session', 'S1', '--plan-generation', '1', '--json'], clock), 0)
+    const afterRevoke = stateOf(dbPath)
+    const takeover = assertRejected(
+      await cli(directory, ['lease', 'acquire', 'PT', '--scope', 'task:T1', '--session', 'W2', '--plan-session', 'S1', '--plan-generation', '1', '--json'], clock),
+      'redispatch_required',
+    )
+    assert.match(jsonOf(takeover).message, /dispatch/u)
+    assert.deepEqual(stateOf(dbPath), afterRevoke)
+    const reacquired = assertStatus(
+      await cli(directory, ['lease', 'acquire', 'PT', '--scope', 'task:T1', '--session', 'W1', '--plan-session', 'S1', '--plan-generation', '1', '--json'], clock),
+      0,
+    )
+    assert.equal(jsonOf(reacquired).lease.generation, 2)
+    assertStatus(await cli(directory, doneArgs('T1', 'W1', 2, HEAD1, BASE), clock), 0)
+    await indexOk(directory, clock)
+  })
+})
+test('done rejects a different session than the active assignment even when it holds the task lease row', async () => {
+  await withTempDir(async (directory) => {
+    const clock = fixedClock(T0)
+    writeSnapshot(directory, snapshotWith([snapshotTask('T1')]))
+    await acquirePlan(directory, clock)
+    assertStatus(await cli(directory, dispatchArgs('T1', 'W1'), clock), 0)
+    const dbPath = runtimeDb(directory)
+    tamper(dbPath, "UPDATE leases SET holder_session = 'W2', generation = 2 WHERE lease_key = 'task:T1'")
+    const before = stateOf(dbPath)
+    assertRejected(await cli(directory, doneArgs('T1', 'W2', 2, HEAD1, BASE), clock), 'assignment_session_mismatch')
+    assert.deepEqual(stateOf(dbPath), before)
+  })
+})
 test('a v2 database upgrades to v3 with unchanged data and empty workflow tables', async () => {
   await withTempDir(async (directory) => {
     const clock = fixedClock(T0)
@@ -348,8 +395,61 @@ test('a v2 database upgrades to v3 with unchanged data and empty workflow tables
     } finally {
       upgraded.close()
     }
-    assert.deepEqual({ ...v2StateOf(dbPath), version: 2 }, before)
+    const after = v2StateOf(dbPath)
+    const afterMeta = after.meta.filter((row) => row.key !== 'workflow_rows_after_seq')
+    assert.deepEqual({ ...after, meta: afterMeta, version: 2 }, before)
+    assert.equal(new Map(after.meta.map((row) => [row.key, row.value])).get('workflow_rows_after_seq'), String(before.events.at(-1)?.seq ?? 0))
     await indexOk(directory, clock)
+  })
+})
+test('a v2 database with historical reported and review events upgrades without backfilling rows', async () => {
+  await withTempDir(async (directory) => {
+    const clock = fixedClock(T0)
+    writeSnapshot(directory, snapshotWith([snapshotTask('T1'), snapshotTask('T2'), snapshotTask('T3')]))
+    await acquirePlan(directory, clock)
+    assertStatus(await cli(directory, dispatchArgs('T1', 'W1'), clock), 0)
+    assertStatus(await cli(directory, doneArgs('T1', 'W1', 1, HEAD1, BASE), clock), 0)
+    assertStatus(await cli(directory, dispatchArgs('T2', 'W2'), clock), 0)
+    assertStatus(await cli(directory, doneArgs('T2', 'W2', 1, HEAD1, BASE), clock), 0)
+    assertStatus(await cli(directory, reviewArgs('T2', HEAD1, BASE, 'needs_revision', 'R1'), clock), 0)
+    const dbPath = runtimeDb(directory)
+    const historicalLastSeq = v2StateOf(dbPath).events.at(-1).seq
+    downgradeToV2(dbPath)
+    assert.equal(v2StateOf(dbPath).version, 2)
+    assertStatus(await cli(directory, ['lease', 'renew', 'PT', '--scope', 'plan', '--session', 'S1', '--generation', '1', '--json'], clock), 0)
+    const meta = readOnlyState(dbPath, (db) => new Map(db.prepare('SELECT key, value FROM meta').all().map((row) => [row.key, row.value])))
+    assert.equal(meta.get('workflow_rows_after_seq'), String(historicalLastSeq))
+    await indexOk(directory, clock)
+    const beforeHistoricalReview = stateOf(dbPath)
+    const missingReview = assertRejected(await cli(directory, reviewArgs('T1', HEAD1, BASE, 'pass', 'R1'), clock), 'submission_missing')
+    assert.match(jsonOf(missingReview).message, /收回租约/u)
+    assert.deepEqual(stateOf(dbPath), beforeHistoricalReview)
+    assertStatus(await cli(directory, doneArgs('T2', 'W2', 1, HEAD2, BASE), clock), 0)
+    await indexOk(directory, clock)
+    const afterNewSubmission = stateOf(dbPath)
+    const t1Reported = afterNewSubmission.events.find((row) => row.type === 'task.status_changed' && JSON.parse(row.payload).taskId === 'T1' && JSON.parse(row.payload).to === 'reported')
+    const t2Submission = afterNewSubmission.submissions.find((row) => row.task_id === 'T2')
+    tamper(dbPath, `DROP TRIGGER submissions_no_update; UPDATE submissions SET reported_event_seq = ${t1Reported.seq} WHERE task_id = 'T2' AND seq = 1;`)
+    const historicalSubmission = assertStatus(await cli(directory, ['index', 'PT', '--json'], clock), 1)
+    assert.ok(JSON.parse(historicalSubmission.stdout).issues.some((issue) => issue.code === 'submission_event_historical'))
+    tamper(dbPath, `UPDATE submissions SET reported_event_seq = ${t2Submission.reported_event_seq} WHERE task_id = 'T2' AND seq = 1;`)
+    await indexOk(directory, clock)
+    assertStatus(await cli(directory, reviewArgs('T2', HEAD2, BASE, 'pass', 'R1'), clock), 0)
+    await indexOk(directory, clock)
+    const afterNewReview = stateOf(dbPath)
+    const historicalReview = afterNewReview.events.find((row) => row.type === 'review.recorded' && JSON.parse(row.payload).taskId === 'T2' && JSON.parse(row.payload).verdict === 'needs_revision')
+    const newReview = afterNewReview.reviews.find((row) => row.task_id === 'T2')
+    tamper(dbPath, `DROP TRIGGER reviews_no_update; UPDATE reviews SET recorded_event_seq = ${historicalReview.seq} WHERE task_id = 'T2' AND seq = 1;`)
+    const historicalReviewResult = assertStatus(await cli(directory, ['index', 'PT', '--json'], clock), 1)
+    assert.ok(JSON.parse(historicalReviewResult.stdout).issues.some((issue) => issue.code === 'review_event_historical'))
+    tamper(dbPath, `UPDATE reviews SET recorded_event_seq = ${newReview.recorded_event_seq} WHERE task_id = 'T2' AND seq = 1;`)
+    await indexOk(directory, clock)
+    assertStatus(await cli(directory, dispatchArgs('T3', 'W3'), clock), 0)
+    assertStatus(await cli(directory, doneArgs('T3', 'W3', 1, HEAD1, BASE), clock), 0)
+    await indexOk(directory, clock)
+    tamper(dbPath, "DROP TRIGGER submissions_no_delete; DELETE FROM submissions WHERE task_id = 'T3';")
+    const missingRow = assertStatus(await cli(directory, ['index', 'PT', '--json'], clock), 1)
+    assert.ok(JSON.parse(missingRow.stdout).issues.some((issue) => issue.code === 'submission_missing'))
   })
 })
 test('snapshot failures return before opening the database unless an idempotent key is present', async () => {
@@ -541,6 +641,71 @@ test('index checks submission and review rows against events, sequence, shas, an
       if (name === 'verdict mismatch') assert.ok(codes.has('review_event_mismatch'))
     })
   }
+})
+test('index checks submission assignment existence, task, and session binding', async () => {
+  const cases = [
+    ['missing assignment', "DROP TRIGGER submissions_no_update; UPDATE submissions SET assignment_id = 'T1#99' WHERE task_id = 'T1' AND seq = 1;", 'submission_assignment_missing'],
+    ['other task assignment', "DROP TRIGGER submissions_no_update; UPDATE submissions SET assignment_id = 'T2#1' WHERE task_id = 'T1' AND seq = 1;", 'submission_assignment_task_mismatch'],
+    ['session mismatch', "DROP TRIGGER submissions_no_update; UPDATE submissions SET session_id = 'W9' WHERE task_id = 'T1' AND seq = 1;", 'submission_assignment_session_mismatch'],
+  ]
+  for (const [name, sql, code] of cases) {
+    await withTempDir(async (directory) => {
+      const clock = fixedClock(T0)
+      writeSnapshot(directory, snapshotWith([snapshotTask('T1'), snapshotTask('T2')]))
+      await acquirePlan(directory, clock)
+      assertStatus(await cli(directory, dispatchArgs('T1', 'W1'), clock), 0)
+      assertStatus(await cli(directory, dispatchArgs('T2', 'W2'), clock), 0)
+      assertStatus(await cli(directory, doneArgs('T1', 'W1', 1, HEAD1, BASE), clock), 0)
+      assertStatus(await cli(directory, doneArgs('T2', 'W2', 1, HEAD1, BASE), clock), 0)
+      const dbPath = runtimeDb(directory)
+      tamper(dbPath, sql)
+      const failed = assertStatus(await cli(directory, ['index', 'PT', '--json'], clock), 1)
+      const codes = new Set(JSON.parse(failed.stdout).issues.map((issue) => issue.code))
+      assert.ok(codes.has(code), `${name}: expected ${code}, got ${[...codes].join(', ')}`)
+    })
+  }
+})
+test('index rejects submission and review rows that reference invalid events', async () => {
+  await withTempDir(async (directory) => {
+    const clock = fixedClock(T0)
+    writeSnapshot(directory, snapshotWith([snapshotTask('T1'), snapshotTask('T2')]))
+    await acquirePlan(directory, clock)
+    assertStatus(await cli(directory, dispatchArgs('T1', 'W1'), clock), 0)
+    assertStatus(await cli(directory, dispatchArgs('T2', 'W2'), clock), 0)
+    assertStatus(await cli(directory, doneArgs('T1', 'W1', 1, HEAD1, BASE), clock), 0)
+    assertStatus(await cli(directory, doneArgs('T2', 'W2', 1, HEAD1, BASE), clock), 0)
+    assertStatus(await cli(directory, reviewArgs('T1', HEAD1, BASE, 'needs_revision', 'R1'), clock), 0)
+    assertStatus(await cli(directory, reviewArgs('T2', HEAD1, BASE, 'needs_revision', 'R1'), clock), 0)
+    await indexOk(directory, clock)
+    const dbPath = runtimeDb(directory)
+    const state = stateOf(dbPath)
+    const eventSeq = (type, predicate) => state.events.find((row) => row.type === type && predicate(JSON.parse(row.payload))).seq
+    const t1Reported = eventSeq('task.status_changed', (payload) => payload.taskId === 'T1' && payload.to === 'reported')
+    const t2Reported = eventSeq('task.status_changed', (payload) => payload.taskId === 'T2' && payload.to === 'reported')
+    const t1Review = eventSeq('review.recorded', (payload) => payload.taskId === 'T1')
+    const t2Review = eventSeq('review.recorded', (payload) => payload.taskId === 'T2')
+    const missingSeq = state.events.at(-1).seq + 1000
+    const unsafeSeq = 9007199254740992
+    tamper(dbPath, 'DROP TRIGGER submissions_no_update; DROP TRIGGER reviews_no_update;')
+    const cases = [
+      ['submission missing event', `UPDATE submissions SET reported_event_seq = ${missingSeq} WHERE task_id = 'T1' AND seq = 1;`, 'submission_event_missing'],
+      ['submission wrong type', `UPDATE submissions SET reported_event_seq = ${t1Review} WHERE task_id = 'T1' AND seq = 1;`, 'submission_event_mismatch'],
+      ['submission other task', `UPDATE submissions SET reported_event_seq = ${t2Reported} WHERE task_id = 'T1' AND seq = 1;`, 'submission_event_mismatch'],
+      ['submission unsafe seq', `UPDATE submissions SET reported_event_seq = ${unsafeSeq} WHERE task_id = 'T1' AND seq = 1;`, 'submission_event_seq_invalid'],
+      ['review missing event', `UPDATE reviews SET recorded_event_seq = ${missingSeq} WHERE task_id = 'T1' AND seq = 1;`, 'review_event_missing'],
+      ['review wrong type', `UPDATE reviews SET recorded_event_seq = ${t1Reported} WHERE task_id = 'T1' AND seq = 1;`, 'review_event_mismatch'],
+      ['review other task', `UPDATE reviews SET recorded_event_seq = ${t2Review} WHERE task_id = 'T1' AND seq = 1;`, 'review_event_mismatch'],
+      ['review unsafe seq', `UPDATE reviews SET recorded_event_seq = ${unsafeSeq} WHERE task_id = 'T1' AND seq = 1;`, 'review_event_seq_invalid'],
+    ]
+    for (const [name, sql, code] of cases) {
+      tamper(dbPath, sql)
+      const failed = assertStatus(await cli(directory, ['index', 'PT', '--json'], clock), 1)
+      const codes = new Set(JSON.parse(failed.stdout).issues.map((issue) => issue.code))
+      assert.ok(codes.has(code), `${name}: expected ${code}, got ${[...codes].join(', ')}`)
+      tamper(dbPath, `UPDATE submissions SET reported_event_seq = ${t1Reported} WHERE task_id = 'T1' AND seq = 1; UPDATE reviews SET recorded_event_seq = ${t1Review} WHERE task_id = 'T1' AND seq = 1;`)
+    }
+    await indexOk(directory, clock)
+  })
 })
 test('a mid-write failure rolls back events, state, leases, workflow rows, and idempotency records', async () => {
   await withTempDir(async (directory) => {

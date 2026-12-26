@@ -186,48 +186,80 @@ function shaOrIssue(issues, path, value) {
   if (isLowerHexSha(value)) return
   pushLeaseError(issues, 'submission_sha_invalid', path, 'expected 40 lowercase hex characters')
 }
-function submissionEventIssues(row, issues, events, path) {
-  if (!Number.isSafeInteger(row.reported_event_seq)) return
+const WORKFLOW_ROWS_AFTER_SEQ_KEY = 'workflow_rows_after_seq'
+const NON_NEGATIVE_INTEGER_TEXT = /^(?:0|[1-9]\d*)$/u
+function eventSeqValid(issues, code, path, value) {
+  if (Number.isSafeInteger(value) && value >= 1) return true
+  pushLeaseError(issues, code, path, 'expected a safe integer >= 1')
+  return false
+}
+function submissionEventIssues(row, issues, events, cutoff, path) {
+  if (!eventSeqValid(issues, 'submission_event_seq_invalid', path, row.reported_event_seq)) return false
+  if (row.reported_event_seq <= cutoff) {
+    pushLeaseError(issues, 'submission_event_historical', path, `event ${String(row.reported_event_seq)} is at or before workflow_rows_after_seq ${String(cutoff)}`)
+    return false
+  }
   const event = events.get(row.reported_event_seq)
   if (event === undefined) {
     pushLeaseError(issues, 'submission_event_missing', path, `event ${String(row.reported_event_seq)} is missing`)
-    return
+    return true
   }
   const matches = event.type === 'task.status_changed'
     && event.payload?.taskId === row.task_id
     && event.payload?.to === 'reported'
   if (!matches) pushLeaseError(issues, 'submission_event_mismatch', path, 'expected a reported task.status_changed event for this task')
+  return true
 }
-function submissionRowIssues(row, issues, events, refs) {
+function submissionAssignmentIssues(row, assignments, issues, path) {
+  const assignment = assignments.get(row.assignment_id)
+  if (assignment === undefined) {
+    pushLeaseError(issues, 'submission_assignment_missing', path, 'assignment_state has no matching assignment row')
+    return
+  }
+  if (assignment.task_id !== row.task_id) {
+    pushLeaseError(issues, 'submission_assignment_task_mismatch', path, 'assignment belongs to another task')
+  }
+  if (assignment.session_id !== row.session_id) {
+    pushLeaseError(issues, 'submission_assignment_session_mismatch', path, 'assignment execution session differs from row session')
+  }
+}
+function submissionRowIssues(row, issues, events, assignments, cutoff, refs) {
   const path = `submissions:${String(row.task_id)}#${String(row.seq)}`
   textOrIssue(issues, 'submission_task_invalid', path, row.task_id, 'expected a non-empty task id')
   seqOrIssue(issues, 'submission_seq_invalid', path, row.seq)
   textOrIssue(issues, 'submission_assignment_invalid', path, row.assignment_id, 'expected a non-empty assignment id')
+  submissionAssignmentIssues(row, assignments, issues, path)
   shaOrIssue(issues, `${path}.head`, row.head)
   shaOrIssue(issues, `${path}.base`, row.base)
   if (row.head === row.base) pushLeaseError(issues, 'submission_sha_identical', path, 'head and base must differ')
   textOrIssue(issues, 'submission_session_invalid', path, row.session_id, 'expected a non-empty session id')
   timestampProblem(row.submitted_at, `${path}.submitted_at`, issues, 'submission_timestamp_invalid')
-  submissionEventIssues(row, issues, events, path)
-  if (Number.isSafeInteger(row.reported_event_seq)) refs.set(row.reported_event_seq, (refs.get(row.reported_event_seq) ?? 0) + 1)
+  if (submissionEventIssues(row, issues, events, cutoff, path)) {
+    refs.set(row.reported_event_seq, (refs.get(row.reported_event_seq) ?? 0) + 1)
+  }
 }
 function reviewVerdictIssues(row, issues, path) {
   if (row.verdict === 'pass' || row.verdict === 'needs_revision') return
   pushLeaseError(issues, 'review_verdict_invalid', path, 'expected pass or needs_revision')
 }
-function reviewEventIssues(row, issues, events, path) {
-  if (!Number.isSafeInteger(row.recorded_event_seq)) return
+function reviewEventIssues(row, issues, events, cutoff, path) {
+  if (!eventSeqValid(issues, 'review_event_seq_invalid', path, row.recorded_event_seq)) return false
+  if (row.recorded_event_seq <= cutoff) {
+    pushLeaseError(issues, 'review_event_historical', path, `event ${String(row.recorded_event_seq)} is at or before workflow_rows_after_seq ${String(cutoff)}`)
+    return false
+  }
   const event = events.get(row.recorded_event_seq)
   if (event === undefined) {
     pushLeaseError(issues, 'review_event_missing', path, `event ${String(row.recorded_event_seq)} is missing`)
-    return
+    return true
   }
   const matches = event.type === 'review.recorded'
     && event.payload?.taskId === row.task_id
     && event.payload?.verdict === row.verdict
   if (!matches) pushLeaseError(issues, 'review_event_mismatch', path, 'expected a matching review.recorded event')
+  return true
 }
-function reviewRowIssues(row, issues, events, submissionKeys, refs) {
+function reviewRowIssues(row, issues, events, submissionKeys, cutoff, refs) {
   const path = `reviews:${String(row.task_id)}#${String(row.seq)}`
   textOrIssue(issues, 'review_task_invalid', path, row.task_id, 'expected a non-empty task id')
   seqOrIssue(issues, 'review_seq_invalid', path, row.seq)
@@ -241,8 +273,9 @@ function reviewRowIssues(row, issues, events, submissionKeys, refs) {
   if (!submissionKeys.has(`${String(row.task_id)}\u0000${String(row.seq)}`)) {
     pushLeaseError(issues, 'review_submission_missing', path, 'no matching submission row')
   }
-  reviewEventIssues(row, issues, events, path)
-  if (Number.isSafeInteger(row.recorded_event_seq)) refs.set(row.recorded_event_seq, (refs.get(row.recorded_event_seq) ?? 0) + 1)
+  if (reviewEventIssues(row, issues, events, cutoff, path)) {
+    refs.set(row.recorded_event_seq, (refs.get(row.recorded_event_seq) ?? 0) + 1)
+  }
 }
 function sequenceGapIssues(rows, prefix, code, issues) {
   const byTask = new Map()
@@ -261,9 +294,9 @@ function sequenceGapIssues(rows, prefix, code, issues) {
     }
   }
 }
-function reverseReferenceIssues(events, refs, predicate, codes, label, issues) {
+function reverseReferenceIssues(events, refs, predicate, codes, label, cutoff, issues) {
   for (const [seq, event] of events) {
-    if (!predicate(event)) continue
+    if (seq <= cutoff || !predicate(event)) continue
     const count = refs.get(seq) ?? 0
     if (count === 1) continue
     if (count === 0) pushLeaseError(issues, codes.missing, `events:${seq}`, `${label} has no row`)
@@ -278,19 +311,48 @@ function isRecordedReviewEvent(event) {
 }
 const REPORTED_CODES = Object.freeze({ missing: 'submission_missing', duplicate: 'submission_duplicate' })
 const REVIEW_CODES = Object.freeze({ missing: 'review_missing', duplicate: 'review_duplicate' })
+function workflowRowsAfterSeq(db, issues, events) {
+  const path = `meta:${WORKFLOW_ROWS_AFTER_SEQ_KEY}`
+  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(WORKFLOW_ROWS_AFTER_SEQ_KEY)
+  let lastSeq = 0
+  for (const seq of events.keys()) if (seq > lastSeq) lastSeq = seq
+  if (row === undefined) {
+    pushLeaseError(issues, 'workflow_rows_after_seq_missing', path, 'meta.workflow_rows_after_seq is missing')
+    return 0
+  }
+  if (typeof row.value !== 'string' || !NON_NEGATIVE_INTEGER_TEXT.test(row.value)) {
+    pushLeaseError(issues, 'workflow_rows_after_seq_invalid', path, 'expected a non-negative integer')
+    return 0
+  }
+  const value = Number(row.value)
+  if (!Number.isSafeInteger(value)) {
+    pushLeaseError(issues, 'workflow_rows_after_seq_invalid', path, 'expected a safe non-negative integer')
+    return 0
+  }
+  if (value > lastSeq) {
+    pushLeaseError(issues, 'workflow_rows_after_seq_out_of_range', path, `expected a value <= last event seq ${String(lastSeq)}`)
+    return value
+  }
+  return value
+}
 function workflowTableIssues(db, issues) {
   const events = readEventRecords(db)
+  const cutoff = workflowRowsAfterSeq(db, issues, events)
+  const assignments = new Map(
+    db.prepare('SELECT assignment_id, task_id, session_id FROM assignment_state').all()
+      .map((row) => [row.assignment_id, row]),
+  )
   const submissions = db.prepare(`${SUBMISSION_SELECT} ORDER BY task_id, seq`).all()
   const reviews = db.prepare(`${REVIEW_SELECT} ORDER BY task_id, seq`).all()
   const submissionRefs = new Map()
   const reviewRefs = new Map()
-  for (const row of submissions) submissionRowIssues(row, issues, events, submissionRefs)
+  for (const row of submissions) submissionRowIssues(row, issues, events, assignments, cutoff, submissionRefs)
   const submissionKeys = new Set(submissions.map((row) => `${String(row.task_id)}\u0000${String(row.seq)}`))
-  for (const row of reviews) reviewRowIssues(row, issues, events, submissionKeys, reviewRefs)
+  for (const row of reviews) reviewRowIssues(row, issues, events, submissionKeys, cutoff, reviewRefs)
   sequenceGapIssues(submissions, 'submissions', 'submission_seq_gap', issues)
   sequenceGapIssues(reviews, 'reviews', 'review_seq_gap', issues)
-  reverseReferenceIssues(events, submissionRefs, isReportedEvent, REPORTED_CODES, 'reported event', issues)
-  reverseReferenceIssues(events, reviewRefs, isRecordedReviewEvent, REVIEW_CODES, 'review.recorded event', issues)
+  reverseReferenceIssues(events, submissionRefs, isReportedEvent, REPORTED_CODES, 'reported event', cutoff, issues)
+  reverseReferenceIssues(events, reviewRefs, isRecordedReviewEvent, REVIEW_CODES, 'review.recorded event', cutoff, issues)
 }
 function touchedLeaseIssues(db, key, issues, now) {
   const row = db.prepare(`${LEASE_SELECT} WHERE lease_key = ?`).get(key)

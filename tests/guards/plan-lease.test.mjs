@@ -83,6 +83,7 @@ function downgradeToV1(dbPath) {
       DROP TRIGGER reviews_no_delete;
       DROP TABLE reviews;
       DELETE FROM meta WHERE key = 'snapshot_content_digest';
+      DELETE FROM meta WHERE key = 'workflow_rows_after_seq';
       PRAGMA user_version = 1;
     `)
   } finally {
@@ -483,7 +484,9 @@ test('v1 database is upgraded by openStore and read-only commands report unsuppo
     }
     const after = v1StateOf(dbPath)
     assert.equal(after.version, STORE_SCHEMA_VERSION)
-    assert.deepEqual({ ...after, version: 1 }, before)
+    const afterMeta = after.meta.filter((row) => row.key !== 'workflow_rows_after_seq')
+    assert.deepEqual({ ...after, meta: afterMeta, version: 1 }, before)
+    assert.equal(new Map(after.meta.map((row) => [row.key, row.value])).get('workflow_rows_after_seq'), String(before.events.at(-1)?.seq ?? 0))
     assertStatus(await runCli(directory, ['index', 'PT', '--json'], clock.clock), 0)
   })
 })
@@ -760,26 +763,40 @@ test('a lease renewal waiting behind another writer sees expiry that passed whil
       } finally { db.close() }
     `
     const writeUrl = pathToFileURL(join(ROOT, 'tools', 'plan', 'write.mjs')).href
+    const snapshotPath = join(directory, 'snapshot.json')
+    writeFileSync(snapshotPath, JSON.stringify(snapshotWith([snapshotTask('T1')])))
     const renewScript = `
-      import { writeSync } from 'node:fs'
-      import { openStore } from ${JSON.stringify(storeUrl)}
-      import { PlanWriteError, requireHeldLease, runWriteCommand, touchLease, writeResult } from ${JSON.stringify(writeUrl)}
-      const db = openStore(process.env.DB_PATH)
-      writeSync(1, 'ready\\n')
+      import { readFileSync, writeSync } from 'node:fs'
+      import Database from 'better-sqlite3'
+      const originalTransaction = Database.prototype.transaction
+      let atLockBoundary = false
+      Database.prototype.transaction = function patchedTransaction(...args) {
+        const transaction = originalTransaction.apply(this, args)
+        const wrapped = (...callArgs) => transaction(...callArgs)
+        wrapped.deferred = (...callArgs) => transaction.deferred(...callArgs)
+        wrapped.exclusive = (...callArgs) => transaction.exclusive(...callArgs)
+        wrapped.immediate = (...callArgs) => {
+          atLockBoundary = true
+          writeSync(1, 'ready\\n')
+          return transaction.immediate(...callArgs)
+        }
+        return wrapped
+      }
+      const { renewLease, PlanWriteError } = await import(${JSON.stringify(writeUrl)})
+      const snapshot = JSON.parse(readFileSync(process.env.SNAPSHOT_PATH, 'utf8'))
       let status = 0, stdout = '', stderr = ''
       try {
-        const clock = () => new Date(db.inTransaction ? Number(process.env.LATE) : Number(process.env.EARLY))
-        const request = { command: 'lease.renew', key: 'PT', scope: 'plan', session: 'S1', generation: 1, ttlMinutes: 60 }
-        const result = runWriteCommand(db, { command: 'lease.renew', request, clock, idempotencyKey: null, lease: null }, (now) => {
-          requireHeldLease(db, { leaseKey: 'plan', session: 'S1', generation: 1, now })
-          return writeResult('lease.renew', 'PT', { scope: 'plan' }, {}, touchLease(db, 'plan', now, 60, { explicit: false }), now)
+        const clock = () => new Date(atLockBoundary ? Number(process.env.LATE) : Number(process.env.EARLY))
+        const result = renewLease(process.env.DB_PATH, {
+          planKey: 'PT', scopeInfo: { scope: 'plan', leaseKey: 'plan', taskId: null },
+          session: 'S1', generation: 1, clock, snapshot,
         })
         stdout = JSON.stringify(result)
       } catch (error) {
         status = error instanceof PlanWriteError ? 1 : 2
         stderr = error.message
         if (status === 1) stdout = JSON.stringify({ ok: false, command: 'lease.renew', code: error.code, message: error.message })
-      } finally { db.close() }
+      }
       writeSync(1, JSON.stringify({ status, stdout, stderr }) + '\\n')
     `
     const handles = []
@@ -788,7 +805,7 @@ test('a lease renewal waiting behind another writer sees expiry that passed whil
       handles.push(writer)
       await waitForText(writer, 'locked')
       const renewer = spawnNode(renewScript, {
-        DB_PATH: dbPath, EARLY: String(T0 + 60_000), LATE: String(T0 + 6 * 60_000),
+        DB_PATH: dbPath, SNAPSHOT_PATH: snapshotPath, EARLY: String(T0 + 60_000), LATE: String(T0 + 6 * 60_000),
       })
       handles.push(renewer)
       await waitForText(renewer, 'ready')

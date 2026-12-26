@@ -534,7 +534,17 @@ const MIGRATIONS = [
     },
   }),
   Object.freeze({ version: 2, apply: (db) => db.exec(SCHEMA_V2) }),
-  Object.freeze({ version: 3, apply: (db) => db.exec(SCHEMA_V3) }),
+  Object.freeze({
+    version: 3,
+    apply(db) {
+      db.exec(SCHEMA_V3)
+      const lastSeq = db.prepare('SELECT COALESCE(MAX(seq), 0) AS last FROM events').get().last
+      db.prepare(`
+        INSERT INTO meta (key, value) VALUES ('workflow_rows_after_seq', ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+      `).run(String(lastSeq))
+    },
+  }),
 ]
 
 function schemaVersionError(version, label = 'database schema version') {
@@ -1069,23 +1079,28 @@ function readTaskShowStatesLocked(db) {
   const version = currentVersion(db)
   if (version !== STORE_SCHEMA_VERSION) throw schemaVersionError(version)
   const states = new Map()
+  const latestSeq = new Map()
   for (const row of db.prepare('SELECT task_id, status FROM task_state ORDER BY task_id').all()) {
     states.set(row.task_id, { status: row.status, head: null, verdict: null })
   }
-  for (const row of db.prepare('SELECT task_id, head FROM submissions ORDER BY task_id, seq').all()) {
+  for (const row of db.prepare('SELECT task_id, seq, head FROM submissions ORDER BY task_id, seq').all()) {
     const entry = states.get(row.task_id)
-    if (entry !== undefined) entry.head = row.head
+    if (entry !== undefined) {
+      entry.head = row.head
+      latestSeq.set(row.task_id, row.seq)
+    }
   }
-  for (const row of db.prepare('SELECT task_id, verdict FROM reviews ORDER BY task_id, seq').all()) {
+  for (const row of db.prepare('SELECT task_id, seq, verdict FROM reviews ORDER BY task_id, seq').all()) {
     const entry = states.get(row.task_id)
-    if (entry !== undefined) entry.verdict = row.verdict
+    if (entry !== undefined && latestSeq.get(row.task_id) === row.seq) entry.verdict = row.verdict
   }
   return states
 }
 
 /**
- * Read each task's status plus its latest submission head and review verdict
- * read-only, without migrating or writing.
+ * Read each task's status plus its latest submission head and the verdict for
+ * that submission (null when it has no review yet), read-only, without
+ * migrating or writing.
  *
  * @param {string} dbPath Existing SQLite database path.
  * @returns {Map<string, { status: string, head: string | null, verdict: string | null }>}

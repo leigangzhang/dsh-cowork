@@ -344,6 +344,23 @@ function activeLeaseAcquire(db, existing, params) {
 function requiresPlanAuthority(existing, session) {
   return existing === undefined || existing.holder_session !== session || existing.released_at !== null
 }
+export function latestActiveAssignment(db, taskId) {
+  return db.prepare(`
+    SELECT assignment_id, state, session_id, topic_id FROM assignment_state
+    WHERE task_id = ? AND state <> 'released'
+    ORDER BY reserved_at DESC, assignment_id DESC LIMIT 1
+  `).get(taskId)
+}
+function assertTaskLeaseAssignmentMatches(db, scopeInfo, session) {
+  if (scopeInfo.scope === 'plan') return
+  const assignment = latestActiveAssignment(db, scopeInfo.taskId)
+  if (assignment === undefined || assignment.session_id === session) return
+  throw new PlanWriteError(
+    'redispatch_required',
+    `任务 ${scopeInfo.taskId} 有进行中的指派 ${assignment.assignment_id}（执行会话 ${assignment.session_id ?? '无'}）；换执行会话请用 dispatch 重新派发`,
+    { taskId: scopeInfo.taskId, assignmentId: assignment.assignment_id, assignmentSession: assignment.session_id },
+  )
+}
 export function takeoverExpiry(existing, session, explicitTtl, now, ttlMinutes) {
   const candidate = addMinutes(now, ttlMinutes)
   if (existing === undefined || existing.holder_session !== session || explicitTtl) return candidate
@@ -353,6 +370,7 @@ function acquireLeaseRow(db, params) {
   const { scopeInfo, session, ttlMinutes, explicitTtl, now, planSession, planGeneration } = params
   const existing = readLeaseRow(db, scopeInfo.leaseKey)
   assertClockNotRegressed(existing, now)
+  assertTaskLeaseAssignmentMatches(db, scopeInfo, session)
   const active = activeLeaseAcquire(db, existing, params)
   if (active !== null) return active
   if (scopeInfo.scope !== 'plan' && requiresPlanAuthority(existing, session)) {

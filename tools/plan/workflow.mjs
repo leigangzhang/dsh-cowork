@@ -15,7 +15,7 @@ import { defaultTtlMinutes, isHttpsUrl, isLeaseExpired, leaseView } from './leas
 import { appendEventsInTransaction } from './store.mjs'
 import { convertScopePath } from './snapshot.mjs'
 import {
-  ensurePlanTarget, ensureTaskTarget, leaseInsert, leaseTakeover, leaseTtlOf,
+  ensurePlanTarget, ensureTaskTarget, latestActiveAssignment, leaseInsert, leaseTakeover, leaseTtlOf,
   PlanWriteError, readLeaseRow, requireOptionalIdempotencyKey, requireSessionText, requireWriteText,
   runWriteCommand, takeoverExpiry, withWriteStore, writeResult,
 } from './write.mjs'
@@ -106,13 +106,6 @@ function grantTaskLease(db, existing, { taskId, session, ttlMinutes, explicitTtl
   const expiresAt = takeoverExpiry(existing, session, explicitTtl, now, ttlMinutes)
   if (existing === undefined) return leaseInsert(db, leaseKey, session, now, expiresAt)
   return leaseTakeover(db, leaseKey, session, existing.generation + 1, now, expiresAt)
-}
-function latestActiveAssignment(db, taskId) {
-  return db.prepare(`
-    SELECT assignment_id, state, session_id, topic_id FROM assignment_state
-    WHERE task_id = ? AND state <> 'released'
-    ORDER BY reserved_at DESC, assignment_id DESC LIMIT 1
-  `).get(taskId)
 }
 function assignmentDeadlines() {
   return {
@@ -263,6 +256,13 @@ export function submitDone(dbPath, options) {
         if (assignment === undefined) {
           throw new PlanWriteError('invalid_transition', `任务 ${options.taskId} 没有进行中的指派`, { status: task.status })
         }
+        if (assignment.session_id !== options.session) {
+          throw new PlanWriteError(
+            'assignment_session_mismatch',
+            `任务 ${options.taskId} 活跃指派 ${assignment.assignment_id} 的执行会话是 ${assignment.session_id ?? '无'}，不是交付会话 ${options.session}`,
+            { assignmentId: assignment.assignment_id, assignmentSession: assignment.session_id, session: options.session },
+          )
+        }
         const events = doneEvents(task, assignment.assignment_id, projectIdOf(db), now)
         const { events: appended } = appendEventsInTransaction(db, events)
         const reported = appended.find((event) => event.type === 'task.status_changed' && event.payload.to === 'reported')
@@ -302,9 +302,16 @@ function assertReviewState(db, task, options) {
     throw new PlanWriteError('invalid_transition', `任务 ${task.task_id} 当前状态 ${task.status} 不能登记评审`, { status: task.status })
   }
   const submission = latestSubmission(db, task.task_id)
-  if (submission === undefined || submission.head !== options.head || submission.base !== options.base) {
+  if (submission === undefined) {
+    throw new PlanWriteError(
+      'submission_missing',
+      `任务 ${task.task_id} 没有提交记录（可能是升级前已进入评审）；请先收回租约并重新派发后再处理`,
+      { taskId: task.task_id },
+    )
+  }
+  if (submission.head !== options.head || submission.base !== options.base) {
     throw new PlanWriteError('review_head_mismatch', '评审的 head/base 与最近一次提交不一致', {
-      expectedHead: submission?.head ?? null, expectedBase: submission?.base ?? null,
+      expectedHead: submission.head, expectedBase: submission.base,
     })
   }
   return submission
