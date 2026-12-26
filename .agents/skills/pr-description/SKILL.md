@@ -86,8 +86,8 @@ Write each disclosure in the section it concerns, usually Changes, after a bold 
 
 | Change | What the description states | Rule owner |
 |---|---|---|
-| Changing the behavior an existing test describes | Why the behavior changed | The "Tests describe behavior" rule in [root AGENTS.md](../../../AGENTS.md) |
-| Raising a budget or threshold | The old and new values, and why the extra room is necessary | [docs/AGENTS.md](../../../docs/AGENTS.md) budgets |
+| Changing the behavior an existing test describes | Why the behavior changed | The "Tests describe behavior" rule in [tests/AGENTS.md](../../../tests/AGENTS.md) |
+| Raising a budget or threshold | Why the extra room is necessary | [docs/AGENTS.md](../../../docs/AGENTS.md#budgets) budgets |
 | Changing `src/client/**` visible behavior | The `test:browser` evidence and every scene not checked | [review.md](../client-ui-review/references/review.md) |
 
 ## Verification

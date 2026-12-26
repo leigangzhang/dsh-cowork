@@ -94,7 +94,7 @@ sequenceDiagram
   participant M as 维护者
 
   A->>G: push agent/topic，创建 PR
-  A->>G: 写 PR 描述：Motivation / Changes / Testing / Evidence
+  A->>G: 写 PR 描述：Motivation / Changes / Testing / Evidence / AI usage
   G->>C: pull_request / label 事件，检出合并提交
   C->>C: scope 分类；static；unit 覆盖率 + code-health
   opt scope 判定 heavy_run=true

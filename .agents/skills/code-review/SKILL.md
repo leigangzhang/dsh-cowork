@@ -58,7 +58,7 @@ Run this after the priority pass, before passing the change. A finding here is a
 - Confirm the change names affected invariants/journeys, the lanes that ran and did not, and the `release:verify` result when a release is claimed.
 - Confirm the final report states commands and results, including checks that did not run.
 - After posting a review verdict, confirm `pr-gate` succeeds on the reviewed head's current merge commit; after a `main` push, `base-recheck` re-adds `recheck` to rerun it. A new commit or conflict resolution invalidates the review; for a base advance follow [Baseline sync](../dispatcher-sessions/SKILL.md#baseline-sync-and-delta-review).
-- For a PR, use [pr-description](../pr-description/SKILL.md) to write the Motivation / Changes / Testing / Evidence structure with test design, actual test entries, unrun checks, and reviewable evidence.
+- For a PR, use [pr-description](../pr-description/SKILL.md) to write the Motivation / Changes / Testing / Evidence / AI usage structure with test design, actual test entries, unrun checks, and reviewable evidence.
 
 ## Anti-patterns
 
