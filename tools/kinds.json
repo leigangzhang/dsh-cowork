@@ -18,7 +18,9 @@
         "AGENTS.md",
         "src/AGENTS.md",
         "tests/AGENTS.md",
-        ".github/AGENTS.md"
+        ".github/AGENTS.md",
+        ".agents/notes/AGENTS.md",
+        ".agents/notes/implemented/AGENTS.md"
       ]
     },
     {
@@ -138,7 +140,8 @@
         ".agents/notes/rejected/*"
       ],
       "exclude": [
-        "*/TEMPLATE.md"
+        "*/TEMPLATE.md",
+        "*/AGENTS.md"
       ]
     },
     {

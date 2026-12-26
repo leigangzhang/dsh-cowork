@@ -9,6 +9,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
 const read = (rel) => readFileSync(resolve(root, rel), 'utf8')
 const { MODES } = await import('../../tools/gates/modes.mjs')
+const { noteErrors, noteTreeErrors } = await import('../../tools/note-errors.mjs')
 function patternMatches(pattern, rel) {
   const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')
   return new RegExp(`^${escaped}$`).test(rel)
@@ -221,12 +222,61 @@ test('decision templates carry non-empty lifecycle sections', () => {
 test('note templates use the lifecycle header', () => {
   const proposed = read('.agents/notes/proposed/TEMPLATE.md')
   const implemented = read('.agents/notes/implemented/TEMPLATE.md')
+  const rejected = read('.agents/notes/rejected/TEMPLATE.md')
   assert.match(proposed, /^# Proposal: /m)
   assert.match(implemented, /^# Decision: /m)
-  for (const doc of [proposed, implemented]) {
+  assert.match(rejected, /^# Rejected: /m)
+  for (const doc of [proposed, implemented, rejected]) {
     assert.match(doc, /^Status: /m)
     assert.match(doc, /^Date: /m)
     assert.match(doc, /^Class: /m)
+  }
+  assert.ok(rejected.includes('rejected/<class>/<yyyy-mm-dd>-<slug>.md'), 'rejected template names the class path')
+})
+
+test('a new rejected record accepts the template and rejects missing metadata', () => {
+  const template = read('.agents/notes/rejected/TEMPLATE.md')
+  const record = template
+    .replace('# Rejected: <topic>', '# Rejected: example')
+    .replace('Date: <yyyy-mm-dd, the day the topic was first proposed>', 'Date: 2026-12-25')
+    .replace('Class: feature | bug-fix | simplification | architecture | process | testing', 'Class: process')
+  const rel = '.agents/notes/rejected/process/2026-12-25-example.md'
+  assert.deepEqual(noteErrors(rel, record, new Set(['source'])), [])
+  assert.ok(noteErrors(rel, record.replace(/^Status: rejected$/m, ''), new Set(['source']))
+    .some((error) => error.includes('missing Status')))
+  assert.ok(noteErrors(rel, record.replace(/^Date: 2026-12-25$/m, ''), new Set(['source']))
+    .some((error) => error.includes('missing Date')))
+  assert.ok(noteErrors(rel, record.replace(/^Class: process$/m, ''), new Set(['source']))
+    .some((error) => error.includes('missing Class')))
+  assert.ok(noteErrors(rel.replace('2026-12-25', '2026-12-24'), record, new Set(['source']))
+    .some((error) => error.includes('disagrees with filename')))
+})
+
+test('the notes tree check accepts the live tree and rejects layout violations', () => {
+  assert.deepEqual(noteTreeErrors([{ path: '.agents/notes/README.md', text: '# Notes\n' }]), [])
+  assert.deepEqual(noteTreeErrors([{
+    path: '.agents/notes/archived/architecture/2026-01-02-x.md',
+    text: '# Decision: x\n\nStatus: implemented\nArchived: 2026-01-02\nDate: 2026-01-02\nClass: architecture\n\n## Problem\n\np\n',
+  }]), [])
+  assert.ok(noteTreeErrors([{ path: '.agents/notes/INDEX.md', text: '# Index\n' }])
+    .some((error) => error.includes('INDEX.md')))
+  assert.ok(noteTreeErrors([{ path: '.agents/notes/implemented/misc/2026-01-01-x.md', text: 'x\n' }])
+    .some((error) => error.includes('unknown class folder')))
+  assert.ok(noteTreeErrors([{ path: '.agents/notes/archived/feature/sub/2026-01-01-x.md', text: 'x\n' }])
+    .some((error) => error.includes('archived/{class}')))
+  assert.ok(noteTreeErrors([{
+    path: '.agents/notes/archived/architecture/2026-01-02-x.md',
+    text: '# Decision: x\n\nStatus: implemented\nArchived: 2026-01-01\nDate: 2026-01-02\nClass: architecture\n\n## Problem\n\np\n',
+  }]).some((error) => error.includes('predates the note filename')))
+})
+
+test('the four record-rule homes agree on facts versus decisions', () => {
+  const rule = 'Facts may be corrected in place; the decision itself may not be rewritten — a changed decision gets a new record cross-linked with the old one.'
+  for (const rel of ['AGENTS.md', '.agents/notes/README.md', '.agents/notes/implemented/AGENTS.md', '.agents/notes/implemented/TEMPLATE.md']) {
+    assert.ok(read(rel).includes(rule), `${rel} is missing the shared record-rule sentence`)
+  }
+  for (const rel of ['AGENTS.md', '.agents/notes/README.md']) {
+    assert.equal(/immutable at rest|never edited in place/i.test(read(rel)), false, `${rel} still says records are immutable`)
   }
 })
 
@@ -272,7 +322,7 @@ test('standing policy homes keep their required sections', () => {
   const homes = [
     ['docs/AGENTS.md', ['## Document kinds', '## Directory layout', '## One home per fact', '## Tutorial or reference', '## Generated, mirrored, or linked', '## Budgets', '## Publication', '## The slop checklist', '## Known limits']],
     ['docs/testing.md', ['## Tiers', '## Determinism', '## Flake policy']],
-    ['.agents/notes/README.md', ['## When to write one', '## Classes', '## Flow']],
+    ['.agents/notes/README.md', ['## Layout and naming', '## Classification', '## Archiving and deletion', '## When to write one', '## The file format']],
   ]
   for (const [rel, sections] of homes) {
     const doc = read(rel)

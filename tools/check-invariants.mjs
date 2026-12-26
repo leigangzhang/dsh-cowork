@@ -48,7 +48,7 @@ import {
   moduleViolations,
   styleGuardProblems,
 } from './check-ui-style.mjs'
-import { noteErrors } from './note-errors.mjs'
+import { noteErrors, noteTreeErrors } from './note-errors.mjs'
 import { orchestrationLintProblems } from './orchestration-lint.mjs'
 import { STANDING_DOCS, standingLinkProblems } from './standing-links.mjs'
 import {
@@ -395,6 +395,7 @@ function projectRuleErrors(config) {
   errors.push(...missingPointerErrors())
   errors.push(...skillDirectoryErrors())
   errors.push(...noteRecordErrors(config))
+  errors.push(...noteTreeRuleErrors())
   errors.push(...exportAuditErrors(root))
   errors.push(...unownedToolErrors(
     iterFiles(root, ['tools/*.mjs']),
@@ -649,6 +650,12 @@ function skillFileErrors(skillNames) {
   return errors
 }
 
+/** Structural rules over the `.agents/notes/` tree, including the archive. */
+function noteTreeRuleErrors() {
+  const entries = iterFiles(root, ['.agents/notes/**']).map(([path, text]) => ({ path, text }))
+  return noteTreeErrors(entries)
+}
+
 /** Decision-record templates and records validated against the declared surfaces. */
 function noteRecordErrors(config) {
   const declaredSurfaces = declaredSurfaceSet(config)
@@ -693,7 +700,9 @@ function noteTemplatePaths() {
 function noteRecordPaths() {
   return iterFiles(root, ['.agents/notes/*'])
     .map(([rel]) => rel)
-    .filter((rel) => /^\.agents\/notes\/(proposed|implemented|rejected)\//.test(rel) && !rel.endsWith('/TEMPLATE.md'))
+    .filter((rel) => /^\.agents\/notes\/(proposed|implemented|rejected)\//.test(rel)
+      && !rel.endsWith('/TEMPLATE.md')
+      && !rel.endsWith('/AGENTS.md'))
 }
 
 /**
@@ -1512,6 +1521,43 @@ function noteErrorsSelfTestCases() {
         '# Rejected: x\n\nStatus: rejected\nDate: 2026-01-01\nClass: process\n\n## Problem\n\np\n\n## Proposal\n\nd\n\n### Acceptance criteria\n\n- [A1] lost — `source`\n\n## Alternatives considered\n\na\n\n## Why rejected\n\nwhy\n',
         new Set(['source']),
       ).length === 0,
+    },
+    {
+      name: 'notes tree rejects INDEX.md',
+      fail: () => noteTreeErrors([{ path: '.agents/notes/INDEX.md', text: '# Index\n' }])
+        .some((error) => error.includes('INDEX.md')),
+    },
+    {
+      name: 'notes tree rejects an unknown lifecycle folder',
+      fail: () => noteTreeErrors([{ path: '.agents/notes/drafts/feature/2026-01-01-x.md', text: 'x\n' }])
+        .some((error) => error.includes('unknown lifecycle folder')),
+    },
+    {
+      name: 'notes tree rejects an unknown class folder',
+      fail: () => noteTreeErrors([{ path: '.agents/notes/implemented/misc/2026-01-01-x.md', text: 'x\n' }])
+        .some((error) => error.includes('unknown class folder')),
+    },
+    {
+      name: 'notes tree rejects a wrong depth',
+      fail: () => noteTreeErrors([{ path: '.agents/notes/implemented/architecture/sub/2026-01-01-x.md', text: 'x\n' }])
+        .some((error) => error.includes('expected {lifecycle}')),
+    },
+    {
+      name: 'notes tree rejects a bad filename',
+      fail: () => noteTreeErrors([{ path: '.agents/notes/implemented/architecture/notes.md', text: 'x\n' }])
+        .some((error) => error.includes('filename must be')),
+    },
+    {
+      name: 'notes tree rejects nested directories in the archive',
+      fail: () => noteTreeErrors([{ path: '.agents/notes/archived/architecture/sub/2026-01-01-x.md', text: 'x\n' }])
+        .some((error) => error.includes('archive') || error.includes('archived/{class}')),
+    },
+    {
+      name: 'notes tree rejects an archive date before the filename date',
+      fail: () => noteTreeErrors([{
+        path: '.agents/notes/archived/architecture/2026-01-02-x.md',
+        text: '# Decision: x\n\nStatus: implemented\nArchived: 2026-01-01\nDate: 2026-01-02\nClass: architecture\n\n## Problem\n\np\n',
+      }]).some((error) => error.includes('predates the note filename')),
     },
   ]
 }

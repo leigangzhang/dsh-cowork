@@ -488,12 +488,14 @@
         ".agents/notes/README.md"
       ],
       "sections": [
+        "## Layout and naming",
+        "## Classification",
+        "## Archiving and deletion",
         "## When to write one",
-        "## Classes",
-        "## Flow"
+        "## The file format"
       ],
       "minBodyLines": 1,
-      "why": "A record home without when-to-write, the class set, and the lifecycle flow cannot route a new decision."
+      "why": "A record home without layout, classes, archive/deletion rules, when-to-write, and the in-file format cannot route a new decision."
     },
     {
       "id": "notes-readme-budget",

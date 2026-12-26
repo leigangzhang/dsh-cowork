@@ -1,10 +1,11 @@
 /**
- * Decision-record lifecycle rules for `.agents/notes/`.
+ * Decision-record lifecycle and tree rules for `.agents/notes/`.
  *
  * `noteErrors` validates one record or template against the lifecycle its path
  * names: required sections, proposal-era headings, the metadata lines, and the
- * criterion bullets. `tools/check-invariants.mjs` imports it so the executable
- * check and its self-test cases share one home.
+ * criterion bullets. `noteTreeErrors` validates the closed directory layout,
+ * forbids `INDEX.md`, and checks archived note headers. `tools/check-invariants.mjs`
+ * imports both so the executable check and its self-test cases share one home.
  */
 
 function sectionBodyLines(doc, heading) {
@@ -149,4 +150,121 @@ function noteCriterionErrors(rel, bullet, declaredSurfaces) {
     errors.push(`${rel}: criterion cites no declared surface: ${bullet.slice(0, 60)}`)
   }
   return errors
+}
+
+const NOTE_ROOT = '.agents/notes/'
+const NOTE_LIFECYCLES = ['proposed', 'implemented', 'rejected']
+const NOTE_ARCHIVE = 'archived'
+const NOTE_ROOT_FILES = new Set(['README.md', 'AGENTS.md'])
+const NOTE_LIFECYCLE_FILES = new Set(['TEMPLATE.md', 'AGENTS.md'])
+const NOTE_ARCHIVE_ROOT_FILES = new Set(['AGENTS.md', 'manifest.json'])
+
+/**
+ * Structural problems in the `.agents/notes/` tree.
+ *
+ * `entries` is every file under the notes tree as `{ path, text }`, where `text`
+ * may be absent for non-Markdown files. Directory rules are inferred from file
+ * paths so empty class folders in the archive are allowed.
+ *
+ * @param {Array<{ path: string, text?: string }>} entries Files under `.agents/notes/`.
+ * @returns {string[]} One message per layout or archive-header violation.
+ */
+export function noteTreeErrors(entries) {
+  const errors = []
+  for (const entry of entries) {
+    if (!entry.path.startsWith(NOTE_ROOT)) continue
+    const rel = entry.path.slice(NOTE_ROOT.length)
+    const segments = rel.split('/')
+    if (segments.includes('INDEX.md')) {
+      errors.push(`structure: ${entry.path} — centralized Agent Note indexes are forbidden; browse the lifecycle/class tree or search the repository`)
+      continue
+    }
+    const [first, second, third, ...rest] = segments
+    if (segments.length === 1) {
+      if (!NOTE_ROOT_FILES.has(first)) errors.push(`structure: ${entry.path} — unexpected file at notes root`)
+      continue
+    }
+    if (first === NOTE_ARCHIVE) {
+      errors.push(...archivedTreeErrors(entry, segments))
+      continue
+    }
+    if (!NOTE_LIFECYCLES.includes(first)) {
+      errors.push(`structure: ${entry.path} — unknown lifecycle folder (allowed: ${NOTE_LIFECYCLES.join(', ')}, plus ${NOTE_ARCHIVE}/)`)
+      continue
+    }
+    if (segments.length === 2) {
+      if (!NOTE_LIFECYCLE_FILES.has(second)) {
+        errors.push(`structure: ${entry.path} — unexpected file at lifecycle root`)
+      }
+      continue
+    }
+    if (segments.length !== 3 || rest.length > 0 || second === undefined || third === undefined) {
+      errors.push(`structure: ${entry.path} — expected {lifecycle}/{class}/yyyy-mm-dd-topic.md (got depth ${segments.length})`)
+      continue
+    }
+    if (!NOTE_CLASSES.includes(second)) {
+      errors.push(`structure: ${entry.path} — unknown class folder "${second}" (allowed: ${NOTE_CLASSES.join(', ')})`)
+      continue
+    }
+    if (!/^\d{4}-\d{2}-\d{2}-.+\.md$/.test(third)) {
+      errors.push(`structure: ${entry.path} — filename must be yyyy-mm-dd-topic.md`)
+    }
+  }
+  return errors
+}
+
+/** Layout and header rules for one file below `.agents/notes/archived/`. */
+function archivedTreeErrors(entry, segments) {
+  const errors = []
+  const [, cls, base, ...rest] = segments
+  if (segments.length === 2) {
+    if (!NOTE_ARCHIVE_ROOT_FILES.has(cls)) errors.push(`structure: ${entry.path} — unexpected root file in archived/`)
+    return errors
+  }
+  if (segments.length !== 3 || rest.length > 0 || cls === undefined || base === undefined) {
+    errors.push(`structure: ${entry.path} — expected archived/{class}/yyyy-mm-dd-topic.md`)
+    return errors
+  }
+  if (!NOTE_CLASSES.includes(cls)) {
+    errors.push(`structure: ${entry.path} — unknown class folder "${cls}" (allowed: ${NOTE_CLASSES.join(', ')})`)
+    return errors
+  }
+  if (!/^\d{4}-\d{2}-\d{2}-.+\.md$/.test(base)) {
+    errors.push(`structure: ${entry.path} — filename must be yyyy-mm-dd-topic.md`)
+    return errors
+  }
+  if (typeof entry.text === 'string') errors.push(...archivedHeaderErrors(entry.path, entry.text, base.slice(0, 10), cls))
+  return errors
+}
+
+/** The frozen header of an archived note: implemented status, Archived line, Date, Class. */
+function archivedHeaderErrors(rel, doc, filenameDate, cls) {
+  const errors = []
+  const lines = doc.split('\n')
+  if (!lines[0]?.startsWith('# Decision: ')) errors.push(`${rel}: title must start with "# Decision:"`)
+  if (lines[1] !== '') errors.push(`${rel}: line 2 must be blank`)
+  if (lines[2] !== 'Status: implemented') errors.push(`${rel}: line 3 must be "Status: implemented"`)
+  const archived = /^Archived: (\d{4}-\d{2}-\d{2})$/.exec(lines[3] ?? '')?.[1]
+  if (archived === undefined || !validDate(archived)) {
+    errors.push(`${rel}: line 4 must be "Archived: YYYY-MM-DD" with a valid date`)
+  } else if (archived < filenameDate) {
+    errors.push(`${rel}: archive date ${archived} predates the note filename`)
+  }
+  const date = /^Date: (\d{4}-\d{2}-\d{2})$/.exec(lines[4] ?? '')?.[1]
+  if (date === undefined || date !== filenameDate) {
+    errors.push(`${rel}: line 5 must be "Date: ${filenameDate}" matching the filename`)
+  }
+  const declaredClass = /^Class: (.+)$/.exec(lines[5] ?? '')?.[1]
+  if (declaredClass !== cls) errors.push(`${rel}: line 6 must be "Class: ${cls}" matching the folder`)
+  return errors
+}
+
+function validDate(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  if (match === null) return false
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const date = new Date(Date.UTC(year, month - 1, day))
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
 }
