@@ -28,6 +28,7 @@ import {
   defaultFailFast,
 } from '../../tools/gates/modes.mjs'
 import { patternMatches } from '../../tools/doc-gate-engine.mjs'
+import { selectGates } from '../../tools/gates/selection.mjs'
 import { validateGraph } from '../../tools/gates/graph-validation.mjs'
 import { CLEANUP_GRACE_MARGIN_MS, TIMEOUT_EXIT_FALLBACK_MS, cleanupGraceMs } from '../../tools/gates/process.mjs'
 import {
@@ -457,6 +458,17 @@ function importClosureProblems(gates) {
   }
   return problems
 }
+
+test('dispatcher-session scripts select check-typescript and test-unit under --affected', () => {
+  const scriptPath = '.agents/skills/dispatcher-sessions/scripts/dsh-orch.mjs'
+  for (const id of ['check-typescript', 'test-unit']) {
+    const gate = GATES.find((entry) => entry.id === id)
+    assert.ok(gate.inputs.some((pattern) => patternMatches(pattern, scriptPath)), `${id} inputs must cover ${scriptPath}`)
+  }
+  const affected = { reach: new Set(), paths: [scriptPath] }
+  assert.ok(selectGates(GRAPH, 'unit', { affected }).gates.some((gate) => gate.id === 'test-unit'))
+  assert.ok(selectGates(GRAPH, 'pr', { affected }).gates.some((gate) => gate.id === 'test-unit'))
+})
 
 test('every reusable gate hashes its runner import closure through its inputs', () => {
   assert.deepEqual(importClosureProblems(GATES), [])

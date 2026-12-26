@@ -14,7 +14,7 @@ import {
   secretProblems,
   stageFieldProblems,
 } from '../../tools/orchestration-lint.mjs'
-import { parseYamlSubset } from '../../scripts/orchestration/apply-profile.mjs'
+import { parseYamlSubset } from '../../.agents/skills/dispatcher-sessions/scripts/apply-profile.mjs'
 import { GATES } from '../../tools/gates/graph.mjs'
 import { MODES } from '../../tools/gates/modes.mjs'
 
@@ -47,7 +47,7 @@ function walk(rel) {
 /** One profile asset carrying a single protocol under the installed entry id. */
 function profileAsset(protocol) {
   return {
-    path: '.agents/orchestration/profiles/agent-teams.patch.yml',
+    path: '.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml',
     text: `- id: agent-teams\n  config:\n    profiles:\n      demo:\n        protocol: "${protocol}"\n`,
   }
 }
@@ -65,7 +65,7 @@ function liveCatalogues() {
 }
 
 test('the live stage template carries the five fields in order', () => {
-  const problems = stageFieldProblems(read('.agents/orchestration/stages/TEMPLATE.md'))
+  const problems = stageFieldProblems(read('.agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md'))
   assert.deepEqual(problems, [])
   assert.deepEqual(STAGE_FIELDS, ['目标', '输入', '预先授权的动作', '完成检查', '报告格式'])
 })
@@ -93,12 +93,12 @@ test('an asset that names a command, workflow, or gate the repository does not h
     fileExists: (rel) => rel === 'tools/check-invariants.mjs',
   }
   assert.deepEqual(referenceProblems([{
-    path: '.agents/orchestration/stages/TEMPLATE.md',
+    path: '.agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md',
     text: 'npm run check:repo-rules\nnode tools/check-invariants.mjs\n.github/workflows/ci.yml\nnpm run gates -- pr\nnpm run gates -- report\ngates:pr/check-repo-rules\n',
   }], catalogues), [])
 
   const problems = referenceProblems([{
-    path: '.agents/orchestration/stages/TEMPLATE.md',
+    path: '.agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md',
     text: 'npm run ghost\nnode tools/ghost.mjs\n.github/workflows/ghost.yml\nnpm run gates -- all\ngates:ghost/check-repo-rules\ngates:pr/ghost\n',
   }], catalogues).join('\n')
   assert.match(problems, /npm run ghost is not a declared package script/u)
@@ -113,7 +113,7 @@ test('a credential-shaped value is reported by file, line, and kind without echo
   const providerKey = ['sk', 'x'.repeat(24)].join('-')
   const githubToken = ['ghp', 'y'.repeat(32)].join('_')
   const problems = secretProblems([{
-    path: '.agents/orchestration/profiles/agent-teams.patch.yml',
+    path: '.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml',
     text: `model: deepseek-flash\nkey: ${providerKey}\ntoken: ${githubToken}\n`,
   }])
   assert.equal(problems.length, 2)
@@ -139,7 +139,7 @@ test('a protocol longer than the plugin shows is red for the captain and for the
 })
 
 test('the repository profile stays inside the visible protocol limit', () => {
-  const asset = { path: '.agents/orchestration/profiles/agent-teams.patch.yml', text: read('.agents/orchestration/profiles/agent-teams.patch.yml') }
+  const asset = { path: '.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml', text: read('.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml') }
   assert.deepEqual(protocolProblems([asset], { parseYaml: parseYamlSubset }), [])
 })
 
@@ -164,11 +164,11 @@ test('installed profile drift is a note by default and a problem only in strict 
 })
 
 test('the live orchestration assets resolve against the real catalogues', () => {
-  const assets = walk('.agents/orchestration').map((path) => ({ path, text: read(path) }))
+  const assets = walk('.agents/skills/dispatcher-sessions/assets').map((path) => ({ path, text: read(path) }))
   const result = orchestrationLintProblems({
     assets,
-    profileAssets: assets.filter((asset) => asset.path.startsWith('.agents/orchestration/profiles/') && /\.ya?ml$/u.test(asset.path)),
-    stageTemplate: assets.find((asset) => asset.path === '.agents/orchestration/stages/TEMPLATE.md')?.text,
+    profileAssets: assets.filter((asset) => asset.path.startsWith('.agents/skills/dispatcher-sessions/assets/profiles/') && /\.ya?ml$/u.test(asset.path)),
+    stageTemplate: assets.find((asset) => asset.path === '.agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md')?.text,
     yaml: { parseYaml: parseYamlSubset },
     catalogues: liveCatalogues(),
   })

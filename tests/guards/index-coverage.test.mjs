@@ -16,7 +16,7 @@ import {
  * The `architecture-map` and `index-coverage` guards.
  *
  * The architecture map must mention every source directory and domain
- * directory; the seven directory indexes must name existing paths, list every
+ * directory; the eight directory indexes must name existing paths, list every
  * referenced tool or script and every guard test, and cover every non-test
  * source file in their Source maps. The pure rules run on synthetic fixtures,
  * the live tree is checked, and the CLI run proves `npm run check:repo-rules` wires both.
@@ -47,6 +47,7 @@ function liveInput() {
   const indexSources = [
     ...walk(resolve(root, 'tools')),
     ...walk(resolve(root, 'scripts')),
+    ...walk(resolve(root, '.agents/skills/dispatcher-sessions/scripts')),
   ].filter((path) => !path.endsWith('.md')).map((path) => ({ path, text: read(path) }))
   const guardTests = readdirSync(resolve(root, 'tests/guards'))
     .filter((name) => name.endsWith('.test.mjs'))
@@ -97,7 +98,7 @@ test('the architecture map mentions every src directory and domain, with reasone
   }
 })
 
-test('the seven directory indexes cover their referenced files and paths', () => {
+test('the eight directory indexes cover their referenced files and paths', () => {
   assert.deepEqual(indexCoverageProblems(liveInput()), [])
 })
 
@@ -116,6 +117,13 @@ test('a referenced tool missing from its index is red', () => {
     indexSources: [{ path: 'tools/needed.mjs', text: '' }],
   }))
   assert.ok(problems.some((problem) => problem.includes('tools/needed.mjs')))
+})
+
+test('an unregistered dispatcher-session script is red even when nothing imports it', () => {
+  const problems = indexCoverageProblems(emptyFixture({
+    indexSources: [{ path: '.agents/skills/dispatcher-sessions/scripts/new.mjs', text: '' }],
+  }))
+  assert.ok(problems.some((problem) => problem.includes('.agents/skills/dispatcher-sessions/assets/README.md does not list referenced file .agents/skills/dispatcher-sessions/scripts/new.mjs')))
 })
 
 test('an index path that does not exist is red', () => {

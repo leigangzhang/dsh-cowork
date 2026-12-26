@@ -157,14 +157,14 @@
     {
       "kind": "guide",
       "patterns": [
-        ".agents/orchestration/README.md",
-        ".agents/orchestration/dispatcher.md"
+        ".agents/skills/dispatcher-sessions/assets/README.md",
+        ".agents/skills/dispatcher-sessions/assets/dispatcher.md"
       ]
     },
     {
       "kind": "template",
       "patterns": [
-        ".agents/orchestration/stages/TEMPLATE.md",
+        ".agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md",
         ".github/ISSUE_TEMPLATE/*.md"
       ]
     },

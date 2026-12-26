@@ -5,7 +5,7 @@ description: Use when a dispatcher session creates, tracks, approves, or merges 
 
 # Dispatcher sessions
 
-A dispatcher runs one stage after another in fresh top-level DSH sessions. It owns the plan, the user conversation, the authorization, and which stage runs next; it never writes code and never reads a full transcript. The mode contract, caps, and shared rules are in [docs/agent-teams.md](../../../docs/agent-teams.md#dispatcher-and-execution-sessions); the executable prompt is [.agents/orchestration/dispatcher.md](../../orchestration/dispatcher.md), which owns the summary budget, model/effort rules, and the per-stage metrics in [§八「调度日志」](../../orchestration/dispatcher.md#调度日志); the stage fields live in [.agents/orchestration/stages/TEMPLATE.md](../../orchestration/stages/TEMPLATE.md).
+A dispatcher runs one stage after another in fresh top-level DSH sessions. It owns the plan, the user conversation, the authorization, and which stage runs next; it never writes code and never reads a full transcript. The mode contract, caps, and shared rules are in [docs/agent-teams.md](../../../docs/agent-teams.md#dispatcher-and-execution-sessions); the executable prompt is [.agents/skills/dispatcher-sessions/assets/dispatcher.md](assets/dispatcher.md), which owns the summary budget, model/effort rules, and the per-stage metrics in [§八「调度日志」](assets/dispatcher.md#调度日志); the stage fields live in [.agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md](assets/stages/TEMPLATE.md).
 
 ## When to use
 
@@ -19,13 +19,13 @@ A dispatcher runs one stage after another in fresh top-level DSH sessions. It ow
 
 - Create a normal top-level session with `cwd` set to the project root containing `.git`, never to a worktree, and `agentPreset: "cordis"`. A worktree sets the session's file-sandbox boundary outside the parent `.git`, so every git write needs a danger-full-access approval; the project root keeps git inside the workspace and the stage task names the worktree to `cd` into.
 - Put the branch, base commit, worktree path, required reading, pre-authorized actions, completion check, and report format in the stage task. Fill the template; do not restate the root `AGENTS.md` rules.
-- Verify the new session is top-level (no `parentSessionId`, no `subagent` origin) and its `cwd` is the project root. Title it immediately with `node scripts/orchestration/dsh-orch.mjs rename <WS> <sessionId> '【执行】<stage id> <name>'`: only the `【执行】` title marker selects the second cap pair; the stage id is separate and only feeds the runtime line. One stage per session; at 450k the stage writes a handoff, at 500k it stops. The dispatcher's own session keeps 300k/400k.
+- Verify the new session is top-level (no `parentSessionId`, no `subagent` origin) and its `cwd` is the project root. Title it immediately with `node .agents/skills/dispatcher-sessions/scripts/dsh-orch.mjs rename <WS> <sessionId> '【执行】<stage id> <name>'`: only the `【执行】` title marker selects the second cap pair; the stage id is separate and only feeds the runtime line. One stage per session; at 450k the stage writes a handoff, at 500k it stops. The dispatcher's own session keeps 300k/400k.
 - The marker is a coordination boundary, not an authorization boundary: only the dispatcher renames a stage session. A session renaming itself to `【执行】…` is out of scope; detect it by comparing the current title with the title the dispatcher recorded for that stage, roll back by renaming to `<stage id> …` and treating the session as 300k/400k, and record the drift in the dispatch log.
 
 ### Dispatch and track
 
 - Deliver the stage with `prompt`; `accepted: true` is the dispatch, not the result.
-- Observe with `scripts/orchestration/event-watch.mjs`, which wakes the dispatcher only on a new `turn/end`, a pending approval, 20 minutes without an event, or context at 450k/500k (`context-450k`/`context-500k`). Until the host offers a session event subscription it is a bounded poller; use `inspect` only at a stage boundary, and never `sleep` polling or a full transcript read.
+- Observe with `.agents/skills/dispatcher-sessions/scripts/event-watch.mjs`, which wakes the dispatcher only on a new `turn/end`, a pending approval, 20 minutes without an event, or context at 450k/500k (`context-450k`/`context-500k`). Until the host offers a session event subscription it is a bounded poller; use `inspect` only at a stage boundary, and never `sleep` polling or a full transcript read.
 - `event-watch` exits 3 on a transient inspector error (`Promise was collected`, `Runtime.queryObjects timed out`); wrap it in a bounded retry (10 × 20s) and never read that exit as a finished stage. A host restart changes the WS and can leave a session unable to answer `permission`: rediscover the host, open a new session for the same stage, and log the old one `archived`.
 - Give each stage its own worktree under `.dsh-cowork/worktrees/<stage>` with `node_modules` symlinked to the project root, so parallel stages never share a checkout.
 - At the stage boundary check the report against the repository: `git log`/`git status`, the PR state and head, `gh pr checks`, the gate status, and the review marker head. A stage report is evidence, not fact.
@@ -74,7 +74,7 @@ The host currently has no API for one session to answer another session's approv
 Every mode defaults to `workspace-write` with approval `ask`. Super mode is `danger-full-access` with approval `never`: `danger-full-access` removes the file sandbox and `never` removes host approval prompts, so only the plugin's execution-point refusals and the task text constrain the session. That is two text-level constraints, not a boundary: the mode never widens what the task authorized.
 
 - Single session: the owner types `/permission danger-full-access`; record the reason, the exact scope, and how to switch back.
-- Dispatcher: `node scripts/orchestration/dsh-orch.mjs permission <WS> <sessionId> danger-full-access <dispatcher session id>`, then read `permissions.currentValue` back and require the requested preset; a mismatch fails the call with exit 3. The host sequence is create with the project-root `cwd` → `permissionPresets.apply` → projection readback → `prompt`, so the stage's first tool call already runs under the mode.
+- Dispatcher: `node .agents/skills/dispatcher-sessions/scripts/dsh-orch.mjs permission <WS> <sessionId> danger-full-access <dispatcher session id>`, then read `permissions.currentValue` back and require the requested preset; a mismatch fails the call with exit 3. The host sequence is create with the project-root `cwd` → `permissionPresets.apply` → projection readback → `prompt`, so the stage's first tool call already runs under the mode.
 - AgentTeam: do not use super mode. The captain and members run under `workspace-write`; `danger-full-access` inheritance to delegated children and the PC15 member refusal are expected but unverified until a real member session records them (C6). Never set each member separately.
 
 Rules: the task must name the out-of-scope paths and commands, the stage it covers, and its end condition. Super mode never covers a merge, deleting a shared directory or `rm -rf`, credentials, or broadening a command to unblock a session — the execution guard refuses those at the tool call, and the refusal names the dispatcher as the alternative. At the stage end, switch back with `permission <WS> <sessionId> workspace-write <caller>`; when the session is closed instead, record it with `permission <WS> <sessionId> archived <caller>`, which writes only the log line. Every call appends one line to `.dsh-cowork/orchestration/permission-log.jsonl` (time, session id, title, previous value, new value, stage id, caller), and the closeout check fails when a session the run lists still ends at `danger-full-access`.
@@ -98,7 +98,7 @@ Rules: the task must name the out-of-scope paths and commands, the stage it cove
 ### Merge handoff
 
 - Merge only on an explicit user instruction, and treat a high-sensitivity path (tools, guards, e2e, workflows, testing policy, skills) as needing its own approval. A stage's completion is not merge authorization.
-- Review the current head with an independent reviewer. The reviewer model and effort follow the route chosen at review start in [dispatcher.md §四「评审路由」](../../orchestration/dispatcher.md#评审路由). A new commit needs a new verdict; a base advance follows the baseline sync rule above. Wait for `pr-gate` (static, unit, and heavy as `scope` requires) on the final head; merging is a manual maintainer action with `gh pr merge --merge` (no auto, no admin), then confirm the main commit and the `base-recheck` run on `main`.
+- Review the current head with an independent reviewer. The reviewer model and effort follow the route chosen at review start in [dispatcher.md §四「评审路由」](assets/dispatcher.md#评审路由). A new commit needs a new verdict; a base advance follows the baseline sync rule above. Wait for `pr-gate` (static, unit, and heavy as `scope` requires) on the final head; merging is a manual maintainer action with `gh pr merge --merge` (no auto, no admin), then confirm the main commit and the `base-recheck` run on `main`.
 - The verdict is published by the review session. A read-only reviewer that cannot post it has the dispatcher repost it, and the repost body names the source: `转贴自 <会话 id>`; The review marker is a local record, not a CI check; no gate reads it.
 - Roll back by reverting the merge commit through a PR; never reset or rewrite pushed history.
 
@@ -123,18 +123,18 @@ One human-readable log per run, at `.dsh-cowork/orchestration/<run-id>/dispatch-
 
 The permission log is the auditable half and the closeout check reads it; the dispatch log is where a reader learns why.
 
-Per-stage metric fields (model and effort, execution-session and total-step counts, step-20 and peak context, cost, first-round review findings, review rounds, and the pre-push local fallow result) are owned by [§八「调度日志」](../../orchestration/dispatcher.md#调度日志); `scripts/orchestration/session-stats.mjs` generates them from the `scripts/orchestration/session-pricing.json` price table. Do not restate that field list or its thresholds here.
+Per-stage metric fields (model and effort, execution-session and total-step counts, step-20 and peak context, cost, first-round review findings, review rounds, and the pre-push local fallow result) are owned by [§八「调度日志」](assets/dispatcher.md#调度日志); `.agents/skills/dispatcher-sessions/scripts/session-stats.mjs` generates them from the `.agents/skills/dispatcher-sessions/scripts/session-pricing.json` price table. Do not restate that field list or its thresholds here.
 
 ### Report
 
-Use the stage report format: stage, status, branch and PR, head, commands with exit codes, review round and marker head, artifacts, profile check, next-stage input, and unverified items. Name every check that did not run. Cost and session statistics belong to the [调度日志 metrics](../../orchestration/dispatcher.md#调度日志): generate them with `scripts/orchestration/session-stats.mjs` and the `scripts/orchestration/session-pricing.json` price table; an executing session never reports its own cost.
+Use the stage report format: stage, status, branch and PR, head, commands with exit codes, review round and marker head, artifacts, profile check, next-stage input, and unverified items. Name every check that did not run. Cost and session statistics belong to the [调度日志 metrics](assets/dispatcher.md#调度日志): generate them with `.agents/skills/dispatcher-sessions/scripts/session-stats.mjs` and the `.agents/skills/dispatcher-sessions/scripts/session-pricing.json` price table; an executing session never reports its own cost.
 
 `inspect` returns event types and times but no message text, and the dispatcher does not read transcripts. The stage therefore writes its report to `.dsh-cowork/orchestration/<run>/reports/<stage>.md` and replies with the stage id, status, PR, head, and that path — not a second copy of the text.
 
 ## Verification
 
-- `node scripts/orchestration/dsh-orch.mjs targets/where/list` reaches the host and lists the session.
-- `node scripts/orchestration/event-watch.mjs --once --dry-run` stays silent on a normal session.
+- `node .agents/skills/dispatcher-sessions/scripts/dsh-orch.mjs targets/where/list` reaches the host and lists the session.
+- `node .agents/skills/dispatcher-sessions/scripts/event-watch.mjs --once --dry-run` stays silent on a normal session.
 - `npm run check:repo-rules` passes before a stage report is accepted as complete.
 - `gh pr view <n> --json state,headRefOid,mergeable`, `gh pr checks <n>`, and the gate status agree with the report; a review marker's head equals the current head.
 - After a merge, `git log --oneline -5 origin/main` contains the merge commit and the `base-recheck` job has run on the new main.

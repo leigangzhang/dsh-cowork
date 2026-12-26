@@ -11,11 +11,11 @@ import {
   findEntryBounds,
   replaceEntry,
   semanticEqual,
-} from '../../scripts/orchestration/apply-profile.mjs'
+} from '../../.agents/skills/dispatcher-sessions/scripts/apply-profile.mjs'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
-const script = join(root, 'scripts/orchestration/apply-profile.mjs')
-const template = join(root, '.agents/orchestration/profiles/agent-teams.patch.yml')
+const script = join(root, '.agents/skills/dispatcher-sessions/scripts/apply-profile.mjs')
+const template = join(root, '.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml')
 const sourceEntry = extractSourceEntry(readFileSync(template, 'utf8'))
 
 /** A profile fixture with entries on both sides of the managed entry. */

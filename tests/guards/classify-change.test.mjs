@@ -40,6 +40,7 @@ test('core-only classification excludes host wiring, manifests, and empty diffs'
     'docs/github-workflow.md',
     'README.md',
     '.agents/notes/proposed/process/example.md',
+    '.agents/skills/dispatcher-sessions/assets/README.md',
   ]) {
     assert.equal(isCoreOnlyPath(path), true, path)
   }
@@ -58,6 +59,8 @@ test('core-only classification excludes host wiring, manifests, and empty diffs'
     'package.json',
     'package-lock.json',
     'cordis.patch.yml',
+    '.agents/skills/dispatcher-sessions/scripts/dsh-orch.mjs',
+    '.agents/skills/other/scripts/tool.mjs',
   ]) {
     assert.equal(isCoreOnlyPath(path), false, path)
   }

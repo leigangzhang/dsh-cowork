@@ -36,5 +36,5 @@ This page routes; it states no rule and no fact of its own. Every answer lives i
 | How topics, work items, inbox, and artifacts each behave | [subsystems/topic.md](subsystems/topic.md), [work-item.md](subsystems/work-item.md), [inbox.md](subsystems/inbox.md), [artifact.md](subsystems/artifact.md) |
 | How a topic records decisions and hands results to master | [subsystems/decision-and-handoff.md](subsystems/decision-and-handoff.md) |
 | Which gates and registrations a new file needs, and how to run the checks | [tools/README.md](../tools/README.md), [scripts/README.md](../scripts/README.md), [tests/guards/README.md](../tests/guards/README.md) |
-| Stage dispatch, dispatcher sessions, and orchestration scripts | [.agents/orchestration/README.md](../.agents/orchestration/README.md) |
+| Stage dispatch, dispatcher sessions, and orchestration scripts | [.agents/skills/dispatcher-sessions/assets/README.md](../.agents/skills/dispatcher-sessions/assets/README.md) |
 | Which files make up one layer | [architecture.md](architecture.md), [src/AGENTS.md](../src/AGENTS.md), and the directory indexes: [plan](../src/domains/plan/README.md), [document](../src/domains/document/README.md), [store](../src/store/README.md), [platform](../src/platform/README.md) |

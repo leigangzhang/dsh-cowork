@@ -13,7 +13,7 @@
  * drift against the installed DSH profile is reported but does not fail the
  * default check, because CI has no installed profile and a local install is a
  * repository-external write; the strict owner of that comparison stays
- * `scripts/orchestration/apply-profile.mjs --check`.
+ * `.agents/skills/dispatcher-sessions/scripts/apply-profile.mjs --check`.
  */
 
 /** How much of a protocol the AgentTeams plugin shows to each reader. */
@@ -262,6 +262,6 @@ export function profileDriftProblems(installed, strict) {
   if (installed.status === 'consistent') {
     return { problems: [], notes: [`orchestration-lint: installed profile matches the source (${installed.path ?? 'unknown path'})`] }
   }
-  const message = `orchestration-lint: installed profile differs from the source (${installed.path ?? 'unknown path'}); run node scripts/orchestration/apply-profile.mjs --check and install it when authorized`
+  const message = `orchestration-lint: installed profile differs from the source (${installed.path ?? 'unknown path'}); run node .agents/skills/dispatcher-sessions/scripts/apply-profile.mjs --check and install it when authorized`
   return strict ? { problems: [message], notes: [] } : { problems: [], notes: [`${message} [reported, not blocking: profile install is repository-external]`] }
 }

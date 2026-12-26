@@ -221,6 +221,7 @@ test('a normal session is never subject to the hard refusals', () => {
     'launchctl kickstart gui/501/x',
     'curl 127.0.0.1:9230/json/list',
     'node scripts/orchestration/dsh-orch.mjs list ws://x',
+    'node .agents/skills/dispatcher-sessions/scripts/dsh-orch.mjs list ws://x',
     'git reset --hard origin/main',
   ]) {
     assert.equal(findingOf(command, NORMAL), null, command)
@@ -359,9 +360,11 @@ test('connecting to the host inspector or a debug socket is refused', () => {
 
 test('running the host orchestrator is refused', () => {
   assert.equal(findingOf('node scripts/orchestration/dsh-orch.mjs list ws'), 'orchestrator')
+  assert.equal(findingOf('node .agents/skills/dispatcher-sessions/scripts/dsh-orch.mjs list ws'), 'orchestrator')
   assert.equal(findingOf('dsh-orch list ws'), 'orchestrator')
   assert.equal(findingOf('echo dsh-orchestra'), null)
   assert.equal(findingOf('node scripts/orchestration/event-watch.mjs'), null)
+  assert.equal(findingOf('node .agents/skills/dispatcher-sessions/scripts/event-watch.mjs'), null)
 })
 
 test('the approval ledger is refused on every path that reaches it', () => {

@@ -68,7 +68,7 @@ import {
 import { kiEvidenceProblems } from './ki-evidence.mjs'
 import { restatementProblems } from './restatement-check.mjs'
 import { closeoutRecordProblems, localCloseoutProblems, permissionLogProblems } from './closeout-verify.mjs'
-import { applyProfile, parseYamlSubset } from '../scripts/orchestration/apply-profile.mjs'
+import { applyProfile, parseYamlSubset } from '../.agents/skills/dispatcher-sessions/scripts/apply-profile.mjs'
 import { baselineProblems as mutationBaselineProblems } from '../scripts/lanes/mutation/baseline.mjs'
 import { mutationSelfTestCases } from '../scripts/lanes/mutation/self-test.mjs'
 import { assignOrdinals, buildShardPlan, validateShardPlan } from '../scripts/lanes/mutation/shards.mjs'
@@ -469,9 +469,9 @@ function installedProfile() {
  * @returns {{problems: string[], notes: string[]}} Verdict and non-blocking notes.
  */
 function orchestrationLint() {
-  const assets = iterFiles(root, ['.agents/orchestration/**']).map(([path, text]) => ({ path, text }))
-  const profileAssets = assets.filter((asset) => asset.path.startsWith('.agents/orchestration/profiles/') && /\.ya?ml$/u.test(asset.path))
-  const stageTemplate = assets.find((asset) => asset.path === '.agents/orchestration/stages/TEMPLATE.md')?.text
+  const assets = iterFiles(root, ['.agents/skills/dispatcher-sessions/assets/**']).map(([path, text]) => ({ path, text }))
+  const profileAssets = assets.filter((asset) => asset.path.startsWith('.agents/skills/dispatcher-sessions/assets/profiles/') && /\.ya?ml$/u.test(asset.path))
+  const stageTemplate = assets.find((asset) => asset.path === '.agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md')?.text
   const packageJson = JSON.parse(read('package.json'))
   const workflowNames = readdirSync(resolve(root, '.github/workflows'))
   const result = orchestrationLintProblems({
@@ -513,10 +513,10 @@ function architectureMap() {
   }
 }
 
-/** The `index-coverage` verdict over the seven maintained directory indexes. */
+/** The `index-coverage` verdict over the eight maintained directory indexes. */
 function indexCoverage() {
   const readmes = INDEX_READMES.map((path) => ({ path, text: read(path) }))
-  const indexSources = iterFiles(root, ['tools/**', 'scripts/**'])
+  const indexSources = iterFiles(root, ['tools/**', 'scripts/**', '.agents/skills/dispatcher-sessions/scripts/**'])
     .filter(([path]) => !path.endsWith('.md'))
     .map(([path, text]) => ({ path, text }))
   const guardTests = iterFiles(root, ['tests/guards/*.test.mjs']).map(([path]) => path)
@@ -569,7 +569,7 @@ function kiEvidence() {
 /** The restatement verdict over the live current-state tree. */
 function restatement() {
   const history = ['docs/plan/', '.agents/notes/', 'docs/postmortem/']
-  const files = iterFiles(root, ['AGENTS.md', 'README.md', 'docs/*.md', 'docs/subsystems/*.md', '.agents/orchestration/**'])
+  const files = iterFiles(root, ['AGENTS.md', 'README.md', 'docs/*.md', 'docs/subsystems/*.md', '.agents/skills/dispatcher-sessions/assets/**'])
     .filter(([path]) => !history.some((prefix) => path.startsWith(prefix)))
     .map(([path, text]) => ({ path, text }))
   return { problems: restatementProblems(files), notes: [] }
@@ -1899,28 +1899,28 @@ function orchestrationLintSelfTestCases() {
     {
       name: 'orchestration-lint: an unknown package script is red',
       fail: () => orchestrationLintProblems({
-        assets: [{ path: '.agents/orchestration/stages/TEMPLATE.md', text: 'run `npm run no-such-script`' }],
+        assets: [{ path: '.agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md', text: 'run `npm run no-such-script`' }],
         catalogues: lintCatalogues(),
       }).problems.some((problem) => problem.includes('no-such-script')),
     },
     {
       name: 'orchestration-lint: a missing node target is red',
       fail: () => orchestrationLintProblems({
-        assets: [{ path: '.agents/orchestration/dispatcher.md', text: 'run `node scripts/orchestration/missing.mjs`' }],
+        assets: [{ path: '.agents/skills/dispatcher-sessions/assets/dispatcher.md', text: 'run `node .agents/skills/dispatcher-sessions/scripts/missing.mjs`' }],
         catalogues: lintCatalogues(),
       }).problems.some((problem) => problem.includes('missing.mjs')),
     },
     {
       name: 'orchestration-lint: an unknown workflow is red',
       fail: () => orchestrationLintProblems({
-        assets: [{ path: '.agents/orchestration/stages/TEMPLATE.md', text: 'see `.github/workflows/nope.yml`' }],
+        assets: [{ path: '.agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md', text: 'see `.github/workflows/nope.yml`' }],
         catalogues: lintCatalogues(),
       }).problems.some((problem) => problem.includes('nope.yml')),
     },
     {
       name: 'orchestration-lint: an unknown gate aggregate is red',
       fail: () => orchestrationLintProblems({
-        assets: [{ path: '.agents/orchestration/stages/TEMPLATE.md', text: 'run `npm run gates -- nowhere`' }],
+        assets: [{ path: '.agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md', text: 'run `npm run gates -- nowhere`' }],
         catalogues: lintCatalogues(),
       }).problems.some((problem) => problem.includes('nowhere')),
     },
@@ -1929,7 +1929,7 @@ function orchestrationLintSelfTestCases() {
       fail: () => {
         const secret = `sk-${'a'.repeat(24)}`
         const problems = orchestrationLintProblems({
-          assets: [{ path: '.agents/orchestration/profiles/x.yml', text: `token: ${secret}` }],
+          assets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text: `token: ${secret}` }],
           catalogues: lintCatalogues(),
         }).problems
         return problems.some((problem) => problem.includes('credential-shaped')) && !problems.some((problem) => problem.includes(secret))
@@ -1942,13 +1942,13 @@ function orchestrationLintSelfTestCases() {
         const longMember = `- id: agent-teams\n  config:\n    profiles:\n      p:\n        protocol: |\n          【队长】短\n          【成员】${'成'.repeat(401)}\n`
         const captainProblems = orchestrationLintProblems({
           assets: [],
-          profileAssets: [{ path: '.agents/orchestration/profiles/x.yml', text: longCaptain }],
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text: longCaptain }],
           yaml: { parseYaml: parseYamlSubset },
           catalogues: lintCatalogues(),
         }).problems
         const memberProblems = orchestrationLintProblems({
           assets: [],
-          profileAssets: [{ path: '.agents/orchestration/profiles/x.yml', text: longMember }],
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text: longMember }],
           yaml: { parseYaml: parseYamlSubset },
           catalogues: lintCatalogues(),
         }).problems
@@ -2028,6 +2028,12 @@ function indexCoverageSelfTestCases() {
         packageScripts: { check: 'node tools/needed.mjs' },
         indexSources: [{ path: 'tools/needed.mjs', text: '' }],
       })).some((problem) => problem.includes('tools/needed.mjs')),
+    },
+    {
+      name: 'index-coverage: an unregistered dispatcher-session script is red',
+      fail: () => indexCoverageProblems(indexCoverageFixture({
+        indexSources: [{ path: '.agents/skills/dispatcher-sessions/scripts/new.mjs', text: '' }],
+      })).some((problem) => problem.includes('.agents/skills/dispatcher-sessions/scripts/new.mjs')),
     },
     {
       name: 'index-coverage: a path entry that does not exist is red',
@@ -2112,7 +2118,7 @@ function restatementSelfTestCases() {
     },
     {
       name: 'restatement: secret handling copied into the orchestration layer is red',
-      fail: () => restatementProblems([{ path: '.agents/orchestration/profiles/x.yml', text: '不读取或回显 .env、secrets/、私钥\n' }])
+      fail: () => restatementProblems([{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text: '不读取或回显 .env、secrets/、私钥\n' }])
         .some((problem) => problem.includes('secret-handling')),
     },
   ]

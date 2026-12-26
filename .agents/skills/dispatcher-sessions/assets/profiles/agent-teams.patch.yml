@@ -1,6 +1,6 @@
 # AgentTeams（@nanmicoder/dsh-agent-teams 0.1.32）profile patch 条目
 #
-# 仓库内的唯一源文件；由 scripts/orchestration/apply-profile.mjs 安装到
+# 仓库内的唯一源文件；由 .agents/skills/dispatcher-sessions/scripts/apply-profile.mjs 安装到
 # ~/.dsh/profiles/web/cordis.patch.yml（desktop 需显式 --profile desktop）。
 # 不要手工改安装后的副本：改这里，先 --check 再安装。
 #

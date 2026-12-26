@@ -14,11 +14,11 @@
  * needs the subset that entry uses; it never parses the rest of the patch.
  *
  * Usage:
- *   node scripts/orchestration/apply-profile.mjs                 # install web
- *   node scripts/orchestration/apply-profile.mjs --check         # compare web
- *   node scripts/orchestration/apply-profile.mjs --profile desktop
- *   node scripts/orchestration/apply-profile.mjs --profile all
- *   node scripts/orchestration/apply-profile.mjs --profile-file <path>
+ *   node .agents/skills/dispatcher-sessions/scripts/apply-profile.mjs                 # install web
+ *   node .agents/skills/dispatcher-sessions/scripts/apply-profile.mjs --check         # compare web
+ *   node .agents/skills/dispatcher-sessions/scripts/apply-profile.mjs --profile desktop
+ *   node .agents/skills/dispatcher-sessions/scripts/apply-profile.mjs --profile all
+ *   node .agents/skills/dispatcher-sessions/scripts/apply-profile.mjs --profile-file <path>
  *
  * Default target is the web profile. desktop is written only when named
  * explicitly. `--profile-file` targets a copy for tests and dry runs.
@@ -33,14 +33,14 @@ import { parseArgs } from 'node:util'
 export const ENTRY_ID = 'agent-teams'
 
 /** Marker written immediately before the installed entry. */
-export const SYNC_HEADER = '# ── AgentTeams 自定义配置（由 scripts/orchestration/apply-profile.mjs 同步）──'
+export const SYNC_HEADER = '# ── AgentTeams 自定义配置（由 .agents/skills/dispatcher-sessions/scripts/apply-profile.mjs 同步）──'
 
 /** Profiles this repository installs to, in install order. */
 export const PROFILE_NAMES = Object.freeze(['web', 'desktop'])
 
 /** The source entry, relative to this script. */
 export function defaultTemplatePath(here = dirname(fileURLToPath(import.meta.url))) {
-  return resolve(here, '../../.agents/orchestration/profiles/agent-teams.patch.yml')
+  return resolve(here, '../assets/profiles/agent-teams.patch.yml')
 }
 
 /** Resolve a profile's patch path without hardcoding a home directory. */
