@@ -104,10 +104,13 @@ function readCorpusText(rootDir, rel) {
   return bytes.includes(0) ? null : bytes.toString('utf8')
 }
 
+export function iterPaths(rootDir, patterns, exclude = []) {
+  return candidatePaths(rootDir).filter((rel) => matchesAny(rel, patterns) && !matchesAny(rel, exclude))
+}
+
 export function iterFiles(rootDir, patterns, exclude = []) {
   const out = []
-  for (const rel of candidatePaths(rootDir)) {
-    if (!matchesAny(rel, patterns) || matchesAny(rel, exclude)) continue
+  for (const rel of iterPaths(rootDir, patterns, exclude)) {
     const text = readCorpusText(rootDir, rel)
     if (text !== null) out.push([rel, text])
   }
@@ -192,24 +195,61 @@ export function checkRequiredSections(rootDir, check) {
   return violations
 }
 
-export function checkForbiddenRegex(rootDir, check) {
+function linkPathPrefixes(check) {
+  if (check.linkPathPrefixes === undefined) return []
+  if (!Array.isArray(check.linkPathPrefixes) || check.linkPathPrefixes.some((prefix) => typeof prefix !== 'string' || prefix === '')) {
+    throw new Error(`check ${check.id}: linkPathPrefixes must be a list of non-empty paths`)
+  }
+  return check.linkPathPrefixes
+}
+
+function matchesLinkPrefix(path, prefix) {
+  const base = prefix.endsWith('/') ? prefix.slice(0, -1) : prefix
+  return path === base || path.startsWith(`${base}/`)
+}
+
+function compileForbiddenRegex(check, pattern) {
+  try {
+    return [pattern, new RegExp(pattern)]
+  } catch (error) {
+    throw new Error(`check ${check.id}: invalid regex ${pattern}: ${error.message}`)
+  }
+}
+
+function compileForbiddenRegexes(check) {
   if (!Array.isArray(check.regex) || check.regex.length === 0) {
     throw new Error(`check ${check.id}: regex must be a non-empty list`)
   }
-  const compiled = check.regex.map((pattern) => {
-    try {
-      return [pattern, new RegExp(pattern)]
-    } catch (error) {
-      throw new Error(`check ${check.id}: invalid regex ${pattern}: ${error.message}`)
+  return check.regex.map((pattern) => compileForbiddenRegex(check, pattern))
+}
+
+function forbiddenLineErrors(rel, text, compiled) {
+  const violations = []
+  text.split('\n').forEach((line, index) => {
+    for (const [pattern, regex] of compiled) {
+      if (regex.test(line)) violations.push(`${rel}:${index + 1}: matches forbidden pattern '${pattern}'`)
     }
   })
+  return violations
+}
+
+function forbiddenLinkErrors(rel, text, prefixes) {
+  if (prefixes.length === 0) return []
+  const violations = []
+  for (const link of localLinkTargets(text, rel)) {
+    const matched = prefixes.find((prefix) => matchesLinkPrefix(link.path, prefix))
+    if (matched !== undefined) violations.push(`${rel}: link target resolves to forbidden path '${matched}': ${link.target}`)
+  }
+  return violations
+}
+
+export function checkForbiddenRegex(rootDir, check) {
+  const compiled = compileForbiddenRegexes(check)
+  const prefixes = linkPathPrefixes(check)
   const violations = []
   for (const [rel, text] of iterFiles(rootDir, check.patterns, check.exclude)) {
-    for (const [number, line] of text.split('\n').entries()) {
-      for (const [pattern, regex] of compiled) {
-        if (regex.test(line)) violations.push(`${rel}:${number + 1}: matches forbidden pattern '${pattern}'`)
-      }
-    }
+    violations.push(...forbiddenLineErrors(rel, text, compiled))
+    violations.push(...forbiddenLinkErrors(rel, text, prefixes))
   }
   return violations
 }
@@ -311,7 +351,33 @@ function frontMatter(text) {
   const lines = text.split('\n')
   if (lines[0]?.trim() !== '---') return null
   const end = lines.findIndex((line, index) => index > 0 && line.trim() === '---')
-  return end > 0 ? lines.slice(1, end) : null
+  return end > 0 ? { lines: lines.slice(1, end), end } : null
+}
+
+function hasSkillBody(text, front) {
+  return text.split('\n').slice(front.end + 1).join('\n').trim() !== ''
+}
+
+function skillMetaFields(meta) {
+  const fields = {}
+  for (const line of meta.lines) {
+    const separator = line.indexOf(':')
+    if (separator < 0) continue
+    const key = line.slice(0, separator).trim()
+    if (key === 'name' || key === 'description') fields[key] = line.slice(separator + 1).trim()
+  }
+  return fields
+}
+
+function skillFieldErrors(rel, fields) {
+  const violations = []
+  if (!fields.name) violations.push(`${rel}: front matter has no name:`)
+  else if (fields.name !== rel.split('/').at(-2)) violations.push(`${rel}: front matter name '${fields.name}' disagrees with its directory`)
+  if (!fields.description) violations.push(`${rel}: front matter has no description:, so the skill has no load trigger`)
+  else if (!TRIGGER_PREFIX.test(fields.description)) {
+    violations.push(`${rel}: description must open with when the skill loads ('Use when' / 'Use before' / 'Use after' / 'Use during'), not a summary`)
+  }
+  return violations
 }
 
 export function checkSkillTrigger(rootDir, check) {
@@ -322,19 +388,8 @@ export function checkSkillTrigger(rootDir, check) {
       violations.push(`${rel}: no front-matter block, so nothing declares when it loads`)
       continue
     }
-    const fields = {}
-    for (const line of meta) {
-      const separator = line.indexOf(':')
-      if (separator < 0) continue
-      const key = line.slice(0, separator).trim()
-      if (key === 'name' || key === 'description') fields[key] = line.slice(separator + 1).trim()
-    }
-    if (!fields.name) violations.push(`${rel}: front matter has no name:`)
-    else if (fields.name !== rel.split('/').at(-2)) violations.push(`${rel}: front matter name '${fields.name}' disagrees with its directory`)
-    if (!fields.description) violations.push(`${rel}: front matter has no description:, so the skill has no load trigger`)
-    else if (!TRIGGER_PREFIX.test(fields.description)) {
-      violations.push(`${rel}: description must open with when the skill loads ('Use when' / 'Use before' / 'Use after' / 'Use during'), not a summary`)
-    }
+    violations.push(...skillFieldErrors(rel, skillMetaFields(meta)))
+    if (!hasSkillBody(text, meta)) violations.push(`${rel}: skill body is empty; a skill must carry a non-empty procedure or reference`)
   }
   return violations
 }
@@ -681,6 +736,50 @@ function requiredSectionProbeFailures() {
   return failed
 }
 
+function linkPrefixProbeFailures() {
+  const check = {
+    id: 'self-link-prefix',
+    kind: 'forbidden-regex',
+    patterns: ['*.md'],
+    regex: ['docs/plan/'],
+    linkPathPrefixes: ['docs/plan/'],
+  }
+  const targets = [
+    'docs/plan/README.md',
+    'docs/./plan/README.md',
+    'docs/%70lan/README.md',
+    'docs/other/../plan/README.md',
+  ]
+  const missed = targets.filter((target) => withFixtures(
+    { 'AGENTS.md': `# A\n\nSee [the plan](${target}).\n` },
+    (dir) => checkForbiddenRegex(dir, check).length === 0,
+  ))
+  const clean = withFixtures(
+    { 'AGENTS.md': '# A\n\nSee [the guide](docs/planning/README.md).\n' },
+    (dir) => checkForbiddenRegex(dir, check),
+  )
+  if (missed.length === 0 && clean.length === 0) {
+    console.log('PASS forbidden-regex-link-prefix: equivalence-path links rejected; unrelated path accepted')
+    return 0
+  }
+  console.error(`FAIL forbidden-regex-link-prefix: missed ${missed.join(', ')} or rejected clean link`)
+  return 1
+}
+
+function skillBodyProbeFailures() {
+  const check = { id: 'self-skill-body', kind: 'skill-trigger', patterns: ['.agents/skills/*/SKILL.md'] }
+  const violations = withFixtures(
+    { '.agents/skills/a/SKILL.md': '---\nname: a\ndescription: Use when a skill has no body.\n---\n\n' },
+    (dir) => checkSkillTrigger(dir, check),
+  )
+  if (violations.some((violation) => violation.includes('body is empty'))) {
+    console.log('PASS skill-body: valid trigger without a body is rejected')
+    return 0
+  }
+  console.error('FAIL skill-body: valid trigger without a body was accepted')
+  return 1
+}
+
 export function selfTest() {
   const cases = [
     ['budget', { id: 'self-budget', kind: 'budget', patterns: ['AGENTS.md'], maxLines: 2 }, { 'AGENTS.md': '# Rules\nalpha\nbeta\ngamma\n' }, { 'AGENTS.md': '# Rules\nalpha\n' }],
@@ -725,6 +824,9 @@ export function selfTest() {
   }
 
   failed += requiredSectionProbeFailures()
+
+  failed += linkPrefixProbeFailures()
+  failed += skillBodyProbeFailures()
 
   const wordCheck = { id: 'self-words', kind: 'budget', patterns: ['NOTE.md'], maxWords: 10 }
   const overWords = withFixtures({ 'NOTE.md': 'one two three four five six seven eight nine ten eleven\n' }, (dir) => RUNNERS.budget(dir, wordCheck))

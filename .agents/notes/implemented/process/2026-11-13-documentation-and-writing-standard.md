@@ -74,3 +74,7 @@ Class: process
 - [A8] 文档 check 由 `tools/workflow.json#checks` 声明，9 个 kind 各自有 runner；零匹配 check 被拒绝 — `workflow`
 - [A9] `npm run check:self-test` 对每个 kind 的 invalid fixture 变红、valid fixture 变绿，并覆盖 empty corpus、word/byte budget 和 publish 四种失败方向 — `workflow`
 - [A10] 全部 tracked Markdown 链接可解析；public 与 `docs/` 根文档可从 `docs/README.md` 到达；每个 Markdown 在 `tools/kinds.json` 中恰好一个 kind；Markdown 不超过 50 KiB — `plan-docs`
+
+## Related
+
+- The four-section skill skeleton part of this decision is superseded by [2026-12-25 record lifecycle and skill rules](2026-12-25-record-lifecycle-and-skill-rules.md); the remaining decisions stand.

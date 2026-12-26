@@ -1,11 +1,18 @@
 /**
- * Decision-record lifecycle rules for `.agents/notes/`.
+ * Decision-record lifecycle and tree rules for `.agents/notes/`.
  *
  * `noteErrors` validates one record or template against the lifecycle its path
  * names: required sections, proposal-era headings, the metadata lines, and the
- * criterion bullets. `tools/check-invariants.mjs` imports it so the executable
- * check and its self-test cases share one home.
+ * criterion bullets. `noteTreeErrors` validates the closed directory layout,
+ * forbids `INDEX.md`, and checks archived note headers. `noteTreeRootErrors`
+ * lists every path before reading content, so a binary or non-UTF-8 file cannot
+ * hide from the layout rules or from the hygiene scans. `tools/check-invariants.mjs`
+ * imports these checks so the executable check and its self-test cases share one home.
  */
+
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { iterPaths } from './doc-gate-engine.mjs'
 
 function sectionBodyLines(doc, heading) {
   const lines = doc.split('\n')
@@ -149,4 +156,201 @@ function noteCriterionErrors(rel, bullet, declaredSurfaces) {
     errors.push(`${rel}: criterion cites no declared surface: ${bullet.slice(0, 60)}`)
   }
   return errors
+}
+
+const NOTE_ROOT = '.agents/notes/'
+const NOTE_LIFECYCLES = ['proposed', 'implemented', 'rejected']
+const NOTE_ARCHIVE = 'archived'
+const NOTE_ROOT_FILES = new Set(['README.md', 'AGENTS.md'])
+const NOTE_LIFECYCLE_FILES = new Set(['TEMPLATE.md', 'AGENTS.md'])
+const NOTE_ARCHIVE_ROOT_FILES = new Set(['AGENTS.md', 'manifest.json'])
+const NOTE_FILENAME = /^\d{4}-\d{2}-\d{2}-.+\.md$/
+
+/**
+ * Decode one Markdown note as valid UTF-8 text without NUL bytes.
+ *
+ * @param {string} rel Repo-relative path of the note.
+ * @param {Uint8Array} bytes File bytes.
+ * @returns {{ text: string } | { error: string }} Decoded text or one structural error.
+ */
+export function decodeNoteMarkdown(rel, bytes) {
+  if (bytes.includes(0)) return { error: `structure: ${rel}: note Markdown must not contain NUL bytes` }
+  try {
+    return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
+  } catch {
+    return { error: `structure: ${rel}: note Markdown must be valid UTF-8 text` }
+  }
+}
+
+/**
+ * Layout, archive-header, and Markdown-text errors over the live notes tree.
+ *
+ * The path list comes from Git or the filesystem walk, so a file whose content
+ * is binary still reaches the layout rules. Only Markdown entries are read, and
+ * they must be UTF-8 text without NUL bytes so hygiene checks can scan them.
+ *
+ * @param {string} rootDir Repository root.
+ * @returns {string[]} One message per structural violation.
+ */
+export function noteTreeRootErrors(rootDir) {
+  const entries = []
+  const errors = []
+  for (const rel of iterPaths(rootDir, ['.agents/notes/**'])) {
+    if (!rel.endsWith('.md')) {
+      entries.push({ path: rel })
+      continue
+    }
+    const decoded = decodeNoteMarkdown(rel, readFileSync(resolve(rootDir, rel)))
+    if ('error' in decoded) {
+      errors.push(decoded.error)
+      entries.push({ path: rel })
+    } else {
+      entries.push({ path: rel, text: decoded.text })
+    }
+  }
+  return [...errors, ...noteTreeErrors(entries)]
+}
+
+/**
+ * Structural problems in the `.agents/notes/` tree.
+ *
+ * `entries` is every file under the notes tree as `{ path, text }`, where `text`
+ * may be absent for non-Markdown files. Directory rules are inferred from file
+ * paths so empty class folders in the archive are allowed.
+ *
+ * @param {Array<{ path: string, text?: string }>} entries Files under `.agents/notes/`.
+ * @returns {string[]} One message per layout or archive-header violation.
+ */
+export function noteTreeErrors(entries) {
+  const errors = []
+  for (const entry of entries) {
+    if (entry.path.startsWith(NOTE_ROOT)) errors.push(...noteTreeEntryErrors(entry))
+  }
+  return errors
+}
+
+/** Layout errors for one file under the notes root. */
+function noteTreeEntryErrors(entry) {
+  const segments = entry.path.slice(NOTE_ROOT.length).split('/')
+  if (segments.includes('INDEX.md')) return [indexError(entry.path)]
+  if (segments[0] === NOTE_ARCHIVE) return archivedTreeErrors(entry, segments)
+  return topLevelErrors(entry.path, segments)
+}
+
+function indexError(rel) {
+  return `structure: ${rel} — centralized Agent Note indexes are forbidden; browse the lifecycle/class tree or search the repository`
+}
+
+function topLevelErrors(rel, segments) {
+  if (segments.length === 1) return rootFileErrors(rel, segments[0])
+  if (!NOTE_LIFECYCLES.includes(segments[0])) return [lifecycleError(rel)]
+  if (segments.length === 2) return lifecycleFileErrors(rel, segments[1])
+  return recordTreeErrors(rel, segments)
+}
+
+function rootFileErrors(rel, name) {
+  return NOTE_ROOT_FILES.has(name) ? [] : [`structure: ${rel} — unexpected file at notes root`]
+}
+
+function lifecycleError(rel) {
+  return `structure: ${rel} — unknown lifecycle folder (allowed: ${NOTE_LIFECYCLES.join(', ')}, plus ${NOTE_ARCHIVE}/)`
+}
+
+function lifecycleFileErrors(rel, name) {
+  return NOTE_LIFECYCLE_FILES.has(name) ? [] : [`structure: ${rel} — unexpected file at lifecycle root`]
+}
+
+function recordTreeErrors(rel, segments) {
+  if (segments.length !== 3) return [depthError(rel, segments.length)]
+  return classFileErrors(rel, segments[1], segments[2])
+}
+
+function depthError(rel, depth) {
+  return `structure: ${rel} — expected {lifecycle}/{class}/yyyy-mm-dd-topic.md (got depth ${depth})`
+}
+
+function classFileErrors(rel, cls, base) {
+  if (!NOTE_CLASSES.includes(cls)) return [classError(rel, cls)]
+  if (!NOTE_FILENAME.test(base)) return [filenameError(rel)]
+  return []
+}
+
+function classError(rel, cls) {
+  return `structure: ${rel} — unknown class folder "${cls}" (allowed: ${NOTE_CLASSES.join(', ')})`
+}
+
+function filenameError(rel) {
+  return `structure: ${rel} — filename must be yyyy-mm-dd-topic.md`
+}
+
+/** Layout and header rules for one file below `.agents/notes/archived/`. */
+function archivedTreeErrors(entry, segments) {
+  if (segments.length === 2) return archivedRootFileErrors(entry.path, segments[1])
+  if (segments.length !== 3) return [`structure: ${entry.path} — expected archived/{class}/yyyy-mm-dd-topic.md`]
+  return archivedKindErrors(entry, segments[1], segments[2])
+}
+
+function archivedRootFileErrors(rel, name) {
+  return NOTE_ARCHIVE_ROOT_FILES.has(name) ? [] : [`structure: ${rel} — unexpected root file in archived/`]
+}
+
+function archivedKindErrors(entry, cls, base) {
+  if (!NOTE_CLASSES.includes(cls)) return [classError(entry.path, cls)]
+  if (!NOTE_FILENAME.test(base)) return [filenameError(entry.path)]
+  if (typeof entry.text !== 'string') return []
+  return archivedHeaderErrors(entry.path, entry.text, base.slice(0, 10), cls)
+}
+
+/** The frozen header of an archived note: implemented status, Archived line, Date, Class. */
+function archivedHeaderErrors(rel, doc, filenameDate, cls) {
+  const lines = doc.split('\n')
+  return [
+    ...archivedTitleErrors(rel, lines),
+    ...archivedStatusLineErrors(rel, lines[2]),
+    ...archivedDateLineErrors(rel, lines[3], filenameDate),
+    ...archivedDateFieldErrors(rel, lines[4], filenameDate),
+    ...archivedClassFieldErrors(rel, lines[5], cls),
+  ]
+}
+
+function archivedTitleErrors(rel, lines) {
+  const errors = []
+  if (!lines[0]?.startsWith('# Decision: ')) errors.push(`${rel}: title must start with "# Decision:"`)
+  if (lines[1] !== '') errors.push(`${rel}: line 2 must be blank`)
+  return errors
+}
+
+function archivedStatusLineErrors(rel, line) {
+  return line === 'Status: implemented' ? [] : [`${rel}: line 3 must be "Status: implemented"`]
+}
+
+function archivedDateLineErrors(rel, line, filenameDate) {
+  const archived = parseArchivedDate(line)
+  if (archived === undefined) return [`${rel}: line 4 must be "Archived: YYYY-MM-DD" with a valid date`]
+  return archived < filenameDate ? [`${rel}: archive date ${archived} predates the note filename`] : []
+}
+
+function parseArchivedDate(line) {
+  const value = /^Archived: (\d{4}-\d{2}-\d{2})$/.exec(line ?? '')?.[1]
+  return value !== undefined && validDate(value) ? value : undefined
+}
+
+function archivedDateFieldErrors(rel, line, filenameDate) {
+  const date = /^Date: (\d{4}-\d{2}-\d{2})$/.exec(line ?? '')?.[1]
+  return date === filenameDate ? [] : [`${rel}: line 5 must be "Date: ${filenameDate}" matching the filename`]
+}
+
+function archivedClassFieldErrors(rel, line, cls) {
+  const declaredClass = /^Class: (.+)$/.exec(line ?? '')?.[1]
+  return declaredClass === cls ? [] : [`${rel}: line 6 must be "Class: ${cls}" matching the folder`]
+}
+
+function validDate(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  if (match === null) return false
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const date = new Date(Date.UTC(year, month - 1, day))
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
 }

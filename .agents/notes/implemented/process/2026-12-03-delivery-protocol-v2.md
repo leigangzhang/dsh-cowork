@@ -49,6 +49,6 @@ V7–V9 的交付数据说明，一次改动慢在写代码之外：
 
 - [A1] HANDOFF 缺 `## 并行与合并顺序` 或正文为空时 `npm run check` 变红；RESULT 同理缺 `## 交付度量` — `tools/workflow.json`, `workflow`
 - [A2] `npm run check:self-test` 对两类缺失各有一个合成反例，缺节被拒绝、完整记录被接受 — `tools/doc-gate-engine.mjs`, `workflow`
-- [A3] 技能的四个必填小节与触发式 description 仍被钉住，顺序、等待与秘密卫生只出现在交付流程文档 — `.agents/skills/pre-push-checks/SKILL.md`, `agent-skills`
+- [A3] 触发式 description 仍被钉住，顺序、等待与秘密卫生只出现在交付流程文档；技能的「四个必填小节」部分已由 [2026-12-25 记录生命周期与技能规则](2026-12-25-record-lifecycle-and-skill-rules.md) 取代，其余决定不变 — `.agents/skills/pre-push-checks/SKILL.md`, `agent-skills`
 - [A4] `AGENTS.md` 仍不超过 120 行，新增指针可达 — `AGENTS.md`, `context-rules`
 - [A5] V0.4 索引段可读，两个新检查只命中 `ENGINEERING_E*` 文件 — `docs/plan/README.md`, `plan-docs`

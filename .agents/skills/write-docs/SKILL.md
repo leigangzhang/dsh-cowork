@@ -43,7 +43,7 @@ Substantial as both means two documents. Classification comes first, then the ki
 - Current state only. History lives in commits and decision records: no "it used to be", no "this version changed it".
 - Do not narrate control flow, tests, or your own reasoning path.
 
-**6. Work through a budget in order.** Over budget: **relocate → condense → raise the number last**, and say why when you raise it. This repository counts lines; the executable ceilings live in [tools/check-invariants.mjs](../../../tools/check-invariants.mjs).
+**6. Work through a budget in order.** Over budget: **relocate → condense → raise the number last**, and say why when you raise it. Budgets are counted by lines, words, or bytes.
 
 **7. Publication is an explicit decision.** A new page must be classified `public` or `internal` in [tools/publish.json](../../../tools/publish.json); a file that is neither is a silent omission and the gate goes red. The manifest is the switch, not the projection.
 

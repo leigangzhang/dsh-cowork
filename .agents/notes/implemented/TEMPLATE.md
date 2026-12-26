@@ -41,5 +41,5 @@ Class: feature | bug-fix | simplification | architecture | process | testing
      The skeleton changes: ## Proposal becomes ## Decision, and
      ## Acceptance criteria plus ## Risks fold into ## Consequences.
      A record that still carries proposal-era headings fails decision-implemented.
-     Facts may be corrected in place; the decision itself may not be rewritten.
-     To reverse a decision, write a new record and cross-link both. -->
+     Facts may be corrected in place; the decision itself may not be rewritten — a changed decision gets a new record cross-linked with the old one.
+     Archiving adds only `Archived: YYYY-MM-DD` immediately below `Status: implemented`. -->

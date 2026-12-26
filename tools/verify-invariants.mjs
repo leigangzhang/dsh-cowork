@@ -90,7 +90,7 @@ function noteRecords() {
  */
 function noteRecordsOf(lifecycle) {
   return walk(join(root, '.agents/notes', lifecycle))
-    .filter((rel) => rel.endsWith('.md') && !rel.endsWith('/TEMPLATE.md'))
+    .filter((rel) => rel.endsWith('.md') && !rel.endsWith('/TEMPLATE.md') && !rel.endsWith('/AGENTS.md'))
     .map((rel) => ({ path: rel, text: read(rel) }))
 }
 

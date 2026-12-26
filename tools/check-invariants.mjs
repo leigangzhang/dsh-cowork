@@ -48,7 +48,14 @@ import {
   moduleViolations,
   styleGuardProblems,
 } from './check-ui-style.mjs'
-import { noteErrors } from './note-errors.mjs'
+import { decodeNoteMarkdown, noteErrors, noteTreeErrors, noteTreeRootErrors } from './note-errors.mjs'
+import {
+  archiveContentHash,
+  extendArchiveManifest,
+  parseArchiveManifest,
+  validateArchiveManifestExtension,
+  verifyArchivedNotes,
+} from './archived-notes.mjs'
 import { orchestrationLintProblems } from './orchestration-lint.mjs'
 import { STANDING_DOCS, standingLinkProblems } from './standing-links.mjs'
 import {
@@ -395,6 +402,8 @@ function projectRuleErrors(config) {
   errors.push(...missingPointerErrors())
   errors.push(...skillDirectoryErrors())
   errors.push(...noteRecordErrors(config))
+  errors.push(...noteTreeRuleErrors())
+  errors.push(...verifyArchivedNotes(root, process.env).errors)
   errors.push(...exportAuditErrors(root))
   errors.push(...unownedToolErrors(
     iterFiles(root, ['tools/*.mjs']),
@@ -649,6 +658,11 @@ function skillFileErrors(skillNames) {
   return errors
 }
 
+/** Structural rules over the `.agents/notes/` tree, including the archive. */
+function noteTreeRuleErrors() {
+  return noteTreeRootErrors(root)
+}
+
 /** Decision-record templates and records validated against the declared surfaces. */
 function noteRecordErrors(config) {
   const declaredSurfaces = declaredSurfaceSet(config)
@@ -693,7 +707,9 @@ function noteTemplatePaths() {
 function noteRecordPaths() {
   return iterFiles(root, ['.agents/notes/*'])
     .map(([rel]) => rel)
-    .filter((rel) => /^\.agents\/notes\/(proposed|implemented|rejected)\//.test(rel) && !rel.endsWith('/TEMPLATE.md'))
+    .filter((rel) => /^\.agents\/notes\/(proposed|implemented|rejected)\//.test(rel)
+      && !rel.endsWith('/TEMPLATE.md')
+      && !rel.endsWith('/AGENTS.md'))
 }
 
 /**
@@ -1513,6 +1529,110 @@ function noteErrorsSelfTestCases() {
         new Set(['source']),
       ).length === 0,
     },
+    {
+      name: 'notes tree rejects INDEX.md',
+      fail: () => noteTreeErrors([{ path: '.agents/notes/INDEX.md', text: '# Index\n' }])
+        .some((error) => error.includes('INDEX.md')),
+    },
+    {
+      name: 'notes tree rejects INDEX.md from its path alone',
+      fail: () => noteTreeErrors([{ path: '.agents/notes/INDEX.md' }])
+        .some((error) => error.includes('INDEX.md')),
+    },
+    {
+      name: 'notes Markdown rejects NUL bytes and invalid UTF-8',
+      fail: () => 'error' in decodeNoteMarkdown('notes/a.md', Buffer.from([0x61, 0, 0x62]))
+        && 'error' in decodeNoteMarkdown('notes/a.md', Buffer.from([0xff, 0xfe])),
+    },
+    {
+      name: 'notes tree rejects an unknown lifecycle folder',
+      fail: () => noteTreeErrors([{ path: '.agents/notes/drafts/feature/2026-01-01-x.md', text: 'x\n' }])
+        .some((error) => error.includes('unknown lifecycle folder')),
+    },
+    {
+      name: 'notes tree rejects an unknown class folder',
+      fail: () => noteTreeErrors([{ path: '.agents/notes/implemented/misc/2026-01-01-x.md', text: 'x\n' }])
+        .some((error) => error.includes('unknown class folder')),
+    },
+    {
+      name: 'notes tree rejects a wrong depth',
+      fail: () => noteTreeErrors([{ path: '.agents/notes/implemented/architecture/sub/2026-01-01-x.md', text: 'x\n' }])
+        .some((error) => error.includes('expected {lifecycle}')),
+    },
+    {
+      name: 'notes tree rejects a bad filename',
+      fail: () => noteTreeErrors([{ path: '.agents/notes/implemented/architecture/notes.md', text: 'x\n' }])
+        .some((error) => error.includes('filename must be')),
+    },
+    {
+      name: 'notes tree rejects nested directories in the archive',
+      fail: () => noteTreeErrors([{ path: '.agents/notes/archived/architecture/sub/2026-01-01-x.md', text: 'x\n' }])
+        .some((error) => error.includes('archive') || error.includes('archived/{class}')),
+    },
+    {
+      name: 'notes tree rejects an archive date before the filename date',
+      fail: () => noteTreeErrors([{
+        path: '.agents/notes/archived/architecture/2026-01-02-x.md',
+        text: '# Decision: x\n\nStatus: implemented\nArchived: 2026-01-01\nDate: 2026-01-02\nClass: architecture\n\n## Problem\n\np\n',
+      }]).some((error) => error.includes('predates the note filename')),
+    },
+  ]
+}
+
+/** Negative controls for the frozen archive manifest and artifact seals. */
+function archivedNotesSelfTestCases() {
+  const oldHash = archiveContentHash(Buffer.from('old'))
+  const newHash = archiveContentHash(Buffer.from('new'))
+  return [
+    {
+      name: 'archived-notes: a missing sealed manifest entry is red',
+      fail: () => validateArchiveManifestExtension(
+        { version: 1, files: { 'feature/a.md': oldHash } },
+        { version: 1, files: {} },
+      ).some((error) => error.includes('sealed manifest entry is missing')),
+    },
+    {
+      name: 'archived-notes: a changed sealed manifest hash is red',
+      fail: () => validateArchiveManifestExtension(
+        { version: 1, files: { 'feature/a.md': oldHash } },
+        { version: 1, files: { 'feature/a.md': newHash } },
+      ).some((error) => error.includes('sealed manifest hash changed')),
+    },
+    {
+      name: 'archived-notes: a changed sealed artifact is red',
+      fail: () => extendArchiveManifest(
+        { version: 1, files: { 'feature/a.md': oldHash } },
+        new Map([['feature/a.md', Buffer.from('new')]]),
+      ).errors.some((error) => error.includes('sealed content hash changed')),
+    },
+    {
+      name: 'archived-notes: a missing sealed artifact is red',
+      fail: () => extendArchiveManifest(
+        { version: 1, files: { 'feature/a.md': oldHash } },
+        new Map(),
+      ).errors.some((error) => error.includes('sealed artifact is missing')),
+    },
+    {
+      name: 'archived-notes: a new artifact is appended without rewriting existing seals',
+      fail: () => {
+        const result = extendArchiveManifest(
+          { version: 1, files: { 'feature/a.md': oldHash } },
+          new Map([['feature/a.md', Buffer.from('old')], ['feature/b.md', Buffer.from('new')]]),
+        )
+        return result.errors.length === 0 && result.added.join(',') === 'feature/b.md' && result.files['feature/a.md'] === oldHash
+      },
+    },
+    {
+      name: 'archived-notes: manifest parsing rejects unknown fields',
+      fail: () => {
+        try {
+          parseArchiveManifest('{"version":1,"files":{},"extra":true}')
+        } catch {
+          return true
+        }
+        return false
+      },
+    },
   ]
 }
 
@@ -2017,6 +2137,7 @@ function projectSelfTest() {
     ...gatesDocSelfTestCases(),
     ...mutationSwitchSelfTestCases(),
     ...noteErrorsSelfTestCases(),
+    ...archivedNotesSelfTestCases(),
     ...exportAuditSelfTestCases(),
     ...hostReExportSelfTestCases(),
     ...toolOwnershipSelfTestCases(),
