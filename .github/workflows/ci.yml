@@ -108,6 +108,9 @@ jobs:
         run: npm ci
 
       - name: Run static mode
+        env:
+          PLAN_CHECK_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PLAN_CHECK_BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: npm run gates -- static --base "$(git rev-parse HEAD^1)"
 
   # Unit owns the measured coverage artifact and runs both code-health checks

@@ -1,0 +1,419 @@
+#!/usr/bin/env node
+/**
+ * `check:plan-check` gate: branch direction and plan snapshot rules for a PR.
+ *
+ * Managed PRs are those whose base is `plan/*`, whose head is `plan/*`,
+ * `task/*`, or `sync/*`, or whose diff touches `.plan/**`. The gate reads
+ * snapshots from the base and head git trees, compares only those two commits,
+ * and reports each failing rule with the actual values and a next step.
+ *
+ * Usage:
+ *   node tools/plan/check.mjs --base <ref> [--head <ref>] [--root <path>] [--json [path]]
+ *
+ * Exit codes: 0 pass (with optional warnings), 1 rule failure, 2 usage,
+ * environment, or git error.
+ */
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
+import { decodeSnapshotBytes } from './decode.mjs'
+import { boundedQuote } from './format.mjs'
+import { validateSnapshot } from './snapshot.mjs'
+
+const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+export const EXIT_OK = 0
+export const EXIT_RULE = 1
+export const EXIT_USAGE = 2
+export const HEAD_REF_ENV = 'PLAN_CHECK_HEAD_REF'
+export const BASE_REF_ENV = 'PLAN_CHECK_BASE_REF'
+
+/** Rule 7 is a warning while this is true; tighten the gate by flipping it once. */
+export const ALLOW_MISSING_SNAPSHOT = true
+export const MISSING_SNAPSHOT_WARNING = '这个 Plan 还没有快照'
+export const SYNC_WARNING = '同步规则尚未实现'
+export const REMAINING_RULES_WARNING = '其余快照规则在后续 PR 实现'
+
+const PLAN_BRANCH = /^plan\/([A-Za-z0-9_]+)-([A-Za-z0-9][A-Za-z0-9._-]*)$/u
+const TASK_BRANCH = /^task\/([A-Za-z0-9_]+)-([1-9][0-9]*)-([A-Za-z0-9][A-Za-z0-9._-]*)$/u
+const SYNC_BRANCH = /^sync\/([A-Za-z0-9_]+)-([0-9]{8})$/u
+const DIRECTIONS_TEXT = 'task/<KEY>-<n>-<slug> → plan/<同一个 KEY>-<slug>；plan/<KEY>-<slug> → main；sync/<KEY>-<YYYYMMDD> → plan/<同一个 KEY>-<slug>'
+
+/**
+ * Parse one branch name with full-match patterns; KEY is case-sensitive.
+ *
+ * @param {string | null | undefined} branch Branch name.
+ * @returns {{kind: string, key: string | null} | null} Parsed branch.
+ */
+export function parseBranch(branch) {
+  if (typeof branch !== 'string') return null
+  const task = TASK_BRANCH.exec(branch)
+  if (task !== null) return { kind: 'task', key: task[1] }
+  const plan = PLAN_BRANCH.exec(branch)
+  if (plan !== null) return { kind: 'plan', key: plan[1] }
+  const sync = SYNC_BRANCH.exec(branch)
+  if (sync !== null) return { kind: 'sync', key: sync[1] }
+  return branch === 'main' ? { kind: 'main', key: null } : null
+}
+
+function prefixKind(branch) {
+  if (typeof branch !== 'string') return 'other'
+  for (const kind of ['plan', 'task', 'sync']) {
+    if (branch.startsWith(`${kind}/`)) return kind
+  }
+  return 'other'
+}
+
+/**
+ * Whether one PR is governed by the plan rules.
+ *
+ * @param {{baseBranch?: string, headBranch?: string, changed?: string[]}} input PR facts.
+ * @returns {{managed: boolean, reasons: string[]}} Management verdict and matching reasons.
+ */
+export function isManagedChange({ baseBranch, headBranch, changed = [] } = {}) {
+  const reasons = []
+  if (prefixKind(baseBranch) === 'plan') reasons.push('base-is-plan')
+  const headKind = prefixKind(headBranch)
+  if (headKind === 'plan' || headKind === 'task' || headKind === 'sync') reasons.push(`head-is-${headKind}`)
+  if (changed.some((path) => path === '.plan' || path.startsWith('.plan/'))) reasons.push('touches-plan')
+  return { managed: reasons.length > 0, reasons }
+}
+
+function directionOf(headBranch, baseBranch) {
+  const head = parseBranch(headBranch)
+  const base = parseBranch(baseBranch)
+  if (head?.kind === 'task' && base?.kind === 'plan' && head.key === base.key) {
+    return { direction: 'task-to-plan', key: head.key }
+  }
+  if (head?.kind === 'plan' && base?.kind === 'main') {
+    return { direction: 'plan-to-main', key: head.key }
+  }
+  if (head?.kind === 'sync' && base?.kind === 'plan' && head.key === base.key) {
+    return { direction: 'sync-to-plan', key: head.key, warning: `规则 5：${SYNC_WARNING}` }
+  }
+  return { error: directionError(headBranch, baseBranch, head, base) }
+}
+
+function directionError(headBranch, baseBranch, head, base) {
+  let detail = `规则 6：受管 PR 的分支方向不允许：head ${boundedQuote(headBranch)} → base ${boundedQuote(baseBranch)}`
+  if ((head?.kind === 'task' || head?.kind === 'sync') && base?.kind === 'plan' && head.key !== base.key) {
+    detail += `（KEY 不一致：${boundedQuote(head.key)} ≠ ${boundedQuote(base.key)}）`
+  }
+  return `${detail}。下一步：改为 ${DIRECTIONS_TEXT}`
+}
+
+function planPathProblem(changed, key) {
+  const allowed = `.plan/${key}.lock.json`
+  for (const path of changed) {
+    if (path !== '.plan' && !path.startsWith('.plan/')) continue
+    if (path !== allowed) return path
+  }
+  return null
+}
+
+function snapshotErrors(key, headSnapshot, headDecodeIssues, pathExists) {
+  const errors = []
+  const warnings = []
+  if (headDecodeIssues.length > 0) {
+    for (const issue of headDecodeIssues) {
+      errors.push({ rule: 9, code: issue.code, message: `规则 9：快照 .plan/${key}.lock.json 无法解码 [${issue.code}]（${issue.path}）：${issue.message}` })
+    }
+    return { errors, warnings }
+  }
+  const validation = validateSnapshot(headSnapshot, { expectedKey: key, pathExists })
+  for (const issue of validation.issues) {
+    if (issue.severity === 'error') {
+      errors.push({ rule: 9, code: issue.code, message: `规则 9：快照 .plan/${key}.lock.json 校验失败 [${issue.code}]（${issue.path}）：${issue.message}` })
+    } else {
+      warnings.push({ rule: 9, code: issue.code, message: `规则 9 快照警告 [${issue.code}]（${issue.path}）：${issue.message}` })
+    }
+  }
+  return { errors, warnings }
+}
+
+/**
+ * Evaluate the plan-check rules purely over the PR facts.
+ *
+ * @param {object} [input] PR context and snapshot facts.
+ * @returns {object} Structured verdict with warnings, errors, and an exit code.
+ */
+export function evaluatePlanCheck(input = {}) {
+  const {
+    prContext = true,
+    eventName = null,
+    headBranch,
+    baseBranch,
+    changed = [],
+    baseSnapshotExists = false,
+    headSnapshotExists = false,
+    headSnapshot = null,
+    headDecodeIssues = [],
+    pathExists = () => false,
+    allowMissingSnapshot = ALLOW_MISSING_SNAPSHOT,
+  } = input
+  const result = {
+    ok: true,
+    exitCode: EXIT_OK,
+    managed: false,
+    key: null,
+    direction: null,
+    warnings: [],
+    errors: [],
+    notes: [],
+    missingEnv: [],
+  }
+  if (!prContext) {
+    result.notes.push(eventName === null ? '没有 PR 上下文，不受管' : `没有 PR 上下文（事件 ${eventName}），不受管`)
+    return result
+  }
+  const missing = []
+  if (typeof headBranch !== 'string' || headBranch === '') missing.push(HEAD_REF_ENV)
+  if (typeof baseBranch !== 'string' || baseBranch === '') missing.push(BASE_REF_ENV)
+  if (missing.length > 0) {
+    result.ok = false
+    result.exitCode = EXIT_USAGE
+    result.managed = null
+    result.missingEnv = missing
+    result.errors.push({
+      rule: 2,
+      message: `规则 2：受管 PR 缺少分支名环境变量 ${missing.join('、')}；下一步：在 CI static 步骤用 env 传入 head/base 分支名，或本地同时设置 ${HEAD_REF_ENV} 与 ${BASE_REF_ENV}`,
+    })
+    return result
+  }
+  const management = isManagedChange({ baseBranch, headBranch, changed })
+  result.managed = management.managed
+  if (!management.managed) {
+    result.notes.push('不受管，直接通过')
+    return result
+  }
+  const direction = directionOf(headBranch, baseBranch)
+  if (direction.error !== undefined) {
+    result.ok = false
+    result.exitCode = EXIT_RULE
+    result.errors.push({ rule: 6, message: direction.error })
+    return result
+  }
+  result.key = direction.key
+  result.direction = direction.direction
+  if (direction.warning !== undefined) result.warnings.push({ rule: 5, message: direction.warning })
+
+  const badPath = planPathProblem(changed, direction.key)
+  if (badPath !== null) {
+    result.ok = false
+    result.exitCode = EXIT_RULE
+    result.errors.push({
+      rule: 10,
+      message: `规则 10：改动涉及不允许的 .plan 文件 ${boundedQuote(badPath)}；下一步：只允许改动 .plan/${direction.key}.lock.json`,
+    })
+    return result
+  }
+  const snapshotPath = `.plan/${direction.key}.lock.json`
+  if (!baseSnapshotExists && !headSnapshotExists) {
+    if (allowMissingSnapshot) {
+      result.warnings.push({ rule: 7, code: 'missing_snapshot', message: MISSING_SNAPSHOT_WARNING })
+    } else {
+      result.ok = false
+      result.exitCode = EXIT_RULE
+      result.errors.push({ rule: 7, message: `规则 7：找不到 ${snapshotPath}；下一步：补充这个 Plan 的快照` })
+    }
+    return result
+  }
+  if (baseSnapshotExists && !headSnapshotExists) {
+    result.ok = false
+    result.exitCode = EXIT_RULE
+    result.errors.push({ rule: 8, message: `规则 8：base 有 ${snapshotPath} 但 head 没有；不能删除快照，下一步：恢复该文件` })
+    return result
+  }
+  const checked = snapshotErrors(direction.key, headSnapshot, headDecodeIssues, pathExists)
+  result.warnings.push(...checked.warnings)
+  result.errors.push(...checked.errors)
+  result.warnings.push({ rule: 9, code: 'not_implemented', message: `规则 9：${REMAINING_RULES_WARNING}` })
+  if (checked.errors.length > 0) {
+    result.ok = false
+    result.exitCode = EXIT_RULE
+  }
+  return result
+}
+
+function git(root, args, { buffer = false } = {}) {
+  const result = spawnSync('git', ['-C', root, ...args], {
+    encoding: buffer ? 'buffer' : 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  })
+  if (result.error !== undefined) throw new Error(`git ${args.join(' ')}: ${result.error.message}`)
+  if (result.status !== 0) {
+    const raw = buffer ? Buffer.from(result.stderr ?? '').toString('utf8') : result.stderr
+    throw new Error(`git ${args.join(' ')}: ${String(raw).trim()}`)
+  }
+  return result.stdout
+}
+
+function parseNameStatus(output) {
+  const tokens = String(output).split('\0')
+  const paths = []
+  let index = 0
+  while (index < tokens.length) {
+    const status = tokens[index]
+    index += 1
+    if (status === '') continue
+    if (status.startsWith('R') || status.startsWith('C')) {
+      const from = tokens[index]
+      const to = tokens[index + 1]
+      index += 2
+      if (from !== undefined && from !== '') paths.push(from)
+      if (to !== undefined && to !== '') paths.push(to)
+    } else {
+      const path = tokens[index]
+      index += 1
+      if (path !== undefined && path !== '') paths.push(path)
+    }
+  }
+  return [...new Set(paths)]
+}
+
+function treeHas(root, commit, path) {
+  return String(git(root, ['ls-tree', '-z', commit, '--', path])) !== ''
+}
+
+function treePathExists(root, commit) {
+  const cache = new Map()
+  return (path) => {
+    if (!cache.has(path)) {
+      const result = spawnSync('git', ['-C', root, 'cat-file', '-e', `${commit}:${path}`], { stdio: 'ignore' })
+      cache.set(path, result.status === 0)
+    }
+    return cache.get(path)
+  }
+}
+
+function detectPrContext(env) {
+  const eventName = typeof env.GITHUB_EVENT_NAME === 'string' && env.GITHUB_EVENT_NAME !== '' ? env.GITHUB_EVENT_NAME : null
+  if (eventName !== null) return { prContext: eventName === 'pull_request', eventName }
+  const hasHead = typeof env[HEAD_REF_ENV] === 'string' && env[HEAD_REF_ENV] !== ''
+  const hasBase = typeof env[BASE_REF_ENV] === 'string' && env[BASE_REF_ENV] !== ''
+  return { prContext: hasHead || hasBase, eventName: null }
+}
+
+function normalizeJsonArgs(argv) {
+  const output = []
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index]
+    if (arg === '--json') {
+      const next = argv[index + 1]
+      if (next !== undefined && !next.startsWith('-')) {
+        output.push('--json-file', next)
+        index += 1
+      } else {
+        output.push('--json')
+      }
+    } else if (arg.startsWith('--json=')) {
+      const value = arg.slice('--json='.length)
+      if (value === '') throw new Error('--json needs a path or no value')
+      output.push('--json-file', value)
+    } else {
+      output.push(arg)
+    }
+  }
+  return output
+}
+
+function parseCliArgs(argv) {
+  const { values } = parseArgs({
+    args: normalizeJsonArgs(argv),
+    options: {
+      base: { type: 'string' },
+      head: { type: 'string', default: 'HEAD' },
+      root: { type: 'string', default: DEFAULT_ROOT },
+      json: { type: 'boolean', default: false },
+      'json-file': { type: 'string' },
+      help: { type: 'boolean', default: false },
+    },
+    strict: true,
+  })
+  if (values.json && values['json-file'] !== undefined) throw new Error('give --json either no value or one path')
+  return { ...values, root: resolve(values.root) }
+}
+
+function printHuman(result, stdout, stderr) {
+  for (const note of result.notes) stdout.write(`plan-check: ${note}\n`)
+  for (const warning of result.warnings) stdout.write(`WARN ${warning.message}\n`)
+  for (const error of result.errors) stderr.write(`FAIL ${error.message}\n`)
+  if (result.ok) stdout.write('PASS plan-check\n')
+  else stderr.write(`FAIL plan-check: ${String(result.errors.length)} error(s)\n`)
+}
+
+function main(argv, { env = process.env, stdout = process.stdout, stderr = process.stderr } = {}) {
+  let values
+  try {
+    values = parseCliArgs(argv)
+  } catch (error) {
+    stderr.write(`FAIL plan-check: ${error instanceof Error ? error.message : String(error)}\n`)
+    return EXIT_USAGE
+  }
+  if (values.help) {
+    stdout.write('usage: node tools/plan/check.mjs --base <ref> [--head <ref>] [--root <path>] [--json [path]]\n')
+    return EXIT_OK
+  }
+  if (values.base === undefined) {
+    stderr.write('FAIL plan-check: --base is required; pass the PR base commit\n')
+    return EXIT_USAGE
+  }
+  let result
+  let baseSha
+  let headSha
+  let changed
+  try {
+    const root = values.root
+    baseSha = String(git(root, ['rev-parse', '--verify', `${values.base}^{commit}`])).trim()
+    headSha = String(git(root, ['rev-parse', '--verify', `${values.head}^{commit}`])).trim()
+    changed = baseSha === headSha
+      ? []
+      : parseNameStatus(git(root, ['diff', '--name-status', '-z', '--find-renames', baseSha, headSha]))
+    const { prContext, eventName } = detectPrContext(env)
+    const headBranch = env[HEAD_REF_ENV]
+    const baseBranch = env[BASE_REF_ENV]
+    const preliminary = evaluatePlanCheck({ prContext, eventName, headBranch, baseBranch, changed })
+    const input = { prContext, eventName, headBranch, baseBranch, changed }
+    if (preliminary.managed === true && preliminary.key !== null && preliminary.errors.length === 0) {
+      const snapshotPath = `.plan/${preliminary.key}.lock.json`
+      input.baseSnapshotExists = treeHas(root, baseSha, snapshotPath)
+      input.headSnapshotExists = treeHas(root, headSha, snapshotPath)
+      if (input.headSnapshotExists) {
+        const bytes = git(root, ['show', `${headSha}:${snapshotPath}`], { buffer: true })
+        const decoded = decodeSnapshotBytes(bytes)
+        if (decoded.ok) input.headSnapshot = decoded.value
+        else input.headDecodeIssues = [decoded.issue]
+        input.pathExists = treePathExists(root, headSha)
+      }
+    }
+    result = evaluatePlanCheck(input)
+  } catch (error) {
+    stderr.write(`FAIL plan-check: ${error instanceof Error ? error.message : String(error)}\n`)
+    return EXIT_USAGE
+  }
+  const structured = {
+    formatVersion: 1,
+    base: baseSha,
+    head: headSha,
+    changed,
+    ...result,
+  }
+  if (values['json-file'] !== undefined) {
+    const target = resolve(values['json-file'])
+    mkdirSync(dirname(target), { recursive: true })
+    writeFileSync(target, `${JSON.stringify(structured, null, 2)}\n`, 'utf8')
+    printHuman(result, stdout, stderr)
+  } else if (values.json) {
+    stdout.write(`${JSON.stringify(structured, null, 2)}\n`)
+    for (const error of result.errors) stderr.write(`FAIL ${error.message}\n`)
+  } else {
+    printHuman(result, stdout, stderr)
+  }
+  return result.exitCode
+}
+
+const invoked = process.argv[1]
+if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)) {
+  process.exitCode = main(process.argv.slice(2))
+}

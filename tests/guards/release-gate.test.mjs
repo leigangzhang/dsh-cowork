@@ -68,11 +68,13 @@ test('the PR gate runs the static and heavy aggregates from the graph', () => {
   const ci = read('.github/workflows/ci.yml')
   assert.match(ci, /run: npm run gates -- static --base "\$\(git rev-parse HEAD\^1\)"/u)
   assert.ok(MODES.static.includes('check-invariant-delta'), 'the static aggregate keeps the catalog delta')
+  assert.ok(MODES.static.includes('check-plan-check'), 'the static aggregate keeps the plan-check gate')
   assert.match(ci, /run: npm run gates -- heavy --base "\$BASE_SHA" --commands-file "\$HEAVY_COMMANDS_FILE"/u)
   assert.deepEqual(HEAVY_COMMANDS.map((command) => command.name), [...MODES.heavy])
   const scripts = JSON.parse(read('package.json')).scripts
   assert.equal(scripts['release:verify'], 'node scripts/evidence/release-gate.mjs')
   assert.equal(scripts['check:invariant-delta'], 'node tools/invariant-delta.mjs')
+  assert.equal(scripts['check:plan-check'], 'node tools/plan/check.mjs')
 })
 
 test('the blocking release lanes are exactly the graph release lanes', () => {

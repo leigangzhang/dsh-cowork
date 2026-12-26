@@ -248,6 +248,10 @@ test('scope and pr-gate call the batch 2 scripts and lanes call gates', () => {
     const staticJob = jobSection(source, 'static')
     assert.match(staticJob, /run: npm run gates -- static --base "\$\(git rev-parse HEAD\^1\)"/)
     assert.doesNotMatch(staticJob, /run: npm run check:repo-rules$/)
+    assert.match(staticJob, /^          PLAN_CHECK_HEAD_REF: \$\{\{ github\.event\.pull_request\.head\.ref \}\}$/m)
+    assert.match(staticJob, /^          PLAN_CHECK_BASE_REF: \$\{\{ github\.event\.pull_request\.base\.ref \}\}$/m)
+    assert.doesNotMatch(staticJob, /^    permissions:/m, 'static must not add permissions')
+    assert.doesNotMatch(staticJob, /github\.event\.pull_request\.(?:head|base)\.ref.*--base/u, 'branch names stay in env, not the shell command')
 
     const unit = jobSection(source, 'unit')
     assert.match(unit, /run: npm run gates -- unit --base "\$\{\{ needs\.scope\.outputs\.base_sha \}\}"/)

@@ -4,17 +4,17 @@ Each guard proves it rejects an invalid fixture and accepts the live tree. A new
 
 | Guard | What it proves |
 |---|---|
-| [architecture.test.mjs](architecture.test.mjs) | Source relative imports resolve and the layer/import directions hold. |
+| [architecture.test.mjs](architecture.test.mjs) | Source imports resolve and layer/import directions hold. |
 | [base-recheck.test.mjs](base-recheck.test.mjs) | Open PRs recheck after main advances. |
 | [budget-lane.test.mjs](budget-lane.test.mjs) | Budget-lane percentiles and failing summaries. |
-| [browser-cleanup.test.mjs](browser-cleanup.test.mjs) | Browser-panel failures and signals close browser and host groups. |
-| [change-scope.test.mjs](change-scope.test.mjs) | Change-scope separates path states and fails closed for an unknown base. |
+| [browser-cleanup.test.mjs](browser-cleanup.test.mjs) | Browser-panel failures and signals close browser/host groups. |
+| [change-scope.test.mjs](change-scope.test.mjs) | Change-scope separates path states; unknown bases fail closed. |
 | [checks-rules.test.mjs](checks-rules.test.mjs) | Check-system rules and pending-violation ratchets. |
-| [ci-workflow.test.mjs](ci-workflow.test.mjs) | CI workflow jobs, triggers, permissions, graph, pinned actions, removed workflows. |
-| [client-bundle-size.test.mjs](client-bundle-size.test.mjs) | First-screen bundle stays under 4 MiB and oversized fixtures are rejected. |
-| [client-chunk-loader.test.mjs](client-chunk-loader.test.mjs) | Built chunks register, materialize, reload; mismatched registration is rejected. |
+| [ci-workflow.test.mjs](ci-workflow.test.mjs) | CI jobs, triggers, permissions, graph, pinned actions, removed workflows. |
+| [client-bundle-size.test.mjs](client-bundle-size.test.mjs) | First-screen bundle stays under 4 MiB; oversized fixtures rejected. |
+| [client-chunk-loader.test.mjs](client-chunk-loader.test.mjs) | Built chunks register/materialize/reload; mismatched registration rejected. |
 | [classify-change.test.mjs](classify-change.test.mjs) | Docs-only/core-only classification stays narrow. |
-| [clean-check.test.mjs](clean-check.test.mjs) | Clean copy lists tracked files and runs conventions without runtime data. |
+| [clean-check.test.mjs](clean-check.test.mjs) | Clean copy lists tracked files; conventions run without runtime data. |
 | [closeout-verify.test.mjs](closeout-verify.test.mjs) | Closeout records reproduce from sources and bind head. |
 | [code-health-gate.test.mjs](code-health-gate.test.mjs) | Gate graph schedules code-health as report-only. |
 | [coverage-floors.test.mjs](coverage-floors.test.mjs) | Browser floor entries and debt records satisfy their schema. |
@@ -70,6 +70,7 @@ Each guard proves it rejects an invalid fixture and accepts the live tree. A new
 | [orchestration-lint.test.mjs](orchestration-lint.test.mjs) | The stage template and profile lint reject drifted assets. |
 | [pack-path-independence.test.mjs](pack-path-independence.test.mjs) | Packed files ignore checkout path. |
 | [packaging.test.mjs](packaging.test.mjs) | Package identity, entry points, and declared platforms stay valid. |
+| [plan-check.test.mjs](plan-check.test.mjs) | Plan direction/snapshots, shallow git trees, pre-push bases, shell safety. |
 | [plan-lease.test.mjs](plan-lease.test.mjs) | Lease/lifecycle/fencing/snapshots. |
 | [plan-merge.test.mjs](plan-merge.test.mjs) | Gate/merge/reopen. |
 | [plan-merge-intent.test.mjs](plan-merge-intent.test.mjs) | Intents/abandon/idempotency. |

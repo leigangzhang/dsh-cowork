@@ -114,14 +114,14 @@ const PRE_R2_MODES = Object.freeze({
  * out of the comparison. Record already carried visual before R2.
  */
 const ALLOWED_MODE_DELTAS = Object.freeze({
-  quick: { added: [], removed: [] },
-  pr: { added: ['coverage-gaps', 'test-visual'], removed: [] },
-  record: { added: ['coverage-gaps'], removed: [] },
-  static: { added: [], removed: [] },
+  quick: { added: ['check-plan-check'], removed: [] },
+  pr: { added: ['check-plan-check', 'coverage-gaps', 'test-visual'], removed: [] },
+  record: { added: ['check-plan-check', 'coverage-gaps'], removed: [] },
+  static: { added: ['check-plan-check'], removed: [] },
   unit: { added: [], removed: [] },
   release: { added: [], removed: [] },
   heavy: { added: [], removed: [] },
-  nightly: { added: ['check-invariant-delta', 'check-repo-rules', 'check-rules-self-test'], removed: [] },
+  nightly: { added: ['check-invariant-delta', 'check-plan-check', 'check-repo-rules', 'check-rules-self-test'], removed: [] },
 })
 
 /** Whether two id collections hold the same members. */
@@ -306,6 +306,7 @@ test('every nightly gate declares a bounded timeout within the nightly job budge
   assert.equal(byId.get('check-repo-rules').timeoutMs, 90_000)
   assert.equal(byId.get('check-rules-self-test').timeoutMs, 90_000)
   assert.equal(byId.get('check-invariant-delta').timeoutMs, 90_000)
+  assert.equal(byId.get('check-plan-check').timeoutMs, 90_000)
   assert.equal(byId.get('test-unit').timeoutMs, 300_000)
   assert.equal(byId.get('test-visual').timeoutMs, 90_000)
   assert.equal(byId.get('test-host-smoke-floor').timeoutMs, 120_000)
@@ -486,13 +487,17 @@ test('every reusable gate hashes its own runner script through its inputs', () =
 })
 
 test('the machine-sensitive gates can never be reused', () => {
-  for (const id of ['test-budget', 'evidence-compose', 'release-build', 'coverage-layered', 'evidence-verify', 'check-invariant-delta']) {
+  for (const id of ['test-budget', 'evidence-compose', 'release-build', 'coverage-layered', 'evidence-verify', 'check-invariant-delta', 'check-plan-check']) {
     const gate = GATES.find((entry) => entry.id === id)
     assert.equal(gate.reuse, 'never', `${id} must not be reusable`)
   }
   assert.ok(
     GATES.find((entry) => entry.id === 'check-invariant-delta').inputs.includes('tools/invariant-delta.mjs'),
     'the invariant-delta channel hashes its own runner script even though it always runs',
+  )
+  assert.ok(
+    GATES.find((entry) => entry.id === 'check-plan-check').inputs.includes('tools/plan/**'),
+    'the plan-check channel hashes its plan tooling inputs even though it always runs',
   )
   const budget = GATES.find((entry) => entry.id === 'test-budget')
   assert.equal(budget.exclusive, true)
@@ -607,7 +612,7 @@ test('MODES declares the eight aggregates and follows the mutation switch', () =
     [...known].sort(),
     'every declared gate is scheduled by an aggregate, declared standalone, or held by the mutation switch',
   )
-  assert.deepEqual(MODES.static, ['check-repo-rules', 'check-rules-self-test', 'check-invariant-delta', 'check-typescript'])
+  assert.deepEqual(MODES.static, ['check-repo-rules', 'check-rules-self-test', 'check-invariant-delta', 'check-typescript', 'check-plan-check'])
   assert.deepEqual(MODES.unit, ['test-unit'])
   assert.deepEqual(MODES.release, ['build', 'evidence-verify', 'release-verify', 'release-pack-check'])
   assert.ok(MODES.release.includes('evidence-verify'), 'verify belongs to the release aggregate')
@@ -817,7 +822,7 @@ test('the layered gate merges the coverage lanes instead of rerunning them', () 
 
 test('base-required gates are the change-range gates and every gate declares base', () => {
   const required = GATES.filter((gate) => gate.base === 'required').map((gate) => gate.id).sort()
-  assert.deepEqual(required, ['check-code-health', 'check-invariant-delta', 'coverage-gaps', 'test-mutation'])
+  assert.deepEqual(required, ['check-code-health', 'check-invariant-delta', 'check-plan-check', 'coverage-gaps', 'test-mutation'])
   for (const gate of GATES) assert.ok(['required', 'identity-only', 'none'].includes(gate.base), `${gate.id} has an invalid base`)
   const releaseMode = MODES.release
   assert.deepEqual(releaseMode, ['build', 'evidence-verify', 'release-verify', 'release-pack-check'])

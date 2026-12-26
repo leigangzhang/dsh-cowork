@@ -297,14 +297,16 @@
       "patterns": [
         "tools/plan/**",
         ".plan/**",
+        ".githooks/pre-push",
         "tests/guards/plan-*.test.mjs",
         "tests/fixtures/plan/**"
       ],
       "evidence": [
-        "node --test tests/guards/plan-snapshot-cli.test.mjs tests/guards/plan-store.test.mjs tests/guards/plan-store-write.test.mjs tests/guards/plan-lease.test.mjs tests/guards/plan-workflow.test.mjs tests/guards/plan-merge.test.mjs tests/guards/plan-merge-intent.test.mjs",
+        "node --test tests/guards/plan-check.test.mjs tests/guards/plan-snapshot-cli.test.mjs tests/guards/plan-store.test.mjs tests/guards/plan-store-write.test.mjs tests/guards/plan-lease.test.mjs tests/guards/plan-workflow.test.mjs tests/guards/plan-merge.test.mjs tests/guards/plan-merge-intent.test.mjs",
+        "gates:static/check-plan-check",
         "npm run dev:plan -- validate"
       ],
-      "why": "Plan snapshots under .plan/ and their read-only CLI, pure layer, and SQLite store under tools/plan/ form one tooling surface; its guard tests prove schema, checksum, board mapping, event validation, store consistency, and CLI exit codes."
+      "why": "Plan snapshots under .plan/ and their CLI, pure layer, and SQLite store under tools/plan/ form one tooling surface; its guard tests prove schema, checksum, board mapping, event validation, store consistency, CLI exit codes, branch direction, snapshot rules, and pre-push bases."
     }
   ],
   "checks": [

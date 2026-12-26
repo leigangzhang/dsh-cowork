@@ -1,26 +1,132 @@
 #!/usr/bin/env bash
-# Local pre-push gate: run the fast gate aggregate against this branch's base.
+# Local pre-push gate: run the fast gate aggregate against each pushed branch's base.
 #
 # Hooks are a speed aid, not the authority: CI (`pr-gate`, covering `static`, `unit`, and `heavy`) decides
 # whether a change may merge. A hook that cannot pass honestly is a gate defect;
 # fix the change instead of bypassing with --no-verify.
 #
-# git writes the refs being pushed to stdin. Drain them so a push is never
-# blocked on an unread pipe, but never read from an interactive terminal.
+# git writes the refs being pushed to stdin as `<local ref> <local sha> <remote ref> <remote sha>`.
+# task/<KEY>-* and sync/<KEY>-* compare against the unique origin/plan/<KEY>-*; plan/* compares against
+# origin/main; other branches keep the upstream-or-origin/main behavior. Branch deletions are skipped.
 set -euo pipefail
 
+ZERO_SHA='0000000000000000000000000000000000000000'
+ref_lines=()
+
 if [ ! -t 0 ]; then
-  cat > /dev/null || true
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [ -n "$line" ]; then
+      ref_lines+=("$line")
+    fi
+  done
 fi
 
-upstream="$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)"
-if [ -z "$upstream" ]; then
-  upstream="origin/main"
-fi
-if ! git rev-parse --verify --quiet "${upstream}^{commit}" > /dev/null; then
-  echo "pre-push: cannot resolve base ref '${upstream}'; fetch it or set an upstream with git branch --set-upstream-to." >&2
-  exit 1
+current_upstream_base() {
+  local upstream
+  upstream="$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)"
+  if [ -z "$upstream" ]; then
+    upstream="origin/main"
+  fi
+  printf '%s\n' "$upstream"
+}
+
+resolve_base_for_branch() {
+  local branch="$1"
+  local base
+  case "$branch" in
+    task/*|sync/*)
+      local rest="${branch#*/}"
+      if [[ "$rest" == *-* ]]; then
+        local key="${rest%%-*}"
+        if [[ "$key" =~ ^[A-Za-z0-9_]+$ ]]; then
+          local matches=()
+          local ref
+          while IFS= read -r ref; do
+            if [ -n "$ref" ]; then
+              matches+=("$ref")
+            fi
+          done < <(git for-each-ref --format='%(refname:short)' refs/remotes/origin/plan 2>/dev/null || true)
+          local found=()
+          for ref in "${matches[@]}"; do
+            case "$ref" in
+              "origin/plan/${key}-"*)
+                found+=("$ref")
+                ;;
+            esac
+          done
+          if [ "${#found[@]}" -eq 0 ]; then
+            echo "pre-push: no origin/plan/${key}-* branch matches ${branch}; run git fetch origin and retry." >&2
+            return 1
+          fi
+          if [ "${#found[@]}" -gt 1 ]; then
+            echo "pre-push: multiple origin/plan/${key}-* branches match ${branch}: ${found[*]}; run git fetch origin and retry." >&2
+            return 1
+          fi
+          base="${found[0]}"
+          if ! git rev-parse --verify --quiet "${base}^{commit}" > /dev/null; then
+            echo "pre-push: cannot resolve base ref '${base}'; run git fetch origin." >&2
+            return 1
+          fi
+          printf '%s\n' "$base"
+          return 0
+        fi
+      fi
+      ;;
+    plan/*)
+      base="origin/main"
+      if ! git rev-parse --verify --quiet "${base}^{commit}" > /dev/null; then
+        echo "pre-push: cannot resolve base ref '${base}'; run git fetch origin." >&2
+        return 1
+      fi
+      printf '%s\n' "$base"
+      return 0
+      ;;
+  esac
+  base="$(current_upstream_base)"
+  if ! git rev-parse --verify --quiet "${base}^{commit}" > /dev/null; then
+    echo "pre-push: cannot resolve base ref '${base}'; fetch it or set an upstream with git branch --set-upstream-to." >&2
+    return 1
+  fi
+  printf '%s\n' "$base"
+}
+
+run_for_base() {
+  local base="$1"
+  echo "pre-push: npm run gates -- quick --affected --base ${base}"
+  npm run gates -- quick --affected --base "${base}"
+}
+
+if [ "${#ref_lines[@]}" -eq 0 ]; then
+  if ! base="$(resolve_base_for_branch '')"; then
+    exit 1
+  fi
+  run_for_base "$base"
+  exit 0
 fi
 
-echo "pre-push: npm run gates -- quick --affected --base ${upstream}"
-npm run gates -- quick --affected --base "${upstream}"
+for line in "${ref_lines[@]}"; do
+  local_ref=''
+  local_sha=''
+  remote_ref=''
+  remote_sha=''
+  extra=''
+  read -r local_ref local_sha remote_ref remote_sha extra <<< "$line" || true
+  if [ -n "$extra" ] || [ -z "$local_ref" ] || [ -z "$local_sha" ] || [ -z "$remote_ref" ] || [ -z "$remote_sha" ]; then
+    echo "pre-push: malformed ref line from git; run git push directly or update git." >&2
+    exit 1
+  fi
+  # A deletion sends `(delete)` and the zero local sha; it has nothing to check.
+  if [ "$local_ref" = "(delete)" ] || [ "$local_sha" = "$ZERO_SHA" ]; then
+    continue
+  fi
+  branch=''
+  case "$remote_ref" in
+    refs/heads/*)
+      branch="${remote_ref#refs/heads/}"
+      ;;
+  esac
+  if ! base="$(resolve_base_for_branch "$branch")"; then
+    exit 1
+  fi
+  run_for_base "$base"
+done
