@@ -28,6 +28,8 @@ const FIELD_NAMES = [
 const SENSITIVITY_NAMES = ['low', 'high']
 const RESOURCE_NAMES = ['heavy', 'live', 'record', 'visual']
 const IMAGE_DIGEST = /^sha256:[0-9a-f]{64}$/u
+const IMAGE_SERVICES = ['api', 'bot', 'web', 'worker', 'postgres', 'rustfs']
+const IMAGE_SERVICE_FIELDS = new Set(['service', 'repository', 'tag', 'digest'])
 
 function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -212,22 +214,47 @@ function checkApprover(mapping, issues) {
   }
 }
 
+function checkImageDigest(entry, path, issues) {
+  if (Object.hasOwn(entry, 'digest') && (typeof entry.digest !== 'string' || !IMAGE_DIGEST.test(entry.digest))) {
+    pushIssue(issues, 'error', 'invalid_value', `${path}.digest`, 'expected sha256:<64 lowercase hex>')
+  }
+}
+function checkServiceName(entry, path, seen, issues) {
+  const name = entry.service
+  if (typeof name !== 'string' || name.trim() === '') return pushIssue(issues, 'error', 'invalid_value', `${path}.service`, 'expected a non-empty string')
+  if (!IMAGE_SERVICES.includes(name)) return pushIssue(issues, 'error', 'unknown_service', `${path}.service`, `unknown service: ${boundedQuote(name)}`)
+  if (seen.has(name)) return pushIssue(issues, 'error', 'duplicate_service', `${path}.service`, `duplicate service: ${name}`)
+  seen.add(name)
+}
+function checkServiceText(entry, field, path, issues) {
+  if (Object.hasOwn(entry, field) && (typeof entry[field] !== 'string' || entry[field].trim() === '')) {
+    pushIssue(issues, 'error', 'invalid_value', `${path}.${field}`, 'expected a non-empty string')
+  }
+}
+function checkImageService(entry, index, seen, issues) {
+  const path = `$.image.services[${index}]`
+  if (!isPlainObject(entry)) return pushIssue(issues, 'error', 'invalid_type', path, 'expected an object')
+  checkUnknownKeys(entry, IMAGE_SERVICE_FIELDS, path, issues)
+  for (const field of IMAGE_SERVICE_FIELDS) requireField(entry, field, path, issues)
+  if (Object.hasOwn(entry, 'service')) checkServiceName(entry, path, seen, issues)
+  checkServiceText(entry, 'repository', path, issues)
+  checkServiceText(entry, 'tag', path, issues)
+  checkImageDigest(entry, path, issues)
+}
+function checkImageServices(services, issues) {
+  if (!Array.isArray(services)) return pushIssue(issues, 'error', 'invalid_type', '$.image.services', 'expected an array')
+  const seen = new Set()
+  for (const [index, entry] of services.entries()) checkImageService(entry, index, seen, issues)
+  for (const name of IMAGE_SERVICES) {
+    if (!seen.has(name)) pushIssue(issues, 'error', 'missing_service', '$.image.services', `missing service: ${name}`)
+  }
+}
 function checkImage(mapping, issues) {
   if (!requireField(mapping, 'image', '$', issues)) return
   const image = mapping.image
-  if (!isPlainObject(image)) {
-    pushIssue(issues, 'error', 'invalid_type', '$.image', 'expected an object')
-    return
-  }
-  checkUnknownKeys(image, new Set(['digest']), '$.image', issues)
-  if (!requireField(image, 'digest', '$.image', issues)) return
-  if (image.digest === null) {
-    pushIssue(issues, 'warning', 'unset_value', '$.image.digest', 'image digest is not set')
-    return
-  }
-  if (typeof image.digest !== 'string' || !IMAGE_DIGEST.test(image.digest)) {
-    pushIssue(issues, 'error', 'invalid_value', '$.image.digest', 'expected sha256:<64 lowercase hex>')
-  }
+  if (!isPlainObject(image)) return pushIssue(issues, 'error', 'invalid_type', '$.image', 'expected an object')
+  checkUnknownKeys(image, new Set(['services']), '$.image', issues)
+  if (requireField(image, 'services', '$.image', issues)) checkImageServices(image.services, issues)
 }
 
 /**

@@ -54,7 +54,6 @@ test('mapping: default file is valid with null-value warnings only', () => {
     ['warning', 'unset_value', '$.options.resources.record'],
     ['warning', 'unset_value', '$.options.resources.visual'],
     ['warning', 'unset_value', '$.approverUserId'],
-    ['warning', 'unset_value', '$.image.digest'],
   ])
   assert.equal(loadMapping(MAPPING_PATH).ok, true)
 })
@@ -72,7 +71,20 @@ test('mapping: each invalid shape has a red counterpart', () => {
     ['option id bad', (m) => { m.options.sensitivity.high = 'x' }, 'invalid_value'],
     ['resource unknown', (m) => { m.options.resources.other = 1 }, 'unknown_field'],
     ['approver id blank', (m) => { m.approverUserId = ' ' }, 'invalid_value'],
-    ['image digest blank', (m) => { m.image.digest = ' ' }, 'invalid_value'],
+    ['image missing', (m) => { delete m.image }, 'missing_field'],
+    ['image services missing', (m) => { delete m.image.services }, 'missing_field'],
+    ['image services not array', (m) => { m.image.services = {} }, 'invalid_type'],
+    ['image service not object', (m) => { m.image.services[0] = null }, 'invalid_type'],
+    ['image service field missing', (m) => { delete m.image.services[0].digest }, 'missing_field'],
+    ['image service digest null', (m) => { m.image.services[0].digest = null }, 'invalid_value'],
+    ['image service digest bad', (m) => { m.image.services[0].digest = 'sha256:ABCD' }, 'invalid_value'],
+    ['image service digest uppercase', (m) => { m.image.services[0].digest = m.image.services[0].digest.toUpperCase() }, 'invalid_value'],
+    ['image service duplicate', (m) => { m.image.services.push(structuredClone(m.image.services[0])) }, 'duplicate_service'],
+    ['image service missing', (m) => { m.image.services = m.image.services.filter((s) => s.service !== 'rustfs') }, 'missing_service'],
+    ['image service unknown', (m) => { m.image.services.push({ ...m.image.services[0], service: 'other' }) }, 'unknown_service'],
+    ['image service repo blank', (m) => { m.image.services[0].repository = ' ' }, 'invalid_value'],
+    ['image service tag blank', (m) => { m.image.services[0].tag = '' }, 'invalid_value'],
+    ['image service extra field', (m) => { m.image.services[0].extra = 1 }, 'unknown_field'],
     ['extra project key', (m) => { m.project.extra = 1 }, 'unknown_field'],
     ['duplicate project field ids', (m) => { m.fields.pr = m.fields.branch }, 'duplicate_id'],
   ]
