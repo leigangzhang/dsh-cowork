@@ -1,6 +1,6 @@
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFile, spawn, spawnSync } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -13,6 +13,7 @@ import {
 } from '../../tools/gates/process.mjs'
 import { CLEANUP_FORCE_EXIT_MS, SHUTDOWN_TIMEOUT_MS } from '../../scripts/lib/dsh-host-session.mjs'
 import { CLEANUP_GRACE_MARGIN_MS, cleanupGraceMs } from '../../tools/gates/process.mjs'
+import { TEST_PGID, assertSafePid, killIfAlive } from '../support/fixture-process.mjs'
 
 /**
  * Per-gate timeout behavior of `tools/gates/scheduler.mjs`.
@@ -114,22 +115,6 @@ async function fixture(name, source) {
   return path
 }
 
-function parseTestPgid(result) {
-  const text = result?.status === 0 && typeof result.stdout === 'string' ? result.stdout.trim() : ''
-  const match = /^(\d+)$/u.exec(text)
-  const pgid = match ? Number(match[1]) : Number.NaN
-  return Number.isSafeInteger(pgid) && pgid > 1 ? pgid : undefined
-}
-
-const TEST_PGID = parseTestPgid(spawnSync('ps', ['-o', 'pgid=', '-p', String(process.pid)], { encoding: 'utf8' }))
-const assertSafePid = (pid, label = 'PID') => {
-  assert.ok(Number.isSafeInteger(pid) && pid > 1, `${label} must be a positive integer greater than 1, got ${String(pid)}`)
-  assert.ok(pid !== process.pid, `${label} ${String(pid)} must not be the test process pid`)
-  if (TEST_PGID !== undefined) {
-    assert.ok(pid !== TEST_PGID, `${label} ${String(pid)} must not be the test process group id`)
-  }
-  return pid
-}
 async function readPidFile(path, label = 'PID') {
   return assertSafePid(Number((await readFile(path, 'utf8')).trim()), label)
 }
@@ -148,34 +133,6 @@ async function waitUntilGone(pid, timeoutMs = 3000) {
     await new Promise((resolveWait) => setTimeout(resolveWait, 25))
   }
   return !isAlive(pid)
-}
-
-function pidForCleanupAlive(pid) {
-  try {
-    process.kill(pid, 0)
-  } catch (error) {
-    if (error?.code === 'ESRCH') return false
-    if (error?.code === 'EPERM') return true
-    throw error
-  }
-  // A zombie leader's group probe returns EPERM on macOS; it cannot be signalled.
-  try {
-    process.kill(-pid, 0)
-    return true
-  } catch (error) {
-    return error?.code !== 'EPERM'
-  }
-}
-
-async function killIfAlive(pid) {
-  const safePid = assertSafePid(pid, 'fixture PID')
-  if (!pidForCleanupAlive(safePid)) return
-  if (TEST_PGID === undefined) {
-    assert.fail(`cannot verify the process group for live fixture PID ${String(safePid)}: ps query failed`)
-  }
-  for (const target of [-safePid, safePid]) {
-    try { process.kill(target, 'SIGKILL') } catch { /* already exited */ }
-  }
 }
 
 /** Kill a fixture's gate process group and its recorded child, if either remains. */

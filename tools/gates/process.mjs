@@ -218,7 +218,7 @@ export function startGate(ctx, gate, beforeSpawn = () => {}) {
   const entry = {
     gate, child, startedAtMs, commandLine, interrupted: false, timedOut: false,
     terminationStarted: false, terminationEscalated: false, cleanupStarted: false,
-    cleanupComplete: false, cleanupFailed: false, groupActive: true,
+    cleanupComplete: false, cleanupFailed: false, groupActive: true, exitCheckPending: false,
     enumerationFailed: false, enumerationWarned: false, residualCount: 0, closeInfo: undefined,
     errorResult: undefined, timeoutHandle: undefined, terminationFallbackHandle: undefined,
     exitInfo: undefined, result: undefined, capture, logPath,
@@ -248,6 +248,7 @@ function maybeSettleEntry(entry) {
     return
   }
   if (entry.closeInfo === undefined) return
+  if (entry.exitCheckPending) return
   if (entry.cleanupStarted && !entry.cleanupComplete) return
   entry.result = entry.closeInfo
   entry.resolveSettled?.()
@@ -269,8 +270,8 @@ function noteChildExit(ctx, entry, code, signal) {
   armTerminationFallback(ctx, entry)
   const residues = liveDescendantRows(ctx, entry)
   if (entry.groupActive || residues.length > 0) {
-    entry.residualCount = Math.max(residues.length, entry.groupActive ? 1 : 0)
-    startCleanup(ctx, entry, true)
+    entry.exitCheckPending = true
+    trackTermination(ctx, checkNormalExit(ctx, entry))
   } else {
     clearPipeFallback(entry)
     entry.cleanupComplete = true
@@ -278,6 +279,53 @@ function noteChildExit(ctx, entry, code, signal) {
     ctx.processTree?.removeGate(entry.gate.id)
   }
   maybeSettleEntry(entry)
+}
+
+/** Recheck a normal exit after a short drain window, then clean only live residuals. */
+function entryClosedOrCleaned(entry) {
+  return entry.result !== undefined || entry.cleanupStarted || !entry.exitCheckPending
+}
+
+function finishNormalExit(ctx, entry) {
+  clearPipeFallback(entry)
+  entry.cleanupComplete = true
+  entry.groupActive = false
+  ctx.processTree?.removeGate(entry.gate.id)
+}
+
+async function checkNormalExit(ctx, entry) {
+  await delay(STOP_POLL_MS)
+  if (entryClosedOrCleaned(entry)) return
+  const state = await liveAfterNormalExit(ctx, entry)
+  if (entryClosedOrCleaned(entry)) return
+  entry.exitCheckPending = false
+  if (state.group || state.descendants > 0) {
+    entry.residualCount = Math.max(state.descendants, state.group ? 1 : 0)
+    startCleanup(ctx, entry, true)
+  } else {
+    finishNormalExit(ctx, entry)
+  }
+  maybeSettleEntry(entry)
+}
+
+/**
+ * Fresh enumeration is authoritative for normal-exit group liveness: a group
+ * holding only zombies is empty. Without enumeration, use the group probe and
+ * cached descendants as before.
+ */
+async function liveAfterNormalExit(ctx, entry) {
+  const pid = entry.child.pid
+  if (ctx.processTree === undefined) {
+    return { group: processGroupAlive(pid), descendants: liveDescendantRows(ctx, entry).length }
+  }
+  try {
+    const rows = await ctx.processTree.refresh()
+    const group = rows.some((row) => row.pgid === pid && !(typeof row.stat === 'string' && row.stat.startsWith('Z')))
+    return { group, descendants: liveDescendantRows(ctx, entry).length }
+  } catch (error) {
+    warnEnumeration(ctx, entry, `process tree enumeration failed after exit: ${error instanceof Error ? error.message : String(error)}`)
+    return { group: processGroupAlive(pid), descendants: liveDescendantRows(ctx, entry).length }
+  }
 }
 
 /** Record the child close event and settle when cleanup permits. */
@@ -337,6 +385,14 @@ function armTerminationFallback(ctx, entry) {
   if (entry.terminationFallbackHandle !== undefined) return
   entry.terminationFallbackHandle = setTimeout(() => {
     entry.terminationFallbackHandle = undefined
+    if (entry.exitCheckPending) {
+      entry.exitCheckPending = false
+      if (entry.result === undefined && !entry.cleanupStarted) {
+        const count = liveDescendantRows(ctx, entry).length
+        entry.residualCount = Math.max(count, entry.groupActive ? 1 : 0)
+        startCleanup(ctx, entry, true)
+      }
+    }
     if (entry.closeInfo === undefined) {
       if (entry.exitInfo === undefined && !processGroupAlive(entry.child.pid)) {
         entry.exitInfo = { code: entry.child.exitCode, signal: entry.child.signalCode }

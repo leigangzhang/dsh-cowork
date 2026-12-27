@@ -78,20 +78,12 @@ export function writeRunLedger(ctx) {
     ledgerPath,
     exitCode: ledger.summary.verdict === 'passed' && !signal ? 0 : 1,
   }
-  ctx.persistedLedgerResult = result
   return result
 }
 
 /** Build and write the run ledger, then return it with the verdict exit code. */
 export function finalizeRun(ctx) {
-  if (ctx.persistedLedgerResult === undefined) return writeRunLedger(ctx)
-  const result = ctx.persistedLedgerResult
-  if (result.exitCode === 0 && typeof ctx.signalReceived === 'string' && ctx.signalReceived !== '') {
-    const signaled = { ...result, exitCode: 1 }
-    ctx.persistedLedgerResult = signaled
-    return signaled
-  }
-  return result
+  return writeRunLedger(ctx)
 }
 
 /**

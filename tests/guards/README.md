@@ -5,7 +5,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | Guard | What it proves |
 |---|---|
 | [architecture.test.mjs](architecture.test.mjs) | Source relative imports resolve and the layer/import directions hold. |
-| [base-recheck.test.mjs](base-recheck.test.mjs) | Open non-draft PRs relabel recheck after main advances. |
+| [base-recheck.test.mjs](base-recheck.test.mjs) | Open non-draft PRs remove and re-add recheck after main advances. |
 | [budget-lane.test.mjs](budget-lane.test.mjs) | Budget-lane percentiles and failing summaries follow their contract. |
 | [browser-cleanup.test.mjs](browser-cleanup.test.mjs) | Browser-panel failures and signals close browser and host groups. |
 | [change-scope.test.mjs](change-scope.test.mjs) | Change-scope separates path states and fails closed for an unknown base. |
@@ -17,12 +17,12 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [clean-check.test.mjs](clean-check.test.mjs) | The clean copy lists tracked files and runs conventions without runtime data. |
 | [closeout-verify.test.mjs](closeout-verify.test.mjs) | Closeout records reproduce from sources and bind their head. |
 | [code-health-gate.test.mjs](code-health-gate.test.mjs) | The gate graph schedules code-health as a report-only lane. |
-| [coverage-floors.test.mjs](coverage-floors.test.mjs) | Browser floor entries and debt records satisfy their schema. |
+| [coverage-floors.test.mjs](coverage-floors.test.mjs) | Browser floor entries and debt records satisfy schema. |
 | [coverage-gaps.test.mjs](coverage-gaps.test.mjs) | Browser coverage floors accept complete sets and reject gaps. |
 | [coverage-istanbul.test.mjs](coverage-istanbul.test.mjs) | LCOV converts to Istanbul statements and function ranges. |
 | [coverage-policy.test.mjs](coverage-policy.test.mjs) | Test discovery and coverage ownership stay on declared paths. |
 | [dev-gate.test.mjs](dev-gate.test.mjs) | Config defaults keep dev routes and superAgent off. |
-| [e2e-coverage.test.mjs](e2e-coverage.test.mjs) | The E2E matrix and live catalog stay complete. |
+| [e2e-coverage.test.mjs](e2e-coverage.test.mjs) | E2E matrix and live catalog stay complete. |
 | [evidence-compose.test.mjs](evidence-compose.test.mjs) | Release evidence composes from lanes and refuses failures. |
 | [evidence-gate.test.mjs](evidence-gate.test.mjs) | Committed release evidence matches the catalog structure. |
 | [fallow-gate.test.mjs](fallow-gate.test.mjs) | The fallow gate accepts clean ranges and blocks introduced findings. |
@@ -87,7 +87,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [typecheck-policy.test.mjs](typecheck-policy.test.mjs) | Both TypeScript configs keep the noUnused flags. |
 | [ui-style.test.mjs](ui-style.test.mjs) | Style-module scope and raw-color rules reject violations. |
 | [ui-system-boundary.test.mjs](ui-system-boundary.test.mjs) | UI rules stay host-neutral except the product-facts reference. |
-| [verdict-marker.test.mjs](verdict-marker.test.mjs) | The v2 review marker parses back to the reviewed identity and merge base. |
+| [verdict-marker.test.mjs](verdict-marker.test.mjs) | The v2 review marker parses to the reviewed identity and merge base. |
 | [workflow.test.mjs](workflow.test.mjs) | The workflow manifest shape, surface evidence, and PR-description ownership hold. |
 | [visual-lane.mjs](visual-lane.mjs) | The shared visual-lane wiring helper used by its test and the conventions self-test. |
 | [visual-lane.test.mjs](visual-lane.test.mjs) | The visual lane wiring and tolerance stay pinned. |

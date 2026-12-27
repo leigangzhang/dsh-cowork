@@ -1,7 +1,7 @@
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { createProcessTree } from '../../tools/gates/process-tree.mjs'
 import { finalizeRun } from '../../tools/gates/finalize.mjs'
 import { runGates } from '../../tools/gates/scheduler.mjs'
+import { assertSafePid, killIfAlive, parseTestPgid } from '../support/fixture-process.mjs'
 
 /**
  * Runner signal handling, normal-exit residual cleanup, process-tree safety
@@ -65,13 +66,6 @@ async function fixture(name, source) {
   return path
 }
 
-function assertSafePid(pid, label = 'fixture PID') {
-  assert.ok(Number.isSafeInteger(pid) && pid > 1, `${label} ${String(pid)} must be a safe positive pid`)
-  assert.ok(pid !== process.pid, `${label} ${String(pid)} must not be the test process pid`)
-  assert.ok(pid !== process.ppid, `${label} ${String(pid)} must not be the test parent pid`)
-  return pid
-}
-
 async function readPidFile(path, label = 'PID') {
   return assertSafePid(Number((await readFile(path, 'utf8')).trim()), label)
 }
@@ -101,7 +95,7 @@ async function killFixture(pidFile, childPid) {
   const gatePid = await readOptionalPidFile(`${pidFile}.gate`, 'fixture gate PID')
   for (const pid of [gatePid, childPid]) {
     if (pid === undefined) continue
-    try { process.kill(assertSafePid(pid), 'SIGKILL') } catch { /* already exited */ }
+    await killIfAlive(pid)
   }
 }
 
@@ -190,6 +184,16 @@ const graph = { gates: [gate], modes: { quick: ['g'] }, resources: { host: 1, li
 const env = { ...process.env, DSH_HEAVY_LOCK: process.env.LOCK_PATH, PID_FILE: process.env.PID_FILE }
 delete env.DSH_HEAVY_LOCK_HELD
 delete env.GITHUB_STEP_SUMMARY
+${extra.realProcessTree ? `
+function reportSample(sampleRows) {
+  try {
+    const childPid = Number(readFileSync(process.env.PID_FILE, 'utf8').trim())
+    if (Number.isSafeInteger(childPid) && childPid > 1 && sampleRows.some((row) => row.pid === childPid && !(typeof row.stat === 'string' && row.stat.startsWith('Z')))) {
+      process.send?.({ sampled: true, childPid })
+    }
+  } catch { /* gate PID files are not written yet */ }
+}
+` : ''}
 ${extra.triggerExit ? `
 const triggerTimer = setInterval(() => {
   if (!existsSync(process.env.TRIGGER_FILE)) return
@@ -203,7 +207,7 @@ const result = await runGates({
   ledgerDir: process.env.LEDGER_DIR,
   timeoutKillGraceMs: Number(process.env.GRACE_MS ?? '600'),
   timeoutExitFallbackMs: Number(process.env.FALLBACK_MS ?? '1000'),
-  processTreeOptions: { pollMs: 20, enumerate: async () => rows(), enumerateSync: () => rows() },
+  processTreeOptions: ${extra.realProcessTree ? '{ pollMs: 20, onSample: reportSample }' : '{ pollMs: 20, enumerate: async () => rows(), enumerateSync: () => rows() }'},
   env,
   log: (line) => console.error(line),
 })
@@ -250,11 +254,11 @@ async function spawnRunner(dir, options = {}) {
   const args = options.useWrapper ? [lockScript, '--', node, gateScript] : [gateScript]
   const runnerUrl = new URL('../../tools/gates/scheduler.mjs', import.meta.url).href
   const childScript = join(dir, 'runner.mjs')
-  await writeFile(childScript, runnerSource(runnerUrl, { triggerExit: options.triggerExit }), 'utf8')
+  await writeFile(childScript, runnerSource(runnerUrl, { triggerExit: options.triggerExit, realProcessTree: options.realProcessTree === true }), 'utf8')
   const child = spawn(node, [childScript], {
     cwd: repo,
     env: cleanEnv(runnerEnv(dir, paths, options, args)),
-    stdio: ['ignore', 'ignore', 'pipe'],
+    stdio: options.ipc ? ['ignore', 'ignore', 'pipe', 'ipc'] : ['ignore', 'ignore', 'pipe'],
   })
   let stderr = ''
   const waiters = new Set()
@@ -286,6 +290,17 @@ async function waitGateStarted(pidFile, lockPath, runner, expectLock = true) {
   }
   assert.equal(existsSync(pidFile), true, `gate did not start: ${runner.stderr()}`)
   if (expectLock) assert.equal(existsSync(lockPath), true, `machine lock was not taken: ${runner.stderr()}`)
+}
+
+function waitForRunnerSample(runner, timeoutMs = 5_000) {
+  return withDeadline(new Promise((resolveSample) => {
+    const onMessage = (message) => {
+      if (message?.sampled !== true) return
+      runner.child.off('message', onMessage)
+      resolveSample(message)
+    }
+    runner.child.on('message', onMessage)
+  }), timeoutMs, 'runner did not report a default-ps process-tree sample')
 }
 
 function gateFixture({ message = null, ignoreTerm = false, childSource, childOptions, exitAfter = null }) {
@@ -364,6 +379,37 @@ test('a second signal forces exit with the signal code well before the cleanup g
   }
 })
 
+test('a second signal with default ps enumeration forces exit and reclaims the detached grandchild', { timeout: 20_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gate-real-ps-second-'))
+  const script = await fixture('real-ps-second-signal-gate.mjs', DETACHED_STUBBORN_GATE)
+  const runner = await spawnRunner(dir, {
+    gateScript: script, useWrapper: false, resource: '', graceMs: 5_000,
+    detachedChild: true, realProcessTree: true, ipc: true,
+  })
+  let grandchildPid
+  const sampled = waitForRunnerSample(runner)
+  try {
+    await waitGateStarted(runner.pidFile, runner.lockPath, runner, false)
+    const message = await sampled
+    runner.child.kill('SIGTERM')
+    await runner.waitForLog(/SIGNAL SIGTERM: terminating running gates/u)
+    const forcedAt = Date.now()
+    runner.child.kill('SIGTERM')
+    const result = await waitChildClose(runner.child, 5_000)
+    const elapsed = Date.now() - forcedAt
+    assert.equal(result.code, 143, `expected forced exit code 143, got ${String(result.code)}`)
+    assert.match(runner.stderr(), /SIGNAL SIGTERM: forcing exit/u)
+    assert.ok(elapsed < 2_000, `default-ps forced exit took ${String(elapsed)}ms, not clearly shorter than the 5000ms grace`)
+    grandchildPid = await readPidFile(runner.pidFile, 'detached grandchild PID')
+    const gatePid = await readPidFile(`${runner.pidFile}.gate`, 'gate leader PID')
+    assert.equal(grandchildPid, message.childPid)
+    assert.equal(await waitUntilGone(grandchildPid), true, 'detached grandchild survived default-ps forced exit')
+    assert.equal(await waitUntilGone(gatePid), true, 'gate leader survived default-ps forced exit')
+  } finally {
+    await cleanupRunner(dir, runner, grandchildPid)
+  }
+})
+
 test('signal cleanup reclaims a detached grandchild outside the gate group', { timeout: 15_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gate-runner-detached-signal-'))
   const script = await fixture('detached-signal-gate.mjs', DETACHED_STUBBORN_GATE)
@@ -407,6 +453,46 @@ test('timeout cleanup reclaims a detached grandchild outside the gate group', { 
   }
 })
 
+test('default ps enumeration reclaims a timeout detached grandchild sampled before the timeout', { timeout: 20_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gate-real-ps-timeout-'))
+  const pidFile = join(dir, 'grandchild.pid')
+  const script = await fixture('real-ps-timeout-gate.mjs', DETACHED_STUBBORN_GATE)
+  let grandchildPid
+  try {
+    const graph = graphOf([gate('g', { args: [script], timeoutMs: 2_000, env: { PID_FILE: pidFile } })], { quick: ['g'] })
+    const logs = []
+    let resolveSample
+    const sampled = new Promise((resolve) => { resolveSample = resolve })
+    const running = runGates({
+      graph, mode: 'quick', cwd: repo, base: 'HEAD', failFast: false,
+      timeoutKillGraceMs: 150, timeoutExitFallbackMs: 500,
+      processTreeOptions: {
+        pollMs: 20,
+        onSample: (rows) => {
+          try {
+            const childPid = Number(readFileSync(pidFile, 'utf8').trim())
+            if (Number.isSafeInteger(childPid) && childPid > 1 && rows.some((row) => row.pid === childPid && !(typeof row.stat === 'string' && row.stat.startsWith('Z')))) resolveSample(childPid)
+          } catch { /* gate PID files are not written yet */ }
+        },
+      },
+      env: cleanEnv({ PID_FILE: pidFile }), log: (line) => logs.push(line),
+    })
+    const sampledPid = await withDeadline(sampled, 5_000, 'default ps enumeration did not sample the detached grandchild')
+    const result = await running
+    grandchildPid = await readPidFile(pidFile, 'detached grandchild PID')
+    assert.equal(sampledPid, grandchildPid)
+    assert.equal(result.exitCode, 1)
+    const gateRecord = result.ledger.gates.find((entry) => entry.id === 'g')
+    assert.equal(gateRecord.state, 'failed')
+    assert.equal(gateRecord.skipReason, 'timeout after 2000ms')
+    assert.equal(await waitUntilGone(grandchildPid), true, 'detached grandchild survived default-ps timeout cleanup')
+    assert.match(logs.join('\n'), /^TIMEOUT g after 2000ms$/mu)
+  } finally {
+    await killFixture(pidFile, grandchildPid)
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('normal exit cleans a residual same-group child before settling and logs a warning', { timeout: 15_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gate-normal-residual-'))
   const pidFile = join(dir, 'child.pid')
@@ -427,6 +513,60 @@ test('normal exit cleans a residual same-group child before settling and logs a 
     assert.match(logs.join('\n'), /WARN g: cleaned 1 residual process group or descendant/u)
   } finally {
     await killFixture(pidFile, childPid)
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('normal exit treats a zombie-only group as empty and logs no cleanup warning', { timeout: 15_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gate-normal-zombie-'))
+  const pidFile = join(dir, 'child.pid')
+  const triggerFile = join(dir, 'sampled')
+  const helper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+  const gateScript = await fixture('normal-zombie-gate.mjs', `
+import { existsSync, writeFileSync } from 'node:fs'
+import { setTimeout as wait } from 'node:timers/promises'
+const gatePid = process.pid
+writeFileSync(process.env.PID_FILE + '.gate', String(gatePid))
+writeFileSync(process.env.PID_FILE, String(process.env.HELPER_PID))
+while (!existsSync(process.env.TRIGGER_FILE)) await wait(10)
+`)
+  try {
+    const rows = () => {
+      const gatePid = Number(readFileSync(`${pidFile}.gate`, 'utf8').trim())
+      const helperPid = Number(readFileSync(pidFile, 'utf8').trim())
+      let gateAlive = true
+      try { process.kill(gatePid, 0) } catch { gateAlive = false }
+      const stat = gateAlive ? 'S' : 'Z'
+      return [
+        { pid: process.pid, ppid: process.ppid, pgid: process.pid, stat: 'S', startTime: 'fixture-runner' },
+        { pid: gatePid, ppid: process.pid, pgid: gatePid, stat, startTime: 'fixture-leader' },
+        { pid: helperPid, ppid: gatePid, pgid: gatePid, stat, startTime: 'fixture-child' },
+      ]
+    }
+    let sampled = false
+    const graph = graphOf([gate('g', { args: [gateScript], env: { PID_FILE: pidFile, HELPER_PID: String(helper.pid), TRIGGER_FILE: triggerFile } })], { quick: ['g'] })
+    const logs = []
+    const result = await withDeadline(runGates({
+      graph, mode: 'quick', cwd: repo, base: 'HEAD', failFast: false,
+      processTreeOptions: {
+        pollMs: 20,
+        enumerate: async () => rows(),
+        enumerateSync: () => rows(),
+        onSample: (sampleRows) => {
+          if (sampled) return
+          if (!sampleRows.some((row) => row.pid === helper.pid && row.stat === 'S')) return
+          sampled = true
+          writeFileSync(triggerFile, 'sampled')
+        },
+      },
+      env: cleanEnv({ PID_FILE: pidFile }), log: (line) => logs.push(line),
+    }), 5_000, 'runner waited on a zombie-only group')
+    assert.equal(sampled, true, 'the process tree never sampled the live child before exit')
+    assert.equal(result.ledger.gates.find((entry) => entry.id === 'g').state, 'passed')
+    assert.doesNotMatch(logs.join('\n'), /WARN g: cleaned/u)
+  } finally {
+    helper.kill('SIGKILL')
+    await new Promise((resolveClose) => helper.once('close', resolveClose))
     await rm(dir, { recursive: true, force: true })
   }
 })
@@ -556,25 +696,42 @@ test('cleanup is bounded and fails the gate when a detached grandchild cannot be
   }
 })
 
-test('F19: ps query failures yield no process-group id and never fall back to the test pid', () => {
-  const parse = (result) => {
-    const text = result?.status === 0 && typeof result.stdout === 'string' ? result.stdout.trim() : ''
-    const match = /^(\d+)$/u.exec(text)
-    const pgid = match ? Number(match[1]) : Number.NaN
-    return Number.isSafeInteger(pgid) && pgid > 1 ? pgid : undefined
+test('F19: failed PGID queries never signal a live target and return cleanly for an exited one', async () => {
+  assert.equal(parseTestPgid(null), undefined)
+  assert.equal(parseTestPgid({ error: new Error('Operation not permitted') }), undefined)
+  assert.equal(parseTestPgid({ status: 1, stdout: '', stderr: 'denied' }), undefined)
+  assert.equal(parseTestPgid({ status: 0, stdout: '   \n' }), undefined)
+  assert.equal(parseTestPgid({ status: 0, stdout: 'not-a-number' }), undefined)
+  assert.equal(parseTestPgid({ status: 0, stdout: '0' }), undefined)
+  assert.equal(parseTestPgid({ status: 0, stdout: '1' }), undefined)
+  assert.equal(parseTestPgid({ status: 0, stdout: '4242\n' }), 4242)
+  const failedPgid = parseTestPgid({ status: 1, stdout: '', stderr: 'denied' })
+  const pid = 424_253
+  const signals = []
+  const liveKill = (target, signal) => {
+    if (signal === 0) {
+      if (target === pid) return true
+      const error = new Error('no group')
+      error.code = 'ESRCH'
+      throw error
+    }
+    signals.push([target, signal])
   }
-  const source = readFileSync(resolve(root, 'tests/guards/gate-timeout.test.mjs'), 'utf8')
-  assert.match(source, /const TEST_PGID = parseTestPgid\(spawnSync\('ps'/u)
-  assert.doesNotMatch(source, /TEST_PGID\s*(\?\?|\|\|)\s*process\.pid/u)
-  assert.match(source, /TEST_PGID !== undefined/u)
-  assert.equal(parse(null), undefined)
-  assert.equal(parse({ error: new Error('Operation not permitted') }), undefined)
-  assert.equal(parse({ status: 1, stdout: '', stderr: 'denied' }), undefined)
-  assert.equal(parse({ status: 0, stdout: '   \n' }), undefined)
-  assert.equal(parse({ status: 0, stdout: 'not-a-number' }), undefined)
-  assert.equal(parse({ status: 0, stdout: '0' }), undefined)
-  assert.equal(parse({ status: 0, stdout: '1' }), undefined)
-  assert.equal(parse({ status: 0, stdout: '4242\n' }), 4242)
+  await assert.rejects(
+    () => killIfAlive(pid, { testPgid: failedPgid, kill: liveKill }),
+    /cannot verify the process group for live fixture PID/u,
+  )
+  assert.deepEqual(signals, [])
+  const exitedKill = (target, signal) => {
+    if (signal === 0) {
+      const error = new Error('no such process')
+      error.code = 'ESRCH'
+      throw error
+    }
+    signals.push([target, signal])
+  }
+  await killIfAlive(pid, { testPgid: failedPgid, kill: exitedKill })
+  assert.deepEqual(signals, [])
 })
 
 test('a known descendant whose start time changed is never signalled', async () => {
@@ -643,6 +800,31 @@ test('enumeration failure during forced exit kills registered groups, logs a war
   assert.match(warnings.join('\n'), /WARN process tree enumeration failed during forced exit: ps unavailable/u)
 })
 
+test('periodic process-tree sampling warns once when enumeration keeps failing', async () => {
+  const warnings = []
+  let calls = 0
+  let enough
+  const callsSeen = new Promise((resolveCalls) => { enough = resolveCalls })
+  const tree = createProcessTree({
+    pollMs: 5,
+    enumerate: async () => {
+      calls += 1
+      if (calls >= 4) enough()
+      throw new Error('ps denied')
+    },
+    log: (line) => warnings.push(line),
+  })
+  tree.start()
+  try {
+    await withDeadline(callsSeen, 2_000, 'periodic sampling did not run four times')
+    await tree.refresh().catch(() => {})
+  } finally {
+    tree.stop()
+  }
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /^WARN process tree enumeration failed: ps denied$/u)
+})
+
 test('real ps enumeration refreshes the process tree in the current environment', async () => {
   const tree = createProcessTree({ pollMs: 50 })
   try {
@@ -652,14 +834,27 @@ test('real ps enumeration refreshes the process tree in the current environment'
   }
 })
 
-test('a signal arriving after the ledger write keeps the ledger and only changes the exit code', () => {
-  const ledger = { summary: { verdict: 'passed' } }
-  const ctx = { persistedLedgerResult: { ledger, ledgerPath: '/tmp/ledger.json', exitCode: 0 }, signalReceived: null }
-  assert.equal(finalizeRun(ctx).exitCode, 0)
-  ctx.signalReceived = 'SIGTERM'
-  const late = finalizeRun(ctx)
-  assert.equal(late.exitCode, 1)
-  assert.equal(late.ledger, ledger)
-  assert.equal(late.ledgerPath, '/tmp/ledger.json')
-  assert.equal(ctx.persistedLedgerResult, late)
+test('a signal arriving before the ledger write fails the real finalized ledger', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gate-finalize-'))
+  try {
+    const gate = { id: 'g', needs: [], after: [], allowFailure: false, resource: null }
+    const records = new Map([['g', {
+      id: 'g', state: 'passed', exitCode: 0, startedAt: null, finishedAt: null, durationMs: 1,
+      queueMs: 0, skipReason: null, reusedFrom: null, command: null, reuseKey: null,
+      artifactSha256: null, attempts: 1,
+    }]])
+    const ctx = {
+      graph: { gates: [gate], resources: {} }, modeGateIds: ['g'], selection: { gates: [gate] },
+      records, mode: 'quick', argv: ['node'], failFast: true,
+      identity: { headSha: 'a', baseSha: 'b', diffSha256: 'c', porcelain: [] },
+      startedAt: new Date().toISOString(), startedMs: Date.now() - 1, lock: { queueMs: 0 },
+      ledgerDir: dir, runId: 'run-1', signalReceived: 'SIGTERM', env: {},
+    }
+    const result = finalizeRun(ctx)
+    assert.equal(result.exitCode, 1)
+    assert.equal(result.ledger.summary.verdict, 'failed')
+    assert.equal(JSON.parse(readFileSync(result.ledgerPath, 'utf8')).summary.verdict, 'failed')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })

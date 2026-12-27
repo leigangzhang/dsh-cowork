@@ -92,6 +92,7 @@ function defaultKill(pid, signal) {
  * @param {number} [options.pollMs] Timer interval.
  * @param {(line: string) => void} [options.log] Warning sink.
  * @param {(target: number, signal: string) => void} [options.killProcess] Signal primitive.
+ * @param {(rows: object[]) => void} [options.onSample] Observer called after each successful sample.
  * @returns {object} Registry.
  */
 export function createProcessTree(options = {}) {
@@ -100,6 +101,7 @@ export function createProcessTree(options = {}) {
   const pollMs = options.pollMs ?? PROCESS_TREE_POLL_MS
   const log = options.log ?? (() => {})
   const killProcess = options.killProcess ?? defaultKill
+  const onSample = options.onSample ?? (() => {})
   if (!Number.isSafeInteger(pollMs) || pollMs <= 0) throw new Error(`processTreePollMs must be a positive integer, got ${String(pollMs)}`)
   const gates = new Map()
   let lastRows = new Map()
@@ -107,6 +109,7 @@ export function createProcessTree(options = {}) {
   let parentPgid = null
   let refreshing = null
   let timer = null
+  let pollWarningLogged = false
 
   const warn = (line) => {
     try { log(line) } catch { /* Logging must not break process cleanup. */ }
@@ -238,6 +241,7 @@ export function createProcessTree(options = {}) {
       const rows = await enumerate()
       if (!Array.isArray(rows)) throw new Error('enumerator did not return an array')
       merge(rows)
+      try { onSample(rows) } catch { /* An observer must not break process cleanup. */ }
       return rows
     })()
     refreshing = task
@@ -333,6 +337,8 @@ export function createProcessTree(options = {}) {
     timer = setInterval(() => {
       if (refreshing !== null) return
       void refresh().catch((error) => {
+        if (pollWarningLogged) return
+        pollWarningLogged = true
         warn(`WARN process tree enumeration failed: ${error instanceof Error ? error.message : String(error)}`)
       })
     }, pollMs)
