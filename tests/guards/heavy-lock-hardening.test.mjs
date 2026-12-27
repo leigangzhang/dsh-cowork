@@ -741,3 +741,66 @@ test('holder exits on acquireLock failure even with stdin left open', { timeout:
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('holder tolerates a closed stdout before LOCKED and releases or guards as EOF', { timeout: 20_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'heavy-lock-stdout-'))
+  const lockPath = join(dir, 'heavy.lock')
+  const children = []
+  let pre
+  let target
+  try {
+    // No live target: closing the stdout read end before LOCKED must behave like EOF and release the lock.
+    pre = await acquireLock(lockPath, ['pre'])
+    const noTarget = spawn(node, [holderScript, '--wait', '5'], {
+      cwd: repo,
+      env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }),
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    children.push(noTarget)
+    let noTargetStderr = ''
+    noTarget.stderr.on('data', (chunk) => { noTargetStderr += chunk.toString() })
+    noTarget.stdout.destroy()
+    await delayMs(250)
+    assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).token, pre.token)
+    await pre.release()
+    const noTargetExit = await waitChildClose(noTarget, 5_000)
+    assert.equal(noTargetExit.code, 0, `holder crashed on closed stdout: ${noTargetStderr}`)
+    assert.equal(noTargetExit.signal, null)
+    assert.equal(existsSync(lockPath), false)
+    assert.doesNotMatch(noTargetStderr, /EPIPE|Unhandled|Uncaught|Error/u)
+    assert.deepEqual(readdirSync(dir).filter((name) => name.includes('.tmp') || name.includes('.takeover-')), [])
+    pre = undefined
+
+    // Live target: a failed LOCKED write acts like EOF, keeping the lock until the target exits.
+    target = spawn(node, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+    pre = await acquireLock(lockPath, ['pre'])
+    const guarding = spawn(node, [holderScript, '--wait', '5'], {
+      cwd: repo,
+      env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }),
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    children.push(guarding)
+    let guardingStderr = ''
+    guarding.stderr.on('data', (chunk) => { guardingStderr += chunk.toString() })
+    guarding.stdout.destroy()
+    guarding.stdin.write(`pid ${String(target.pid)}\n`)
+    await delayMs(250)
+    await pre.release()
+    pre = undefined
+    const record = await waitForLockRecord(lockPath, (value) => value.pid === guarding.pid, 5_000)
+    assert.equal(record.pid, guarding.pid)
+    await delayMs(250)
+    assert.equal(existsSync(lockPath), true, 'holder dropped the lock while its registered target was alive')
+    assert.equal(guarding.exitCode, null)
+    await killFixture(target.pid)
+    const guardingExit = await waitChildClose(guarding, 5_000)
+    assert.equal(guardingExit.code, 0, `holder crashed on closed stdout: ${guardingStderr}`)
+    assert.equal(existsSync(lockPath), false)
+    assert.deepEqual(readdirSync(dir).filter((name) => name.includes('.tmp') || name.includes('.takeover-')), [])
+  } finally {
+    for (const child of children) killSpawned(child)
+    if (target !== undefined) await killFixture(target.pid)
+    if (pre !== undefined) await pre.release()
+    await rm(dir, { recursive: true, force: true })
+  }
+})

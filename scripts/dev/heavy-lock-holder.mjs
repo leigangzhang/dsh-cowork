@@ -52,7 +52,26 @@ function parseTargetLine(line) {
   return { kind: /** @type {'group'|'pid'} */ (match[1]), id }
 }
 
+function writeStderrLine(line) {
+  try {
+    process.stderr.write(line)
+  } catch {
+    // stderr is already gone; there is nowhere left to report the failure.
+  }
+}
+
+function ignoreStreamError() {}
+
+function announceLocked(closeInput) {
+  try {
+    process.stdout.write('LOCKED\n')
+  } catch {
+    closeInput()
+  }
+}
+
 async function main() {
+  process.stderr.on('error', ignoreStreamError)
   const waitSeconds = parseHolderWait(process.argv.slice(2))
   const lockPath = process.env.DSH_HEAVY_LOCK ?? DEFAULT_HEAVY_LOCK
   const controller = new AbortController()
@@ -87,7 +106,7 @@ async function main() {
     try {
       if (current !== null) await current.release()
     } catch (error) {
-      console.error(`FAIL heavy-lock-holder: ${error instanceof Error ? error.message : String(error)}`)
+      writeStderrLine(`FAIL heavy-lock-holder: ${error instanceof Error ? error.message : String(error)}\n`)
       code = 1
     }
     process.stdin.destroy()
@@ -148,6 +167,7 @@ async function main() {
   })
   process.stdin.on('end', closeInput)
   process.stdin.on('error', closeInput)
+  process.stdout.on('error', closeInput)
   process.stdin.resume()
 
   let held
@@ -178,7 +198,7 @@ async function main() {
     await finish(0)
     return
   }
-  process.stdout.write('LOCKED\n')
+  announceLocked(closeInput)
 }
 
 runScript(import.meta.url, main, 'heavy-lock-holder')
