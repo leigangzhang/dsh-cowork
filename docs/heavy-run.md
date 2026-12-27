@@ -28,6 +28,13 @@ heavy 不是第二个 required check，也不是代码审查；它只是 `pr-gat
 - 发布要求：`release.yml` 先运行 [release-precheck.mjs](../scripts/ci/release-precheck.mjs)，确认 tag 提交在 `main` 上、来自合并且产生它的 PR head 上 `Require all checks to pass` 是 success、该提交在 main 上的 push CI（`base-recheck` 等）没有失败、以及 [require-heavy-nightly.mjs](../scripts/ci/require-heavy-nightly.mjs) 检查的该提交最新 Heavy Nightly 成功（`head_sha == RELEASE_SHA`）；不在 PR 里产生的提交直接 fail closed，skipped 不算通过。Heavy Nightly 只按 `head_sha == RELEASE_SHA` 匹配，不检查触发 run 的 ref；这样足够，因为 heavy-nightly 按 `$GITHUB_SHA` 检出并断言 `rev-parse HEAD == $GITHUB_SHA`，任何 ref 上成功的 run 验证的都是同一个提交。任一项不满足即失败并给出补法：重跑该提交的 CI，或用 `gh workflow run heavy-nightly.yml --ref <tag 或分支>` 补跑；`--ref` 只接受分支或 tag 名（不能传任意 SHA），run 的 `head_sha` 与 workflow 检出的 `$GITHUB_SHA` 都是该 ref 当前指向的提交，成功后重跑 release workflow。前置校验通过后只运行 `npm run gates -- release`（`build`、`evidence-verify`、`release-verify`、`release-pack-check`），不重跑 typecheck、测试或 `npm run check:repo-rules`；`workflow_dispatch` 的 `dry_run` 默认 true，演练会跑前置校验与 `gates release` 但跳过 publish、provenance、打包和 GitHub Release。
 - 工单：`heavy-nightly` 的 `Prepare nightly issue`（`if: always()`）把关键 step outcomes 与 gate ledger 交给 [nightly-issue.mjs](../scripts/ci/nightly-issue.mjs)（模板/分类在 [nightly-issue-render.mjs](../scripts/ci/nightly-issue-render.mjs)，GitHub 生命周期在 [nightly-issue-lifecycle.mjs](../scripts/ci/nightly-issue-lifecycle.mjs)，step 解析在 [nightly-issue-steps.mjs](../scripts/ci/nightly-issue-steps.mjs)）：Result 由步骤结果和 ledger 推导（不读 `job.status`，allowFailure 观察项不判红），Failure class 按基础步骤、gate 故障和 product 区分，统一模板列出失败步骤、Gates、复用/设计跳过与复现；ledger 缺失或无法解析时写诊断正文并列出各步骤结果。同一 label 只保留一个 open issue，再次变红更新正文并评论，恢复时注明 run/commit 后只关闭 bot 创建的 issue；checkout 失败导致 workspace 没有脚本时，inline 兜底只写固定标题、label、Result、Failure class 和失败步骤（用 STEP_OUTCOMES 里的 step id），不依赖 `HEAVY_REPO_PATH` 或尚未检出的工作树；步骤 id → 显示名只从对应 workflow YAML 的 step `id` / `name` 读取，脚本和 inline 兜底都不再手写映射表。
 
+### 2.1 nightly 的定位、发布窗口与 PR 分工
+
+- **职责。** nightly 是发布前提：定时运行验证届时的 `main` HEAD，手动补跑验证 `--ref` 指向的提交；precheck 另行确认发布提交在 `main` 历史上。模式差异见 [§2](#2-适用范围与当前状态)。
+- **发布窗口。** `release.yml` 的 `RELEASE_SHA` 是 `github.sha`。从 `main` 触发 dry-run 时，窗口是当前 `main` HEAD 的 nightly 已成功且 `main` 没有新提交。旧提交若仍在 `main` 历史上、自身 nightly 已成功且其余条件满足，打 tag 同样通过。
+- **错过窗口。** 等下一次定时运行会验证届时的 `main` HEAD；要发布固定的旧提交，用指向它的分支或 tag 按 [上文「发布要求」](#2-适用范围与当前状态) 补跑，成功后重跑 release。`main` 前进后，只有新提交还没有成功 nightly 时，这项检查才失败。
+- **PR 与 nightly 的分工。** PR heavy 验证触发时 GitHub 生成的合并提交，Plan 分支 → `main` 的集成 PR 也一样；它不能代替 nightly，发布要求实际发布的提交自己有成功 nightly。nightly 验证已在 `main` 上的提交并多跑 floor 宿主。跳过 heavy 的条件见 [§3.1](#31-触发条件的设计)。
+
 ## 3. 触发条件与信任边界
 
 ### 3.1 触发条件的设计
