@@ -83,6 +83,23 @@ function defaultKill(pid, signal) {
   process.kill(pid, signal)
 }
 
+function resolveTreeOptions(options) {
+  const defaults = {
+    enumerate: enumerateWithPs,
+    enumerateSync: enumerateWithPsSync,
+    pollMs: PROCESS_TREE_POLL_MS,
+    log: () => {},
+    killProcess: defaultKill,
+    onSample: () => {},
+    onDetachedDescendant: () => {},
+  }
+  const config = { ...defaults, ...options }
+  if (!Number.isSafeInteger(config.pollMs) || config.pollMs <= 0) {
+    throw new Error(`processTreePollMs must be a positive integer, got ${String(config.pollMs)}`)
+  }
+  return config
+}
+
 /**
  * Create one run's process-tree registry.
  *
@@ -97,14 +114,7 @@ function defaultKill(pid, signal) {
  * @returns {object} Registry.
  */
 export function createProcessTree(options = {}) {
-  const enumerate = options.enumerate ?? enumerateWithPs
-  const enumerateSync = options.enumerateSync ?? enumerateWithPsSync
-  const pollMs = options.pollMs ?? PROCESS_TREE_POLL_MS
-  const log = options.log ?? (() => {})
-  const killProcess = options.killProcess ?? defaultKill
-  const onSample = options.onSample ?? (() => {})
-  const onDetachedDescendant = options.onDetachedDescendant ?? (() => {})
-  if (!Number.isSafeInteger(pollMs) || pollMs <= 0) throw new Error(`processTreePollMs must be a positive integer, got ${String(pollMs)}`)
+  const { enumerate, enumerateSync, pollMs, log, killProcess, onSample, onDetachedDescendant } = resolveTreeOptions(options)
   const gates = new Map()
   let lastRows = new Map()
   let runnerPgid = null

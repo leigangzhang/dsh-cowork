@@ -149,6 +149,59 @@ export function readPsProcessStart(pid) {
 }
 
 /**
+ * Return a usable pid from a parsed holder, or null.
+ *
+ * @param {unknown} holder Parsed lock holder.
+ * @returns {number|null} Positive safe integer pid.
+ */
+function holderPid(holder) {
+  if (holder === null || typeof holder !== 'object') return null
+  const pid = /** @type {{pid?: unknown}} */ (holder).pid
+  return Number.isSafeInteger(pid) && /** @type {number} */ (pid) > 0 ? /** @type {number} */ (pid) : null
+}
+
+/**
+ * Probe one pid; EPERM still proves the process exists.
+ *
+ * @param {(pid: number, signal: 0) => boolean} probe Process probe.
+ * @param {number} pid Target pid.
+ * @returns {boolean} True when the process exists.
+ */
+function probeHolder(probe, pid) {
+  try {
+    probe(pid, 0)
+    return true
+  } catch (error) {
+    return /** @type {{code?: string}} */ (error).code === 'EPERM'
+  }
+}
+
+/**
+ * Read the recorded start identity, or null when the record has none.
+ *
+ * @param {object} holder Parsed lock holder.
+ * @returns {string|null} Recorded start identity.
+ */
+function recordedStart(holder) {
+  const recorded = /** @type {{processStart?: unknown}} */ (holder).processStart
+  if (typeof recorded !== 'string' || recorded === '') return null
+  return recorded
+}
+
+/**
+ * Decide whether a recorded start identity still matches the current process.
+ *
+ * @param {string} recorded Recorded start identity.
+ * @param {string|null} current Current start identity.
+ * @returns {boolean} True unless both identities exist and differ.
+ */
+function startStillMatches(recorded, current) {
+  if (current === null) return true
+  if (current === '') return true
+  return current === recorded
+}
+
+/**
  * Whether a lock holder still has a live process.
  *
  * A missing pid is dead. When both the record and the current process expose a
@@ -161,19 +214,12 @@ export function readPsProcessStart(pid) {
  * @returns {boolean} True when the holder is still alive.
  */
 export function holderIsAlive(holder, probe = process.kill, readStart = readProcessStart) {
-  if (holder === null || typeof holder !== 'object') return false
-  const pid = /** @type {{pid?: unknown}} */ (holder).pid
-  if (!Number.isSafeInteger(pid) || pid <= 0) return false
-  try {
-    probe(pid, 0)
-  } catch (error) {
-    if (/** @type {{code?: string}} */ (error).code !== 'EPERM') return false
-  }
-  const recorded = /** @type {{processStart?: unknown}} */ (holder).processStart
-  if (typeof recorded !== 'string' || recorded === '') return true
-  const current = readStart(pid)
-  if (current === null || current === '') return true
-  return current === recorded
+  const pid = holderPid(holder)
+  if (pid === null) return false
+  if (!probeHolder(probe, pid)) return false
+  const recorded = recordedStart(/** @type {object} */ (holder))
+  if (recorded === null) return true
+  return startStillMatches(recorded, readStart(pid))
 }
 
 /**
