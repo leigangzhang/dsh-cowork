@@ -620,58 +620,133 @@ function same(a, b) {
   return stableStringify(a) === stableStringify(b)
 }
 
+const IDENTITY_FIELDS = ['key', 'kind', 'project', 'initiativeId', 'documentId']
+const HEAD_ROLL_MUTATIONS = [
+  [(roll) => roll < 0.08, (head, random) => { head.key = pick(random, ['OTHER', 'PT']) }],
+  [(roll) => roll > 0.92, (head, random) => { head.source.kind = pick(random, ['itsaplan', 'plane']) }],
+  [(roll) => roll > 0.88, (head, random) => { head.source.project = pick(random, ['dsh-cowork', 'other']) }],
+  [(roll) => roll > 0.84, (head, random) => { head.source.initiativeId = pick(random, [2, 3]) }],
+  [(roll) => roll > 0.80, (head, random) => { head.source.documentId = pick(random, [9, 10]) }],
+]
+const TASK_FIELD_MUTATIONS = [
+  [0.25, 'brief', ['B1', 'B2', 'B3']],
+  [0.2, 'dependsOn', [[], ['PT1'], ['PT2']]],
+  [0.2, 'scope', [['src/'], ['tools/'], ['src/app/']]],
+  [0.15, 'outOfScope', [[], ['tests/']]],
+  [0.2, 'sensitivity', ['low', 'high']],
+]
+
+function isFinished(item) {
+  return item.finish !== null && item.finish !== undefined
+}
+
+function identityFieldChanged(base, head) {
+  for (const field of IDENTITY_FIELDS) {
+    const before = field === 'key' ? base.key : base.source[field]
+    const after = field === 'key' ? head.key : head.source[field]
+    if (!same(before, after)) return true
+  }
+  return false
+}
+
+function versionInvalid(base, head) {
+  const before = base.source.documentVersion
+  const after = head.source.documentVersion
+  if (!Number.isFinite(before) || !Number.isFinite(after)) return true
+  return after < before
+}
+
+function exportedAtInvalid(base, head) {
+  return !(Date.parse(head.source.exportedAt) > Date.parse(base.source.exportedAt))
+}
+
+function strippedSnapshot(snapshot) {
+  const copy = JSON.parse(JSON.stringify(snapshot))
+  delete copy.checksum
+  delete copy.source.exportedAt
+  return copy
+}
+
+function contentUnchanged(base, head) {
+  return same(strippedSnapshot(base), strippedSnapshot(head))
+}
+
+function hasRule31Error(base, head) {
+  return identityFieldChanged(base, head)
+    || versionInvalid(base, head)
+    || exportedAtInvalid(base, head)
+    || contentUnchanged(base, head)
+}
+
+function beforeTaskChanged(before, after) {
+  if (after === undefined) return true
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)])
+  for (const key of keys) {
+    if (key === 'approval') continue
+    if (!same(before[key], after[key])) return true
+  }
+  return false
+}
+
+function baseTaskRuleError(before, after) {
+  if (isFinished(before)) return beforeTaskChanged(before, after) ? 32 : null
+  return after !== undefined && isFinished(after) ? 33 : null
+}
+
+function sensitivityWarning(before, after) {
+  return before.sensitivity === 'high' && after.sensitivity === 'low'
+    ? 'sensitivity_downgraded'
+    : 'sensitivity_changed'
+}
+
+function fieldWarnings(warnings, before, after) {
+  if (!same(before.dependsOn, after.dependsOn)) warnings.add('dependencies_changed')
+  if (!same(before.scope, after.scope) || !same(before.outOfScope, after.outOfScope)) warnings.add('scope_changed')
+  if (!same(before.sensitivity, after.sensitivity)) warnings.add(sensitivityWarning(before, after))
+}
+
+function baseTaskWarnings(warnings, before, after) {
+  if (after === undefined) {
+    if (!isFinished(before)) warnings.add('unfinished_task_deleted')
+    return
+  }
+  fieldWarnings(warnings, before, after)
+}
+
+function hasApproval(item) {
+  return item.approval !== null && item.approval !== undefined
+}
+
+function headTaskRuleError(before, after) {
+  if (before !== undefined) return null
+  return isFinished(after) ? 33 : null
+}
+
+function headTaskWarnings(warnings, before, after) {
+  if (before === undefined) {
+    if (hasApproval(after)) warnings.add('approval_changed')
+    return
+  }
+  if (!same(before.approval, after.approval)) warnings.add('approval_changed')
+}
+
 function referenceRules(base, head) {
   const errors = new Set()
   const warnings = new Set()
-  for (const field of ['key', 'kind', 'project', 'initiativeId', 'documentId']) {
-    const before = field === 'key' ? base.key : base.source[field]
-    const after = field === 'key' ? head.key : head.source[field]
-    if (!same(before, after)) errors.add(31)
-  }
-  if (!(Number.isFinite(base.source.documentVersion) && Number.isFinite(head.source.documentVersion) &&
-    head.source.documentVersion >= base.source.documentVersion)) errors.add(31)
-  if (!(Date.parse(head.source.exportedAt) > Date.parse(base.source.exportedAt))) errors.add(31)
-  const strip = (snapshot) => {
-    const copy = JSON.parse(JSON.stringify(snapshot))
-    delete copy.checksum
-    delete copy.source.exportedAt
-    return copy
-  }
-  if (same(strip(base), strip(head))) errors.add(31)
+  if (hasRule31Error(base, head)) errors.add(31)
   const baseByKey = new Map(base.tasks.map((item) => [item.key, item]))
   const headByKey = new Map(head.tasks.map((item) => [item.key, item]))
   for (const before of base.tasks) {
     const after = headByKey.get(before.key)
-    if (before.finish !== null && before.finish !== undefined) {
-      if (after === undefined) errors.add(32)
-      else {
-        const keys = new Set([...Object.keys(before), ...Object.keys(after)])
-        for (const key of keys) {
-          if (key !== 'approval' && !same(before[key], after[key])) { errors.add(32); break }
-        }
-      }
-    } else if (after !== undefined && after.finish !== null && after.finish !== undefined) {
-      errors.add(33)
-    }
-    if (after === undefined) {
-      if (before.finish === null || before.finish === undefined) warnings.add('unfinished_task_deleted')
-      continue
-    }
-    if (!same(before.dependsOn, after.dependsOn)) warnings.add('dependencies_changed')
-    if (!same(before.scope, after.scope) || !same(before.outOfScope, after.outOfScope)) warnings.add('scope_changed')
-    if (!same(before.sensitivity, after.sensitivity)) {
-      if (before.sensitivity === 'high' && after.sensitivity === 'low') warnings.add('sensitivity_downgraded')
-      else warnings.add('sensitivity_changed')
-    }
+    const rule = baseTaskRuleError(before, after)
+    if (rule !== null) errors.add(rule)
+    baseTaskWarnings(warnings, before, after)
   }
   for (const after of head.tasks) {
     const before = baseByKey.get(after.key)
-    if (before === undefined) {
-      if (after.finish !== null && after.finish !== undefined) errors.add(33)
-      if (after.approval !== null && after.approval !== undefined) warnings.add('approval_changed')
-    } else if (!same(before.approval, after.approval)) {
-      warnings.add('approval_changed')
-    }
+    const rule = headTaskRuleError(before, after)
+    if (rule !== null) errors.add(rule)
+    headTaskWarnings(warnings, before, after)
   }
   return {
     rules: [...errors].sort((a, b) => a - b),
@@ -716,45 +791,68 @@ function randomTask(random, index) {
   })
 }
 
+function applyHeadRollMutations(roll, head, random) {
+  for (const [when, apply] of HEAD_ROLL_MUTATIONS) {
+    if (when(roll)) apply(head, random)
+  }
+}
+
+function mutateTaskDeletion(head, random) {
+  if (!(random() < 0.25 && head.tasks.length > 0)) return
+  head.tasks.splice(Math.floor(random() * head.tasks.length), 1)
+}
+
+function mutateTaskAddition(head, random) {
+  if (!(random() < 0.25)) return
+  const used = new Set(head.tasks.map((item) => item.key))
+  let index = head.tasks.length + 1
+  while (used.has(`PT${String(index)}`)) index += 1
+  head.tasks.push(randomTask(random, index))
+}
+
+function mutateTaskFields(random, item) {
+  for (const [threshold, field, values] of TASK_FIELD_MUTATIONS) {
+    if (random() < threshold) item[field] = pick(random, values)
+  }
+}
+
+function mutateTaskApproval(random, item) {
+  if (!(random() < 0.25)) return
+  const before = item.approval
+  item.approval = random() < 0.5
+    ? null
+    : { ...randomApproval(random), note: before?.note === 'ok' ? 'changed' : 'ok' }
+}
+
+function mutateTaskFinish(random, item) {
+  if (!(random() < 0.2)) return
+  if (item.finish === null) {
+    item.finish = finishFor(item.key)
+    return
+  }
+  item.finish = random() < 0.5 ? null : finishFor(item.key, { headSha: 'b'.repeat(40) })
+}
+
+function mutateTitle(random, head) {
+  if (random() < 0.15) head.title = pick(random, ['Snapshot channel plan', 'Changed title'])
+}
+
 function mutateHead(random, base) {
   const head = JSON.parse(JSON.stringify(base))
-  const roll = random()
-  if (roll < 0.08) head.key = pick(random, ['OTHER', 'PT'])
-  if (roll > 0.92) head.source.kind = pick(random, ['itsaplan', 'plane'])
-  if (roll > 0.88) head.source.project = pick(random, ['dsh-cowork', 'other'])
-  if (roll > 0.84) head.source.initiativeId = pick(random, [2, 3])
-  if (roll > 0.80) head.source.documentId = pick(random, [9, 10])
+  applyHeadRollMutations(random(), head, random)
   head.source.documentVersion = Math.max(1, base.source.documentVersion + pick(random, [-1, 0, 0, 1]))
   head.source.exportedAt = pick(random, [
     '2026-12-25T10:00:00.000Z', base.source.exportedAt,
     '2026-12-26T11:00:00.000Z', '2026-12-26T12:00:00.000Z',
   ])
-  if (random() < 0.25 && head.tasks.length > 0) {
-    head.tasks.splice(Math.floor(random() * head.tasks.length), 1)
-  }
-  if (random() < 0.25) {
-    const used = new Set(head.tasks.map((item) => item.key))
-    let index = head.tasks.length + 1
-    while (used.has(`PT${String(index)}`)) index += 1
-    head.tasks.push(randomTask(random, index))
-  }
+  mutateTaskDeletion(head, random)
+  mutateTaskAddition(head, random)
   for (const item of head.tasks) {
-    if (random() < 0.25) item.brief = pick(random, ['B1', 'B2', 'B3'])
-    if (random() < 0.2) item.dependsOn = pick(random, [[], ['PT1'], ['PT2']])
-    if (random() < 0.2) item.scope = pick(random, [['src/'], ['tools/'], ['src/app/']])
-    if (random() < 0.15) item.outOfScope = pick(random, [[], ['tests/']])
-    if (random() < 0.2) item.sensitivity = pick(random, ['low', 'high'])
-    if (random() < 0.25) {
-      const before = item.approval
-      item.approval = random() < 0.5 ? null : { ...randomApproval(random), note: before?.note === 'ok' ? 'changed' : 'ok' }
-    }
-    if (random() < 0.2) {
-      item.finish = item.finish === null
-        ? finishFor(item.key)
-        : random() < 0.5 ? null : finishFor(item.key, { headSha: 'b'.repeat(40) })
-    }
+    mutateTaskFields(random, item)
+    mutateTaskApproval(random, item)
+    mutateTaskFinish(random, item)
   }
-  if (random() < 0.15) head.title = pick(random, ['Snapshot channel plan', 'Changed title'])
+  mutateTitle(random, head)
   return { ...head, checksum: snapshotChecksum(head) }
 }
 
