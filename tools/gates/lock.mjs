@@ -1,9 +1,9 @@
 /**
  * Machine-wide heavy lock acquisition for the gate runner.
  *
- * Only the runner takes the lock, through `scripts/dev/heavy-lock.mjs`; the
- * lock module keeps the waiting child, target registration, cancellation, and
- * release plumbing.
+ * Only the runner takes the lock, by spawning the independent holder script
+ * directly; the holder itself acquires, guards, and deletes the lock record. The
+ * lock module keeps target registration, cancellation, and release plumbing.
  */
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -13,20 +13,19 @@ import { TIMEOUT_EXIT_FALLBACK_MS } from './process.mjs'
 export const DEFAULT_LOCK_WAIT_SECONDS = 3600
 /** Grace between SIGTERM and SIGKILL for a cancelled lock waiter. */
 export const LOCK_CANCEL_GRACE_MS = 2_000
-const LOCK_SCRIPT = fileURLToPath(new URL('../../scripts/dev/heavy-lock.mjs', import.meta.url))
 /**
- * The holder child runs in its own file: it prints one line when the lock is
- * acquired, accepts `group <pgid>` and `pid <pid>` target registrations on
- * stdin, and exits only after stdin closes and every registered target is gone.
- * The wrapper removes the lock file after the holder exits.
+ * The holder child runs in its own file: it acquires the lock itself, prints
+ * `LOCKED` once acquired, accepts `group <pgid>` and `pid <pid>` target
+ * registrations on stdin, and deletes the lock only after stdin closes or a
+ * termination signal arrives and every registered target is gone.
  */
 const LOCK_HOLDER_SCRIPT = fileURLToPath(new URL('../../scripts/dev/heavy-lock-holder.mjs', import.meta.url))
 /** Maximum residual targets named in one retention warning. */
 const MAX_WARN_TARGETS = 20
 
 /**
- * Take the machine-wide heavy lock through `scripts/dev/heavy-lock.mjs` and keep
- * it until the returned release is called.
+ * Take the machine-wide heavy lock by spawning the independent holder script and
+ * keep it until the returned release is called.
  *
  * @param {{cwd: string, env: object, waitSeconds: number, signal?: AbortSignal, onSpawn?: () => void, onLost?: (error: Error) => void, timeoutExitFallbackMs?: number}} options Lock options.
  * @returns {Promise<{queueMs: number, registerTarget: (target: {kind: 'group'|'pid', id: number}) => void, release: () => Promise<{retained: boolean, targets: Array<{kind: string, id: number}>}>}>} Held lock and its queue time.
@@ -36,7 +35,7 @@ export function acquireMachineLock({ cwd, env, waitSeconds, signal, onSpawn, onL
   delete lockEnv.DSH_HEAVY_LOCK_HELD
   return new Promise((resolveLock, rejectLock) => {
     const queuedAt = Date.now()
-    const child = spawn(process.execPath, [LOCK_SCRIPT, '--wait', String(waitSeconds), '--', process.execPath, LOCK_HOLDER_SCRIPT], {
+    const child = spawn(process.execPath, [LOCK_HOLDER_SCRIPT, '--wait', String(waitSeconds)], {
       cwd,
       env: lockEnv,
       stdio: ['pipe', 'pipe', 'pipe'],

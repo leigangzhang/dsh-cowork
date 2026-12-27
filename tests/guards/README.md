@@ -37,8 +37,8 @@ Each guard proves it rejects an invalid fixture and accepts the live tree. Add o
 | [gates-runner.test.mjs](gates-runner.test.mjs) | Gates run in declaration order and write the documented ledger. |
 | [heavy-gate.test.mjs](heavy-gate.test.mjs) | Heavy decisions require a clean matching artifact and blocking exits. |
 | [heavy-lock.test.mjs](heavy-lock.test.mjs) | Heavy-lock parsing and holder liveness hold. |
-| [heavy-lock-hardening.test.mjs](heavy-lock-hardening.test.mjs) | Atomic acquisition and claims hold. |
-| [heavy-lock-release.test.mjs](heavy-lock-release.test.mjs) | Release paths and retention hold. |
+| [heavy-lock-hardening.test.mjs](heavy-lock-hardening.test.mjs) | Atomic claims, paths, records hold. |
+| [heavy-lock-release.test.mjs](heavy-lock-release.test.mjs) | Release paths, holder ownership hold. |
 | [heavy-nightly.test.mjs](heavy-nightly.test.mjs) | Nightly runs on main and reports one issue. |
 | [heavy-nightly-script.test.mjs](heavy-nightly-script.test.mjs) | Nightly variables and verdict fail on bad inputs. |
 | [heavy-runner-action-cache.test.mjs](heavy-runner-action-cache.test.mjs) | Action archive scan and check modes hold. |

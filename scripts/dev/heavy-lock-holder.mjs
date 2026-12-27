@@ -1,17 +1,47 @@
 #!/usr/bin/env node
 /**
- * Hold the machine lock until every registered process target is gone.
+ * Own the machine lock and hold it until every registered target is gone.
  *
- * The runner registers one process group per start and any detached descendant
- * on stdin (`group <pgid>` or `pid <pid>`). This process only probes targets
- * with signal 0 every LOCK_POLL_MS and never sends a real signal. A target that
- * disappears is removed permanently. Stdin EOF means the run has finished
- * asking for the lock: the process exits as soon as no target remains, so the
- * wrapper removes the lock file. If a target never exits, the lock stays held
- * until that process is ended or removed externally.
+ * The holder acquires the lock itself, so the record's pid is this guardian's
+ * pid and no intermediate wrapper can die while the lock is still guarded. The
+ * runner registers one process group per start and any detached descendant on
+ * stdin (`group <pgid>` or `pid <pid>`). This process only probes targets with
+ * signal 0 every LOCK_POLL_MS and never sends a real signal. Stdin EOF, SIGTERM,
+ * SIGINT, or SIGHUP while holding means the run finished asking for the lock:
+ * the process deletes the lock only after no target remains. While waiting, a
+ * signal, stdin EOF, or stdin error cancels acquisition immediately without
+ * leaving the lock file or temporary files.
  */
 import { runScript } from '../cli-entry.mjs'
-import { LOCK_POLL_MS, probeTargetAlive } from './heavy-lock.mjs'
+import { DEFAULT_HEAVY_LOCK, LOCK_POLL_MS, acquireLock, probeTargetAlive } from './heavy-lock.mjs'
+
+const DEFAULT_WAIT_SECONDS = 3600
+const SIGNAL_EXIT_CODES = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 }
+
+/**
+ * Parse holder arguments `[--wait <seconds>]`.
+ *
+ * @param {string[]} argv Arguments after the script path.
+ * @returns {number} Wait seconds.
+ */
+function parseHolderWait(argv) {
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index]
+    let value
+    if (arg === '--wait') {
+      value = argv[index + 1]
+      index += 1
+    } else if (arg.startsWith('--wait=')) {
+      value = arg.slice('--wait='.length)
+    } else {
+      throw new Error(`unexpected holder argument ${arg}`)
+    }
+    const parsed = Number(value)
+    if (!Number.isSafeInteger(parsed) || parsed < 0) throw new Error('--wait needs a non-negative integer')
+    return parsed
+  }
+  return DEFAULT_WAIT_SECONDS
+}
 
 /** Parse one target line; malformed lines are ignored. */
 function parseTargetLine(line) {
@@ -22,33 +52,86 @@ function parseTargetLine(line) {
   return { kind: /** @type {'group'|'pid'} */ (match[1]), id }
 }
 
-function main() {
+async function main() {
+  const waitSeconds = parseHolderWait(process.argv.slice(2))
+  const lockPath = process.env.DSH_HEAVY_LOCK ?? DEFAULT_HEAVY_LOCK
+  const controller = new AbortController()
   const targets = new Map()
+  const signalHandlers = new Map()
+  let lock = null
   let stdinClosed = false
+  let acquired = false
+  let cancelCode = null
   let timer = null
   let buffer = ''
-  const finish = () => {
-    if (timer !== null) clearInterval(timer)
-    timer = null
-    process.exitCode = 0
+  let finishing = false
+
+  const clearTimer = () => {
+    if (timer !== null) {
+      clearInterval(timer)
+      timer = null
+    }
+  }
+  const cleanupSignals = () => {
+    for (const [signal, handler] of signalHandlers) process.off(signal, handler)
+    signalHandlers.clear()
+  }
+  const finish = async (exitCode = 0) => {
+    if (finishing) return
+    finishing = true
+    clearTimer()
+    cleanupSignals()
+    const current = lock
+    lock = null
+    let code = exitCode
+    try {
+      if (current !== null) await current.release()
+    } catch (error) {
+      console.error(`FAIL heavy-lock-holder: ${error instanceof Error ? error.message : String(error)}`)
+      code = 1
+    }
+    process.stdin.destroy()
+    process.exitCode = code
   }
   const prune = () => {
     for (const [key, target] of targets) {
       if (!probeTargetAlive(target)) targets.delete(key)
     }
     if (targets.size === 0) {
-      if (timer !== null) {
-        clearInterval(timer)
-        timer = null
-      }
-      if (stdinClosed) finish()
+      clearTimer()
+      if (acquired && stdinClosed) void finish(0)
     }
   }
   const ensureTimer = () => {
     if (timer !== null) return
     timer = setInterval(prune, LOCK_POLL_MS)
   }
-  process.stdout.write('LOCKED\n')
+  const cancelBeforeAcquire = (code) => {
+    if (cancelCode === null) cancelCode = code
+    controller.abort()
+  }
+  const closeInput = () => {
+    stdinClosed = true
+    if (!acquired) {
+      cancelBeforeAcquire(0)
+      return
+    }
+    prune()
+  }
+  const onSignal = (signal) => {
+    if (finishing) return
+    const code = SIGNAL_EXIT_CODES[signal] ?? 1
+    if (!acquired) {
+      cancelBeforeAcquire(code)
+      return
+    }
+    closeInput()
+  }
+  for (const signal of Object.keys(SIGNAL_EXIT_CODES)) {
+    const handler = () => onSignal(signal)
+    signalHandlers.set(signal, handler)
+    process.on(signal, handler)
+  }
   process.stdin.setEncoding('utf8')
   process.stdin.on('data', (chunk) => {
     buffer += chunk
@@ -63,12 +146,39 @@ function main() {
       ensureTimer()
     }
   })
-  process.stdin.on('end', () => {
-    stdinClosed = true
-    prune()
-  })
+  process.stdin.on('end', closeInput)
+  process.stdin.on('error', closeInput)
   process.stdin.resume()
-  // A holder with no targets waits for stdin EOF without a polling timer.
+
+  let held
+  try {
+    held = await acquireLock(lockPath, ['heavy-lock-holder'], { waitSeconds, signal: controller.signal })
+  } catch (error) {
+    clearTimer()
+    cleanupSignals()
+    process.stdin.destroy()
+    if (cancelCode !== null) {
+      process.exitCode = cancelCode
+      return
+    }
+    throw error
+  }
+  lock = held
+  acquired = true
+  if (cancelCode !== null) {
+    stdinClosed = true
+    if (targets.size === 0) {
+      await finish(cancelCode)
+      return
+    }
+    ensureTimer()
+    return
+  }
+  if (stdinClosed && targets.size === 0) {
+    await finish(0)
+    return
+  }
+  process.stdout.write('LOCKED\n')
 }
 
 runScript(import.meta.url, main, 'heavy-lock-holder')

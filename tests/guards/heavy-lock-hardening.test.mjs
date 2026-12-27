@@ -440,3 +440,304 @@ test('six layers of dead claim holders are recovered with fixed-length claim nam
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+
+const holderScript = resolve(root, 'scripts/dev/heavy-lock-holder.mjs')
+const delayMs = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms))
+
+function spawnHolder(lockPath, waitSeconds = '5') {
+  const child = spawn(node, [holderScript, '--wait', waitSeconds], {
+    cwd: repo,
+    env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }),
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  let stdout = ''
+  child.stdout.on('data', (chunk) => { stdout += chunk.toString() })
+  return { child, stdout: () => stdout }
+}
+
+test('relative, absolute, and symlink-parent paths share one claim and keep takeover exclusive', { timeout: 30_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'heavy-lock-canonical-'))
+  const realDir = join(dir, 'real')
+  const aliasDir = join(dir, 'alias')
+  mkdirSync(realDir)
+  symlinkSync(realDir, aliasDir)
+  const lockPath = join(realDir, 'heavy.lock')
+  const helper = await gateFile(dir, 'helper.mjs', takeoverHelperSource())
+  const spellings = [
+    { name: 'relative', lockPath: 'heavy.lock', cwd: realDir },
+    { name: 'absolute', lockPath, cwd: dir },
+    { name: 'symlink', lockPath: join(aliasDir, 'heavy.lock'), cwd: dir },
+  ]
+  try {
+    for (let index = 0; index < spellings.length; index += 1) {
+      const pausedBy = spellings[index]
+      const contenderBy = spellings[(index + 1) % spellings.length]
+      const deadPid = await exitedPid()
+      const staleToken = `stale-${String(index)}`
+      await writeFile(lockPath, `${JSON.stringify({ pid: deadPid, token: staleToken })}\n`)
+      const marker = join(dir, `a-${String(index)}`)
+      const resume = join(dir, `resume-a-${String(index)}`)
+      const hold = join(dir, `hold-b-${String(index)}`)
+      const bMarker = join(dir, `b-${String(index)}`)
+      const a = spawn(node, [helper], {
+        cwd: pausedBy.cwd,
+        env: cleanEnv({
+          LOCK_PATH: pausedBy.lockPath, MARKER: marker, RESUME_FILE: resume,
+          PAUSE_AT: 'before-remove', ROLE: 'A', WAIT_SECONDS: '10',
+        }),
+        stdio: 'ignore',
+      })
+      const aClosed = waitChildClose(a)
+      let b
+      let bClosed
+      try {
+        await withDeadline(waitForFile(`${marker}.before-remove`), 5_000, `A did not pause before remove via ${pausedBy.name}`)
+        b = spawn(node, [helper], {
+          cwd: contenderBy.cwd,
+          env: cleanEnv({
+            LOCK_PATH: contenderBy.lockPath, MARKER: bMarker, HOLD_UNTIL: hold,
+            ROLE: 'B', WAIT_SECONDS: '10',
+          }),
+          stdio: 'ignore',
+        })
+        bClosed = waitChildClose(b)
+        await delayMs(350)
+        assert.equal(existsSync(`${bMarker}.acquired`), false, `${contenderBy.name} contender took over while A held the claim`)
+        assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).token, staleToken)
+        writeFileSync(`${resume}.before-remove`, 'go')
+        await waitForFile(`${bMarker}.acquired`)
+        assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).pid, b.pid)
+        writeFileSync(hold, 'release')
+        const bExit = await bClosed
+        const aExit = await aClosed
+        assert.equal(bExit.code, 0)
+        assert.equal(aExit.code, 0)
+        assert.equal(existsSync(lockPath), false)
+      } finally {
+        killSpawned(a)
+        killSpawned(b)
+      }
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('new long commands are truncated and marked without splitting multibyte characters', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'heavy-lock-long-command-'))
+  const lockPath = join(dir, 'heavy.lock')
+  try {
+    const command = ['node', '中'.repeat(200_000), '😀'.repeat(100_000)]
+    const held = await acquireLock(lockPath, command)
+    const raw = await readFile(lockPath, 'utf8')
+    assert.ok(Buffer.byteLength(raw, 'utf8') < LOCK_MAX_BYTES / 2, `long record is ${String(Buffer.byteLength(raw, 'utf8'))} bytes`)
+    const record = JSON.parse(raw)
+    assert.equal(record.commandTruncated, true)
+    assert.ok(record.command.length >= 1)
+    assert.notDeepEqual(record.command, command)
+    assert.equal(raw.includes('\uFFFD'), false)
+    await assert.rejects(
+      acquireLock(lockPath, ['probe'], { waitSeconds: 0.25 }),
+      new RegExp(`held by pid ${String(process.pid)}`, 'u'),
+    )
+    await held.release()
+    assert.equal(existsSync(lockPath), false)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('oversized legacy records keep a live leading pid and treat dead or unreadable ones as bad', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'heavy-lock-legacy-large-'))
+  try {
+    const body = 'x'.repeat(LOCK_MAX_BYTES * 2)
+    const live = join(dir, 'live.lock')
+    const liveRaw = `{"pid":${String(process.pid)},"token":"old","command":["${body}"]}\n`
+    await writeFile(live, liveRaw)
+    await assert.rejects(
+      acquireLock(live, ['probe'], { waitSeconds: 0.25 }),
+      new RegExp(`held by pid ${String(process.pid)}`, 'u'),
+    )
+    assert.equal(existsSync(live), true)
+    assert.equal(readFileSync(live, 'utf8'), liveRaw)
+
+    const deadPid = await exitedPid()
+    const dead = join(dir, 'dead.lock')
+    const deadRaw = `{"pid":${String(deadPid)},"token":"dead","command":["${body}"]}\n`
+    await writeFile(dead, deadRaw)
+    await assert.rejects(
+      acquireLock(dead, ['probe'], { waitSeconds: 0.25 }),
+      /timed out after 0\.25s waiting for/u,
+    )
+    assert.equal(readFileSync(dead, 'utf8'), deadRaw)
+
+    const noPid = join(dir, 'no-pid.lock')
+    const noPidRaw = `{"token":"none","command":["${body}"]}\n`
+    await writeFile(noPid, noPidRaw)
+    await assert.rejects(
+      acquireLock(noPid, ['probe'], { waitSeconds: 0.25 }),
+      /timed out after 0\.25s waiting for/u,
+    )
+    assert.equal(readFileSync(noPid, 'utf8'), noPidRaw)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('the holder script owns the lock record, guards targets, and releases after EOF and target exit', { timeout: 15_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'heavy-lock-direct-holder-'))
+  const lockPath = join(dir, 'heavy.lock')
+  const holder = spawnHolder(lockPath)
+  const target = spawn(node, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: 'ignore' })
+  try {
+    await waitFor(() => holder.stdout().includes('LOCKED\n'), 5_000, 'holder did not print LOCKED')
+    const record = JSON.parse(readFileSync(lockPath, 'utf8'))
+    assert.equal(record.pid, holder.child.pid)
+    holder.child.stdin.write(`pid ${String(target.pid)}\n`)
+    holder.child.stdin.end()
+    await delayMs(400)
+    assert.equal(existsSync(lockPath), true, 'holder released the lock while its target was alive')
+    assert.equal(holder.child.exitCode, null)
+    await killFixture(target.pid)
+    const exit = await waitChildClose(holder.child, 5_000)
+    assert.equal(exit.code, 0)
+    assert.equal(existsSync(lockPath), false)
+    assert.deepEqual(readdirSync(dir).filter((name) => name.includes('.tmp') || name.includes('.takeover-')), [])
+  } finally {
+    killSpawned(holder.child)
+    killSpawned(target)
+    await killFixture(target.pid)
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('holder signals exit while waiting and act like EOF while holding', { timeout: 25_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'heavy-lock-holder-signals-'))
+  const lockPath = join(dir, 'heavy.lock')
+  const pre = await acquireLock(lockPath, ['pre'])
+  const spawned = []
+  const targets = []
+  const signals = [['SIGTERM', 143], ['SIGINT', 130], ['SIGHUP', 129]]
+  try {
+    for (const [signal, expectedCode] of signals) {
+      const waiting = spawnHolder(lockPath)
+      spawned.push(waiting)
+      await delayMs(250)
+      waiting.child.kill(signal)
+      const waitingExit = await waitChildClose(waiting.child, 5_000)
+      assert.equal(waitingExit.code, expectedCode, `${signal} while waiting must exit ${String(expectedCode)}`)
+      assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).token, pre.token)
+      assert.deepEqual(readdirSync(dir).filter((name) => name.includes('.tmp') || name.includes('.takeover-')), [])
+    }
+    await pre.release()
+
+    for (const [signal] of signals) {
+      const target = spawn(node, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: 'ignore' })
+      targets.push(target)
+      const holding = spawnHolder(lockPath)
+      spawned.push(holding)
+      await waitFor(() => holding.stdout().includes('LOCKED\n'), 5_000, 'holding holder did not print LOCKED')
+      holding.child.stdin.write(`pid ${String(target.pid)}\n`)
+      holding.child.kill(signal)
+      await delayMs(300)
+      assert.equal(existsSync(lockPath), true, `${signal} released the lock while its target was alive`)
+      assert.equal(holding.child.exitCode, null)
+      holding.child.stdin.end()
+      await killFixture(target.pid)
+      const holdingExit = await waitChildClose(holding.child, 5_000)
+      assert.equal(holdingExit.code, 0)
+      assert.equal(existsSync(lockPath), false)
+    }
+
+    const empty = spawnHolder(lockPath)
+    spawned.push(empty)
+    await waitFor(() => empty.stdout().includes('LOCKED\n'), 5_000, 'empty holder did not print LOCKED')
+    empty.child.kill('SIGTERM')
+    const emptyExit = await waitChildClose(empty.child, 5_000)
+    assert.equal(emptyExit.code, 0, 'a holding holder with no targets must release immediately on a signal')
+    assert.equal(existsSync(lockPath), false)
+  } finally {
+    for (const holder of spawned) killSpawned(holder.child)
+    for (const target of targets) killSpawned(target)
+    for (const target of targets) await killFixture(target.pid)
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('waiting holder cancels on stdin EOF and leaves the current holder untouched', { timeout: 12_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'heavy-lock-eof-wait-'))
+  const lockPath = join(dir, 'heavy.lock')
+  const pre = await acquireLock(lockPath, ['pre'])
+  let waiting
+  try {
+    waiting = spawnHolder(lockPath, '30')
+    await delayMs(300)
+    assert.equal(waiting.child.exitCode, null, 'waiter exited before stdin closed')
+    assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).token, pre.token)
+    waiting.child.stdin.end()
+    const exit = await waitChildClose(waiting.child, 3_000)
+    assert.equal(exit.code, 0, 'EOF while waiting must exit cleanly')
+    assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).token, pre.token)
+    assert.deepEqual(readdirSync(dir).filter((name) => name.includes('.tmp') || name.includes('.takeover-')), [])
+  } finally {
+    if (waiting !== undefined) killSpawned(waiting.child)
+    await pre.release()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('waiting holder does not leave a lock when stdin closes just before the lock frees', { timeout: 20_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'heavy-lock-eof-race-'))
+  try {
+    for (let index = 0; index < 6; index += 1) {
+      const lockPath = join(dir, `race-${String(index)}.lock`)
+      const pre = await acquireLock(lockPath, ['pre'])
+      const waiting = spawnHolder(lockPath, '10')
+      try {
+        await delayMs(200)
+        if (index % 2 === 0) {
+          waiting.child.stdin.end()
+          await delayMs(100)
+          await pre.release()
+        } else {
+          await pre.release()
+          waiting.child.stdin.end()
+          await delayMs(100)
+        }
+        const exit = waiting.child.exitCode !== null
+          ? { code: waiting.child.exitCode, signal: waiting.child.signalCode }
+          : await waitChildClose(waiting.child, 5_000)
+        assert.equal(exit.code, 0)
+        assert.equal(existsSync(lockPath), false, `EOF/acquire race left a stale lock record (round ${String(index)})`)
+        assert.deepEqual(readdirSync(dir).filter((name) => name.includes(`race-${String(index)}`) && (name.includes('.tmp') || name.includes('.takeover-'))), [])
+      } finally {
+        killSpawned(waiting.child)
+        await pre.release()
+      }
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('holder exits on acquireLock failure even with stdin left open', { timeout: 8_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'heavy-lock-acquire-error-'))
+  const missingDir = join(dir, 'missing')
+  const child = spawn(node, [holderScript, '--wait', '5'], {
+    cwd: repo,
+    env: cleanEnv({ DSH_HEAVY_LOCK: join(missingDir, 'heavy.lock') }),
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  let stderr = ''
+  child.stderr.on('data', (chunk) => { stderr += chunk.toString() })
+  try {
+    const exit = await waitChildClose(child, 5_000)
+    assert.equal(exit.code, 1)
+    assert.match(stderr, /FAIL heavy-lock-holder: heavy lock directory/u)
+    assert.deepEqual(readdirSync(dir), [])
+  } finally {
+    killSpawned(child)
+    await rm(dir, { recursive: true, force: true })
+  }
+})

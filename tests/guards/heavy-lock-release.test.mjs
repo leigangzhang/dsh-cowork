@@ -72,8 +72,10 @@ test('the timeout path retains the lock while a target survives and releases it 
   const script = await gateFile(dir, 'gate.mjs', stubbornGateSource())
   const logs = []
   let gatePid
+  let holderPid
+  let waiter
   try {
-    const result = await withDeadline(runGates({
+    const running = runGates({
       graph: graphOf([gate('g', { args: [script], env: { PID_FILE: pidFile }, timeoutMs: 150 })]),
       mode: 'quick', cwd: repo, base: 'HEAD', ledgerDir: join(dir, 'ledgers'),
       timeoutKillGraceMs: 50, timeoutExitFallbackMs: 150,
@@ -81,16 +83,27 @@ test('the timeout path retains the lock while a target survives and releases it 
       processTreeOptions: { ...EMPTY_TREE, killProcess: () => {} },
       env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }),
       log: (line) => logs.push(line), errorLog: (line) => logs.push(line),
-    }), 8_000, 'timeout run did not finish after unconfirmed cleanup')
+    })
+    await waitForFile(pidFile)
+    await waitFor(() => existsSync(lockPath), 5_000, 'timeout gate did not take the machine lock')
     gatePid = readPidFile(pidFile)
+    holderPid = assertSafePid(JSON.parse(readFileSync(lockPath, 'utf8')).pid, 'holder PID')
+    waiter = startWaiter(lockPath)
+    const result = await withDeadline(running, 8_000, 'timeout run did not finish after unconfirmed cleanup')
     assert.equal(result.exitCode, 1)
     assert.match(logs.join('\n'), /WARN machine lock retained: residual processes did not exit/u)
     assert.equal(existsSync(lockPath), true, 'lock was removed while the timed-out gate was still alive')
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 250))
+    assert.equal(waiter.settled(), false, 'second waiter took the lock while cleanup confirmation failed')
     await killFixture(gatePid)
     await waitPidGone(gatePid)
+    const outcome = await waiter.promise
+    assert.equal(outcome.acquired, true)
     await waitForGone(lockPath)
+    await waitPidGone(holderPid)
   } finally {
     if (gatePid !== undefined) await killFixture(gatePid)
+    if (waiter !== undefined) await waiter.promise
     await rm(dir, { recursive: true, force: true })
   }
 })
@@ -213,6 +226,22 @@ test('a detached grandchild holding output pipes keeps the lock without blocking
   }
 })
 
+function startWaiter(lockPath, waitSeconds = 5) {
+  let outcome = null
+  const promise = acquireLock(lockPath, ['second-waiter'], { waitSeconds }).then(
+    async (lock) => {
+      outcome = { acquired: true }
+      await lock.release()
+      return outcome
+    },
+    (error) => {
+      outcome = { acquired: false, error }
+      return outcome
+    },
+  )
+  return { promise, settled: () => outcome !== null, outcome: () => outcome }
+}
+
 async function spawnSignalRunner(dir, options) {
   const pidFile = join(dir, 'gate.pid')
   const lockPath = join(dir, 'heavy.lock')
@@ -288,9 +317,13 @@ test('the second-signal release path keeps its forced-exit timing and retains th
   const dir = await mkdtemp(join(tmpdir(), 'heavy-lock-second-signal-'))
   let runner
   let gatePid
+  let holderPid
+  let waiter
   try {
     runner = await spawnSignalRunner(dir, { graceMs: 5_000, fallbackMs: 150 })
     gatePid = readPidFile(runner.pidFile)
+    holderPid = assertSafePid(JSON.parse(readFileSync(runner.lockPath, 'utf8')).pid, 'holder PID')
+    waiter = startWaiter(runner.lockPath)
     runner.child.kill('SIGTERM')
     await runner.waitForLog(/SIGNAL SIGTERM: terminating running gates/u)
     const forcedAt = Date.now()
@@ -300,48 +333,57 @@ test('the second-signal release path keeps its forced-exit timing and retains th
     assert.equal(exit.code, 130)
     assert.ok(elapsed < 2_000, `second signal took ${String(elapsed)}ms, not clearly shorter than the grace`)
     assert.equal(existsSync(runner.lockPath), true, 'lock was removed while the forced-exit gate survived')
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 250))
+    assert.equal(waiter.settled(), false, 'second waiter took the lock after the runner was force-exited')
     await killFixture(gatePid)
     await waitPidGone(gatePid)
+    const outcome = await waiter.promise
+    assert.equal(outcome.acquired, true)
     await waitForGone(runner.lockPath)
+    await waitPidGone(holderPid)
   } finally {
     killSpawned(runner?.child)
     if (gatePid !== undefined) await killFixture(gatePid)
+    if (waiter !== undefined) await waiter.promise
     await rm(dir, { recursive: true, force: true })
   }
 })
 
-test('a runner SIGKILL leaves the wrapper holding the lock until the gate exits', { timeout: 20_000 }, async () => {
+test('a runner SIGKILL leaves the holder guarding the lock until the gate exits', { timeout: 20_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'heavy-lock-runner-kill-'))
   let runner
   let gatePid
-  let wrapperPid
+  let holderPid
+  let waiter
   try {
     runner = await spawnSignalRunner(dir, { graceMs: 50, fallbackMs: 150 })
     gatePid = readPidFile(runner.pidFile)
-    wrapperPid = assertSafePid(JSON.parse(readFileSync(runner.lockPath, 'utf8')).pid, 'wrapper PID')
+    holderPid = assertSafePid(JSON.parse(readFileSync(runner.lockPath, 'utf8')).pid, 'holder PID')
+    waiter = startWaiter(runner.lockPath)
     runner.child.kill('SIGKILL')
     const exit = await waitChildClose(runner.child, 5_000)
     assert.equal(exit.signal, 'SIGKILL')
-    await assert.rejects(
-      acquireLock(runner.lockPath, ['probe'], { waitSeconds: 0.5 }),
-      new RegExp(`held by pid ${String(wrapperPid)}`, 'u'),
-    )
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 250))
+    assert.equal(waiter.settled(), false, 'second waiter took the lock while the holder guarded the gate')
     assert.equal(existsSync(runner.lockPath), true, 'lock disappeared after the runner was killed')
     process.kill(gatePid, 0)
     await killFixture(gatePid)
     await waitPidGone(gatePid)
+    const outcome = await waiter.promise
+    assert.equal(outcome.acquired, true)
     await waitForGone(runner.lockPath)
-    await waitPidGone(wrapperPid)
+    await waitPidGone(holderPid)
   } finally {
     killSpawned(runner?.child)
     if (gatePid !== undefined) await killFixture(gatePid)
-    if (wrapperPid !== undefined) await killFixture(wrapperPid)
+    if (holderPid !== undefined) await killFixture(holderPid)
+    if (waiter !== undefined) await waiter.promise
     await rm(dir, { recursive: true, force: true })
   }
 })
 
-test('a wrapper exit while the runner holds the lock aborts the run and records the reason', { timeout: 20_000 }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'heavy-lock-wrapper-exit-'))
+test('a holder exit while the runner holds the lock aborts the run and records the reason', { timeout: 20_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'heavy-lock-holder-exit-'))
   const lockPath = join(dir, 'heavy.lock')
   const pidFile = join(dir, 'gate.pid')
   const script = await gateFile(dir, 'gate.mjs', `
@@ -362,9 +404,9 @@ setInterval(() => {}, 1000)
       log: (line) => logs.push(line), errorLog: (line) => logs.push(line),
     })
     await waitFor(() => existsSync(pidFile) && existsSync(lockPath), 5_000, 'gate did not start with the machine lock')
-    const wrapperPid = assertSafePid(JSON.parse(readFileSync(lockPath, 'utf8')).pid, 'wrapper PID')
-    process.kill(-wrapperPid, 'SIGKILL')
-    const result = await withDeadline(running, 8_000, 'run did not abort after the wrapper exited')
+    const holderPid = assertSafePid(JSON.parse(readFileSync(lockPath, 'utf8')).pid, 'holder PID')
+    process.kill(-holderPid, 'SIGKILL')
+    const result = await withDeadline(running, 8_000, 'run did not abort after the holder exited')
     gatePid = readPidFile(pidFile)
     assert.equal(result.exitCode, 1)
     assert.match(result.ledger.abortReason, /machine lock holder exited unexpectedly/u)
@@ -372,7 +414,7 @@ setInterval(() => {}, 1000)
     assert.equal(gateRecord.state, 'skipped')
     assert.match(gateRecord.skipReason, /^abort: machine lock holder exited unexpectedly/u)
     await waitPidGone(gatePid)
-    assert.equal(existsSync(lockPath), true, 'stale lock disappeared without its dead wrapper')
+    assert.equal(existsSync(lockPath), true, 'stale lock disappeared without its dead holder')
     const next = await acquireLock(lockPath, ['next'], { waitSeconds: 2 })
     await next.release()
     assert.equal(existsSync(lockPath), false)
@@ -382,7 +424,7 @@ setInterval(() => {}, 1000)
   }
 })
 
-test('a terminal process-group SIGINT does not release the detached wrapper lock early', { timeout: 20_000 }, async () => {
+test('a terminal process-group SIGINT does not release the detached holder lock early', { timeout: 20_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'heavy-lock-group-signal-'))
   let runner
   let gatePid

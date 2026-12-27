@@ -24,21 +24,26 @@ import {
   openSync,
   readFileSync,
   readSync,
+  realpathSync,
   unlinkSync,
   writeSync,
 } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { runScript } from '../cli-entry.mjs'
 
 /** The default lock path shared with the self-hosted runner. */
-const DEFAULT_HEAVY_LOCK = '/tmp/dsh-cowork-heavy.lock'
+export const DEFAULT_HEAVY_LOCK = '/tmp/dsh-cowork-heavy.lock'
 const DEFAULT_WAIT_SECONDS = 3600
 /** Poll interval for lock waiters and the holder's target probes. */
 export const LOCK_POLL_MS = 250
 const LOCK_WRITE_GRACE_MS = 1_000
 /** Maximum lock record size accepted; larger files are unusable records. */
 export const LOCK_MAX_BYTES = 64 * 1024
+/** Maximum bytes of a command kept in one record; JSON encoding stays far below LOCK_MAX_BYTES. */
+const MAX_RECORD_COMMAND_BYTES = 8 * 1024
+/** Prefix read from oversized legacy records to recover a leading live pid. */
+const LEGACY_PREFIX_BYTES = 4 * 1024
 const MAX_TAKEOVER_DEPTH = 16
 const CLAIM_HASH_LENGTH = 32
 const PROCESS_START_TIMEOUT_MS = 2_000
@@ -297,7 +302,8 @@ function inspectOpenedFile(path, descriptor) {
   if (!opened.isFile()) {
     throw new Error(`heavy lock path ${path} is not a regular file; refusing to use or remove it`)
   }
-  const max = LOCK_MAX_BYTES + 1
+  const oversized = opened.size > LOCK_MAX_BYTES
+  const max = oversized ? LEGACY_PREFIX_BYTES : LOCK_MAX_BYTES + 1
   const buffer = Buffer.allocUnsafe(max)
   let total = 0
   while (total < max) {
@@ -306,7 +312,10 @@ function inspectOpenedFile(path, descriptor) {
     total += count
   }
   const identity = { dev: opened.dev, ino: opened.ino, size: opened.size, mtimeMs: opened.mtimeMs }
-  if (total > LOCK_MAX_BYTES) return { path, identity, raw: null, tooLarge: true }
+  if (oversized || total > LOCK_MAX_BYTES) {
+    const prefix = buffer.subarray(0, Math.min(total, LEGACY_PREFIX_BYTES)).toString('utf8')
+    return { path, identity, raw: null, tooLarge: true, prefix }
+  }
   return { path, identity, raw: buffer.subarray(0, total).toString('utf8'), tooLarge: false }
 }
 
@@ -374,6 +383,19 @@ function parseRecord(raw) {
 }
 
 /**
+ * Recover only a leading pid from an oversized legacy record's prefix.
+ *
+ * @param {string|undefined} prefix Limited leading bytes decoded as UTF-8.
+ * @returns {{pid: number}|null} Pid-only holder, or null when no leading pid exists.
+ */
+function leadingPidHolder(prefix) {
+  const match = /^\s*\{\s*"pid"\s*:\s*(\d+)/u.exec(prefix ?? '')
+  if (match === null) return null
+  const pid = Number(match[1])
+  return Number.isSafeInteger(pid) && pid > 0 ? { pid } : null
+}
+
+/**
  * Classify one inspected record as live, dead, or unusable.
  *
  * @param {ReturnType<typeof inspectFile>} inspected Inspected record.
@@ -381,7 +403,11 @@ function parseRecord(raw) {
  */
 function classifyRecord(inspected) {
   if (inspected === null) return { kind: 'bad', holder: null }
-  if (inspected.tooLarge) return { kind: 'bad', holder: null }
+  if (inspected.tooLarge) {
+    const holder = leadingPidHolder(inspected.prefix)
+    if (holder !== null && holderIsAlive(holder)) return { kind: 'alive', holder }
+    return { kind: 'bad', holder }
+  }
   const holder = parseRecord(inspected.raw)
   if (holder === null) return { kind: 'bad', holder: null }
   return holderIsAlive(holder) ? { kind: 'alive', holder } : { kind: 'dead', holder }
@@ -409,8 +435,22 @@ function badRecordDeadline(inspected, state) {
  * @param {number} minimumMs Floor for the delay.
  * @returns {Promise<void>} Resolves after the delay.
  */
-function pollDelay(deadline, minimumMs) {
-  return delay(Math.min(LOCK_POLL_MS, Math.max(minimumMs, deadline - monotonicMs())))
+function pollDelay(deadline, minimumMs, signal) {
+  const ms = Math.min(LOCK_POLL_MS, Math.max(minimumMs, deadline - monotonicMs()))
+  if (signal === undefined) return delay(ms)
+  return new Promise((resolveDelay) => {
+    if (signal.aborted) {
+      resolveDelay()
+      return
+    }
+    const finish = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', finish)
+      resolveDelay()
+    }
+    const timer = setTimeout(finish, ms)
+    signal.addEventListener('abort', finish, { once: true })
+  })
 }
 
 async function runCheckpoint(state, name, detail) {
@@ -514,7 +554,7 @@ function takeoverRecord(targetPath, token) {
 async function waitForBadGrace(inspected, deadline, state, path) {
   if (monotonicMs() >= badRecordDeadline(inspected, state)) return false
   if (monotonicMs() >= deadline) throw timeoutError(path, state.waitSeconds)
-  await pollDelay(deadline, 1)
+  await pollDelay(deadline, 1, state.signal)
   return true
 }
 
@@ -536,12 +576,20 @@ async function acquireTakeoverClaim(rootPath, targetPath, claimPath, deadline, s
   }
 }
 
-function removeVerifiedStale(targetPath, expected, state) {
-  const current = inspectFile(targetPath)
-  if (current === null || !sameInspected(current, expected)) return false
-  const status = classifyRecord(current)
+function staleRemovalAllowed(inspected, expected, state) {
+  if (inspected === null || !sameInspected(inspected, expected)) return false
+  const status = classifyRecord(inspected)
   if (status.kind === 'alive') return false
-  if (status.kind === 'bad' && monotonicMs() < badRecordDeadline(current, state)) return false
+  if (status.kind !== 'bad') return true
+  return monotonicMs() >= badRecordDeadline(inspected, state)
+}
+
+async function removeVerifiedStale(targetPath, expected, state, depth) {
+  const current = inspectFile(targetPath)
+  if (!staleRemovalAllowed(current, expected, state)) return false
+  await runCheckpoint(state, 'before-remove', { targetPath, depth })
+  const beforeUnlink = inspectFile(targetPath)
+  if (!staleRemovalAllowed(beforeUnlink, expected, state)) return false
   try {
     unlinkSync(targetPath)
     return true
@@ -559,7 +607,7 @@ async function takeoverStale(rootPath, targetPath, expected, deadline, state, de
   const token = await acquireTakeoverClaim(rootPath, targetPath, claimPath, deadline, state, depth)
   if (token === null) return false
   try {
-    return removeVerifiedStale(targetPath, expected, state)
+    return await removeVerifiedStale(targetPath, expected, state, depth)
   } finally {
     releaseClaim(claimPath, token)
   }
@@ -574,28 +622,24 @@ async function takeoverStale(rootPath, targetPath, expected, deadline, state, de
  * @param {{badDeadlines: Map<string, number>, waitSeconds: number, checkpoint?: (name: string, detail: object) => void|Promise<void>}} state Wait state.
  * @returns {Promise<void>} Resolves when the caller should retry.
  */
+async function waitAfterBusy(path, deadline, state, delayMs, holderPid) {
+  if (state.signal?.aborted) throw new Error('heavy lock acquisition cancelled')
+  if (monotonicMs() >= deadline) throw timeoutError(path, state.waitSeconds, holderPid)
+  await pollDelay(deadline, delayMs, state.signal)
+}
+
 async function awaitLockRelease(path, deadline, state) {
   const inspected = inspectFile(path)
   if (inspected === null) return
   const status = classifyRecord(inspected)
   if (status.kind === 'alive') {
-    if (monotonicMs() >= deadline) throw timeoutError(path, state.waitSeconds, /** @type {{pid: number}} */ (status.holder).pid)
-    await pollDelay(deadline, 0)
-    return
+    return waitAfterBusy(path, deadline, state, 0, /** @type {{pid: number}} */ (status.holder).pid)
   }
-  if (status.kind === 'bad') {
-    const graceDeadline = badRecordDeadline(inspected, state)
-    if (monotonicMs() < graceDeadline) {
-      if (monotonicMs() >= deadline) throw timeoutError(path, state.waitSeconds)
-      await pollDelay(deadline, 1)
-      return
-    }
+  if (status.kind === 'bad' && monotonicMs() < badRecordDeadline(inspected, state)) {
+    return waitAfterBusy(path, deadline, state, 1)
   }
   const took = await takeoverStale(path, path, inspected, deadline, state, 0)
-  if (!took) {
-    if (monotonicMs() >= deadline) throw timeoutError(path, state.waitSeconds)
-    await pollDelay(deadline, 1)
-  }
+  if (!took) await waitAfterBusy(path, deadline, state, 1)
 }
 
 /**
@@ -617,23 +661,94 @@ async function releaseLock(path, token) {
 }
 
 /**
+ * Normalize a lock path to its real parent directory plus the final filename.
+ *
+ * The last component stays un-followed, so a symlink lock file is still
+ * rejected by the normal inspection path. Callers use this canonical path for
+ * reads, writes, claims, temp files, and error messages.
+ *
+ * @param {string} path Caller-provided lock path.
+ * @returns {string} Canonical lock path.
+ */
+function canonicalLockPath(path) {
+  const absolute = resolve(path)
+  const parent = dirname(absolute)
+  const name = basename(absolute)
+  let realParent
+  try {
+    realParent = realpathSync(parent)
+  } catch (error) {
+    const code = /** @type {{code?: string}} */ (error).code
+    if (code === 'ENOENT') throw new Error(`heavy lock directory ${parent} does not exist`)
+    throw error
+  }
+  return join(realParent, name)
+}
+
+/**
+ * Truncate a command for the diagnostic record without splitting UTF-16 units
+ * or exceeding the record command budget.
+ *
+ * @param {string[]} command Original command.
+ * @returns {{command: string[], truncated: boolean}} Bounded command and truncation flag.
+ */
+function truncateArgument(text, maxBytes) {
+  let piece = ''
+  let bytes = 0
+  for (const character of text) {
+    const size = Buffer.byteLength(character, 'utf8')
+    if (bytes + size > maxBytes) break
+    piece += character
+    bytes += size
+  }
+  return piece
+}
+
+function boundCommand(command) {
+  if (Buffer.byteLength(JSON.stringify(command), 'utf8') <= MAX_RECORD_COMMAND_BYTES) {
+    return { command, truncated: false }
+  }
+  const kept = []
+  let used = 0
+  for (const arg of command) {
+    const text = String(arg)
+    const argBytes = Buffer.byteLength(text, 'utf8')
+    if (used + argBytes + 4 <= MAX_RECORD_COMMAND_BYTES) {
+      kept.push(text)
+      used += argBytes + 4
+      continue
+    }
+    const piece = truncateArgument(text, MAX_RECORD_COMMAND_BYTES - used - 4)
+    if (piece !== '') kept.push(piece)
+    break
+  }
+  if (kept.length === 0) kept.push('')
+  return { command: kept, truncated: true }
+}
+
+/**
  * Acquire the lock atomically, taking over a stale holder when necessary.
  *
  * @param {string} path Lock path.
  * @param {string[]} command Command recorded in the lock and then run.
- * @param {{waitSeconds?: number, checkpoint?: (name: string, detail: object) => void|Promise<void>}} [options] Wait bound and test checkpoint observer.
+ * @param {{waitSeconds?: number, checkpoint?: (name: string, detail: object) => void|Promise<void>, signal?: AbortSignal}} [options] Wait bound and test checkpoint observer.
  * @returns {Promise<{token: string, release: () => Promise<void>}>} Held lock.
  */
 export async function acquireLock(path, command, options = {}) {
+  const lockPath = canonicalLockPath(path)
   const waitSeconds = options.waitSeconds ?? DEFAULT_WAIT_SECONDS
-  const state = { badDeadlines: new Map(), waitSeconds, checkpoint: options.checkpoint }
+  const state = { badDeadlines: new Map(), waitSeconds, checkpoint: options.checkpoint, signal: options.signal }
   const deadline = monotonicMs() + waitSeconds * 1000
   const token = randomUUID()
   const processStart = readProcessStart(process.pid)
+  const bounded = boundCommand(command)
   while (true) {
-    const record = { pid: process.pid, startedAt: new Date().toISOString(), token, command, processStart }
-    if (tryCreateRecord(path, record)) return { token, release: () => releaseLock(path, token) }
-    await awaitLockRelease(path, deadline, state)
+    if (options.signal?.aborted) throw new Error('heavy lock acquisition cancelled')
+    const record = { pid: process.pid, startedAt: new Date().toISOString(), token, command: bounded.command, processStart }
+    if (bounded.truncated) record.commandTruncated = true
+    if (tryCreateRecord(lockPath, record)) return { token, release: () => releaseLock(lockPath, token) }
+    await awaitLockRelease(lockPath, deadline, state)
+    if (options.signal?.aborted) throw new Error('heavy lock acquisition cancelled')
   }
 }
 
