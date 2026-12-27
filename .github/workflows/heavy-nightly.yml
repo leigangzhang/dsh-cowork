@@ -70,6 +70,8 @@ jobs:
           case "$LOCAL_REPO" in
             '') echo "::error::repository variable HEAVY_REPO_PATH is not set and runner .env variable DSH_COWORK_LOCAL_REPO_PATH is not set"; exit 1 ;;
             -*) echo "::error::$local_repo_source must not start with '-'"; exit 1 ;;
+            /*) ;;
+            *) echo "::error::$local_repo_source must be an absolute path"; exit 1 ;;
           esac
           if [[ "$LOCAL_REPO" == *[[:cntrl:]]* ]]; then
             echo "::error::$local_repo_source must not contain control characters"
@@ -81,7 +83,7 @@ jobs:
           }
           printf 'LOCAL_REPO=%s\nLOCAL_REPO_SOURCE=%s\n' "$LOCAL_REPO" "$local_repo_source" >> "$GITHUB_ENV"
           find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-          git clone --no-hardlinks --no-checkout "$LOCAL_REPO" .
+          git clone --no-local --no-checkout "$LOCAL_REPO" .
           auth="$(printf 'x-access-token:%s' "$SOURCE_TOKEN" | base64 | tr -d '\n')"
           config="$(mktemp "${RUNNER_TEMP:-/tmp}/git-auth.XXXXXX")"
           chmod 600 "$config"
@@ -169,6 +171,7 @@ jobs:
         id: report_issue
         if: always()
         env:
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.sha }}
@@ -177,11 +180,11 @@ jobs:
           STEP_OUTCOMES: ${{ toJSON(steps) }}
         run: |
           script=scripts/ci/heavy-nightly.mjs
-          if [ -f "$script" ]; then
+          if [ "$CHECKOUT_OUTCOME" = "success" ] && [ -f "$script" ]; then
             node "$script" report-issue --label heavy-nightly --title 'heavy-nightly: main is red'
             exit 0
           fi
-          echo "::warning::the heavy-nightly helper is missing from the workspace; reporting through the bootstrap fallback"
+          echo "::warning::checkout did not provide the workspace helper; reporting through the bootstrap fallback"
           fails="$(node -e 'for(const [id,st] of Object.entries(JSON.parse(process.env.STEP_OUTCOMES||"{}")))if(st?.outcome&&!["success","skipped"].includes(st.outcome))console.log(`- ${id} (${st.outcome})`)')"
           [ -n "$fails" ] || exit 0
           body="$(printf '## heavy-nightly failed on main\n**Result:** ❌ failed — %s step(s) failed, 0 gate(s) failed\n**Failure class:** infrastructure\n\n### Failed steps\n%s' "$(printf '%s\n' "$fails" | wc -l | tr -d ' ')" "$fails")"
@@ -201,6 +204,7 @@ jobs:
         id: summary
         if: always()
         env:
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
           HEAD_SHA: ${{ github.sha }}
           RUN_ID: ${{ github.run_id }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -211,11 +215,11 @@ jobs:
           STEP_OUTCOMES: ${{ toJSON(steps) }}
         run: |
           script=scripts/ci/heavy-nightly.mjs
-          if [ -f "$script" ]; then
+          if [ "$CHECKOUT_OUTCOME" = "success" ] && [ -f "$script" ]; then
             node "$script" write-summary
             exit 0
           fi
-          echo "::warning::the heavy-nightly helper is missing from the workspace; writing a degraded summary"
+          echo "::warning::checkout did not provide the workspace helper; writing the summary through the bootstrap fallback"
           fails="$(node -e 'for(const [id,st] of Object.entries(JSON.parse(process.env.STEP_OUTCOMES||"{}")))if(st?.outcome&&!["success","skipped"].includes(st.outcome))console.log(`- ${id} (${st.outcome})`)')"
           [ -n "$fails" ] || fails='- checkout (the run commit was not checked out)'
           {
@@ -235,6 +239,19 @@ jobs:
         id: fail_job
         if: always()
         env:
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
           JOB_STATUS: ${{ job.status }}
           HEAVY_OUTCOME: ${{ steps.heavy.outcome }}
-        run: node scripts/ci/heavy-nightly.mjs fail-if-failed
+        run: |
+          script=scripts/ci/heavy-nightly.mjs
+          if [ "$CHECKOUT_OUTCOME" = "success" ] && [ -f "$script" ]; then
+            node "$script" fail-if-failed
+            exit 0
+          fi
+          echo "::warning::checkout did not provide the workspace helper; evaluating the failure gate inline"
+          if [ "${JOB_STATUS:-}" = "success" ] && [ "${HEAVY_OUTCOME:-}" = "success" ]; then
+            echo "::error::the nightly helper is unavailable; cannot verify the nightly outcome" >&2
+          else
+            echo "::error::the nightly heavy workflow failed on main; see the heavy-nightly issue and the run log" >&2
+          fi
+          exit 1

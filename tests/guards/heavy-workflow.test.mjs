@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -34,6 +36,22 @@ function stepBlock(job, name) {
 
 function stepNames(job) {
   return [...job.matchAll(/^      - name: (.+)$/gm)].map((match) => match[1].trim())
+}
+
+function stepRun(step) {
+  const lines = step.split('\n')
+  const single = lines.find((line) => /^        run: (?!\|$)/.test(line))
+  if (single !== undefined) return single.replace(/^        run: /u, '')
+  const at = lines.findIndex((line) => line === '        run: |')
+  if (at === -1) return ''
+  const body = []
+  for (let index = at + 1; index < lines.length; index += 1) {
+    const line = lines[index]
+    if (line === '') continue
+    if (!line.startsWith('          ')) break
+    body.push(line.slice(10))
+  }
+  return body.join('\n')
 }
 
 function assertHeavyJobEnv(source) {
@@ -87,11 +105,13 @@ test('heavy checkout is the inline bootstrap before any repository script exists
     assert.match(checkout, /local_repo_source="repository variable HEAVY_REPO_PATH"/)
     assert.match(checkout, /case "\$LOCAL_REPO" in\n\s+''\)/u)
     assert.match(checkout, /must not start with '-'/u)
+    assert.match(checkout, /must be an absolute path/u)
     assert.match(checkout, /must not contain control characters/u)
     assert.match(checkout, /test -d "\$LOCAL_REPO\/\.git" \|\|/)
     assert.match(checkout, /printf 'LOCAL_REPO=%s\\nLOCAL_REPO_SOURCE=%s\\n' "\$LOCAL_REPO" "\$local_repo_source" >> "\$GITHUB_ENV"/)
     assert.match(checkout, /find "\$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf \{\} \+/)
-    assert.match(checkout, /git clone --no-hardlinks --no-checkout "\$LOCAL_REPO" \./)
+    assert.match(checkout, /git clone --no-local --no-checkout "\$LOCAL_REPO" \./)
+    assert.doesNotMatch(checkout, /--no-hardlinks/u, 'local hardlinks are unsafe with concurrent source changes')
     assert.match(checkout, /auth="\$\(printf 'x-access-token:%s' "\$SOURCE_TOKEN" \| base64 \| tr -d '\\n'\)"/)
     assert.match(checkout, /config="\$\(mktemp "\$\{RUNNER_TEMP:-\/tmp\}\/git-auth\.XXXXXX"\)"/)
     assert.match(checkout, /chmod 600 "\$config"/)
@@ -118,7 +138,7 @@ test('heavy checkout is the inline bootstrap before any repository script exists
   assert.throws(() => assertBootstrap(withoutExit), /exit 130/u, 'dropping exit from the INT trap must turn the guard red')
   const withHeaderArg = workflow.replace('          git checkout --detach FETCH_HEAD\n', '          git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch\n          git checkout --detach FETCH_HEAD\n')
   assert.throws(() => assertBootstrap(withHeaderArg), /token must not be passed/u, 'putting the token in git arguments must turn the guard red')
-  const heavyCheckout = '      - name: Checkout merge commit\n        env:\n          SOURCE_TOKEN: ${{ github.token }}\n'
+  const heavyCheckout = '      - name: Checkout merge commit\n        id: checkout\n        env:\n          SOURCE_TOKEN: ${{ github.token }}\n'
   const stepBefore = workflow.replace(heavyCheckout, `      - name: Prepare workspace\n        run: node scripts/ci/heavy-prepare.mjs\n\n${heavyCheckout}`)
   assert.throws(() => assertBootstrap(stepBefore), 'a script step before checkout must turn the guard red')
 })
@@ -185,7 +205,7 @@ test('heavy runs one aggregate and writes its result artifact without publishing
     assert.doesNotMatch(heavy, /npm run (?:typecheck|build|test:host-smoke|coverage:layered|coverage:gaps|test:e2e(?::bash)?|check:transcripts|invariant-delta)\b/u)
 
     const publish = stepBlock(heavy, 'Prepare heavy result')
-    assert.match(publish, /^        if: always\(\)$/m)
+    assert.match(publish, /^        if: always\(\) && steps\.checkout\.outcome == 'success'$/m)
     assert.match(publish, /GH_TOKEN: \$\{\{ github\.token \}\}/)
     assert.match(publish, /GITHUB_REPOSITORY: \$\{\{ github\.repository \}\}/)
     assert.match(publish, /HEAVY_WORKSPACE: \$\{\{ github\.workspace \}\}/)
@@ -208,11 +228,47 @@ test('heavy runs one aggregate and writes its result artifact without publishing
   )
 })
 
+test('a failed heavy checkout writes the bootstrap summary without reading workspace scripts', () => {
+  const heavy = jobSection(workflow, 'heavy')
+  const bootstrap = stepBlock(heavy, 'Prepare checkout summary')
+  assert.match(bootstrap, /^        if: always\(\) && steps\.checkout\.outcome != 'success'$/m)
+  assert.match(stepBlock(heavy, 'Prepare heavy result'), /^        if: always\(\) && steps\.checkout\.outcome == 'success'$/m)
+  assert.match(stepBlock(heavy, 'Upload heavy-result'), /^        if: always\(\) && steps\.checkout\.outcome == 'success'$/m)
+  const tmp = mkdtempSync(join(tmpdir(), 'cowork-heavy-bootstrap-'))
+  try {
+    mkdirSync(join(tmp, 'scripts/ci'), { recursive: true })
+    const marker = join(tmp, 'stale-script-ran')
+    const stale = join(tmp, 'scripts/ci/publish-heavy.mjs')
+    writeFileSync(stale, `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(marker)}, 'ran')\nprocess.exit(42)\n`)
+    const summary = join(tmp, 'summary.md')
+    const run = stepRun(bootstrap)
+    const result = spawnSync('bash', ['-c', run], {
+      cwd: tmp,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        CHECKOUT_OUTCOME: 'failure',
+        GITHUB_STEP_SUMMARY: summary,
+        RUNNER_NAME: 'heavy-runner',
+      },
+    })
+    assert.notEqual(result.status, 0, 'the bootstrap summary step must preserve the failed job state')
+    const text = readFileSync(summary, 'utf8')
+    assert.match(text, /^## Run host checks on the heavy runner$/m)
+    assert.match(text, /Checkout merge commit/u)
+    assert.match(text, /failure/u)
+    assert.equal(existsSync(marker), false, 'the bootstrap must not execute a stale workspace script')
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
 test('heavy step names keep the shared prefixes and the job uses only pinned artifact actions', () => {
   function assertStepNames(source) {
     const names = stepNames(jobSection(source, 'heavy'))
     assert.deepEqual(names, [
       'Checkout merge commit',
+      'Prepare checkout summary',
       'Prepare runner',
       'Install dependencies',
       'Prepare visual baselines',

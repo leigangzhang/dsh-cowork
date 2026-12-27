@@ -34,6 +34,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { installSignalCleanup, startDshHost } from '../lib/dsh-host-session.mjs'
 import { sanitizeEvidenceText } from '../lib/evidence-sanitize.mjs'
+import { readPlaywrightVersion } from '../lib/playwright-version.mjs'
 import {
   dismissFirstRun,
   handleStartDialog,
@@ -297,22 +298,7 @@ function pngPixelSize(filePath) {
   return { width: head.readUInt32BE(16), height: head.readUInt32BE(20) }
 }
 
-/**
- * Read the installed Playwright version or throw with the unreadable path.
- *
- * @param {string} [rootDir] Repository root that owns node_modules.
- * @returns {string} Version string.
- */
-function readPackageVersion(file) {
-  const parsed = JSON.parse(readFileSync(file, 'utf8'))
-  const version = typeof parsed.version === 'string' ? parsed.version.trim() : ''
-  if (version === '') throw new Error(`${file} is unreadable: version is missing`)
-  return version
-}
-
-export function readPlaywrightVersion(rootDir = root) {
-  return readPackageVersion(resolve(rootDir, 'node_modules/playwright/package.json'))
-}
+export { readPlaywrightVersion }
 
 function playwrightVersion() {
   try {

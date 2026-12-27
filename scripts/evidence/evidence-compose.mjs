@@ -266,6 +266,18 @@ export function packArtifact(cwd) {
 }
 
 /**
+ * Read the version of one already resolved DSH binary without re-parsing it.
+ *
+ * @param {string} binary Absolute executable path chosen by the caller.
+ * @returns {string} `dsh --version` output.
+ */
+export function dshVersionFromBinary(binary) {
+  const result = spawnSync(binary, ['--version'], { encoding: 'utf8', timeout: 15_000 })
+  if (result.status !== 0) throw new Error(`'${binary} --version' is unavailable; release evidence needs a tested host`)
+  return result.stdout.trim()
+}
+
+/**
  * The latest host's version, the report identity's single `dshVersion`.
  *
  * `DSH_BIN_LATEST` wins over the historical `DSH_BIN`; both feed the same
@@ -277,9 +289,7 @@ export function packArtifact(cwd) {
 export function dshVersion(environment = process.env) {
   const configured = environment.DSH_BIN_LATEST ?? environment.DSH_BIN
   const command = typeof configured === 'string' && configured.trim() !== '' ? configured.trim() : 'dsh'
-  const result = spawnSync(command, ['--version'], { encoding: 'utf8', timeout: 15_000 })
-  if (result.status !== 0) throw new Error(`'${command} --version' is unavailable; release evidence needs a tested host`)
-  return result.stdout.trim()
+  return dshVersionFromBinary(command)
 }
 
 /**

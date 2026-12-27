@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { shardRunsOn } from '../../scripts/ci/mutation-nightly.mjs'
 
@@ -42,6 +44,74 @@ function flowList(value, context) {
 
 function shardsFallbackOutputs(source) {
   return [...source.matchAll(/shards_runs_on=(\[[^\]]+\])/gu)].map((match) => flowList(match[1], 'fallback output'))
+}
+
+function stepRunBlock(jobLines, stepName) {
+  const start = jobLines.findIndex((line) => line === `      - name: ${stepName}`)
+  assert.notEqual(start, -1, `step ${stepName} must exist`)
+  const runAt = jobLines.findIndex((line, index) => index > start && line === '        run: |')
+  assert.notEqual(runAt, -1, `step ${stepName} must have a literal run block`)
+  const body = []
+  for (let index = runAt + 1; index < jobLines.length; index += 1) {
+    const line = jobLines[index]
+    if (!line.startsWith('          ')) break
+    body.push(line.slice(10))
+  }
+  assert.ok(body.length > 0, `step ${stepName} run block must not be empty`)
+  return body.join('\n')
+}
+
+function executePlanFallback(source) {
+  const plan = jobsOf(source).get('plan')
+  assert.notEqual(plan, undefined, 'mutation workflow must have a plan job')
+  const script = stepRunBlock(plan, 'Prepare job summary')
+  const directory = mkdtempSync(join(tmpdir(), 'cowork-mutation-fallback-'))
+  const outputFile = join(directory, 'github-output')
+  const summaryFile = join(directory, 'github-summary')
+  writeFileSync(outputFile, '')
+  writeFileSync(summaryFile, '')
+  try {
+    const result = spawnSync('bash', ['-euo', 'pipefail', '-c', script], {
+      cwd: directory,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GITHUB_OUTPUT: outputFile,
+        GITHUB_STEP_SUMMARY: summaryFile,
+        STEP_OUTCOMES: JSON.stringify({ bootstrap: { outcome: 'failure' } }),
+        RUN_URL: 'https://example.invalid/run',
+        JOB_STATUS: 'failure',
+      },
+      timeout: 15_000,
+    })
+    assert.equal(result.status, 0, `plan fallback failed: ${result.stderr}`)
+    const outputs = Object.fromEntries(
+      readFileSync(outputFile, 'utf8').split('\n').filter(Boolean).map((line) => {
+        const separator = line.indexOf('=')
+        assert.ok(separator > 0, `GITHUB_OUTPUT line must be key=value: ${line}`)
+        return [line.slice(0, separator), line.slice(separator + 1)]
+      }),
+    )
+    assert.match(readFileSync(summaryFile, 'utf8'), /❌ failed — the nightly helper script was not staged in the workspace/u)
+    return outputs
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+}
+
+function assertPlanOutputWiring(source) {
+  const plan = jobsOf(source).get('plan')
+  const shards = jobsOf(source).get('shards')
+  assert.notEqual(plan, undefined, 'mutation workflow must have a plan job')
+  assert.notEqual(shards, undefined, 'mutation workflow must have a shards job')
+  assert.ok(plan.includes('    outputs:'), 'plan job must declare outputs')
+  assert.ok(plan.includes('      shards_runs_on: ${{ steps.summarize.outputs.shards_runs_on }}'), 'plan shards_runs_on must come from steps.summarize.outputs.shards_runs_on')
+  assert.ok(plan.includes('        id: summarize'), 'summarize step must have id summarize')
+  assert.ok(shards.includes('    needs: plan'), 'shards job must depend on plan')
+  assert.ok(shards.includes('    runs-on: ${{ fromJSON(needs.plan.outputs.shards_runs_on) }}'), 'shards runs-on must consume needs.plan.outputs.shards_runs_on')
+  const outputs = executePlanFallback(source)
+  const fallback = shardRunsOn({ peerOutcome: 'failure', deliverOutcome: 'success' })
+  assert.equal(outputs.shards_runs_on, fallback, 'plan fallback must write shards_runs_on to real GITHUB_OUTPUT')
 }
 
 /** All runner label sets a job can require, including dynamic shard output. */
@@ -121,6 +191,7 @@ function assertRouting(source) {
   assert.equal(shardRunsOn({ peerOutcome: 'success', deliverOutcome: 'failure' }), fallback)
   const outputs = shardsFallbackOutputs(mutation).map((labels) => JSON.stringify(labels))
   assert.deepEqual(outputs, [JSON.stringify(JSON.parse(fallback))], 'the workflow fallback output equals the script fallback')
+  assertPlanOutputWiring(mutation)
   for (const name of workflows) assertExclusive(name, source[name])
 }
 
@@ -172,6 +243,29 @@ test('heavy and mutation runner labels are exact and never require both labels',
     /unsupported dynamic runs-on/u,
     'an unresolved dynamic output must fail instead of silently passing',
   )
+  const summaryRedirect = source['mutation-nightly.yml'].replace('>> "$GITHUB_OUTPUT"', '>> "$GITHUB_STEP_SUMMARY"')
+  assert.notEqual(summaryRedirect, source['mutation-nightly.yml'])
+  assert.throws(
+    () => assertRouting({ ...source, 'mutation-nightly.yml': summaryRedirect }),
+    /shards_runs_on|GITHUB_OUTPUT/u,
+    'redirecting the fallback output to GITHUB_STEP_SUMMARY must turn the guard red',
+  )
+  const wrongOutputWiring = source['mutation-nightly.yml'].replace(
+    'shards_runs_on: ${{ steps.summarize.outputs.shards_runs_on }}',
+    'shards_runs_on: ${{ steps.other.outputs.shards_runs_on }}',
+  )
+  assert.notEqual(wrongOutputWiring, source['mutation-nightly.yml'])
+  assert.throws(
+    () => assertRouting({ ...source, 'mutation-nightly.yml': wrongOutputWiring }),
+    /steps\.summarize/u,
+    'a broken plan job output wiring must turn the guard red',
+  )
+})
+
+test('plan fallback writes shards_runs_on to real GITHUB_OUTPUT', () => {
+  const source = readWorkflow('mutation-nightly.yml')
+  const outputs = executePlanFallback(source)
+  assert.equal(outputs.shards_runs_on, shardRunsOn({ peerOutcome: 'failure', deliverOutcome: 'success' }))
 })
 
 test('target runners match each job label set as a table', () => {

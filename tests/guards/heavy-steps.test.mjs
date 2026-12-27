@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { chmodSync, existsSync, writeFileSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmodSync, cpSync, existsSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -317,6 +317,49 @@ test('visual baseline summary hashes sorted file names and contents and rejects 
     await writeFile(join(directory, 'a.png'), 'changed')
     assert.notEqual(summarizeVisualBaselines(directory).hash, summary.hash, 'content changes the total hash')
     assert.throws(() => summarizeVisualBaselines(join(tmp, 'missing')), /visual baselines are missing/u)
+  } finally {
+    await rm(tmp, { recursive: true, force: true })
+  }
+})
+
+test('heavy entry points run from a dependency-free checkout before npm ci', async () => {
+  const tmp = await realpath(await mkdtemp(join(tmpdir(), 'cowork-heavy-no-modules-')))
+  try {
+    for (const name of ['scripts', 'tools', 'package.json']) cpSync(join(root, name), join(tmp, name), { recursive: true })
+    await writeFile(join(tmp, '.node-version'), `${process.version.slice(1)}\n`)
+    const home = join(tmp, 'home')
+    await mkdir(home)
+    const githubEnv = join(tmp, 'github-env')
+    const commandsFile = join(tmp, 'commands.jsonl')
+    const summary = join(tmp, 'summary.md')
+    await writeFile(githubEnv, '')
+    await writeFile(commandsFile, '')
+    const dsh = fakeDsh(tmp)
+    const env = {
+      PATH: process.env.PATH,
+      HOME: home,
+      DSH_BIN_PATH: dsh,
+      GITHUB_ENV: githubEnv,
+      GITHUB_STEP_SUMMARY: summary,
+      HEAVY_COMMANDS_FILE: commandsFile,
+    }
+    assert.equal(existsSync(join(tmp, 'node_modules')), false)
+    const run = (script, args = []) => spawnSync(process.execPath, [join(tmp, script), ...args], {
+      cwd: tmp,
+      env,
+      encoding: 'utf8',
+    })
+    const prepare = run('scripts/ci/heavy-prepare.mjs')
+    assert.equal(prepare.status, 0, prepare.stderr)
+    const requireVars = run('scripts/ci/heavy-nightly.mjs', ['require-vars'])
+    assert.equal(requireVars.status, 0, requireVars.stderr)
+    const writeSummary = run('scripts/ci/heavy-nightly.mjs', ['write-summary'])
+    assert.equal(writeSummary.status, 0, writeSummary.stderr)
+    assert.match(await readFile(summary, 'utf8'), /^## Run the heavy nightly checks$/m)
+    const publish = run('scripts/ci/publish-heavy.mjs')
+    assert.notEqual(publish.status, 0)
+    assert.match(publish.stderr, /publish-heavy: GH_TOKEN is not set/u)
+    assert.doesNotMatch(`${prepare.stderr}${requireVars.stderr}${writeSummary.stderr}${publish.stderr}`, /ERR_MODULE_NOT_FOUND|Cannot find package/u)
   } finally {
     await rm(tmp, { recursive: true, force: true })
   }

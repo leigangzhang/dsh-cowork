@@ -6,8 +6,8 @@
  * failing the summary or looking like a normal value.
  */
 import { join } from 'node:path'
-import { dshVersion } from '../evidence/evidence-compose.mjs'
-import { readPlaywrightVersion } from '../lanes/ui-capture.mjs'
+import { dshVersionFromBinary } from '../evidence/evidence-compose.mjs'
+import { readPlaywrightVersion } from './playwright-version.mjs'
 import { summarizeVisualBaselines } from './heavy-visual-baselines.mjs'
 import { resolveDshBinary } from './runner-paths.mjs'
 
@@ -46,7 +46,7 @@ function visualText(workspace) {
 
 function defaultReadDsh(environment) {
   const resolved = resolveDshBinary({ environment })
-  return dshVersion({ ...environment, DSH_BIN_LATEST: resolved.value })
+  return dshVersionFromBinary(resolved.value)
 }
 
 function repositoryText(environment) {

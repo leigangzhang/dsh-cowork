@@ -8,7 +8,7 @@
  * binary.
  */
 import { accessSync, constants, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 
 /** Runner `.env` variable naming this machine's persistent repository. */
 export const LOCAL_REPOSITORY_VARIABLE = 'DSH_COWORK_LOCAL_REPO_PATH'
@@ -31,6 +31,7 @@ const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/u
 export function validateRunnerPathVariable(value, variableName) {
   if (value.startsWith('-')) throw new Error(`${variableName} must not start with '-'`)
   if (CONTROL_CHARACTERS.test(value)) throw new Error(`${variableName} must not contain control characters`)
+  if (!isAbsolute(value)) throw new Error(`${variableName} must be an absolute path`)
   return value
 }
 
@@ -86,18 +87,29 @@ export function resolveLocalRepository({ environment = process.env, isDirectory 
 }
 
 /**
- * Resolve the dsh binary and verify it is executable.
+ * Resolve the dsh binary and verify it is a regular executable file.
  *
- * @param {{environment?: NodeJS.ProcessEnv, access?: typeof accessSync}} [input] Environment seam.
+ * Symlinks are checked by their target so a managed binary link such as
+ * `/Users/ray/bin/dsh` passes while a directory or broken link does not.
+ *
+ * @param {{environment?: NodeJS.ProcessEnv, access?: typeof accessSync,
+ *   stat?: typeof statSync}} [input] Environment seam.
  * @returns {{value: string, variable: string, source: string}} Resolved binary.
  */
-export function resolveDshBinary({ environment = process.env, access = accessSync } = {}) {
+export function resolveDshBinary({ environment = process.env, access = accessSync, stat = statSync } = {}) {
   const resolved = resolveRunnerPath({
     environment,
     localVariable: LOCAL_DSH_VARIABLE,
     repositoryVariable: REPOSITORY_DSH_VARIABLE,
     role: "the runner's dsh binary path",
   })
+  let isFile = false
+  try {
+    isFile = stat(resolved.value).isFile()
+  } catch {
+    isFile = false
+  }
+  if (!isFile) throw new Error(`${resolved.variable} is not executable: ${resolved.value} (not a regular file)`)
   try {
     access(resolved.value, constants.X_OK)
   } catch {

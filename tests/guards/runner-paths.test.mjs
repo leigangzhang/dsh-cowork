@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -39,6 +39,9 @@ test('runner path validation and source precedence are exact', () => {
   assert.equal(validateRunnerPathVariable('/Users/alice/my repo', 'X'), '/Users/alice/my repo')
   assert.throws(() => validateRunnerPathVariable('-repo', 'DSH_REPO'), /DSH_REPO must not start with '-'/u)
   assert.throws(() => validateRunnerPathVariable('/a\nb', 'DSH_REPO'), /DSH_REPO must not contain control characters/u)
+  assert.throws(() => validateRunnerPathVariable('dsh', 'DSH_BIN_PATH'), /DSH_BIN_PATH must be an absolute path/u)
+  assert.throws(() => validateRunnerPathVariable('relative/repo', 'DSH_REPO'), /DSH_REPO must be an absolute path/u)
+  assert.equal(validateRunnerPathVariable('/Users/alice/bin/dsh ', 'DSH_BIN_PATH'), '/Users/alice/bin/dsh ')
   const input = { localVariable: LOCAL_REPOSITORY_VARIABLE, repositoryVariable: REPOSITORY_REPOSITORY_VARIABLE, role: 'test' }
   const cases = [
     {
@@ -131,6 +134,33 @@ test('repository and dsh resolution check the local path and never fall back aft
       () => resolveDshBinary({ environment: { [LOCAL_DSH_VARIABLE]: '/a\nb' } }),
       /must not contain control characters/u,
     )
+    assert.throws(
+      () => resolveLocalRepository({
+        environment: { [LOCAL_REPOSITORY_VARIABLE]: 'relative-repo', [REPOSITORY_REPOSITORY_VARIABLE]: fallbackRepo },
+        isDirectory: () => true,
+      }),
+      /DSH_COWORK_LOCAL_REPO_PATH must be an absolute path/u,
+    )
+    assert.throws(
+      () => resolveDshBinary({ environment: { [REPOSITORY_DSH_VARIABLE]: 'dsh' } }),
+      /DSH_BIN_PATH must be an absolute path/u,
+    )
+    const dshDirectory = join(directory, 'dsh-directory')
+    mkdirSync(dshDirectory)
+    assert.throws(
+      () => resolveDshBinary({ environment: { [LOCAL_DSH_VARIABLE]: dshDirectory } }),
+      new RegExp(`${LOCAL_DSH_VARIABLE} is not executable.*not a regular file`, 'u'),
+    )
+    const link = join(directory, 'dsh-link')
+    const target = executable(join(directory, 'dsh-target'))
+    symlinkSync(target, link)
+    assert.equal(resolveDshBinary({ environment: { [LOCAL_DSH_VARIABLE]: link } }).value, link)
+    const linkDirectory = join(directory, 'dsh-link-directory')
+    symlinkSync(dshDirectory, linkDirectory)
+    assert.throws(
+      () => resolveDshBinary({ environment: { [LOCAL_DSH_VARIABLE]: linkDirectory } }),
+      /DSH_COWORK_LOCAL_DSH_BIN_PATH is not executable.*not a regular file/u,
+    )
   })
 })
 
@@ -171,6 +201,22 @@ test('heavy environment reports repository provenance and resolves the local dsh
     })
     assert.equal(fallback.dsh.value, '0.8.0')
     assert.match(fallback.repository.value, /repository variable HEAVY_REPO_PATH/u)
+    const exact = join(directory, 'dsh ')
+    writeFileSync(exact, '#!/bin/sh\necho 0.9.0\n')
+    chmodSync(exact, 0o755)
+    const exactEnvironment = collectHeavyEnvironment({
+      environment: {
+        RUNNER_NAME: 'macbook',
+        [LOCAL_DSH_VARIABLE]: exact,
+        LOCAL_REPO: '/Users/alice/repo',
+        LOCAL_REPO_SOURCE: `repository variable ${REPOSITORY_REPOSITORY_VARIABLE}`,
+      },
+      workspace: '/workspace',
+      nodeVersion: 'v22.21.1',
+      readPlaywright: () => '1.57.0',
+      readVisual: () => '2 files; sha256 abcdef',
+    })
+    assert.deepEqual(exactEnvironment.dsh, { value: '0.9.0', reason: null })
     const missing = collectHeavyEnvironment({
       environment: { RUNNER_NAME: 'mac-mini' },
       workspace: '/workspace',
@@ -251,6 +297,84 @@ function checkoutBootstrap(file) {
   return snippet
 }
 
+function workflowCloneLine(file) {
+  const source = readFileSync(resolve(root, '.github/workflows', file), 'utf8')
+  const lines = source.split('\n').filter((line) => line.includes('git clone ') && line.includes('"$LOCAL_REPO"')).map((line) => line.trim())
+  assert.equal(lines.length, 1, `${file} must have exactly one local clone line`)
+  return lines[0]
+}
+
+function git(args, cwd, allowFailure = false) {
+  const result = spawnSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
+    },
+  })
+  if (!allowFailure && result.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${result.stderr}`)
+  return result
+}
+
+test('both heavy checkouts clone with --no-local while the source repository is fetched and garbage-collected', () => {
+  for (const file of ['ci.yml', 'heavy-nightly.yml']) {
+    const cloneLine = workflowCloneLine(file)
+    assert.equal(cloneLine, 'git clone --no-local --no-checkout "$LOCAL_REPO" .', `${file} must use --no-local without --no-hardlinks`)
+    withTemp((directory) => {
+      const origin = join(directory, 'origin.git')
+      git(['init', '--bare', '--initial-branch=main', origin], directory)
+      const seed = join(directory, 'seed')
+      git(['init', '--initial-branch=main', seed], directory)
+      git(['config', 'user.name', 'Test'], seed)
+      git(['config', 'user.email', 'test@example.invalid'], seed)
+      writeFileSync(join(seed, 'file.txt'), 'seed\n')
+      git(['add', 'file.txt'], seed)
+      git(['commit', '-m', 'seed'], seed)
+      git(['remote', 'add', 'origin', origin], seed)
+      git(['push', 'origin', 'main'], seed)
+      const source = join(directory, 'source')
+      git(['clone', '--no-local', origin, source], directory)
+      for (let index = 0; index < 20; index += 1) {
+        writeFileSync(join(seed, 'file.txt'), `commit ${index}\n`)
+        git(['add', 'file.txt'], seed)
+        git(['commit', '-m', `commit ${index}`], seed)
+        git(['push', 'origin', 'main'], seed)
+      }
+      const target = join(directory, 'target')
+      mkdirSync(target)
+      const roundsFile = join(directory, 'rounds')
+      const wrapper = `
+        i=0
+        (
+          while true; do
+            i=$((i+1))
+            printf '%s\\n' "$i" > "$CLONE_ROUNDS_FILE"
+            git -C "$LOCAL_REPO" fetch --prune origin >/dev/null 2>&1 || true
+            git -C "$LOCAL_REPO" gc --prune=now --quiet >/dev/null 2>&1 || true
+          done
+        ) &
+        bg=$!
+        ${cloneLine}
+        status=$?
+        kill "$bg" 2>/dev/null || true
+        wait "$bg" 2>/dev/null || true
+        exit "$status"
+      `
+      const result = spawnSync('bash', ['-euo', 'pipefail', '-c', wrapper], {
+        cwd: target,
+        encoding: 'utf8',
+        env: { ...process.env, LOCAL_REPO: source, CLONE_ROUNDS_FILE: roundsFile },
+        timeout: 30_000,
+      })
+      assert.equal(result.status, 0, `${file} clone failed while source changed: ${result.stderr}`)
+      assert.ok(Number(readFileSync(roundsFile, 'utf8').trim()) >= 1, `${file} must run fetch and gc during the clone`)
+      assert.ok(existsSync(join(target, '.git')), `${file} clone must create a repository`)
+    })
+  }
+})
+
 test('both heavy checkouts validate repository path sources in shell with spaces and bad values', () => {
   for (const file of ['ci.yml', 'heavy-nightly.yml']) {
     const snippet = checkoutBootstrap(file)
@@ -302,6 +426,16 @@ test('both heavy checkouts validate repository path sources in shell with spaces
           name: 'local leading dash',
           extra: { [LOCAL_REPOSITORY_VARIABLE]: '-bad', [REPOSITORY_REPOSITORY_VARIABLE]: fallback },
           expected: /DSH_COWORK_LOCAL_REPO_PATH must not start with '-'/u,
+        },
+        {
+          name: 'local relative path',
+          extra: { [LOCAL_REPOSITORY_VARIABLE]: 'relative-repo', [REPOSITORY_REPOSITORY_VARIABLE]: fallback },
+          expected: /DSH_COWORK_LOCAL_REPO_PATH must be an absolute path/u,
+        },
+        {
+          name: 'repository relative path',
+          extra: { [REPOSITORY_REPOSITORY_VARIABLE]: 'relative-repo' },
+          expected: /HEAVY_REPO_PATH must be an absolute path/u,
         },
         {
           name: 'local newline',

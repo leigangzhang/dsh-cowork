@@ -110,6 +110,7 @@ Scripts invoked by `package.json`, workflows, or other scripts. Register with pu
 | [lib/lane-result.mjs](lib/lane-result.mjs) | Machine-readable lane result record. | lanes, evidence, gate tooling |
 | [lib/lane-timeouts.mjs](lib/lane-timeouts.mjs) | Timing model for versioned E2E scenarios. | e2e lane, live scenarios |
 | [lib/live-budget.mjs](lib/live-budget.mjs) | Loopback proxy enforcing live request and token budgets. | e2e lane |
+| [lib/playwright-version.mjs](lib/playwright-version.mjs) | Reads the installed Playwright version with Node built-ins only. | [ui-capture.mjs](lanes/ui-capture.mjs), [heavy-environment.mjs](lib/heavy-environment.mjs) |
 | [lib/runner-paths.mjs](lib/runner-paths.mjs) | Runner-local path override resolution and validation. | [heavy-prepare.mjs](ci/heavy-prepare.mjs), [heavy-nightly.mjs](ci/heavy-nightly.mjs), [heavy-environment.mjs](lib/heavy-environment.mjs) |
 | [lib/scripted-model.mjs](lib/scripted-model.mjs) | Deterministic Anthropic Messages endpoint. | lanes, scenarios |
 | [lib/turns.mjs](lib/turns.mjs) | Per-turn ledger for live scenarios. | E2E context, tests |
