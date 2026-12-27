@@ -220,6 +220,18 @@ function decodeText(text) {
 }
 
 /**
+ * Decode strict JSON text shared by snapshots and embedded plan-task blocks.
+ *
+ * @param {string} text JSON text.
+ * @returns {{ ok: true, value: unknown } | { ok: false, issue: object }}
+ */
+export function decodeJsonText(text) {
+  if (typeof text !== 'string') return decodeFailure('invalid_json', '$', 'expected a string')
+  if (text.startsWith(BOM)) return decodeFailure('bom', '$', 'UTF-8 BOM is not allowed')
+  return decodeText(text)
+}
+
+/**
  * Decode snapshot bytes into a parsed JSON value.
  *
  * @param {Uint8Array} bytes File bytes.

@@ -18,7 +18,7 @@ const { validatePlanDraft } = await import(
   new URL('../../src/domains/plan/plan-validate.ts', import.meta.url).href
 )
 
-const SCHEMA_VERSION = 1
+export const SCHEMA_VERSION = 1
 
 export const SNAPSHOT_FIELDS = [
   'schemaVersion',

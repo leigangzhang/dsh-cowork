@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "project": { "key": "DSHC", "id": 2 },
+  "plans": {
+    "PT": { "initiativeId": 2, "documentId": 9 }
+  },
+  "columns": {
+    "draft": { "id": 6, "name": "Draft" },
+    "ready": { "id": 7, "name": "Ready" },
+    "inflight": { "id": 8, "name": "Inflight" },
+    "finish": { "id": 9, "name": "Finish" },
+    "archived": { "id": 10, "name": "Archived" }
+  },
+  "issueTypeId": 4,
+  "fields": {
+    "branch": 1,
+    "worktree": 2,
+    "base_sha": 3,
+    "head_sha": 4,
+    "pr": 5,
+    "exec_session": 6,
+    "review": 7,
+    "sensitivity": 8,
+    "paths": 9,
+    "resources": 10
+  },
+  "options": {
+    "sensitivity": {"low": 1, "high": 2},
+    "resources": {"heavy": 3, "live": 4, "record": 5, "visual": 6}
+  },
+  "approverUserId": "9p2CNkyX78CpVRhDDEDbZqQKRDVddmmU",
+  "image": {
+    "services": [
+      {"service": "api", "repository": "ghcr.io/croffasia/itsaplan-api", "tag": "2.1.0", "digest": "sha256:ba4537dddb6937fb32500d502ce6da475b5c29097107f1426e643bf527f0a059"},
+      {"service": "bot", "repository": "ghcr.io/croffasia/itsaplan-bot", "tag": "2.1.0", "digest": "sha256:6b9410e90d69d1152a9a74f47d2da5d2aa97a02fea0cf00eefc0859f60f0f63c"},
+      {"service": "web", "repository": "ghcr.io/croffasia/itsaplan-web", "tag": "2.1.0", "digest": "sha256:b760f89e63910c544bd1670e55b60f51892e720d8ab04c961206b56bd2869e70"},
+      {"service": "worker", "repository": "ghcr.io/croffasia/itsaplan-worker", "tag": "2.1.0", "digest": "sha256:55d570172766e2a8bd3602f7b1929d19bf62939bf75b2cee447f583b3350f329"},
+      {"service": "postgres", "repository": "postgres", "tag": "17-alpine", "digest": "sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325"},
+      {"service": "rustfs", "repository": "rustfs/rustfs", "tag": "1.0.0", "digest": "sha256:8cc9801755448b71a786705ce76692c77e14936cccd87cf2fc31842e58f4d1ff"}
+    ]
+  }
+}
