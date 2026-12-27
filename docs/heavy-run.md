@@ -30,10 +30,10 @@ heavy 不是第二个 required check，也不是代码审查；它只是 `pr-gat
 
 ### 2.1 nightly 的定位、发布窗口与 PR 分工
 
-- **职责。** nightly 在合并后的 `main` 上运行 `MODES.nightly`（模式差异见 [§2](#2-适用范围与当前状态)），给跳过 heavy 的 PR 和集成后的 `main` 兜底，也是发布前提（见上文「发布要求」）。
-- **发布窗口。** `release.yml` 的 `RELEASE_SHA` 是 `github.sha`。precheck 要求它是 `origin/main` 的祖先，且该提交最新 nightly 成功（`head_sha == RELEASE_SHA`）。从 `main` 触发 dry-run 时，窗口是当前 `main` HEAD 的 nightly 已成功且 `main` 没有新提交。旧提交若仍在 `main` 历史上、nightly 已成功且其余条件满足，打 tag 同样通过，不要求是当前 `main` HEAD。
-- **错过窗口。** 可等下一次定时 nightly（cron `5 15 * * *`，本地 07:05/08:05），或用 `gh workflow run heavy-nightly.yml --ref <分支或 tag>` 补跑。补跑只验证该 ref 当时的提交，并断言检出的 `HEAD == $GITHUB_SHA`。若用 `--ref main` 且期间 `main` 前进，该次运行只证明旧提交；再从 `main` 触发 release 时 `RELEASE_SHA` 已是新提交，precheck 仍失败。此时需对新 HEAD 再补跑，或改用指向已验证提交的 ref。
-- **PR 与 nightly 的分工。** PR heavy 在合并前验证 PR 的合并提交；nightly 验证已在 `main` 上的提交，并多跑 floor 宿主。docs-only 和无 `heavy` label 的 core-only 跳过 heavy，见 [§3.1](#31-触发条件的设计)。
+- **职责。** nightly 是发布前提：定时运行验证届时的 `main` HEAD，手动补跑验证 `--ref` 指向的提交；precheck 另行确认发布提交在 `main` 历史上。模式差异见 [§2](#2-适用范围与当前状态)。
+- **发布窗口。** `release.yml` 的 `RELEASE_SHA` 是 `github.sha`。从 `main` 触发 dry-run 时，窗口是当前 `main` HEAD 的 nightly 已成功且 `main` 没有新提交。旧提交若仍在 `main` 历史上、自身 nightly 已成功且其余条件满足，打 tag 同样通过。
+- **错过窗口。** 等下一次定时运行会验证届时的 `main` HEAD；要发布固定的旧提交，用指向它的分支或 tag 按 [上文「发布要求」](#2-适用范围与当前状态) 补跑，成功后重跑 release。`main` 前进后，只有新提交还没有成功 nightly 时，这项检查才失败。
+- **PR 与 nightly 的分工。** PR heavy 验证触发时 GitHub 生成的合并提交，Plan 分支 → `main` 的集成 PR 也一样；它不能代替 nightly，发布要求实际发布的提交自己有成功 nightly。nightly 验证已在 `main` 上的提交并多跑 floor 宿主。跳过 heavy 的条件见 [§3.1](#31-触发条件的设计)。
 
 ## 3. 触发条件与信任边界
 
