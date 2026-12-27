@@ -270,7 +270,7 @@ test('path normalization, symlink prefixes, real filesystem kinds, and conflicts
     const dirLease = acquireLease({ ...leaseInput(root, { dbPath, taskKey: 'T3', session: 'S3' }), paths: ['dir/'], clock: clk(T0), })
     assert.equal(dirLease.lease.paths[0].kind, 'dir')
     assertCode(() => acquireLease({ ...leaseInput(root, { dbPath, taskKey: 'T4', session: 'S4' }), paths: ['dir/x'], clock: clk(T0), }), 'lease_conflict')
-    const uncovered = uncoveredChanges( [{ pathKey: parseRequestPath('a').pathKey, kind: 'file' }], ['a/b'], )
+    const uncovered = uncoveredChanges([parseRequestPath('a')], ['a/b'])
     assert.equal(uncovered.length, 1)
     const boundaryA = acquireLease({ ...leaseInput(root, { dbPath, taskKey: 'T5', session: 'S5' }), paths: ['src/a'], clock: clk(T0) })
     const boundaryAB = acquireLease({ ...leaseInput(root, { dbPath, taskKey: 'T6', session: 'S6' }), paths: ['src/ab'], clock: clk(T0) })

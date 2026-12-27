@@ -189,3 +189,49 @@ test('CLI runs when invoked through a symlinked entry path', (t) => {
   assert.equal(result.status, 0, result.stderr)
   assert.match(result.stdout, /用法：node tools\/path-lease\/cli\.mjs/)
 })
+
+test('CLI check covers display spelling for files, dirs, and dotless paths', async (t) => {
+  const root = makeRepo(t, 'pl-cli-spelling-')
+  commit(root, 'seed paths', [
+    ['README.md', 'old\n'],
+    ['Src/a.ts', 'old\n'],
+  ])
+  const base = git(root, ['rev-parse', 'HEAD']).trim()
+  const acquired = await cli([
+    'acquire', '--plan', 'RT', '--task', 'T1', '--session', 'S1',
+    '--paths', 'README.md', '--paths', 'Src/', '--json',
+  ], { cwd: root })
+  assert.equal(acquired.exitCode, 0, acquired.err)
+  commit(root, 'change leased paths', [
+    ['README.md', 'readme\n'],
+    ['Src/a.ts', 'export const a = 1\n'],
+  ])
+  const checked = await cli([
+    'check', '--plan', 'RT', '--task', 'T1', '--session', 'S1',
+    '--generation', '1', '--base', base, '--json',
+  ], { cwd: root })
+  assert.equal(checked.exitCode, 0, checked.err)
+  const body = JSON.parse(checked.out)
+  assert.equal(body.ok, true)
+  assert.equal(body.covered, true)
+  assert.deepEqual([...body.changed].sort(), ['README.md', 'Src/a.ts'])
+
+  const dotlessRoot = makeRepo(t, 'pl-cli-dotless-')
+  const dotlessBase = git(dotlessRoot, ['rev-parse', 'HEAD']).trim()
+  const dotlessAcquired = await cli([
+    'acquire', '--plan', 'RT', '--task', 'T2', '--session', 'S2',
+    '--paths', '\u0131', '--json',
+  ], { cwd: dotlessRoot })
+  assert.equal(dotlessAcquired.exitCode, 0, dotlessAcquired.err)
+  commit(dotlessRoot, 'commit i under dotless lease', [['i', 'plain\n']])
+  const refused = await cli([
+    'check', '--plan', 'RT', '--task', 'T2', '--session', 'S2',
+    '--generation', '1', '--base', dotlessBase, '--json',
+  ], { cwd: dotlessRoot })
+  assert.equal(refused.exitCode, 1, refused.err)
+  const failure = JSON.parse(refused.out)
+  assert.equal(failure.ok, false)
+  assert.equal(failure.code, 'out_of_lease')
+  assert.deepEqual(failure.details.outOfLease, ['i'])
+  assert.equal(failure.details.outOfLeaseDetails[0].reason, 'spelling_mismatch')
+})
