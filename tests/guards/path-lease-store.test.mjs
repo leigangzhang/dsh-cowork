@@ -434,6 +434,143 @@ test('store schema triggers reject invalid mutations', (t) => {
 })
 
 
+test('non-busy write errors propagate unchanged', (t) => {
+  const root = tmpDir(t, 'pl-store-raw-')
+  const closedPath = join(root, 'closed.db')
+  const closed = openStore(closedPath)
+  closeStore(closed)
+  assert.throws(
+    () => runWriteTransaction(closed, { clock: () => new Date(T0) }, () => {}),
+    (error) => {
+      assert.equal(error instanceof PathLeaseError, false)
+      assert.equal(error.code, 'ERR_INVALID_STATE')
+      assert.match(error.message, /database is not open/iu)
+      return true
+    },
+  )
+  const nested = openStore(join(root, 'nested.db'))
+  t.after(() => closeStore(nested))
+  nested.exec('BEGIN IMMEDIATE')
+  try {
+    assert.throws(
+      () => runWriteTransaction(nested, { clock: () => new Date(T0) }, () => {}),
+      (error) => {
+        assert.equal(error instanceof PathLeaseError, false)
+        assert.match(error.message, /transaction/iu)
+        return true
+      },
+    )
+  } finally {
+    nested.exec('ROLLBACK')
+  }
+})
+
+test('empty stores read as absent while foreign schemas reject without mutation', async (t) => {
+  const root = tmpDir(t, 'pl-store-empty-')
+  const zeroPath = join(root, 'zero.db')
+  writeFileSync(zeroPath, '')
+  assert.equal(openReadStore(zeroPath), null)
+  assert.equal(statSync(zeroPath).size, 0)
+  const zeroDb = openStore(zeroPath)
+  assert.equal(readHeader(zeroDb).userVersion, 1)
+  closeStore(zeroDb)
+
+  const walPath = join(root, 'wal.db')
+  const walInit = new DatabaseSync(walPath)
+  walInit.exec('PRAGMA journal_mode = WAL')
+  walInit.close()
+  assert.equal(openReadStore(walPath), null)
+  const walDb = openStore(walPath)
+  assert.equal(readHeader(walDb).userVersion, 1)
+  closeStore(walDb)
+
+  const foreignPath = join(root, 'foreign.db')
+  const foreignInit = new DatabaseSync(foreignPath)
+  foreignInit.exec('CREATE TABLE other (x INTEGER)')
+  foreignInit.close()
+  assert.throws(
+    () => openReadStore(foreignPath),
+    (error) => {
+      assert.ok(error instanceof PathLeaseError)
+      assert.equal(error.code, 'store_version_unsupported')
+      assert.match(error.message, /user_version|已有表|表/u)
+      return true
+    },
+  )
+  assert.throws(
+    () => openStore(foreignPath),
+    (error) => {
+      assert.ok(error instanceof PathLeaseError)
+      assert.equal(error.code, 'store_version_unsupported')
+      assert.match(error.message, /user_version|已有表|表/u)
+      return true
+    },
+  )
+  const foreignCheck = new DatabaseSync(foreignPath, { readOnly: true })
+  const tables = foreignCheck
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+    .all()
+    .map((row) => row.name)
+  const version = foreignCheck.prepare('PRAGMA user_version').get().user_version
+  foreignCheck.close()
+  assert.deepEqual(tables, ['other'])
+  assert.equal(version, 0)
+
+  const raceRoot = join(root, 'race')
+  mkdirSync(raceRoot)
+  const scriptPath = join(root, 'writer.mjs')
+  const storeUrl = new URL('../../tools/path-lease/store.mjs', import.meta.url).href
+  writeFileSync(scriptPath, `
+import { writeSync } from 'node:fs'
+import { closeStore, openStore } from ${JSON.stringify(storeUrl)}
+
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+for (const path of JSON.parse(process.argv[2])) {
+  const db = openStore(path, { beforeMigrateLock: () => sleep(25) })
+  closeStore(db)
+}
+writeSync(1, 'done\\n')
+`)
+  const racePaths = Array.from({ length: 8 }, (_, index) => join(raceRoot, `race-${index}.db`))
+  const child = spawn(process.execPath, [scriptPath, JSON.stringify(racePaths)], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let childErr = ''
+  child.stderr.setEncoding('utf8')
+  child.stderr.on('data', (chunk) => {
+    childErr += chunk
+  })
+  const exited = new Promise((resolve, reject) => {
+    child.once('error', reject)
+    child.once('exit', (code, signal) => {
+      if (code === 0) resolve()
+      else reject(new Error(`race writer failed (${code}/${signal}): ${childErr}`))
+    })
+  })
+  t.after(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+  })
+  const seen = new Set()
+  const deadline = Date.now() + 15000
+  while (seen.size < racePaths.length && Date.now() < deadline) {
+    for (const path of racePaths) {
+      if (seen.has(path)) continue
+      const db = openReadStore(path)
+      if (db === null) continue
+      try {
+        const header = readHeader(db)
+        assert.equal(header.userVersion, 1)
+        seen.add(path)
+      } finally {
+        closeStore(db)
+      }
+    }
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  await exited
+  assert.equal(seen.size, racePaths.length)
+})
+
 test('store file permissions, unsupported versions, and corruption', (t) => {
   const root = tmpDir(t, 'pl-store-edges-')
   const dbPath = join(root, '.dsh-cowork', 'plan-shared', 'path-leases.db')
@@ -600,11 +737,20 @@ test('write transactions stop with store_busy when a lock outlasts the deadline'
   try {
     lock.exec('BEGIN IMMEDIATE')
     const started = Date.now()
-    assertCode(
+    assert.throws(
       () => runWriteTransaction(db, { clock: () => new Date(T0) }, ({ db: tx }) => {
         insertLeaseRow(tx, leaseRow())
       }),
-      'store_busy',
+      (error) => {
+        assert.ok(error instanceof PathLeaseError)
+        assert.equal(error.code, 'store_busy')
+        assert.equal(
+          (error.message.match(/共享租约库繁忙/gu) ?? []).length,
+          1,
+          error.message,
+        )
+        return true
+      },
     )
     const elapsed = Date.now() - started
     assert.ok(elapsed >= 3000, `busy wait too short: ${elapsed}ms`)

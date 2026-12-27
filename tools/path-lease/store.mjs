@@ -96,6 +96,7 @@ function sleep(ms) {
 }
 
 function isBusyError(error) {
+  if (error instanceof PathLeaseError) return false
   const message = error instanceof Error ? error.message : String(error)
   return (
     error?.errcode === 5 ||
@@ -238,6 +239,34 @@ function assertWritableHeader(db) {
   assertSupportedHeader(headerOf(db))
 }
 
+function tableNames(db) {
+  return db
+    .prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' " +
+        "AND name NOT LIKE 'sqlite_%' ORDER BY name",
+    )
+    .all()
+    .map((row) => row.name)
+}
+
+function foreignSchemaError(tables) {
+  const listed = tables.length > 0 ? tables.join(', ') : 'unknown'
+  return new PathLeaseError(
+    'store_version_unsupported',
+    `共享租约库 user_version=0 但已有表（${sanitizeText(listed)}），` +
+      '无法确认它是本工具的共享库，已拒绝读写',
+    { userVersion: 0, tables },
+    2,
+  )
+}
+
+function readStoreState(db) {
+  return runReadTransaction(db, () => {
+    const version = userVersion(db)
+    return { version, tables: version === 0 ? tableNames(db) : [] }
+  })
+}
+
 function applyV1(db) {
   db.exec(SCHEMA_V1)
   setMetaValue(db, 'fold_rule_version', String(FOLD_RULE_VERSION))
@@ -253,9 +282,8 @@ function beginImmediate(db, deadline = Date.now() + BUSY_DEADLINE_MS) {
       db.exec('BEGIN IMMEDIATE')
       return
     } catch (error) {
-      if (!isBusyError(error) || Date.now() >= deadline) {
-        throw busyError(error)
-      }
+      if (!isBusyError(error)) throw error
+      if (Date.now() >= deadline) throw busyError(error)
       sleep(delay)
       delay = Math.min(delay * 2, 50)
     }
@@ -280,10 +308,13 @@ function ensureSchema(db, options) {
   options.beforeMigrateLock?.()
   beginImmediate(db)
   try {
-    if (userVersion(db) === 0) {
+    const version = userVersion(db)
+    if (version === 0) {
+      const tables = tableNames(db)
+      if (tables.length > 0) throw foreignSchemaError(tables)
       applyV1(db)
-    } else if (userVersion(db) !== SUPPORTED_USER_VERSION) {
-      throw unsupportedVersionError(userVersion(db))
+    } else if (version !== SUPPORTED_USER_VERSION) {
+      throw unsupportedVersionError(version)
     }
     db.exec('COMMIT')
   } catch (error) {
@@ -298,7 +329,11 @@ function ensureSchema(db, options) {
 
 function validateExistingHeaderBeforeWrite(db) {
   const version = userVersion(db)
-  if (version === 0) return
+  if (version === 0) {
+    const tables = tableNames(db)
+    if (tables.length > 0) throw foreignSchemaError(tables)
+    return
+  }
   if (version !== SUPPORTED_USER_VERSION) throw unsupportedVersionError(version)
   assertWritableHeader(db)
 }
@@ -365,6 +400,14 @@ export function openReadStore(dbPath) {
   try {
     db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
     db.exec('PRAGMA foreign_keys = ON')
+    const state = readStoreState(db)
+    if (state.version === 0) {
+      if (state.tables.length === 0) {
+        db.close()
+        return null
+      }
+      throw foreignSchemaError(state.tables)
+    }
     return db
   } catch (error) {
     try {
