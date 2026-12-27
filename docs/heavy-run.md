@@ -32,7 +32,7 @@ heavy 不是第二个 required check，也不是代码审查；它只是 `pr-gat
 
 - **职责。** nightly 是发布前提：定时运行验证届时的 `main` HEAD，手动补跑验证 `--ref` 指向的提交；precheck 另行确认发布提交在 `main` 历史上。模式差异见 [§2](#2-适用范围与当前状态)。
 - **发布窗口。** `release.yml` 的 `RELEASE_SHA` 是 `github.sha`。发布要求同一提交最新一次 nightly 成功，较新的失败或未完成运行会让旧的成功失效。从 `main` 触发 dry-run 时，窗口是当前 `main` HEAD 的最新一次 nightly 已成功且 `main` 没有新提交。旧提交若仍在 `main` 历史上、自身最新一次 nightly 已成功且其余条件满足，打 tag 同样通过。
-- **错过窗口。** 下一次定时运行验证届时的 `main` HEAD；发布固定旧提交须用指向它的分支或 tag 按 [上文「发布要求」](#2-适用范围与当前状态) 补跑，要求该提交最新一次 nightly 成功后再重跑 release。`main` 前进后，只有新提交尚无成功 nightly 时这项检查才失败。
+- **错过窗口。** 下一次定时运行验证届时的 `main` HEAD；发布固定旧提交须用指向它的分支或 tag 按 [上文「发布要求」](#2-适用范围与当前状态) 补跑，要求该提交最新一次 nightly 成功后再重跑 release。`main` 前进后，只有新提交的最新一次 nightly 缺失或未成功时，这项检查才失败。
 - **PR 与 nightly 的分工。** PR heavy 验证触发时 GitHub 生成的合并提交，Plan 分支 → `main` 的集成 PR 也一样；它不能代替 nightly。定时 nightly 验证触发时已在 `main` 上的提交并多跑 floor 宿主；手动补跑验证 `--ref` 指向的提交。跳过 heavy 的条件见 [§3.1](#31-触发条件的设计)。
 
 ## 3. 触发条件与信任边界
@@ -250,6 +250,14 @@ kill -KILL -- -<pgid>
 ```
 
 机器锁 `/tmp/dsh-cowork-heavy.lock` 若其 holder pid 已不存在会被下一次 runner 取锁时的 `heavy-lock.mjs` 自动回收；不要用 `cat` 打印整个锁文件。只有确认 pid 对应本仓库的宿主的可执行名后才整组清理。
+
+### 10.2 变红后的分诊与重跑
+
+nightly 或集成 PR 的 heavy 变红后，先按 [failure-triage](../.agents/skills/failure-triage/SKILL.md) 冻结证据：run、attempt、head、失败 gate 与检查项、首个稳定错误和产物；归因后再决定修复或重跑。
+
+冻结后仅在证据指向 runner 基础设施或外部 provider 瞬态、且失败与本次改动无关时，允许重跑一次：`npm run gates -- heavy:rerun <run-id>`（[rerun.mjs](../tools/gates/rerun.mjs)）；该入口同样适用于 heavy-nightly，Flake policy 见 [testing.md](testing.md#flake-policy)。同一检查项已重跑过、断言失败与本次改动有关、同一检查连续失败两次时不许重跑。
+
+重跑通过仍须在 ItsaPlan 看板 DSHC 项目的 Draft 登记 run、检查项、首次错误与怀疑原因；同一检查项已有条目时追加到原条目，不写 [KNOWN_ISSUES.md](KNOWN_ISSUES.md)。这与 [nightly 工单](#2-适用范围与当前状态) 并存：GitHub issue 自动记录整次运行的失败与恢复，Draft 记录逐检查项的分诊。
 
 ## 11. 回滚
 
