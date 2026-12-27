@@ -49,7 +49,9 @@ export function pidForCleanupAlive(pid, kill = defaultKill) {
  * the pid is still live. A failed query is a test failure, never a fallback
  * to the test process pid; an already-exited fixture returns immediately.
  */
-export async function killIfAlive(pid, { testPgid = TEST_PGID, kill = defaultKill } = {}) {
+export async function killIfAlive(pid, options = {}) {
+  const testPgid = Object.hasOwn(options, 'testPgid') ? options.testPgid : TEST_PGID
+  const kill = options.kill ?? defaultKill
   const safePid = assertSafePid(pid, 'fixture PID', testPgid)
   if (!pidForCleanupAlive(safePid, kill)) return
   if (testPgid === undefined) {
