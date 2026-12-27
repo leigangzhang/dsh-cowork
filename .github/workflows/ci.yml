@@ -226,10 +226,26 @@ jobs:
         env:
           SOURCE_TOKEN: ${{ github.token }}
         run: |
+          local_repo="${DSH_COWORK_LOCAL_REPO_PATH:-}"
+          if [ -n "$local_repo" ]; then
+            LOCAL_REPO="$local_repo"
+            local_repo_source="runner .env variable DSH_COWORK_LOCAL_REPO_PATH"
+          else
+            local_repo_source="repository variable HEAVY_REPO_PATH"
+          fi
+          case "$LOCAL_REPO" in
+            '') echo "::error::repository variable HEAVY_REPO_PATH is not set and runner .env variable DSH_COWORK_LOCAL_REPO_PATH is not set"; exit 1 ;;
+            -*) echo "::error::$local_repo_source must not start with '-'"; exit 1 ;;
+          esac
+          if [[ "$LOCAL_REPO" == *[[:cntrl:]]* ]]; then
+            echo "::error::$local_repo_source must not contain control characters"
+            exit 1
+          fi
           test -d "$LOCAL_REPO/.git" || {
-            echo "::error::local repository not found at $LOCAL_REPO"
+            echo "::error::local repository not found at $LOCAL_REPO ($local_repo_source)"
             exit 1
           }
+          printf 'LOCAL_REPO=%s\nLOCAL_REPO_SOURCE=%s\n' "$LOCAL_REPO" "$local_repo_source" >> "$GITHUB_ENV"
           find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
           git clone --no-hardlinks --no-checkout "$LOCAL_REPO" .
           auth="$(printf 'x-access-token:%s' "$SOURCE_TOKEN" | base64 | tr -d '\n')"
@@ -252,6 +268,7 @@ jobs:
       - name: Prepare runner
         id: prepare_runner
         env:
+          DSH_BIN_PATH: ${{ vars.DSH_BIN_PATH }}
           HEAVY_COMMANDS_FILE: ${{ runner.temp }}/heavy-commands.jsonl
         run: node scripts/ci/heavy-prepare.mjs
 
@@ -322,7 +339,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           RUNNER_NAME: ${{ runner.name }}
-          DSH_BIN_LATEST: ${{ vars.DSH_BIN_PATH }}
+          DSH_BIN_PATH: ${{ vars.DSH_BIN_PATH }}
           HEAVY_WORKSPACE: ${{ github.workspace }}
           HEAVY_BASE_REF: ${{ needs.scope.outputs.base_sha }}
           HEAVY_BEFORE_ARTIFACT: ${{ runner.temp }}/heavy-artifact.before.json

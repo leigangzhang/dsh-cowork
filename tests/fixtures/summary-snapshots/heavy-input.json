@@ -72,6 +72,9 @@
     "runner": {
       "value": "mac-mini"
     },
+    "repository": {
+      "value": "/Users/example/dsh-cowork（来源：runner .env variable DSH_COWORK_LOCAL_REPO_PATH）"
+    },
     "node": {
       "value": "v22.21.1"
     },

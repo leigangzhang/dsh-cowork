@@ -47,10 +47,13 @@ function assertHeavyJobEnv(source) {
   assert.doesNotMatch(heavy, /^    env:\n(?:      .*\n)*      HEAVY_COMMANDS_FILE:/m, 'HEAVY_COMMANDS_FILE must stay in step env')
   assert.doesNotMatch(heavy, /^    env:\n(?:      .*\n)*      HEAVY_GAP_REPORT:/m, 'HEAVY_GAP_REPORT must stay in step env')
   assert.match(stepBlock(heavy, 'Prepare runner'), /^          HEAVY_COMMANDS_FILE: \$\{\{ runner\.temp \}\}\/heavy-commands\.jsonl$/m)
+  assert.match(stepBlock(heavy, 'Prepare runner'), /^          DSH_BIN_PATH: \$\{\{ vars\.DSH_BIN_PATH \}\}$/m)
   assert.match(stepBlock(heavy, 'Run heavy mode'), /^          HEAVY_COMMANDS_FILE: \$\{\{ runner\.temp \}\}\/heavy-commands\.jsonl$/m)
   assert.match(stepBlock(heavy, 'Run heavy mode'), /^          HEAVY_GAP_REPORT: \$\{\{ runner\.temp \}\}\/coverage-gaps\.txt$/m)
   assert.match(stepBlock(heavy, 'Prepare heavy result'), /^          HEAVY_COMMANDS_FILE: \$\{\{ runner\.temp \}\}\/heavy-commands\.jsonl$/m)
   assert.match(stepBlock(heavy, 'Prepare heavy result'), /^          HEAVY_GAP_REPORT: \$\{\{ runner\.temp \}\}\/coverage-gaps\.txt$/m)
+  assert.match(stepBlock(heavy, 'Prepare heavy result'), /^          DSH_BIN_PATH: \$\{\{ vars\.DSH_BIN_PATH \}\}$/m)
+  assert.doesNotMatch(heavy, /DSH_BIN_LATEST:/, 'the runner-local dsh export must not be overridden by a repository variable')
   assert.doesNotMatch(heavy, /\/Users\/ray\/Workspace\/dsh-cowork/)
 }
 
@@ -60,6 +63,12 @@ test('the heavy job lives in ci.yml with repository-variable paths and merge-com
     () => assertHeavyJobEnv(workflow.replace('      LOCAL_REPO: ${{ vars.HEAVY_REPO_PATH }}', '      LOCAL_REPO: /Users/ray/Workspace/dsh-cowork')),
     /LOCAL_REPO/u,
     'a hardcoded heavy checkout path must turn the guard red',
+  )
+  const prepareRunner = stepBlock(jobSection(workflow, 'heavy'), 'Prepare runner')
+  assert.throws(
+    () => assertHeavyJobEnv(workflow.replace(prepareRunner, prepareRunner.replace('          DSH_BIN_PATH: ${{ vars.DSH_BIN_PATH }}\n', ''))),
+    /DSH_BIN_PATH/u,
+    'dropping the repository dsh fallback must turn the guard red',
   )
 })
 
@@ -73,7 +82,14 @@ test('heavy checkout is the inline bootstrap before any repository script exists
     assert.equal(heavy.slice(stepsStart + '    steps:\n'.length, firstStepAt).trim(), '', 'nothing may run before checkout')
     const checkout = stepBlock(heavy, 'Checkout merge commit')
     assert.match(checkout, /SOURCE_TOKEN: \$\{\{ github\.token \}\}/)
+    assert.match(checkout, /local_repo="\$\{DSH_COWORK_LOCAL_REPO_PATH:-\}"/)
+    assert.match(checkout, /local_repo_source="runner \.env variable DSH_COWORK_LOCAL_REPO_PATH"/)
+    assert.match(checkout, /local_repo_source="repository variable HEAVY_REPO_PATH"/)
+    assert.match(checkout, /case "\$LOCAL_REPO" in\n\s+''\)/u)
+    assert.match(checkout, /must not start with '-'/u)
+    assert.match(checkout, /must not contain control characters/u)
     assert.match(checkout, /test -d "\$LOCAL_REPO\/\.git" \|\|/)
+    assert.match(checkout, /printf 'LOCAL_REPO=%s\\nLOCAL_REPO_SOURCE=%s\\n' "\$LOCAL_REPO" "\$local_repo_source" >> "\$GITHUB_ENV"/)
     assert.match(checkout, /find "\$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf \{\} \+/)
     assert.match(checkout, /git clone --no-hardlinks --no-checkout "\$LOCAL_REPO" \./)
     assert.match(checkout, /auth="\$\(printf 'x-access-token:%s' "\$SOURCE_TOKEN" \| base64 \| tr -d '\\n'\)"/)

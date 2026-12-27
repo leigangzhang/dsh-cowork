@@ -7,8 +7,9 @@
 #
 # Triggers: schedule (cron `5 15 * * *`, 07:05 PST / 08:05 PDT) and
 # workflow_dispatch.
-# Variables: HEAVY_REPO_PATH (persistent host clone), DSH_BIN_PATH (runner dsh
-# binary).
+# Variables: HEAVY_REPO_PATH (repository fallback persistent host clone),
+# DSH_BIN_PATH (repository fallback dsh binary). Runner `.env` overrides:
+# DSH_COWORK_LOCAL_REPO_PATH and DSH_COWORK_LOCAL_DSH_BIN_PATH.
 # Secret: github.token for the inline checkout fetch and the issue API (passed
 # as GH_TOKEN).
 name: Heavy Nightly
@@ -59,14 +60,26 @@ jobs:
           SOURCE_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [ -n "${LOCAL_REPO:-}" ] || {
-            echo "::error::repository variable HEAVY_REPO_PATH is not set"
+          local_repo="${DSH_COWORK_LOCAL_REPO_PATH:-}"
+          if [ -n "$local_repo" ]; then
+            LOCAL_REPO="$local_repo"
+            local_repo_source="runner .env variable DSH_COWORK_LOCAL_REPO_PATH"
+          else
+            local_repo_source="repository variable HEAVY_REPO_PATH"
+          fi
+          case "$LOCAL_REPO" in
+            '') echo "::error::repository variable HEAVY_REPO_PATH is not set and runner .env variable DSH_COWORK_LOCAL_REPO_PATH is not set"; exit 1 ;;
+            -*) echo "::error::$local_repo_source must not start with '-'"; exit 1 ;;
+          esac
+          if [[ "$LOCAL_REPO" == *[[:cntrl:]]* ]]; then
+            echo "::error::$local_repo_source must not contain control characters"
             exit 1
-          }
+          fi
           test -d "$LOCAL_REPO/.git" || {
-            echo "::error::local repository not found at $LOCAL_REPO"
+            echo "::error::local repository not found at $LOCAL_REPO ($local_repo_source)"
             exit 1
           }
+          printf 'LOCAL_REPO=%s\nLOCAL_REPO_SOURCE=%s\n' "$LOCAL_REPO" "$local_repo_source" >> "$GITHUB_ENV"
           find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
           git clone --no-hardlinks --no-checkout "$LOCAL_REPO" .
           auth="$(printf 'x-access-token:%s' "$SOURCE_TOKEN" | base64 | tr -d '\n')"
@@ -84,8 +97,10 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git update-ref refs/remotes/origin/main FETCH_HEAD
 
-      # Fail before install when the runner variable is unset or not executable,
-      # instead of passing an empty path to the host matrix later.
+      # Fail before install when the dsh binary is unset or not executable,
+      # instead of passing an empty path to the host matrix later. A runner `.env`
+      # DSH_COWORK_LOCAL_DSH_BIN_PATH wins over the repository variable; both
+      # roles export the resolved binary to later steps through GITHUB_ENV.
       - name: Prepare runner variables
         id: runner_vars
         env:
@@ -141,10 +156,8 @@ jobs:
           DSH_BROWSER_STRICT: "1"
           DSH_COVERAGE_MERGE_ONLY: "1"
           DSH_JOB_SUMMARY_EXTERNAL: "1"
-          # Both roles point at the runner's installed DSH; docs/heavy-run.md
-          # owns the matrix and the same-version caveat (KI-95).
-          DSH_BIN_LATEST: ${{ vars.DSH_BIN_PATH }}
-          DSH_BIN_FLOOR: ${{ vars.DSH_BIN_PATH }}
+          # Both roles use the resolved DSH exported by require-vars;
+          # docs/heavy-run.md owns the matrix and the same-version caveat (KI-95).
         run: npm run gates -- nightly --base origin/main
 
       # Every key step has an id so the reporter can name the failing step from
@@ -194,7 +207,7 @@ jobs:
           JOB_STATUS: ${{ job.status }}
           HEAVY_OUTCOME: ${{ steps.heavy.outcome }}
           RUNNER_NAME: ${{ runner.name }}
-          DSH_BIN_LATEST: ${{ vars.DSH_BIN_PATH }}
+          DSH_BIN_PATH: ${{ vars.DSH_BIN_PATH }}
           STEP_OUTCOMES: ${{ toJSON(steps) }}
         run: |
           script=scripts/ci/heavy-nightly.mjs

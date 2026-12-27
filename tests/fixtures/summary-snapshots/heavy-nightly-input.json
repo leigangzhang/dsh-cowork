@@ -70,6 +70,9 @@
     "runner": {
       "value": "mac-mini"
     },
+    "repository": {
+      "value": "/Users/example/dsh-cowork（来源：repository variable HEAVY_REPO_PATH）"
+    },
     "node": {
       "value": "v22.21.1"
     },

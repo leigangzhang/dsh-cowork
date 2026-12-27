@@ -7,13 +7,16 @@
  * final failure gate all run through this script so the YAML keeps only script
  * calls.
  *
- * Variables: HEAVY_REPO_PATH (local checkout), DSH_BIN_PATH (dsh binary).
+ * Variables: HEAVY_REPO_PATH (repository fallback checkout),
+ * DSH_COWORK_LOCAL_REPO_PATH and DSH_COWORK_LOCAL_DSH_BIN_PATH (runner `.env`
+ * overrides), DSH_BIN_PATH (repository fallback dsh binary).
  * Token: github.token for the checkout fetch and issue API.
  */
-import { accessSync, constants, readdirSync, readFileSync } from 'node:fs'
+import { accessSync, appendFileSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseIssueArgs, reportNightly } from './nightly-issue.mjs'
 import { collectHeavyEnvironment } from '../lib/heavy-environment.mjs'
+import { resolveDshBinary } from '../lib/runner-paths.mjs'
 import { heavyNightlyStepLabels } from './nightly-issue-steps.mjs'
 import { writeJobSummary } from '../lib/job-summary.mjs'
 import { renderHeavyNightlySummary } from './heavy-nightly-summary.mjs'
@@ -25,19 +28,17 @@ import {
 import { runCli, verifyNodeVersion } from '../lib/nightly-support.mjs'
 
 /**
- * Require the dsh binary variable and an executable binary.
+ * Resolve the dsh binary and export it to later steps through `GITHUB_ENV`.
  *
  * @param {{environment?: NodeJS.ProcessEnv, access?: typeof accessSync}} [input] Environment seam.
- * @returns {void}
+ * @returns {{value: string, variable: string, source: string}} Resolved binary.
  */
 export function requireRunnerVariables({ environment = process.env, access = accessSync } = {}) {
-  const dshBin = String(environment.DSH_BIN_PATH ?? '').trim()
-  if (dshBin === '') throw new Error("repository variable DSH_BIN_PATH is not set (the runner's dsh binary path)")
-  try {
-    access(dshBin, constants.X_OK)
-  } catch {
-    throw new Error(`DSH_BIN_PATH is not executable: ${dshBin}`)
-  }
+  const dsh = resolveDshBinary({ environment, access })
+  const githubEnv = String(environment.GITHUB_ENV ?? '').trim()
+  if (githubEnv === '') throw new Error('GITHUB_ENV is not set; require-vars must run inside the nightly job')
+  appendFileSync(githubEnv, `DSH_BIN_PATH=${dsh.value}\nDSH_BIN_LATEST=${dsh.value}\nDSH_BIN_FLOOR=${dsh.value}\nDSH_BIN=${dsh.value}\n`)
+  return dsh
 }
 
 /**

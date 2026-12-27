@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { dshVersion } from '../evidence/evidence-compose.mjs'
 import { readPlaywrightVersion } from '../lanes/ui-capture.mjs'
 import { summarizeVisualBaselines } from './heavy-visual-baselines.mjs'
+import { resolveDshBinary } from './runner-paths.mjs'
 
 /** Label shown when one environment item cannot be read. */
 export const UNKNOWN_VALUE = '未知'
@@ -16,6 +17,7 @@ export const UNKNOWN_VALUE = '未知'
 /** The environment rows rendered by heavy summaries, in display order. */
 const ENVIRONMENT_ROWS = Object.freeze([
   ['runner', 'runner'],
+  ['repository', 'repository'],
   ['node', 'Node'],
   ['dsh', 'DSH'],
   ['playwright', 'Playwright'],
@@ -42,11 +44,28 @@ function visualText(workspace) {
   return `${String(summary.count)} files; sha256 ${summary.hash}`
 }
 
+function defaultReadDsh(environment) {
+  const resolved = resolveDshBinary({ environment })
+  return dshVersion({ ...environment, DSH_BIN_LATEST: resolved.value })
+}
+
+function repositoryText(environment) {
+  const path = requireText(
+    environment.LOCAL_REPO,
+    'LOCAL_REPO is not set (checkout resolves DSH_COWORK_LOCAL_REPO_PATH or HEAVY_REPO_PATH)',
+  )
+  const source = requireText(
+    environment.LOCAL_REPO_SOURCE,
+    'LOCAL_REPO_SOURCE is not set (checkout records DSH_COWORK_LOCAL_REPO_PATH or HEAVY_REPO_PATH)',
+  )
+  return `${path}（来源：${source}）`
+}
+
 /**
  * Collect the summary environment of one heavy runner.
  *
  * @param {{environment?: NodeJS.ProcessEnv, workspace?: string, nodeVersion?: string,
- *   readDsh?: () => string, readPlaywright?: (root: string) => string,
+ *   readDsh?: (environment: NodeJS.ProcessEnv) => string, readPlaywright?: (root: string) => string,
  *   readVisual?: (workspace: string) => string}} [input] Readers and paths.
  * @returns {Record<string, {value: string|null, reason: string|null}>} Items.
  */
@@ -54,14 +73,15 @@ export function collectHeavyEnvironment({
   environment = process.env,
   workspace = process.cwd(),
   nodeVersion = process.version,
-  readDsh = dshVersion,
+  readDsh = defaultReadDsh,
   readPlaywright = readPlaywrightVersion,
   readVisual = visualText,
 } = {}) {
   return {
     runner: capture(() => requireText(environment.RUNNER_NAME, 'RUNNER_NAME is not set')),
+    repository: capture(() => repositoryText(environment)),
     node: capture(() => requireText(nodeVersion, 'process.version is empty')),
-    dsh: capture(() => requireText(readDsh(), 'DSH version is empty')),
+    dsh: capture(() => requireText(readDsh(environment), 'DSH version is empty')),
     playwright: capture(() => requireText(readPlaywright(workspace), 'Playwright version is empty')),
     visualBaselines: capture(() => requireText(readVisual(workspace), 'visual baselines summary is empty')),
   }

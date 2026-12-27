@@ -10,6 +10,7 @@
 - current main: aaaaaaaa
 - run: heavy-run
 - runner: mac-mini
+- repository: /Users/example/dsh-cowork（来源：runner .env variable DSH_COWORK_LOCAL_REPO_PATH）
 - Node: v22.21.1
 - DSH: 0.8.0
 - Playwright: 1.57.0

@@ -1,6 +1,6 @@
 # Guard tests index
 
-Each guard test proves that its guard rejects an invalid fixture and accepts the live tree. A new guard adds one row here; `index-coverage` checks that every guard test is listed and that every path here exists. Run a guard with `node --test` and its file.
+Each guard rejects an invalid fixture and accepts the live tree. New guards add a row here; `index-coverage` checks every guard test is listed and every path exists. Run with `node --test` and its file.
 
 | Guard | What it proves |
 |---|---|
@@ -78,6 +78,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [require-jobs.test.mjs](require-jobs.test.mjs) | pr-gate accepts only successes and scope-declared skips, naming required heavy skips. |
 | [restatement.test.mjs](restatement.test.mjs) | Copied rules are red and pointers to their home are green. |
 | [review-gate.test.mjs](review-gate.test.mjs) | Review verdicts bind the reviewed head, base, and binary diff. |
+| [runner-paths.test.mjs](runner-paths.test.mjs) | Runner path override precedence and validation. |
 | [runner-routing.test.mjs](runner-routing.test.mjs) | Heavy and mutation labels are exclusive and match target machines. |
 | [session-cost.test.mjs](session-cost.test.mjs) | Session-cost output keeps only ids and numbers and marks missing files. |
 | [source-budget.test.mjs](source-budget.test.mjs) | Source files stay under the read-size ceilings. |

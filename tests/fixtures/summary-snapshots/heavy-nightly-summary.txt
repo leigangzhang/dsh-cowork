@@ -9,6 +9,7 @@
 - head: bbbbbbbb
 - run: 777
 - runner: mac-mini
+- repository: /Users/example/dsh-cowork（来源：repository variable HEAVY_REPO_PATH）
 - Node: v22.21.1
 - DSH: 0.8.0
 - Playwright: 未知（playwright package is missing）

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import { chmodSync, existsSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -19,6 +19,13 @@ const scripts = {
   unit: resolve(root, 'scripts/ci/heavy-unit-coverage.mjs'),
 }
 
+function fakeDsh(directory) {
+  const path = join(directory, 'fake-dsh')
+  writeFileSync(path, '#!/bin/sh\necho 0.8.0\n')
+  chmodSync(path, 0o755)
+  return path
+}
+
 test('heavy prepare checks the Node version and initializes runner defaults', async () => {
   const tmp = await mkdtemp(join(tmpdir(), 'cowork-heavy-prepare-'))
   try {
@@ -31,10 +38,16 @@ test('heavy prepare checks the Node version and initializes runner defaults', as
     const commandsFile = join(tmp, 'commands.jsonl')
     await writeFile(githubEnv, '')
     await writeFile(commandsFile, 'stale\n')
-    const env = { ...process.env, HOME: home, GITHUB_ENV: githubEnv, HEAVY_COMMANDS_FILE: commandsFile }
+    const dsh = fakeDsh(tmp)
+    const env = { ...process.env, HOME: home, GITHUB_ENV: githubEnv, HEAVY_COMMANDS_FILE: commandsFile, DSH_BIN_PATH: dsh }
     const result = spawnSync(process.execPath, [scripts.prepare], { cwd: workspace, env, encoding: 'utf8' })
     assert.equal(result.status, 0, result.stderr)
-    assert.match(await readFile(githubEnv, 'utf8'), new RegExp(`^npm_config_cache=${home.replaceAll('/', '\\/')}\\/\\.cache\\/dsh-cowork\\/npm$`, 'm'))
+    const envLines = await readFile(githubEnv, 'utf8')
+    assert.match(envLines, new RegExp(`^npm_config_cache=${home.replaceAll('/', '\\/')}\\/\\.cache\\/dsh-cowork\\/npm$`, 'm'))
+    assert.match(envLines, new RegExp(`^DSH_BIN_PATH=${dsh.replaceAll('/', '\\/')}$`, 'm'))
+    assert.match(envLines, new RegExp(`^DSH_BIN_LATEST=${dsh.replaceAll('/', '\\/')}$`, 'm'))
+    assert.match(envLines, new RegExp(`^DSH_BIN=${dsh.replaceAll('/', '\\/')}$`, 'm'))
+    assert.match(result.stdout, /dsh .* \(repository variable DSH_BIN_PATH\)/)
     assert.equal(await readFile(commandsFile, 'utf8'), '')
     assert.match(await readFile(join(home, '.gitconfig'), 'utf8'), /defaultBranch = main/)
 
@@ -183,10 +196,17 @@ test('heavy prepare API validates the Node version and writes runner defaults', 
     const githubEnv = join(tmp, 'github-env')
     const commandsFile = join(tmp, 'commands.jsonl')
     await writeFile(githubEnv, '')
-    const env = { ...process.env, HOME: home, GITHUB_ENV: githubEnv, HEAVY_COMMANDS_FILE: commandsFile }
+    const dsh = fakeDsh(tmp)
+    const env = { ...process.env, HOME: home, GITHUB_ENV: githubEnv, HEAVY_COMMANDS_FILE: commandsFile, DSH_BIN_PATH: dsh }
     const prepared = prepareRunner({ cwd: workspace, env, nodeVersion: process.version })
     assert.equal(prepared.cacheDir, join(home, '.cache', 'dsh-cowork', 'npm'))
-    assert.match(await readFile(githubEnv, 'utf8'), /^npm_config_cache=.*\.cache\/dsh-cowork\/npm$/m)
+    assert.equal(prepared.dsh.value, dsh)
+    assert.deepEqual(prepared.dsh.source, 'repository variable DSH_BIN_PATH')
+    const envLines = await readFile(githubEnv, 'utf8')
+    assert.match(envLines, /^npm_config_cache=.*\.cache\/dsh-cowork\/npm$/m)
+    assert.match(envLines, new RegExp(`^DSH_BIN_PATH=${dsh.replaceAll('/', '\\/')}$`, 'm'))
+    assert.match(envLines, new RegExp(`^DSH_BIN_LATEST=${dsh.replaceAll('/', '\\/')}$`, 'm'))
+    assert.match(envLines, new RegExp(`^DSH_BIN=${dsh.replaceAll('/', '\\/')}$`, 'm'))
     assert.equal(await readFile(commandsFile, 'utf8'), '')
     assert.match(await readFile(join(home, '.gitconfig'), 'utf8'), /defaultBranch = main/)
     assert.throws(
@@ -324,7 +344,7 @@ test('heavy environment metadata reports unknown fields with their reason', () =
   })
   for (const item of Object.values(missingRunner)) assert.equal(item.value, null)
   const rows = environmentInputs(missingRunner)
-  assert.equal(rows.length, 5)
+  assert.equal(rows.length, 6)
   assert.ok(rows.every((row) => row.value.startsWith(`${UNKNOWN_VALUE}（`)))
   assert.equal(environmentInputs(null).every((row) => row.value.includes('environment metadata was not collected')), true)
 })
