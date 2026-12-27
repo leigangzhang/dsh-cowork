@@ -32,8 +32,8 @@ heavy 不是第二个 required check，也不是代码审查；它只是 `pr-gat
 
 - **职责。** nightly 是发布前提：定时运行验证届时的 `main` HEAD，手动补跑验证 `--ref` 指向的提交；precheck 另行确认发布提交在 `main` 历史上。模式差异见 [§2](#2-适用范围与当前状态)。
 - **发布窗口。** `release.yml` 的 `RELEASE_SHA` 是 `github.sha`。发布要求同一提交最新一次 nightly 成功，较新的失败或未完成运行会让旧的成功失效。从 `main` 触发 dry-run 时，窗口是当前 `main` HEAD 的最新一次 nightly 已成功且 `main` 没有新提交。旧提交若仍在 `main` 历史上、自身最新一次 nightly 已成功且其余条件满足，打 tag 同样通过。
-- **错过窗口。** 等下一次定时运行会验证届时的 `main` HEAD；要发布固定的旧提交，用指向它的分支或 tag 按 [上文「发布要求」](#2-适用范围与当前状态) 补跑，成功后重跑 release。`main` 前进后，只有新提交还没有成功 nightly 时，这项检查才失败。
-- **PR 与 nightly 的分工。** PR heavy 验证触发时 GitHub 生成的合并提交，Plan 分支 → `main` 的集成 PR 也一样；它不能代替 nightly，发布要求实际发布的提交自己有成功 nightly。定时 nightly 验证触发时已在 `main` 上的提交并多跑 floor 宿主；手动补跑验证 `--ref` 指向的提交。跳过 heavy 的条件见 [§3.1](#31-触发条件的设计)。
+- **错过窗口。** 下一次定时运行验证届时的 `main` HEAD；发布固定旧提交须用指向它的分支或 tag 按 [上文「发布要求」](#2-适用范围与当前状态) 补跑，要求该提交最新一次 nightly 成功后再重跑 release。`main` 前进后，只有新提交尚无成功 nightly 时这项检查才失败。
+- **PR 与 nightly 的分工。** PR heavy 验证触发时 GitHub 生成的合并提交，Plan 分支 → `main` 的集成 PR 也一样；它不能代替 nightly。定时 nightly 验证触发时已在 `main` 上的提交并多跑 floor 宿主；手动补跑验证 `--ref` 指向的提交。跳过 heavy 的条件见 [§3.1](#31-触发条件的设计)。
 
 ## 3. 触发条件与信任边界
 
@@ -192,12 +192,12 @@ npm run gates -- record
 
 - 窗口：本地 02:00–06:00 留给两台机器。每片的 deadline 是当晚本地 05:45，到点写部分账本并开工单，不会跑进上午。
 - 角色：`plan` 与 `collect` 固定在 mac-mini（`runs-on: [self-hosted, mutation, heavy]`，只有 mac-mini 同时带 `heavy` 与 `mutation`）；分片矩阵 `max-parallel: 2`，`runs-on` 由 plan 输出 `shards_runs_on` 决定：peer 就绪时为 `[self-hosted, mutation]`（两台机器各接一片），否则为 `[self-hosted, mutation, heavy]`（留在 mac-mini）。
-- 取码：job 不从 GitHub 拉仓库。plan 从 mac-mini 的本地 checkout（仓库变量 `HEAVY_REPO_PATH`，dispatch 输入 `repo_path` 可覆盖）取当晚 sha——本地已有该对象就跳过 fetch——把 worktree 放到 `~/.cache/dsh-cowork/mutation/repo` 并 rsync 给 macbook；每个 job 先从本机 stage（或 plan 的 `LOCAL_REPO`）的 git 对象里把 `$GITHUB_SHA` 的 `scripts/` 和 `tools/` 取进工作区，再从本机 stage 复制完整 worktree；`LOCAL_REPO` 为空时 plan 明确报错。`scripts/` 尚未进入工作区时，summary/issue step 走 inline bootstrap 兜底（`gh issue` 与 `$GITHUB_STEP_SUMMARY`，含失败步骤与运行链接），不读取 `$LOCAL_REPO/scripts/`；正常路径的步骤清单从 workflow YAML 读取。
+- 取码：job 不从 GitHub 拉仓库。plan 从 mac-mini 的本地 checkout（仓库变量 `HEAVY_REPO_PATH`，dispatch 输入 `repo_path` 可覆盖）取当晚 sha——本地已有该对象就跳过 fetch——把 worktree 放到 `~/.cache/dsh-cowork/mutation/repo` 并 rsync 给 macbook；每个 job 先从本机 stage（或 plan 的 `LOCAL_REPO`）的 git 对象里把 `$GITHUB_SHA` 的 `scripts/`、`tools/` 和 `.github/workflows/` 取进工作区，再从本机 stage 复制完整 worktree；`LOCAL_REPO` 为空时 plan 明确报错。`scripts/` 尚未进入工作区时，summary/issue step 走 inline bootstrap 兜底（`gh issue` 与 `$GITHUB_STEP_SUMMARY`，含失败步骤与运行链接），不读取 `$LOCAL_REPO/scripts/`；正常路径的步骤清单从 workflow YAML 读取。
 - plan：准备 worktree → 合并两机缓存 → 快照运行前缓存索引 → `plan --shards 6` → 经 SSH 把 plan 交给 macbook 并校验 sha256；peer 铺树或 plan 送达失败时用带 `heavy` 标签的 mac-mini 单机跑全部分片。
 - shards：从本机 stage 复制 worktree 到工作区并校验 `HEAD == $GITHUB_SHA`（`Checkout staged worktree`，不从 GitHub checkout），再 `npm ci`、经 `npm run test:mutation` 拿机器级 heavy 锁、跑 `--shard k/6 --no-cache-read --deadline-at`，账本与运行信息写到 `~/.cache/dsh-cowork/mutation/nightly/<run-id>/`；每个分片在 `GIT_CONFIG_GLOBAL=/dev/null` 下运行，把失败首行 `FAIL test:mutation` 和 runner 写进 `meta-<n>.json`，并保留 `shard-<n>.log`（计划缺失时也写 meta）。
 - 测试仓库分支：测试与测试支持代码建仓必须显式 `git init -q -b main`，不能依赖 runner 的全局 `init.defaultBranch`。根因是 macbook 的 PATH 先解析到 `/usr/local/bin/git` 2.33.0，它不读 Apple 系统级 gitconfig 的 `init.defaultBranch=main`，`git init -q` 建出 `master` 使 `tests/domains/isolation/checkout.test.mjs` 的 `checkout/main-required` 用例失败；`-b` 需要 git ≥ 2.28（两台机器最旧 2.33.0）。分片保留 `GIT_CONFIG_GLOBAL=/dev/null` 隔离个人 hook/签名配置，因此测试必须自带分支名；guard 禁止测试代码出现不带 `-b`/`--initial-branch` 的 `git init`。
 - collect（`if: always()`）：同步缓存、取回 macbook 的账本、用 `mutation-cache report --brief` 在日志打印分片计数与失败行（完整分片表进 job summary）、`merge` 并判下限；只有 `merge` 退出码为 0 时才执行 `Require mutation floors`、`Require cache match` 和 `Upload mutation baseline`（都以 `steps.merge.outputs.exit_code == '0'` 门控），随后始终写 summary 并开关 `mutation-nightly` 工单。工单沿用统一模板与生命周期：Result 只计 failure/cancelled 的步骤和阻断 gate；分片准备阶段（copy/install 等）失败归 infrastructure，未上报 ledger 归 gate fault，正常结束但不达标归 product；再次变红更新正文并评论，恢复时评论 run/commit 后只关闭 bot 创建的 issue。
-- 红的判据：分片缺失或崩溃、`merge` 不过（含低于下限）、漂移非零、推分支失败。macbook 离线本身不判红，分片会退回 mac-mini 独自跑完。
+- 红的判据：分片缺失或崩溃、`merge` 不过（含低于下限）、漂移非零、推分支失败。退回只在 plan 阶段按 peer 准备与 plan 送达结果决定：此时 macbook 离线不判红，分片改用带 `heavy` 标签的 mac-mini；分片派出后 macbook 掉线不会自动退回。
 
 ### 9.1 两机维护
 

@@ -103,6 +103,7 @@ test('merge logs captured output and a truncation notice when the child exceeds 
     assert.match(log, /captured-before-limit/u)
     assert.match(log, /exceeded the 1024-byte buffer; captured output was truncated/u)
     assert.match(readFileSync(fixture.output, 'utf8'), /^exit_code=[1-9]\d*$/m)
+    assert.match(readFileSync(fixture.output, 'utf8'), /^signal=SIGTERM$/m)
     assert.equal(existsSync(join(fixture.dir, '.cache/dsh-cowork/mutation/latest-ledger.json')), false)
   } finally {
     rmSync(fixture.dir, { recursive: true, force: true })
