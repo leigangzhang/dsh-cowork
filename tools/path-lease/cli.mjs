@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -389,8 +390,16 @@ export async function runCli(argv, options = {}) {
   }
 }
 
-const invokedPath = process.argv[1] === undefined ? '' : resolve(process.argv[1])
-if (invokedPath === fileURLToPath(import.meta.url)) {
+function invokedRealPath() {
+  if (process.argv[1] === undefined) return ''
+  try {
+    return realpathSync(resolve(process.argv[1]))
+  } catch {
+    return resolve(process.argv[1])
+  }
+}
+
+if (invokedRealPath() === fileURLToPath(import.meta.url)) {
   const code = await runCli(process.argv.slice(2))
   process.exitCode = code
 }

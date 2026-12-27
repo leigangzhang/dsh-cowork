@@ -1,9 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { closeStore, openReadStore, readLeaseRows } from '../../tools/path-lease/store.mjs'
 import { runCli } from '../../tools/path-lease/cli.mjs'
@@ -173,4 +176,16 @@ test('CLI renders the lease layer reclaimed wording and check refusal', async (t
   const readable = await cli(['list', '--json'], { cwd: root })
   assert.equal(readable.exitCode, 0)
   assert.equal(JSON.parse(readable.out).rulesMismatch, true)
+})
+
+test('CLI runs when invoked through a symlinked entry path', (t) => {
+  const dir = tmpDir(t, 'pl-cli-link-')
+  const link = join(dir, 'cli-link.mjs')
+  const target = fileURLToPath(new URL('../../tools/path-lease/cli.mjs', import.meta.url))
+  symlinkSync(target, link)
+  const result = spawnSync(process.execPath, [link, 'help'], {
+    cwd: dir, env: GIT_ENV, encoding: 'utf8',
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /用法：node tools\/path-lease\/cli\.mjs/)
 })
