@@ -416,20 +416,23 @@ function completeGate(ctx, entry) {
   ctx.running.delete(entry.gate.id)
   const record = ctx.records.get(entry.gate.id)
   recordGateCommand(ctx, entry, record)
-  if (entry.cleanupFailed) {
-    failGate(ctx, entry, record, 'cleanup failed', 'cleanup failed')
-    return
-  }
   if (entry.timedOut) {
-    failGate(ctx, entry, record, timeoutDetail(entry), `timeout after ${String(entry.gate.timeoutMs)}ms`)
-    return
-  }
-  if (entry.cleanupFailed) {
-    failGate(ctx, entry, record, 'cleanup failed', 'cleanup failed')
+    const reason = `timeout after ${String(entry.gate.timeoutMs)}ms${entry.cleanupFailed ? '; cleanup failed' : ''}`
+    const detail = entry.cleanupFailed ? `${timeoutDetail(entry)}; cleanup failed` : timeoutDetail(entry)
+    failGate(ctx, entry, record, detail, reason)
     return
   }
   if (entry.interrupted) {
-    skipInterruptedGate(ctx, entry, record)
+    if (entry.cleanupFailed) {
+      const trigger = ctx.stopReason ?? 'fail-fast'
+      failGate(ctx, entry, record, 'cleanup failed', `${trigger}; cleanup failed`)
+    } else {
+      skipInterruptedGate(ctx, entry, record)
+    }
+    return
+  }
+  if (entry.cleanupFailed) {
+    failGate(ctx, entry, record, 'cleanup failed', 'cleanup failed')
     return
   }
   if (entry.result.code === 0) {

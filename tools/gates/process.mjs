@@ -261,7 +261,9 @@ function noteChildExit(ctx, entry, code, signal) {
     clearTimeout(entry.timeoutHandle)
     entry.timeoutHandle = undefined
   }
-  if (entry.groupActive && !processGroupAlive(entry.child.pid)) markGroupEmpty(ctx, entry)
+  const groupAlive = entry.groupActive && processGroupAlive(entry.child.pid)
+  ctx.processTree?.markLeaderExited(entry.gate.id, groupAlive)
+  if (entry.groupActive && !groupAlive) markGroupEmpty(ctx, entry)
   if (isTerminatingEntry(entry)) {
     if (entry.terminationEscalated) armTerminationFallback(ctx, entry)
     maybeSettleEntry(entry)
@@ -273,7 +275,6 @@ function noteChildExit(ctx, entry, code, signal) {
     entry.exitCheckPending = true
     trackTermination(ctx, checkNormalExit(ctx, entry))
   } else {
-    clearPipeFallback(entry)
     entry.cleanupComplete = true
     entry.groupActive = false
     ctx.processTree?.removeGate(entry.gate.id)
@@ -287,25 +288,29 @@ function entryClosedOrCleaned(entry) {
 }
 
 function finishNormalExit(ctx, entry) {
-  clearPipeFallback(entry)
   entry.cleanupComplete = true
   entry.groupActive = false
   ctx.processTree?.removeGate(entry.gate.id)
 }
 
 async function checkNormalExit(ctx, entry) {
-  await delay(STOP_POLL_MS)
-  if (entryClosedOrCleaned(entry)) return
-  const state = await liveAfterNormalExit(ctx, entry)
-  if (entryClosedOrCleaned(entry)) return
-  entry.exitCheckPending = false
-  if (state.group || state.descendants > 0) {
-    entry.residualCount = Math.max(state.descendants, state.group ? 1 : 0)
-    startCleanup(ctx, entry, true)
-  } else {
-    finishNormalExit(ctx, entry)
+  try {
+    await delay(STOP_POLL_MS)
+    if (entryClosedOrCleaned(entry)) return
+    const state = await liveAfterNormalExit(ctx, entry)
+    if (entryClosedOrCleaned(entry)) return
+    entry.exitCheckPending = false
+    if (state.group || state.descendants > 0) {
+      entry.residualCount = Math.max(state.descendants, state.group ? 1 : 0)
+      startCleanup(ctx, entry, true)
+    } else {
+      finishNormalExit(ctx, entry)
+    }
+    maybeSettleEntry(entry)
+  } finally {
+    entry.exitCheckPending = false
+    maybeSettleEntry(entry)
   }
-  maybeSettleEntry(entry)
 }
 
 /**
@@ -319,8 +324,8 @@ async function liveAfterNormalExit(ctx, entry) {
     return { group: processGroupAlive(pid), descendants: liveDescendantRows(ctx, entry).length }
   }
   try {
-    const rows = await ctx.processTree.refresh()
-    const group = rows.some((row) => row.pgid === pid && !(typeof row.stat === 'string' && row.stat.startsWith('Z')))
+    await ctx.processTree.refresh()
+    const group = ctx.processTree.hasGroup(entry.gate.id)
     return { group, descendants: liveDescendantRows(ctx, entry).length }
   } catch (error) {
     warnEnumeration(ctx, entry, `process tree enumeration failed after exit: ${error instanceof Error ? error.message : String(error)}`)
@@ -351,7 +356,6 @@ function noteChildError(ctx, entry, error) {
 function clearEntryTimers(entry) {
   if (entry.timeoutHandle !== undefined) clearTimeout(entry.timeoutHandle)
   entry.timeoutHandle = undefined
-  clearPipeFallback(entry)
 }
 
 function clearPipeFallback(entry) {
@@ -452,12 +456,24 @@ async function signalDescendants(ctx, entry, signal) {
   }
 }
 
-/** SIGTERM a live group; false when it has no live member. */
-function sendGroupTerm(pid) {
-  const alive = () => Number.isSafeInteger(pid) && pid > 0 && processGroupAlive(pid)
-  if (!alive()) return false
-  killGroup(pid, 'SIGTERM')
-  return true
+/** Signal an owned group through the identity-checked process-tree path. */
+function signalGroup(ctx, entry, signal, fresh) {
+  if (!entry.groupActive) return false
+  if (ctx.processTree === undefined) {
+    if (!processGroupAlive(entry.child.pid)) {
+      markGroupEmpty(ctx, entry)
+      return false
+    }
+    killGroup(entry.child.pid, signal)
+    return true
+  }
+  if (!ctx.processTree.hasGroup(entry.gate.id)) {
+    markGroupEmpty(ctx, entry)
+    return false
+  }
+  const signaled = ctx.processTree.signalGateGroup(entry.gate.id, signal, { fresh, kill: ctx.killProcess })
+  if (!ctx.processTree.hasGroup(entry.gate.id)) markGroupEmpty(ctx, entry)
+  return signaled
 }
 
 /** Wait for the group grace, running the tick before each liveness recheck. */
@@ -467,7 +483,6 @@ async function waitForGroupGrace(pid, deadline, onTick) {
     await delay(Math.min(STOP_POLL_MS, Math.max(1, deadline - Date.now())))
     await onTick()
   }
-  if (alive()) killGroup(pid, 'SIGKILL')
 }
 
 function warnSignalFailure(ctx, entry, error) {
@@ -502,12 +517,16 @@ async function confirmGone(ctx, entry) {
 async function startCleanupSignals(ctx, entry, pid) {
   const enumerated = await refreshProcessTree(ctx, entry, 'before cleanup')
   entry.enumerationFailed = !enumerated
-  if (entry.groupActive && !processGroupAlive(pid)) markGroupEmpty(ctx, entry)
+  if (entry.groupActive) {
+    if (ctx.processTree !== undefined) {
+      if (!ctx.processTree.hasGroup(entry.gate.id)) markGroupEmpty(ctx, entry)
+    } else if (!processGroupAlive(pid)) markGroupEmpty(ctx, entry)
+  }
   const initialLive = liveDescendantRows(ctx, entry).length
   entry.residualCount = Math.max(initialLive, entry.groupActive ? 1 : 0)
   if (entry.groupActive) {
     try {
-      if (!sendGroupTerm(pid)) markGroupEmpty(ctx, entry)
+      signalGroup(ctx, entry, 'SIGTERM', enumerated)
     } catch (error) {
       warnSignalFailure(ctx, entry, error)
     }
@@ -534,10 +553,12 @@ async function waitGroupGraceForCleanup(ctx, entry, pid, deadline, state) {
   }
 }
 
-function killGroupAfterGraceFailure(ctx, entry, pid, state) {
-  if (!state.groupWaitFailed || !entry.groupActive || !processGroupAlive(pid)) return
+async function signalGroupAtEscalation(ctx, entry) {
+  if (!entry.groupActive) return
+  const enumerated = await refreshProcessTree(ctx, entry, 'before SIGKILL')
+  if (!entry.groupActive) return
   try {
-    killGroup(pid, 'SIGKILL')
+    signalGroup(ctx, entry, 'SIGKILL', enumerated)
   } catch (error) {
     warnSignalFailure(ctx, entry, error)
   }
@@ -560,7 +581,7 @@ async function runCleanup(ctx, entry) {
   await terminateDescendantsInGrace(ctx, entry, deadline, state.descendantsTermSent)
   entry.terminationEscalated = true
   armTerminationFallback(ctx, entry)
-  killGroupAfterGraceFailure(ctx, entry, pid, state)
+  await signalGroupAtEscalation(ctx, entry)
   await signalDescendants(ctx, entry, 'SIGKILL')
   const confirmed = await confirmGone(ctx, entry)
   if (confirmed) {
@@ -574,12 +595,14 @@ async function runCleanup(ctx, entry) {
 function startCleanup(ctx, entry, normal) {
   if (entry.cleanupStarted) return
   entry.cleanupStarted = true
+  entry.exitCheckPending = false
   const task = (async () => {
     try {
       const { confirmed } = await runCleanup(ctx, entry)
       entry.cleanupComplete = true
       if (!confirmed) {
         entry.cleanupFailed = true
+        entry.child.unref?.()
         warnCleanup(ctx, entry, `residual processes did not exit within ${String(ctx.timeoutExitFallbackMs)}ms`)
         return
       }
@@ -590,6 +613,7 @@ function startCleanup(ctx, entry, normal) {
     } catch (error) {
       entry.cleanupComplete = true
       entry.cleanupFailed = true
+      entry.child.unref?.()
       warnCleanup(ctx, entry, `cleanup failed: ${error instanceof Error ? error.message : String(error)}`)
     } finally {
       maybeSettleEntry(entry)

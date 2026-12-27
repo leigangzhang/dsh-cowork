@@ -116,7 +116,16 @@ export function createProcessTree(options = {}) {
   }
 
   function registerGate(gateId, leaderPid) {
-    gates.set(gateId, { leaderPid, groupRegistered: true, descendants: new Map() })
+    gates.set(gateId, {
+      leaderPid,
+      groupRegistered: true,
+      descendants: new Map(),
+      leaderExited: false,
+      groupContinuous: false,
+      groupMembers: new Map(),
+      lastEnumerationFailed: false,
+      warnedOwnership: false,
+    })
   }
 
   function removeGate(gateId) {
@@ -127,7 +136,72 @@ export function createProcessTree(options = {}) {
     const gate = gates.get(gateId)
     if (gate === undefined) return
     gate.groupRegistered = false
+    gate.groupContinuous = false
     if (gate.descendants.size === 0) gates.delete(gateId)
+  }
+
+  function warnOwnership(gateId, gate, reason) {
+    if (gate.warnedOwnership) return
+    gate.warnedOwnership = true
+    warn(`WARN ${gateId}: not signalling process group ${String(gate.leaderPid)}: ${reason}`)
+  }
+
+  function noteGroupMembers(gate, liveRows) {
+    for (const row of liveRows) {
+      if (row.pid === gate.leaderPid) continue
+      gate.groupMembers.set(row.pid, row.startTime)
+    }
+  }
+
+  function groupReuseReason(gate, index) {
+    const leaderRow = index.byPid.get(gate.leaderPid)
+    if (leaderRow !== undefined && !isZombie(leaderRow)) {
+      return `pid ${String(gate.leaderPid)} is active after the leader exited`
+    }
+    for (const [pid, startTime] of gate.groupMembers) {
+      const current = index.byPid.get(pid)
+      if (current !== undefined && current.pgid === gate.leaderPid && current.startTime !== startTime) {
+        return `registered member pid ${String(pid)} changed its start time`
+      }
+    }
+    return null
+  }
+
+  /**
+   * Decide whether the group still belongs to this gate. A live leader owns
+   * its group. After the leader exits, a reused PGID must never receive a
+   * group signal: the fresh enumeration must either match a registered member
+   * identity or come from a continuous non-empty probe chain, which proves the
+   * group never emptied and therefore its PGID was not reused.
+   */
+  function updateGroupOwnership(gateId, gate, index) {
+    if (!gate.groupRegistered) return false
+    const liveRows = [...index.byPid.values()].filter((row) =>
+      row.pgid === gate.leaderPid && row.pid !== gate.leaderPid && !isZombie(row))
+    if (!gate.leaderExited) {
+      noteGroupMembers(gate, liveRows)
+      return true
+    }
+    const reuse = groupReuseReason(gate, index)
+    if (reuse !== null) {
+      warnOwnership(gateId, gate, reuse)
+      gate.groupRegistered = false
+      gate.groupContinuous = false
+      return false
+    }
+    if (liveRows.length === 0) {
+      gate.groupRegistered = false
+      gate.groupContinuous = false
+      return false
+    }
+    const matched = liveRows.some((row) => gate.groupMembers.get(row.pid) === row.startTime)
+    if (matched || gate.groupContinuous) {
+      noteGroupMembers(gate, liveRows)
+      return true
+    }
+    warnOwnership(gateId, gate, 'fresh enumeration has no registered member identity')
+    gate.groupRegistered = false
+    return false
   }
 
   function hasRegisteredWork() {
@@ -221,6 +295,8 @@ export function createProcessTree(options = {}) {
     parentPgid = index.byPid.get(process.ppid)?.pgid ?? null
     const owner = new Map()
     const collected = [...gates].map(([gateId, gate]) => {
+      gate.lastEnumerationFailed = false
+      updateGroupOwnership(gateId, gate, index)
       const owned = new Map()
       collectFromRoots(gate, index, owner, owned)
       collectCached(gate, index, owner, owned)
@@ -233,19 +309,35 @@ export function createProcessTree(options = {}) {
     }
   }
 
-  async function refresh() {
-    while (refreshing !== null) {
-      try { await refreshing } catch { /* A failed older sample does not block a fresh one. */ }
+  function noteEnumerationFailure() {
+    for (const gate of gates.values()) {
+      if (!gate.leaderExited) continue
+      gate.groupContinuous = false
+      gate.lastEnumerationFailed = true
     }
+  }
+
+  function refresh() {
+    const previous = refreshing
     const task = (async () => {
-      const rows = await enumerate()
-      if (!Array.isArray(rows)) throw new Error('enumerator did not return an array')
-      merge(rows)
-      try { onSample(rows) } catch { /* An observer must not break process cleanup. */ }
-      return rows
+      if (previous !== null) {
+        try { await previous } catch { /* A failed older sample does not block a fresh one. */ }
+      }
+      try {
+        const rows = await enumerate()
+        if (!Array.isArray(rows)) throw new Error('enumerator did not return an array')
+        merge(rows)
+        try { onSample(rows) } catch { /* An observer must not break process cleanup. */ }
+        return rows
+      } catch (error) {
+        noteEnumerationFailure()
+        throw error
+      }
     })()
     refreshing = task
-    try { return await task } finally { if (refreshing === task) refreshing = null }
+    const clear = () => { if (refreshing === task) refreshing = null }
+    void task.then(clear, clear)
+    return task
   }
 
   function signalTargetFor(row) {
@@ -290,7 +382,26 @@ export function createProcessTree(options = {}) {
     return signalVerifiedRows(gateId, gate, cached, signal, kill)
   }
 
-  function signalRegisteredGroups(kill, onlyIfPresent) {
+  function signalGroupNow(gateId, signal, kill, fresh) {
+    const gate = gates.get(gateId)
+    if (gate === undefined || !gate.groupRegistered) return false
+    if (gate.leaderExited) {
+      if (gate.lastEnumerationFailed || !fresh) {
+        warnOwnership(gateId, gate, 'process tree enumeration failed after leader exit')
+        return false
+      }
+    }
+    if (!isSafePid(gate.leaderPid)) return false
+    return safeSignal(kill, -gate.leaderPid, signal, gateId)
+  }
+
+  function signalGateGroup(gateId, signal, options = {}) {
+    const fresh = options.fresh ?? true
+    const kill = options.kill ?? killProcess
+    return signalGroupNow(gateId, signal, kill, fresh)
+  }
+
+  function signalRegisteredGroups(kill, onlyIfPresent, fresh = true) {
     let signaled = 0
     for (const [gateId, gate] of [...gates]) {
       if (!gate.groupRegistered) continue
@@ -301,7 +412,7 @@ export function createProcessTree(options = {}) {
           continue
         }
       }
-      if (safeSignal(kill, -gate.leaderPid, 'SIGKILL', gateId)) signaled += 1
+      if (signalGroupNow(gateId, 'SIGKILL', kill, fresh)) signaled += 1
     }
     return signaled
   }
@@ -323,13 +434,30 @@ export function createProcessTree(options = {}) {
       if (!Array.isArray(rows)) throw new Error('synchronous enumerator did not return an array')
       merge(rows)
     } catch (error) {
-      const groups = signalRegisteredGroups(kill, false)
+      noteEnumerationFailure()
+      const groups = signalRegisteredGroups(kill, false, false)
       warn(`WARN process tree enumeration failed during forced exit: ${error instanceof Error ? error.message : String(error)}`)
       return { enumerationFailed: true, groups, descendants: 0 }
     }
-    const groups = signalRegisteredGroups(kill, true)
+    const groups = signalRegisteredGroups(kill, true, true)
     const descendants = signalVerifiedInSnapshot(kill)
     return { enumerationFailed: false, groups, descendants }
+  }
+
+  function markLeaderExited(gateId, groupAliveAtExit = false) {
+    const gate = gates.get(gateId)
+    if (gate === undefined) return
+    gate.leaderExited = true
+    gate.groupContinuous = Boolean(groupAliveAtExit) && gate.groupRegistered
+    if (!gate.groupContinuous) {
+      gate.groupRegistered = false
+      gate.groupContinuous = false
+      if (gate.descendants.size === 0) gates.delete(gateId)
+    }
+  }
+
+  function hasGroup(gateId) {
+    return gates.get(gateId)?.groupRegistered === true
   }
 
   function start() {
@@ -355,12 +483,15 @@ export function createProcessTree(options = {}) {
     registerGate,
     removeGate,
     markGroupGone,
+    markLeaderExited,
+    hasGroup,
     hasRegisteredWork,
     clearRegistered,
     descendantsFor,
     liveDescendantRows,
     pruneDead,
     refresh,
+    signalGateGroup,
     signalVerifiedDescendants,
     forceKillRegistered,
     start,

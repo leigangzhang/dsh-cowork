@@ -86,26 +86,25 @@ function graphOf(gates, modes) {
   return { gates, modes, resources: { host: 1, live: 1 }, releaseLanes: ['unit'] }
 }
 
-function pidFileRows(pidFile) {
+function pidFileRows(pidFile, sameGroup = false) {
   try {
     const gatePid = Number(readFileSync(`${pidFile}.gate`, 'utf8').trim())
     const childPid = Number(readFileSync(pidFile, 'utf8').trim())
     if (!Number.isSafeInteger(gatePid) || gatePid <= 1 || !Number.isSafeInteger(childPid) || childPid <= 1) return []
-    return [
-      { pid: process.pid, ppid: process.ppid, pgid: process.pid, stat: 'S', startTime: 'fixture-runner' },
-      { pid: gatePid, ppid: process.pid, pgid: gatePid, stat: 'S', startTime: 'fixture-leader' },
-      { pid: childPid, ppid: gatePid, pgid: childPid, stat: 'S', startTime: 'fixture-child' },
-    ]
+    const rows = [{ pid: process.pid, ppid: process.ppid, pgid: process.pid, stat: 'S', startTime: 'fixture-runner' }]
+    if (isAlive(gatePid)) rows.push({ pid: gatePid, ppid: process.pid, pgid: gatePid, stat: 'S', startTime: 'fixture-leader' })
+    rows.push({ pid: childPid, ppid: gatePid, pgid: sameGroup ? gatePid : childPid, stat: 'S', startTime: 'fixture-child' })
+    return rows
   } catch {
     return []
   }
 }
 
-function pidFileTreeOptions(pidFile, pollMs = 20) {
+function pidFileTreeOptions(pidFile, pollMs = 20, sameGroup = false) {
   return {
     pollMs,
-    enumerate: async () => pidFileRows(pidFile),
-    enumerateSync: () => pidFileRows(pidFile),
+    enumerate: async () => pidFileRows(pidFile, sameGroup),
+    enumerateSync: () => pidFileRows(pidFile, sameGroup),
   }
 }
 
@@ -545,7 +544,7 @@ test('fail-fast kills a stubborn grandchild after its leader exits and still set
         failFast: true,
         timeoutKillGraceMs,
         timeoutExitFallbackMs: 1_000,
-        processTreeOptions: pidFileTreeOptions(pidFile),
+        processTreeOptions: pidFileTreeOptions(pidFile, 20, true),
         env: cleanEnv({ PID_FILE: pidFile }),
       }),
       timeoutKillGraceMs + 1_000 + 3_000,
