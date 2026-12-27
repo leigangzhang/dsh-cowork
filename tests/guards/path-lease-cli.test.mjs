@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
-  existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+  existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
@@ -176,6 +176,29 @@ test('CLI renders the lease layer reclaimed wording and check refusal', async (t
   const readable = await cli(['list', '--json'], { cwd: root })
   assert.equal(readable.exitCode, 0)
   assert.equal(JSON.parse(readable.out).rulesMismatch, true)
+})
+
+test('CLI treats a zero-byte store as no leases while check still fails', async (t) => {
+  const root = makeRepo(t, 'pl-cli-zero-')
+  const dbPath = dbFor(root)
+  mkdirSync(dirname(dbPath), { recursive: true })
+  writeFileSync(dbPath, '')
+  const listed = await cli(['list', '--json'], { cwd: root })
+  assert.equal(listed.exitCode, 0, listed.err)
+  const parsed = JSON.parse(listed.out)
+  assert.equal(parsed.ok, true)
+  assert.equal(parsed.command, 'list')
+  assert.equal(parsed.database, 'missing')
+  assert.deepEqual(parsed.leases, [])
+  const checked = await cli([
+    'check', '--plan', 'RT', '--task', 'T1', '--session', 'S1',
+    '--generation', '1', '--base', 'HEAD', '--json',
+  ], { cwd: root })
+  assert.notEqual(checked.exitCode, 0, checked.err)
+  const failure = JSON.parse(checked.out)
+  assert.equal(failure.ok, false)
+  assert.equal(failure.code, 'lease_not_held')
+  assert.equal(statSync(dbPath).size, 0)
 })
 
 test('CLI runs when invoked through a symlinked entry path', (t) => {
