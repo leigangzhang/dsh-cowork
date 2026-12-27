@@ -23,6 +23,7 @@ import { evaluateIntegrationHotFiles, evaluateTaskHotFiles, hasHotFileChanges, r
 import { evaluateIntegrationRules } from './check-integration.mjs'
 import { evaluateNamingEntries } from './check-naming.mjs'
 import { checkReferences, extractReferences } from './check-refs.mjs'
+import { evaluateSnapshotPrRules, FIRST_SNAPSHOT_WARNING } from './check-snapshot-pr.mjs'
 import { evaluateSyncRules } from './check-sync.mjs'
 import { localMergeBase, readSyncFacts } from './check-sync-git.mjs'
 import { boundedQuote, describeValue, memberPath, PLAN_KEY_PATTERN } from './format.mjs'
@@ -41,7 +42,7 @@ export const ALLOW_MISSING_SNAPSHOT = true
 export const MISSING_SNAPSHOT_WARNING = '这个 Plan 还没有快照'
 export const SYNC_WARNING = '同步 PR：已跳过 scope、Finish 和批准检查，请评审核对下面的手工改动'
 export const STALE_BASE_SNAPSHOT_WARNING = 'main 上已有这个 Plan 的旧快照，差异由评审核对'
-export const FIRST_SNAPSHOT_WARNING = '第一次引入快照，没有 base 可比对，内容和批准记录由评审核对'
+export { FIRST_SNAPSHOT_WARNING }
 
 /**
  * High-sensitivity paths that require the target Task to be `sensitivity: high`
@@ -85,8 +86,9 @@ const KEY_BODY = PLAN_KEY_PATTERN.source.slice(1, -1)
 const PLAN_BRANCH = new RegExp(`^plan\\/(${KEY_BODY})-([A-Za-z0-9][A-Za-z0-9._-]*)$`, 'u')
 const TASK_BRANCH = new RegExp(`^task\\/(${KEY_BODY})-([1-9][0-9]*)-([A-Za-z0-9][A-Za-z0-9._-]*)$`, 'u')
 const SYNC_BRANCH = new RegExp(`^sync\\/(${KEY_BODY})-([0-9]{8})$`, 'u')
+const SNAPSHOT_BRANCH = new RegExp(`^snapshot\\/(${KEY_BODY})-([0-9]{8})(?:-([2-9]|[1-9][0-9]+))?$`, 'u')
 const KEY_RULE_TEXT = `Plan KEY 必须匹配 ${PLAN_KEY_PATTERN.source}，不允许连字符（hyphens are not allowed）`
-const DIRECTIONS_TEXT = `task/<KEY>-<n>-<slug> → plan/<同一个 KEY>-<slug>；plan/<KEY>-<slug> → main；sync/<KEY>-<YYYYMMDD> → plan/<同一个 KEY>-<slug>；${KEY_RULE_TEXT}`
+const DIRECTIONS_TEXT = `task/<KEY>-<n>-<slug> → plan/<同一个 KEY>-<slug>；plan/<KEY>-<slug> → main；sync/<KEY>-<YYYYMMDD> → plan/<同一个 KEY>-<slug>；snapshot/<KEY>-<YYYYMMDD>[-<n>] → plan/<同一个 KEY>-<slug>；${KEY_RULE_TEXT}`
 const MAX_REPORTED_DIFFS = 10
 const MAX_REPORTED_RENAMES = 20
 const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
@@ -106,12 +108,14 @@ export function parseBranch(branch) {
   if (plan !== null) return { kind: 'plan', key: plan[1] }
   const sync = SYNC_BRANCH.exec(branch)
   if (sync !== null) return { kind: 'sync', key: sync[1] }
+  const snapshot = SNAPSHOT_BRANCH.exec(branch)
+  if (snapshot !== null) return { kind: 'snapshot', key: snapshot[1] }
   return branch === 'main' ? { kind: 'main', key: null } : null
 }
 
 function prefixKind(branch) {
   if (typeof branch !== 'string') return 'other'
-  for (const kind of ['plan', 'task', 'sync']) {
+  for (const kind of ['plan', 'task', 'sync', 'snapshot']) {
     if (branch.startsWith(`${kind}/`)) return kind
   }
   return 'other'
@@ -123,7 +127,7 @@ function isPlanPrefix(branch) {
 
 function isGovernedHead(branch) {
   const kind = prefixKind(branch)
-  return kind === 'plan' || kind === 'task' || kind === 'sync'
+  return kind === 'plan' || kind === 'task' || kind === 'sync' || kind === 'snapshot'
 }
 
 /**
@@ -152,21 +156,31 @@ function syncToPlan(head, base) {
   return head?.kind === 'sync' && base?.kind === 'plan' && head.key === base.key
 }
 
+function snapshotToPlan(head, base) {
+  return head?.kind === 'snapshot' && base?.kind === 'plan' && head.key === base.key
+}
+
 function directionOf(headBranch, baseBranch) {
   const head = parseBranch(headBranch)
   const base = parseBranch(baseBranch)
   if (taskToPlan(head, base)) return { direction: 'task-to-plan', key: head.key }
   if (planToMain(head, base)) return { direction: 'plan-to-main', key: head.key }
   if (syncToPlan(head, base)) return { direction: 'sync-to-plan', key: head.key, warning: `规则 5：${SYNC_WARNING}` }
+  if (snapshotToPlan(head, base)) return { direction: 'snapshot-to-plan', key: head.key }
   return { error: directionError(headBranch, baseBranch, head, base) }
 }
 
+const KEYED_TARGET_HEAD_KINDS = new Set(['task', 'sync', 'snapshot'])
+
+function directionKeyMismatch(head, base) {
+  return base?.kind === 'plan' && KEYED_TARGET_HEAD_KINDS.has(head?.kind) && head.key !== base.key
+}
+
 function directionError(headBranch, baseBranch, head, base) {
-  let detail = `规则 6：受管 PR 的分支方向不允许：head ${boundedQuote(headBranch)} → base ${boundedQuote(baseBranch)}`
-  if ((head?.kind === 'task' || head?.kind === 'sync') && base?.kind === 'plan' && head.key !== base.key) {
-    detail += `（KEY 不一致：${boundedQuote(head.key)} ≠ ${boundedQuote(base.key)}）`
-  }
-  return `${detail}。下一步：改为 ${DIRECTIONS_TEXT}`
+  const detail = `规则 6：受管 PR 的分支方向不允许：head ${boundedQuote(headBranch)} → base ${boundedQuote(baseBranch)}`
+  const mismatch = directionKeyMismatch(head, base)
+    ? `（KEY 不一致：${boundedQuote(head.key)} ≠ ${boundedQuote(base.key)}）` : ''
+  return `${detail}${mismatch}。下一步：改为 ${DIRECTIONS_TEXT}`
 }
 
 function planPathProblem(entries, key) {
@@ -664,6 +678,7 @@ function applySnapshotRules(result, input, key) {
   applySnapshotPresenceRules(result, input, key, presence)
   if (presence.headHas && validateHeadSnapshot(result, input, key)) applyHeadRules(result, input, key)
   if (result.direction === 'sync-to-plan') applySyncOutcome(result, input, key)
+  if (result.direction === 'snapshot-to-plan') applySnapshotPrOutcome(result, input, key)
   return result
 }
 
@@ -721,6 +736,19 @@ function applyIntegrationOutcome(result, input, key) {
     hotFileFacts: input.hotFileFacts,
   }))
   applyRule18(result, input)
+}
+
+function applySnapshotPrOutcome(result, input, key) {
+  const outcome = evaluateSnapshotPrRules({
+    baseSnapshotExists: input.baseSnapshotExists ?? false,
+    baseSnapshot: input.baseSnapshot,
+    baseDecodeIssues: input.baseDecodeIssues ?? [],
+    basePathExists: input.basePathExists,
+    headSnapshot: input.headSnapshot,
+    diffEntries: input.snapshotDiffEntries ?? [],
+  }, key)
+  for (const error of outcome.errors) failRule(result, error.rule, error.message, error.code)
+  result.warnings.push(...outcome.warnings)
 }
 
 function applySyncOutcome(result, input, key) {
@@ -1117,7 +1145,9 @@ function attachSnapshots(root, key, baseSha, headSha, input, direction) {
   input.baseSnapshotExists = treeHas(root, baseSha, snapshotPath)
   input.headSnapshotExists = treeHas(root, headSha, snapshotPath)
   if (input.headSnapshotExists) attachHeadSnapshot(root, key, headSha, input)
-  if (direction === 'task-to-plan' && input.baseSnapshotExists) attachBaseSnapshot(root, key, baseSha, input)
+  if ((direction === 'task-to-plan' || direction === 'snapshot-to-plan') && input.baseSnapshotExists) {
+    attachBaseSnapshot(root, key, baseSha, input)
+  }
 }
 
 function packageJsonChangeFromTrees(root, baseSha, headSha) {
@@ -1174,7 +1204,19 @@ function attachIntegrationFacts(root, input, result, { baseSha, headSha, changed
   if (input.headSnapshotExists) attachReferenceFacts(root, headSha, input)
 }
 
+function attachSnapshotDiffEntries(root, input, facts) {
+  const raw = git(root, [
+    'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '-M', '-l0', '--ignore-submodules=none',
+    facts.baseSha, facts.headSha,
+  ], { buffer: true })
+  input.snapshotDiffEntries = parseRawDiffZ(raw)
+}
+
 function attachDirectionFacts(root, input, result, facts) {
+  if (result.direction === 'snapshot-to-plan') {
+    attachSnapshotDiffEntries(root, input, facts)
+    return
+  }
   if (result.direction === 'sync-to-plan') {
     input.syncFacts = readSyncFacts({
       root,

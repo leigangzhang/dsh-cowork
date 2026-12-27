@@ -21,8 +21,8 @@
  * The same command decides whether the heavy job is required and whether it
  * should run: docs-only always skips it; core-only skips it unless the PR carries
  * the `heavy` label; a run happens only for same-repository PRs when the label is
- * present or `HEAVY_AUTO` is not false on an `agent/**`, `task/**`, or `plan/**`
- * head branch.
+ * present or `HEAVY_AUTO` is not false on an `agent/**`, `task/**`, `sync/**`,
+ * `snapshot/**`, or `plan/**` head branch.
  */
 import { spawnSync } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
@@ -34,7 +34,7 @@ import { renderJobSummary, shortSha, writeJobSummary } from '../lib/job-summary.
 const PREVIEW_PATH_LIMIT = 10
 
 /** Head branch prefixes whose same-repository PRs run heavy automatically. */
-const HEAVY_AUTO_HEAD_PREFIXES = Object.freeze(['agent/', 'task/', 'plan/'])
+const HEAVY_AUTO_HEAD_PREFIXES = Object.freeze(['agent/', 'task/', 'sync/', 'snapshot/', 'plan/'])
 
 /**
  * Return whether one repository-relative path belongs to the docs-only lane.
@@ -169,8 +169,8 @@ function heavyRunDetail(input, heavy, heavyLabel) {
  * `eventName` is the GitHub event name. Only `pull_request` can require a heavy
  * run; a `push` (base recheck) always skips it. `heavy` is `required` or `skip`;
  * `heavy_run` is true only for a same-repository PR that still requires heavy
- * and either carries the `heavy` label or is an `agent/**`, `task/**`, or
- * `plan/**` branch with automation enabled.
+ * and either carries the `heavy` label or is an `agent/**`, `task/**`, `sync/**`,
+ * `snapshot/**`, or `plan/**` branch with automation enabled.
  *
  * @param {{ eventName?: string, docsOnly?: boolean, coreOnly?: boolean,
  *   headRef?: string, sameRepo?: boolean | string, heavyAuto?: boolean | string,

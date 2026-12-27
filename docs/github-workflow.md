@@ -188,7 +188,7 @@ flowchart LR
 
 ### 4.1 准备分支
 
-普通工作流从当前 `main` 建立 `agent/<topic>` 分支；一个已授权工作流使用一个分支，不按提交或审查轮次重复开分支。Plan 分支模型是例外：每个 Plan 一个 `plan/<KEY>-<slug>` 分支，从 `main` 切出；每个 Task 一个 `task/<KEY>-<n>-<slug>` 分支，从所属 Plan 分支切出，Task PR 的 base 是该 Plan 分支；Plan 完成后用一个集成 PR 合进 `main`。同步 `main` 用 merge，不 rebase，按 [dispatcher-sessions 基线同步](../.agents/skills/dispatcher-sessions/SKILL.md#baseline-sync-and-delta-review) 处理。`check-plan-check` gate 校验受管 PR 的分支方向与快照规则（Task PR 还校验目标 Task 的 Finish、除 finish 外与 base 的快照差异、改动路径约束、高敏感路径批准、验收标准与 skill 引用的命令/测试存在、naming 维度只改名；Plan 集成 PR 校验全部 Task 完成、改动路径由 Task 覆盖、高敏感改动有已批准 Task、验收与 skill 引用存在，main 上同 KEY 旧快照只警告；Task PR 与集成 PR 改到热点文件时要求覆盖它的 Task 在 scope 里精确写明并对其他 Plan 的覆盖给警告，同步 PR 不适用；`sync/*` 校验带入 main 新提交且不改自己的快照和其他 `.plan` 路径，并给自动合并结果对照提示；受管 PR 的路径须为合法 UTF-8）；pre-push 对 `task/*`/`sync/*` 用唯一匹配的完整 ref `refs/remotes/origin/plan/<KEY>-*`，对 `plan/*` 用 `origin/main`，`task/*`、`sync/*` 运行时给 gate 设置 `PLAN_CHECK_HEAD_REF` 与 `PLAN_CHECK_BASE_REF`（`plan/*` 与其他分支清掉），本地检查用 merge-base 作为 base 且无唯一合并基时退出 2，受管分支必须指向当前 HEAD（否则先检出该分支再单独推送），匹配不到或不唯一时失败并提示 `git fetch origin`。开始前先读当前版本 PLAN、[tools/workflow.json](../tools/workflow.json) 与 [AGENTS.md](../AGENTS.md)。Issue 引用不是必需项，PR 的动机写清楚即可。
+普通工作流从当前 `main` 建立 `agent/<topic>` 分支；一个已授权工作流使用一个分支，不按提交或审查轮次重复开分支。Plan 分支模型是例外：每个 Plan 一个 `plan/<KEY>-<slug>` 分支，从 `main` 切出；每个 Task 一个 `task/<KEY>-<n>-<slug>` 分支，从所属 Plan 分支切出，Task PR 的 base 是该 Plan 分支；Plan 完成后用一个集成 PR 合进 `main`。同步 `main` 用 merge，不 rebase，按 [dispatcher-sessions 基线同步](../.agents/skills/dispatcher-sessions/SKILL.md#baseline-sync-and-delta-review) 处理；`sync/*` 分支把 `main` 合并进所属 Plan 分支，`snapshot/*` 分支只改该 Plan 的 `.plan/<KEY>.lock.json`。`check-plan-check` gate 校验受管 PR 的分支方向与快照规则（Task PR 还校验目标 Task 的 Finish、除 finish 外与 base 的快照差异、改动路径约束、高敏感路径批准、验收标准与 skill 引用的命令/测试存在、naming 维度只改名；Plan 集成 PR 校验全部 Task 完成、改动路径由 Task 覆盖、高敏感改动有已批准 Task、验收与 skill 引用存在，main 上同 KEY 旧快照只警告；Task PR 与集成 PR 改到热点文件时要求覆盖它的 Task 在 scope 里精确写明并对其他 Plan 的覆盖给警告，同步 PR 不适用；`sync/*` 校验带入 main 新提交且不改自己的快照和其他 `.plan` 路径，并给自动合并结果对照提示；受管 PR 的路径须为合法 UTF-8）；pre-push 对 `task/*`/`sync/*`/`snapshot/*` 用唯一匹配的完整 ref `refs/remotes/origin/plan/<KEY>-*`，对 `plan/*` 用 `origin/main`，`task/*`、`sync/*`、`snapshot/*` 运行时给 gate 设置 `PLAN_CHECK_HEAD_REF` 与 `PLAN_CHECK_BASE_REF`（`plan/*` 与其他分支清掉），本地检查用 merge-base 作为 base 且无唯一合并基时退出 2，受管分支必须指向当前 HEAD（否则先检出该分支再单独推送），匹配不到或不唯一时失败并提示 `git fetch origin`。开始前先读当前版本 PLAN、[tools/workflow.json](../tools/workflow.json) 与 [AGENTS.md](../AGENTS.md)。Issue 引用不是必需项，PR 的动机写清楚即可。
 
 ### 4.2 提交
 
@@ -208,7 +208,7 @@ npm run dev:change-scope -- --base <verified-base>
 - **源码和测试改动按 [testing.md](testing.md) 选择单元测试、覆盖率和相关检查；**
 - **客户端、打包、构建或 host 相关改动还要在具备环境时运行 browser、host smoke 或分层覆盖率；**
 - **版本或 E2E 范围变化要按 [testing.md](testing.md) 运行 `npm run test:e2e`，并在干净工作区更新当前版本的证据；**
-- **需要本机 DSH 环境、Chromium 或 bash sandbox 的测试由 heavy 运行：docs-only 永远不运行 heavy（即使加 `heavy` label）；core-only 只有带 `heavy` label 才运行；其余同仓库 PR 在 head 为 `agent/**`、`task/**`、`plan/**` 且 `HEAVY_AUTO` 不为 `false`，或带 `heavy` label 时运行；fork PR 不进入 self-hosted；没有手动 dispatch；其中 host-bash 只作观测；live 是固定评测，在专用 secret workflow 运行。**
+- **需要本机 DSH 环境、Chromium 或 bash sandbox 的测试由 heavy 运行：docs-only 永远不运行 heavy（即使加 `heavy` label）；core-only 只有带 `heavy` label 才运行；其余同仓库 PR 在 head 为 `agent/**`、`task/**`、`sync/**`、`snapshot/**`、`plan/**` 且 `HEAVY_AUTO` 不为 `false`，或带 `heavy` label 时运行；fork PR 不进入 self-hosted；没有手动 dispatch；其中 host-bash 只作观测；live 是固定评测，在专用 secret workflow 运行。**
 
 **测试失败时先修复或补测试，不要通过放宽断言、跳过测试或删除覆盖来变绿；无法运行时，要在 PR 里写明原因，不能写成通过。**
 
@@ -279,11 +279,11 @@ ruleset 不能判断测试覆盖、审查独立性或证据质量；维护者在
 heavy 解决的是 GitHub 托管 runner 无法提供真实宿主、Chromium、机器本地 visual baselines 和较慢真实环境测试的问题；它不替代 `static`/`unit`，也不审查代码。
 
 - **解决什么问题。** GitHub 托管 runner 没有真实 DSH 宿主、Chromium 和机器本地 visual baselines，heavy 在只能在自托管机器上运行的测试中补充证据。
-- **触发条件。** docs-only 永远不运行 heavy（即使加 `heavy` label）；core-only 只有带 `heavy` label 才运行；其余同仓库 PR 在 head 为 `agent/**`、`task/**`、`plan/**` 且 `HEAVY_AUTO` 不为 `false`，或带 `heavy` label 时 `heavy_run=true`；fork 永不进入。
+- **触发条件。** docs-only 永远不运行 heavy（即使加 `heavy` label）；core-only 只有带 `heavy` label 才运行；其余同仓库 PR 在 head 为 `agent/**`、`task/**`、`sync/**`、`snapshot/**`、`plan/**` 且 `HEAVY_AUTO` 不为 `false`，或带 `heavy` label 时 `heavy_run=true`；fork 永不进入。
 - **PR heavy 一次运行。** 内联 checkout → 复用同一合并提交的 `test-unit` 或本地回退 → `npm run gates -- heavy` → 上传 `heavy-result` artifact → `pr-gate` 校验 need。
 - **PR heavy mode 的检查。** `build`、`test-host-smoke`、`test-e2e`、`check-transcripts`、`test-browser`、`test-visual`、`coverage-layered`、`test-mutation`、`coverage-gaps`、`test-e2e-bash`；其中 `coverage-gaps` 与 `test-e2e-bash` 是观察项、不阻断；unit 复用同 run 的 CI `test-unit` artifact。
 - **nightly mode 的检查。** `gates nightly` 在同一个聚合里跑 `test-unit`（`build` 之后、`coverage-layered` 合并之前），同样包含 `test-visual`，不含 `test-mutation` 与 `coverage-gaps`（nightly 的 `origin/main` 指向被测提交本身，changed-line 列表恒为空），另跑 `check-typescript` 与 floor 宿主通道；没有单独的 unit 步骤。workflow 在 `Run nightly mode` 前用 `Prepare visual baselines` 从 `HEAVY_REPO_PATH` 镜像 darwin baselines，失败步骤会进入 issue 和 summary。
-- **风险分层。** docs-only 跳过 unit 与 heavy（`heavy` label 也不改变）；core-only 没有 `heavy` label 时跳过 heavy（即使 `agent/**`、`task/**`、`plan/**` 且 `HEAVY_AUTO` 开启）。
+- **风险分层。** docs-only 跳过 unit 与 heavy（`heavy` label 也不改变）；core-only 没有 `heavy` label 时跳过 heavy（即使 `agent/**`、`task/**`、`sync/**`、`snapshot/**`、`plan/**` 且 `HEAVY_AUTO` 开启）。
 
 触发条件的设计、信任边界、身份与 `--full-index`、action 归档缓存、宿主矩阵、排查和回滚详见 [heavy-run.md](heavy-run.md)。审查者引用 heavy 结果时要核对 head/base/current main/diff、命令退出码和日志，不能引用其他提交或其他 run 的结果。
 

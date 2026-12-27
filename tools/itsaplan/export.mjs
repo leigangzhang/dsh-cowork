@@ -471,16 +471,20 @@ async function readBoardComplete(client, mapping, plan) {
   }
   return { initiative, document, comments, summaries, details, feeds }
 }
+function sortedById(items) {
+  if (!Array.isArray(items)) return items
+  return [...items].sort(compareIssueIds)
+}
 function normalizedBoardData(board, mapping, plan) {
   const { taskSummaries } = collectSummaryBuckets(board.summaries, mapping, plan)
   const rows = taskSummaries.map((summary) => String(summary.id)).sort(compareCodePoints)
   return canonicalJson({
     initiative: board.initiative,
     document: board.document,
-    comments: board.comments,
+    comments: sortedById(board.comments),
     summaries: [...board.summaries].sort(compareIssueIds),
     details: rows.map((id) => [id, board.details.get(id) ?? null]),
-    feeds: rows.map((id) => [id, board.feeds.get(id) ?? null]),
+    feeds: rows.map((id) => [id, sortedById(board.feeds.get(id) ?? [])]),
   })
 }
 async function readBoardStable(client, mapping, plan, existing, exportedAt, root) {
@@ -565,6 +569,7 @@ const DEFAULT_ATOMIC_OPS = {
   close: closeSync,
   rename: renameSync,
   unlink: unlinkSync,
+  fsyncDirectory,
 }
 const DIR_FSYNC_IGNORED = new Set(['EINVAL', 'ENOTSUP', 'EISDIR', 'EBADF', 'EPERM', 'ENOSYS', 'EACCES'])
 function writeAllBytes(fs, fd, bytes) {
@@ -618,7 +623,13 @@ export function writeSnapshotAtomicWith(path, text, ops = {}) {
     try { fs.unlink(temp) } catch {}
     throw error
   }
-  fsyncDirectory(fs, directory)
+  try {
+    fs.fsyncDirectory(fs, directory)
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    return `已写入，但未确认落盘：${basename(path)} 已替换，目录 fsync 失败（${detail}）`
+  }
+  return null
 }
 function diffLines(diff, key) {
   const lines = []
@@ -718,11 +729,20 @@ function assertSnapshotUnchanged(root, key, existing) {
   // 这里与 rename 之间仍有极短窗口；不加锁，变化时重跑即可恢复一致。
   return target
 }
-function writeRequestedSnapshot(root, key, parsed, diff, snapshot, existing) {
-  if (!parsed.write || !diff.changed) return false
+function writeRequestedSnapshot(root, key, parsed, diff, snapshot, existing, atomicOps) {
+  if (!parsed.write || !diff.changed) return { written: false, warning: null }
   const target = assertSnapshotUnchanged(root, key, existing)
-  writeSnapshotAtomicWith(target, `${JSON.stringify(snapshot, null, 2)}\n`)
-  return true
+  const warning = writeSnapshotAtomicWith(target, `${JSON.stringify(snapshot, null, 2)}\n`, atomicOps)
+  return { written: true, warning }
+}
+function withWriteWarning(issues, warning, key) {
+  if (warning === null) return issues
+  return [...issues, {
+    severity: 'warning',
+    code: 'write_unconfirmed',
+    path: `.plan/${key}.lock.json`,
+    message: warning,
+  }]
 }
 function emitSnapshotResult({ root, parsed, io, context, result }) {
   if (result.staleError === true) {
@@ -738,15 +758,15 @@ function emitSnapshotResult({ root, parsed, io, context, result }) {
     return EXIT_INVALID
   }
   const diff = snapshotDiff(context.existing, result.snapshot)
-  const written = writeRequestedSnapshot(
-    root, parsed.key, parsed, diff, result.snapshot, context.existing,
+  const write = writeRequestedSnapshot(
+    root, parsed.key, parsed, diff, result.snapshot, context.existing, io.atomicOps,
   )
   outputSuccess({
     key: parsed.key,
     diff,
-    written,
+    written: write.written,
     snapshot: result.snapshot,
-    issues: result.issues,
+    issues: withWriteWarning(result.issues, write.warning, parsed.key),
     approvalProblems: result.approvalProblems,
   }, parsed, io)
   return EXIT_OK

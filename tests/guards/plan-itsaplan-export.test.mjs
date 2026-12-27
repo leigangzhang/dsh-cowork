@@ -1002,3 +1002,45 @@ test('snapshot: atomic writer loops short writes, verifies bytes and cleans temp
   assert.equal(readFileSync(target, 'utf8'), 'hello world')
   assert.deepEqual(temps(), [])
 })
+
+test('snapshot: directory fsync failure after rename warns but keeps the write and exits 0', async (t) => {
+  const { root, env } = await world(t, boardState([taskIssue(1, 'PT-1')]))
+  const stdout = STREAM()
+  const stderr = STREAM()
+  const code = await runSnapshot(root, parseSnapshotArgs(['PT', '--write', '--json']), {
+    env,
+    clock: FIXED_CLOCK,
+    stdout,
+    stderr,
+    atomicOps: { fsyncDirectory() { throw new Error('fsync denied') } },
+  })
+  assert.equal(code, 0, stderr.text + stdout.text)
+  const payload = JSON.parse(stdout.text)
+  assert.equal(payload.written, true)
+  const warning = payload.issues.find((item) => item.code === 'write_unconfirmed')
+  assert.ok(warning)
+  assert.equal(warning.severity, 'warning')
+  assert.match(warning.message, /已写入，但未确认落盘/u)
+  assert.match(warning.message, /fsync denied/u)
+  assert.ok(JSON.parse(readFileSync(snapshotPath(root, 'PT'), 'utf8')).tasks.length === 1)
+})
+
+test('snapshot: comment and activity page order changes do not trigger a board change', async (t) => {
+  const { root, run, server } = await world(t, boardState([taskIssue(1, 'PT-1')], {
+    comments: [
+      documentComment({ id: 'a', createdAt: T(5), updatedAt: T(5) }),
+      documentComment({ id: 'b', createdAt: T(6), updatedAt: T(6), body: '撤回批准' }),
+    ],
+  }))
+  const initial = await run(['snapshot', 'PT', '--write'])
+  assert.equal(initial.code, 0, initial.stderr + initial.stdout)
+  const before = readFileSync(snapshotPath(root, 'PT'), 'utf8')
+  server.state.documentComments[MAPPING.plans.PT.documentId].reverse()
+  server.state.activity.reverse()
+  const preview = await run(['snapshot', 'PT', '--json'])
+  assert.equal(preview.code, 0, preview.stderr + preview.stdout)
+  const payload = JSON.parse(preview.stdout)
+  assert.equal(payload.unchanged, true)
+  assert.equal(payload.written, false)
+  assert.equal(readFileSync(snapshotPath(root, 'PT'), 'utf8'), before)
+})

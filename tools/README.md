@@ -1,6 +1,6 @@
 # Tools index
 
-Tools called, imported, or read by checks, gates, evidence, or CI. Register purpose and caller; exclude tests and uncalled files. `index-coverage` checks paths.
+Tools called, imported, or read by checks, gates, evidence, CI. Register purpose and caller; exclude tests and uncalled files. `index-coverage` checks paths.
 
 ## Conventions and gates
 
@@ -11,7 +11,7 @@ Tools called, imported, or read by checks, gates, evidence, or CI. Register purp
 | [standing-links.mjs](standing-links.mjs) | Standing-document gate: frozen-plan links, plan-era words. | [check-invariants.mjs](check-invariants.mjs) |
 | [restatement-check.mjs](restatement-check.mjs) | Restatement gate: one rule, one home. | [check-invariants.mjs](check-invariants.mjs) |
 | [ki-evidence.mjs](ki-evidence.mjs) | Closed known issues cite committed evidence. | [check-invariants.mjs](check-invariants.mjs) |
-| [note-errors.mjs](note-errors.mjs) | Decision-record lifecycle and tree rules; [note-path-exceptions.json](note-path-exceptions.json) pins deleted-file paths. | [check-invariants.mjs](check-invariants.mjs) |
+| [note-errors.mjs](note-errors.mjs) | Decision-record lifecycle/tree rules in `.agents/notes/`; [note-path-exceptions.json](note-path-exceptions.json) pins deleted-file paths. | [check-invariants.mjs](check-invariants.mjs) |
 | [archived-notes.mjs](archived-notes.mjs) | Frozen archive verifier, append-only manifest sealer. | [check-invariants.mjs](check-invariants.mjs); `node tools/archived-notes.mjs --write` |
 | [orchestration-lint.mjs](orchestration-lint.mjs) | Orchestration protocol and profile lint. | [check-invariants.mjs](check-invariants.mjs) |
 | [closeout-verify.mjs](closeout-verify.mjs) | Closeout numbers reproduce from sources. | [check-invariants.mjs](check-invariants.mjs), [closeout-record.mjs](../scripts/dev/closeout-record.mjs) |
@@ -34,7 +34,7 @@ Tools called, imported, or read by checks, gates, evidence, or CI. Register purp
 | [invariant-rules.mjs](invariant-rules.mjs) | Catalog format and rule types. | invariant modules, [recon-guard.mjs](recon-guard.mjs), [release-gate.mjs](release-gate.mjs), gate scripts |
 | [invariant-catalog-selftest.mjs](invariant-catalog-selftest.mjs) | Contract fixtures, negative controls. | [verify-invariants.mjs](verify-invariants.mjs) |
 | [recon-guard.mjs](recon-guard.mjs) | Recon-finding disposition contract. | [verify-invariants.mjs](verify-invariants.mjs) |
-| [release-gate.mjs](release-gate.mjs) | Severity and blocking-lane rules over evidence. | [verify-invariants.mjs](verify-invariants.mjs), [scripts/evidence/release-gate.mjs](../scripts/evidence/release-gate.mjs) |
+| [release-gate.mjs](release-gate.mjs) | Severity, blocking-lane coverage rules over evidence. | [verify-invariants.mjs](verify-invariants.mjs), [scripts/evidence/release-gate.mjs](../scripts/evidence/release-gate.mjs) |
 | [gates/self-test.mjs](gates/self-test.mjs) | Gate-graph validator counterexamples. | [verify-invariants.mjs](verify-invariants.mjs) |
 
 ## Code health
@@ -52,7 +52,7 @@ Tools called, imported, or read by checks, gates, evidence, or CI. Register purp
 
 | File | Responsibility | Called by |
 |---|---|---|
-| [plan/check.mjs](plan/check.mjs), [plan/check-hot-files.mjs](plan/check-hot-files.mjs), [plan/check-integration.mjs](plan/check-integration.mjs), [plan/check-sync.mjs](plan/check-sync.mjs), [plan/check-sync-git.mjs](plan/check-sync-git.mjs), [plan/check-refs.mjs](plan/check-refs.mjs), [plan/check-naming.mjs](plan/check-naming.mjs), [plan/commands.mjs](plan/commands.mjs), [plan/cli.mjs](plan/cli.mjs), [plan/cli-write.mjs](plan/cli-write.mjs), [plan/cli-gate.mjs](plan/cli-gate.mjs), [plan/snapshot-args.mjs](plan/snapshot-args.mjs), [plan/snapshot.mjs](plan/snapshot.mjs), [plan/decode.mjs](plan/decode.mjs), [plan/scope.mjs](plan/scope.mjs), [plan/paths.mjs](plan/paths.mjs), [plan/format.mjs](plan/format.mjs), [plan/board.mjs](plan/board.mjs), [plan/events.mjs](plan/events.mjs), [plan/store.mjs](plan/store.mjs), [plan/lease.mjs](plan/lease.mjs), [plan/write.mjs](plan/write.mjs), [plan/workflow.mjs](plan/workflow.mjs), [plan/gate.mjs](plan/gate.mjs), [plan/merge.mjs](plan/merge.mjs), [plan/ready.mjs](plan/ready.mjs), [plan/loader.mjs](plan/loader.mjs) | `validate`, `show`, `index`, SQLite, `check:plan-check`. | `dev:plan`; `check:plan-check`; `tests/guards/plan-*.test.mjs` |
+| [plan/check.mjs](plan/check.mjs), [plan/check-hot-files.mjs](plan/check-hot-files.mjs), [plan/check-integration.mjs](plan/check-integration.mjs), [plan/check-sync.mjs](plan/check-sync.mjs), [plan/check-snapshot-pr.mjs](plan/check-snapshot-pr.mjs), [plan/check-sync-git.mjs](plan/check-sync-git.mjs), [plan/check-refs.mjs](plan/check-refs.mjs), [plan/check-naming.mjs](plan/check-naming.mjs), [plan/commands.mjs](plan/commands.mjs), [plan/cli.mjs](plan/cli.mjs), [plan/cli-write.mjs](plan/cli-write.mjs), [plan/cli-gate.mjs](plan/cli-gate.mjs), [plan/snapshot-args.mjs](plan/snapshot-args.mjs), [plan/snapshot.mjs](plan/snapshot.mjs), [plan/decode.mjs](plan/decode.mjs), [plan/scope.mjs](plan/scope.mjs), [plan/paths.mjs](plan/paths.mjs), [plan/format.mjs](plan/format.mjs), [plan/board.mjs](plan/board.mjs), [plan/events.mjs](plan/events.mjs), [plan/store.mjs](plan/store.mjs), [plan/lease.mjs](plan/lease.mjs), [plan/write.mjs](plan/write.mjs), [plan/workflow.mjs](plan/workflow.mjs), [plan/gate.mjs](plan/gate.mjs), [plan/merge.mjs](plan/merge.mjs), [plan/ready.mjs](plan/ready.mjs), [plan/loader.mjs](plan/loader.mjs) | `validate`, `show`, `index`, SQLite, `check:plan-check`. | `dev:plan`; `check:plan-check`; `tests/guards/plan-*.test.mjs` |
 | [itsaplan/mapping.json](itsaplan/mapping.json), [itsaplan/mapping.mjs](itsaplan/mapping.mjs), [itsaplan/plan-task.mjs](itsaplan/plan-task.mjs), [itsaplan/task.mjs](itsaplan/task.mjs), [itsaplan/approval.mjs](itsaplan/approval.mjs), [itsaplan/client.mjs](itsaplan/client.mjs), [itsaplan/export.mjs](itsaplan/export.mjs) | Mapping/parser, tasks, approval, client/export. | `tests/guards/plan-itsaplan*.test.mjs` |
 
 ## Gate graph, ledgers, and baselines

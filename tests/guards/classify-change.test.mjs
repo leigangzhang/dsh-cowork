@@ -88,6 +88,8 @@ test('scope decides heavy and heavy_run from the event, branch, repository, labe
   const decide = (overrides) => decideHeavy({ ...base, ...overrides })
   assert.deepEqual(decide({}), { heavy: 'required', heavyRun: true })
   assert.deepEqual(decide({ headRef: 'task/feature' }), { heavy: 'required', heavyRun: true })
+  assert.deepEqual(decide({ headRef: 'sync/feature' }), { heavy: 'required', heavyRun: true })
+  assert.deepEqual(decide({ headRef: 'snapshot/feature' }), { heavy: 'required', heavyRun: true })
   assert.deepEqual(decide({ headRef: 'plan/feature' }), { heavy: 'required', heavyRun: true })
   assert.deepEqual(decide({ heavyAuto: 'false' }), { heavy: 'required', heavyRun: false })
   assert.deepEqual(decide({ headRef: 'main' }), { heavy: 'required', heavyRun: false })
@@ -110,7 +112,7 @@ test('task and plan heads keep every automatic heavy counterexample blocked', ()
     heavyLabel: 'false',
   }
   const decide = (overrides) => decideHeavy({ ...base, ...overrides })
-  for (const headRef of ['task/feature', 'plan/feature']) {
+  for (const headRef of ['task/feature', 'sync/feature', 'snapshot/feature', 'plan/feature']) {
     assert.deepEqual(decide({ headRef }), { heavy: 'required', heavyRun: true })
     assert.deepEqual(decide({ headRef, sameRepo: 'false' }), { heavy: 'required', heavyRun: false })
     assert.deepEqual(decide({ headRef, sameRepo: 'false', heavyLabel: 'true' }), { heavy: 'required', heavyRun: false })
@@ -119,7 +121,7 @@ test('task and plan heads keep every automatic heavy counterexample blocked', ()
     assert.deepEqual(decide({ headRef, coreOnly: true }), { heavy: 'skip', heavyRun: false })
     assert.deepEqual(decide({ headRef, docsOnly: true, heavyLabel: 'true' }), { heavy: 'skip', heavyRun: false })
   }
-  for (const headRef of ['tasks/x', 'planning/x', 'feature/task/x', 'feature/plan/x']) {
+  for (const headRef of ['tasks/x', 'planning/x', 'syncs/x', 'snapshots/x', 'feature/task/x', 'feature/plan/x']) {
     assert.deepEqual(decide({ headRef }), { heavy: 'required', heavyRun: false })
   }
 })
@@ -220,6 +222,8 @@ test('scope decisions include a reason for every branch', () => {
   const cases = [
     [{}, 'required', 'code paths changed', true, 'same repo, agent/** branch, HEAVY_AUTO=true'],
     [{ headRef: 'task/feature' }, 'required', 'code paths changed', true, 'same repo, task/** branch, HEAVY_AUTO=true'],
+    [{ headRef: 'sync/feature' }, 'required', 'code paths changed', true, 'same repo, sync/** branch, HEAVY_AUTO=true'],
+    [{ headRef: 'snapshot/feature' }, 'required', 'code paths changed', true, 'same repo, snapshot/** branch, HEAVY_AUTO=true'],
     [{ headRef: 'plan/feature' }, 'required', 'code paths changed', true, 'same repo, plan/** branch, HEAVY_AUTO=true'],
     [{ headRef: 'plan/feature', heavyAuto: '' }, 'required', 'code paths changed', true, 'same repo, plan/** branch, HEAVY_AUTO unset'],
     [{ heavyLabel: 'true' }, 'required', 'heavy label present', true, 'heavy label present'],
@@ -228,8 +232,8 @@ test('scope decisions include a reason for every branch', () => {
     [{ sameRepo: undefined }, 'required', 'code paths changed', false, 'not a pull request run (SAME_REPO unset)'],
     [{ heavyAuto: 'false' }, 'required', 'code paths changed', false, 'HEAVY_AUTO=false'],
     [{ heavyAuto: '' }, 'required', 'code paths changed', true, 'same repo, agent/** branch, HEAVY_AUTO unset'],
-    [{ headRef: 'main' }, 'required', 'code paths changed', false, 'head branch is not one of agent/**, task/**, plan/**'],
-    [{ headRef: 'tasks/x' }, 'required', 'code paths changed', false, 'head branch is not one of agent/**, task/**, plan/**'],
+    [{ headRef: 'main' }, 'required', 'code paths changed', false, 'head branch is not one of agent/**, task/**, sync/**, snapshot/**, plan/**'],
+    [{ headRef: 'tasks/x' }, 'required', 'code paths changed', false, 'head branch is not one of agent/**, task/**, sync/**, snapshot/**, plan/**'],
     [{ docsOnly: true }, 'skip', 'docs-only change', false, 'heavy is not required'],
     [{ coreOnly: true }, 'skip', 'core-only change without heavy label', false, 'heavy is not required'],
     [{ coreOnly: true, heavyLabel: 'true' }, 'required', 'heavy label present', true, 'heavy label present'],
