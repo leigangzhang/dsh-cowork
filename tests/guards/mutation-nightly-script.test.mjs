@@ -424,9 +424,8 @@ test('collectLedgers warns when the peer drop is unreadable and merge writes a f
 test('merge keeps output above 1 MiB on disk and preserves the child exit code', () => {
   const dir = tempDir()
   try {
-    const bin = join(dir, 'bin')
+    const bin = join(dir, 'bin'), npm = join(bin, 'npm')
     mkdirSync(bin)
-    const npm = join(bin, 'npm')
     writeFileSync(npm, [
       `#!${process.execPath}`,
       "const { writeSync } = require('node:fs')",
@@ -908,22 +907,12 @@ test('a copy-step failure with no shard meta is recorded as stage copy and class
     const home = join(dir, 'home')
     const output = join(dir, 'github-output')
     const summary = join(dir, 'summary.md')
-    writeFileSync(output, '')
-    writeFileSync(summary, '')
-    writeShardSummary({
-      environment: {
-        HOME: home,
-        GITHUB_RUN_ID: '23',
-        GITHUB_OUTPUT: output,
-        GITHUB_STEP_SUMMARY: summary,
-        GITHUB_SHA: 'a'.repeat(40),
-        SHARD: '1',
-        SHARDS: '1',
-        DEADLINE: '2026-01-02T05:45:00.000Z',
-        STEP_OUTCOMES: JSON.stringify({ copy: { outcome: 'failure' }, node: { outcome: 'skipped' } }),
-      },
-      home,
-    })
+    for (const file of [output, summary]) writeFileSync(file, '')
+    writeShardSummary({ environment: {
+      HOME: home, GITHUB_RUN_ID: '23', GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary,
+      GITHUB_SHA: 'a'.repeat(40), SHARD: '1', SHARDS: '1', DEADLINE: '2026-01-02T05:45:00.000Z',
+      STEP_OUTCOMES: JSON.stringify({ copy: { outcome: 'failure' }, node: { outcome: 'skipped' } }),
+    }, home })
     const runDir = join(home, '.cache/dsh-cowork/mutation/nightly/23')
     const meta = JSON.parse(readFileSync(join(runDir, 'meta-1.json'), 'utf8'))
     assert.equal(meta.stage, 'copy')
@@ -1162,9 +1151,8 @@ test('issueCommand surfaces gh failures instead of hiding them', () => {
 test('runShardCommand streams a large log to disk, keeps a bounded tail, and records the failure line', async () => {
   const dir = tempDir()
   try {
-    const bin = join(dir, 'bin')
+    const bin = join(dir, 'bin'), npm = join(bin, 'npm')
     mkdirSync(bin)
-    const npm = join(bin, 'npm')
     writeFileSync(npm, [
       '#!/usr/bin/env bash',
       'set -euo pipefail',
