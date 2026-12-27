@@ -13,6 +13,7 @@
 import { accessSync, constants, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseIssueArgs, reportNightly } from './nightly-issue.mjs'
+import { collectHeavyEnvironment } from '../lib/heavy-environment.mjs'
 import { heavyNightlyStepLabels } from './nightly-issue-steps.mjs'
 import { writeJobSummary } from '../lib/job-summary.mjs'
 import { renderHeavyNightlySummary } from './heavy-nightly-summary.mjs'
@@ -92,6 +93,7 @@ export function writeNightlySummary({ environment = process.env, cwd = environme
     steps: parseStepOutcomes(environment.STEP_OUTCOMES),
     labels: heavyNightlyStepLabels(),
     ledger: latestNightlyLedger(cwd),
+    environment: collectHeavyEnvironment({ environment, workspace: cwd }),
   })
   return writeJobSummary(document, { environment })
 }

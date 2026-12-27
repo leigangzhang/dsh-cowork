@@ -197,7 +197,7 @@ jobs:
           CODE_HEALTH_OUTCOME: ${{ steps.code_health.outcome }}
         run: node scripts/lib/job-summary.mjs write-unit
 
-  # Heavy runs only on the self-hosted runner for same-repository PRs; scope
+  # Heavy runs on a self-hosted heavy runner for same-repository PRs; scope
   # never sets heavy_run for forks, and core-only PRs opt in with the heavy
   # label. Its checkout stays inline because it runs before any repository
   # script exists.
@@ -321,6 +321,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          RUNNER_NAME: ${{ runner.name }}
+          DSH_BIN_LATEST: ${{ vars.DSH_BIN_PATH }}
           HEAVY_WORKSPACE: ${{ github.workspace }}
           HEAVY_BASE_REF: ${{ needs.scope.outputs.base_sha }}
           HEAVY_BEFORE_ARTIFACT: ${{ runner.temp }}/heavy-artifact.before.json

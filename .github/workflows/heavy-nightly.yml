@@ -26,10 +26,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Runs the nightly aggregate and floor host matrix on main; expensive host
-  # work stays on the single self-hosted heavy runner. The issue reporter and
-  # summary run on success too so recovery closes the open issue and every job
-  # leaves one summary.
+  # Runs the nightly aggregate and floor host matrix on main on a self-hosted
+  # heavy runner. The issue reporter and summary run on success too so recovery
+  # closes the open issue and every job leaves one summary.
   heavy-nightly:
     name: Run the heavy nightly checks
     runs-on: [self-hosted, heavy]
@@ -194,6 +193,8 @@ jobs:
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
           JOB_STATUS: ${{ job.status }}
           HEAVY_OUTCOME: ${{ steps.heavy.outcome }}
+          RUNNER_NAME: ${{ runner.name }}
+          DSH_BIN_LATEST: ${{ vars.DSH_BIN_PATH }}
           STEP_OUTCOMES: ${{ toJSON(steps) }}
         run: |
           script=scripts/ci/heavy-nightly.mjs

@@ -8,6 +8,11 @@
 - base: origin/main
 - head: bbbbbbbb
 - run: 777
+- runner: mac-mini
+- Node: v22.21.1
+- DSH: 0.8.0
+- Playwright: 未知（playwright package is missing）
+- visual baselines: 2 files; sha256 0123456789abcdef
 
 ### Results
 

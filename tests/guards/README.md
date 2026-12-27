@@ -5,16 +5,16 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | Guard | What it proves |
 |---|---|
 | [architecture.test.mjs](architecture.test.mjs) | Source relative imports resolve and the layer/import directions hold. |
-| [base-recheck.test.mjs](base-recheck.test.mjs) | Every open non-draft PR has the recheck label removed and re-added after main advances. |
+| [base-recheck.test.mjs](base-recheck.test.mjs) | Every open non-draft PR gets its recheck label refreshed after main advances. |
 | [budget-lane.test.mjs](budget-lane.test.mjs) | Budget-lane percentiles and failing summaries follow their contract. |
 | [browser-cleanup.test.mjs](browser-cleanup.test.mjs) | Browser-panel failures and signals close browser and host groups. |
 | [change-scope.test.mjs](change-scope.test.mjs) | Change-scope separates path states and fails closed for an unknown base. |
 | [checks-rules.test.mjs](checks-rules.test.mjs) | Check-system rules and pending-violation ratchets. |
-| [ci-workflow.test.mjs](ci-workflow.test.mjs) | CI workflow jobs, triggers, permissions, graph, pinned actions, removed workflows. |
+| [ci-workflow.test.mjs](ci-workflow.test.mjs) | CI jobs, triggers, permissions, graph, pinned actions, removed workflows. |
 | [client-bundle-size.test.mjs](client-bundle-size.test.mjs) | First-screen bundle stays under 4 MiB and oversized fixtures are rejected. |
-| [client-chunk-loader.test.mjs](client-chunk-loader.test.mjs) | Built client chunks register, materialize, and reload; a mismatched chunk registration is rejected. |
+| [client-chunk-loader.test.mjs](client-chunk-loader.test.mjs) | Built client chunks register, materialize, and reload; mismatched registration is rejected. |
 | [classify-change.test.mjs](classify-change.test.mjs) | Docs-only and core-only path classification stays narrow. |
-| [clean-check.test.mjs](clean-check.test.mjs) | The clean copy lists tracked files and runs conventions without runtime data. |
+| [clean-check.test.mjs](clean-check.test.mjs) | Clean copy lists tracked files and runs conventions without runtime data. |
 | [closeout-verify.test.mjs](closeout-verify.test.mjs) | Closeout records reproduce from their sources and bind their head. |
 | [code-health-gate.test.mjs](code-health-gate.test.mjs) | The gate graph schedules code-health as a report-only lane. |
 | [coverage-floors.test.mjs](coverage-floors.test.mjs) | Browser floor entries and debt records satisfy their schema. |
@@ -27,7 +27,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [evidence-gate.test.mjs](evidence-gate.test.mjs) | Committed release evidence matches the catalog structure. |
 | [fallow-gate.test.mjs](fallow-gate.test.mjs) | The fallow gate accepts clean ranges and blocks introduced findings. |
 | [gate-artifact.test.mjs](gate-artifact.test.mjs) | Gate artifacts bind head, diff hash, porcelain, and scope groups. |
-| [gate-timeout.test.mjs](gate-timeout.test.mjs) | Hung, interrupted, and lock-waiting gates terminate with their groups and release the lock. |
+| [gate-timeout.test.mjs](gate-timeout.test.mjs) | Hung, interrupted, and lock-waiting gates terminate with groups and release the lock. |
 | [gates-cli.test.mjs](gates-cli.test.mjs) | The gates CLI parses options and rejects malformed invocations. |
 | [gates-graph.test.mjs](gates-graph.test.mjs) | The gate graph validates and every gate declares legal fields. |
 | [gates-record.test.mjs](gates-record.test.mjs) | Reuse keys cover inputs, artifacts, and toolchain versions. |
@@ -36,25 +36,25 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [gates-runner.test.mjs](gates-runner.test.mjs) | Gates run in declaration order and write the documented ledger. |
 | [heavy-gate.test.mjs](heavy-gate.test.mjs) | Heavy decisions require a clean matching artifact and blocking exits. |
 | [heavy-lock.test.mjs](heavy-lock.test.mjs) | Heavy-lock parsing and holder liveness hold. |
-| [heavy-nightly.test.mjs](heavy-nightly.test.mjs) | Nightly runs on main and reports one issue. |
+| [heavy-nightly.test.mjs](heavy-nightly.test.mjs) | Nightly runs on main, reports an issue. |
 | [heavy-nightly-script.test.mjs](heavy-nightly-script.test.mjs) | Nightly variables and verdict fail on bad inputs. |
 | [heavy-runner-action-cache.test.mjs](heavy-runner-action-cache.test.mjs) | Action archive scan and check modes hold. |
 | [heavy-steps.test.mjs](heavy-steps.test.mjs) | Heavy helpers branch correctly and fail on missing inputs. |
-| [heavy-workflow.test.mjs](heavy-workflow.test.mjs) | CI heavy runs same-repo only and reuses unit coverage by identity. |
+| [heavy-workflow.test.mjs](heavy-workflow.test.mjs) | CI heavy runs same-repo only, reusing unit coverage by identity. |
 | [hooks-install.test.mjs](hooks-install.test.mjs) | Hooks are executable and install idempotently. |
 | [host-matrix.test.mjs](host-matrix.test.mjs) | Host matrix and floor parsing follow prerelease order. |
 | [host-smoke.test.mjs](host-smoke.test.mjs) | Host-smoke URL and cookie parsing accept only the printed values. |
 | [index-coverage.test.mjs](index-coverage.test.mjs) | Architecture and index coverage gates fail on negative controls. |
 | [input-inventory.test.mjs](input-inventory.test.mjs) | Inputs come from git; artifacts excluded; missing inputs fail with path. |
-| [invariant-delta.test.mjs](invariant-delta.test.mjs) | Unchanged reds stay report-only and changed journeys mark affected invariants. |
+| [invariant-delta.test.mjs](invariant-delta.test.mjs) | Unchanged reds stay report-only; changed journeys mark affected invariants. |
 | [job-summary.test.mjs](job-summary.test.mjs) | Job-summary format, truncation, skip, renderers. |
-| [summary-snapshots.test.mjs](summary-snapshots.test.mjs) | Golden summary/issue snapshots. |
+| [summary-snapshots.test.mjs](summary-snapshots.test.mjs) | Golden summary and issue snapshots. |
 | [invariants.test.mjs](invariants.test.mjs) | The repository verification contract and its synthetic fixture are green. |
 | [ki-evidence.test.mjs](ki-evidence.test.mjs) | Closed known issues cite evidence. |
 | [lane-environment.test.mjs](lane-environment.test.mjs) | Lane env isolation guard. |
-| [lane-result.test.mjs](lane-result.test.mjs) | Run ids come from the gate run or a fresh safe id; results land under lanes. |
+| [lane-result.test.mjs](lane-result.test.mjs) | Run ids come from the gate run or fresh safe id; results land under lanes. |
 | [live-assertions.test.mjs](live-assertions.test.mjs) | Live route and capability assertions follow their declared rules. |
-| [live-budget.test.mjs](live-budget.test.mjs) | Live budget proxy counts requests/tokens, stops on limits, names balance failures. |
+| [live-budget.test.mjs](live-budget.test.mjs) | Live budget proxy counts requests/tokens, enforces limits, names balance failures. |
 | [live-preflight.test.mjs](live-preflight.test.mjs) | The live lane fails without a provider key or declared model identity. |
 | [live-workflow.test.mjs](live-workflow.test.mjs) | The live workflow runs only on trusted events and requires its secrets. |
 | [m12-migration-drill.test.mjs](m12-migration-drill.test.mjs) | The v1-to-v2 migration drill prints and writes machine-readable evidence. |
@@ -66,18 +66,19 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [mutation-nightly-script.test.mjs](mutation-nightly-script.test.mjs) | Mutation-nightly staging, shards, publish, and issues. |
 | [mutation.test.mjs](mutation.test.mjs) | Mutation operators and mutant collection follow the decision record. |
 | [negative-controls.test.mjs](negative-controls.test.mjs) | Negative-control shards parse and partition the control set completely. |
-| [nightly-common.test.mjs](nightly-common.test.mjs) | Shared nightly helpers fail on bad inputs. |
+| [nightly-common.test.mjs](nightly-common.test.mjs) | Shared nightly helpers reject bad inputs. |
 | [nightly-issue.test.mjs](nightly-issue.test.mjs) | Nightly issue template and lifecycle. |
 | [orchestration-lint.test.mjs](orchestration-lint.test.mjs) | The stage template and profile lint reject drifted assets. |
 | [pack-path-independence.test.mjs](pack-path-independence.test.mjs) | Packed files do not depend on their checkout path. |
 | [packaging.test.mjs](packaging.test.mjs) | Package identity, entry points, and declared platforms stay valid. |
-| [public-surface.test.mjs](public-surface.test.mjs) | The public tool, route, preset, and export surface keeps its size and ownership. |
+| [public-surface.test.mjs](public-surface.test.mjs) | The public tool, route, preset, and export surface keeps size and ownership. |
 | [recon-guard.test.mjs](recon-guard.test.mjs) | Every recon finding has one home and only parsed table rows count. |
 | [release-gate.test.mjs](release-gate.test.mjs) | The release gate self-test covers every rule and reports blocking evidence. |
-| [release-workflow.test.mjs](release-workflow.test.mjs) | Release requires successful Heavy Nightly on the release head before publishing. |
-| [require-jobs.test.mjs](require-jobs.test.mjs) | pr-gate accepts only successes and scope-declared skips and names a required heavy skip. |
+| [release-workflow.test.mjs](release-workflow.test.mjs) | Release requires Heavy Nightly success on the release head before publishing. |
+| [require-jobs.test.mjs](require-jobs.test.mjs) | pr-gate accepts only successes and scope-declared skips, naming required heavy skips. |
 | [restatement.test.mjs](restatement.test.mjs) | Copied rules are red and pointers to their home are green. |
 | [review-gate.test.mjs](review-gate.test.mjs) | Review verdicts bind the reviewed head, base, and binary diff. |
+| [runner-routing.test.mjs](runner-routing.test.mjs) | Heavy and mutation labels are exclusive and match target machines. |
 | [session-cost.test.mjs](session-cost.test.mjs) | Session-cost output keeps only ids and numbers and marks missing files. |
 | [source-budget.test.mjs](source-budget.test.mjs) | Source files stay under the read-size ceilings. |
 | [standing-links.test.mjs](standing-links.test.mjs) | Standing documents link only the plan index and state current behavior. |

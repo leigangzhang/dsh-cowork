@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url'
 
 import { findUnitLedger, reuseUnitCoverage } from '../../scripts/ci/heavy-unit-coverage.mjs'
 import { prepareRunner } from '../../scripts/ci/heavy-prepare.mjs'
-import { prepareVisualBaselines } from '../../scripts/lib/heavy-visual-baselines.mjs'
+import { prepareVisualBaselines, summarizeVisualBaselines } from '../../scripts/lib/heavy-visual-baselines.mjs'
+import { collectHeavyEnvironment, environmentInputs, UNKNOWN_VALUE } from '../../scripts/lib/heavy-environment.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const scripts = {
@@ -278,4 +279,52 @@ test('heavy unit coverage CLI rejects missing required flags', () => {
   const missingArtifact = spawnSync(process.execPath, [scripts.unit, '--unit-dir', 'unit'], { encoding: 'utf8' })
   assert.equal(missingArtifact.status, 1)
   assert.match(missingArtifact.stderr, /missing required --artifact <json>/)
+})
+
+
+test('visual baseline summary hashes sorted file names and contents and rejects a missing directory', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'cowork-visual-summary-'))
+  try {
+    const directory = join(tmp, 'baselines')
+    await mkdir(join(directory, 'nested'), { recursive: true })
+    await writeFile(join(directory, 'b.png'), 'second')
+    await writeFile(join(directory, 'a.png'), 'first')
+    await writeFile(join(directory, 'nested', 'c.png'), 'third')
+    const summary = summarizeVisualBaselines(directory)
+    assert.equal(summary.count, 3)
+    assert.match(summary.hash, /^[0-9a-f]{64}$/u)
+    assert.deepEqual(summarizeVisualBaselines(directory), summary, 're-reading the same files is stable')
+    await writeFile(join(directory, 'a.png'), 'changed')
+    assert.notEqual(summarizeVisualBaselines(directory).hash, summary.hash, 'content changes the total hash')
+    assert.throws(() => summarizeVisualBaselines(join(tmp, 'missing')), /visual baselines are missing/u)
+  } finally {
+    await rm(tmp, { recursive: true, force: true })
+  }
+})
+
+test('heavy environment metadata reports unknown fields with their reason', () => {
+  const environment = collectHeavyEnvironment({
+    environment: { RUNNER_NAME: 'mac-mini' },
+    workspace: '/workspace',
+    nodeVersion: 'v22.21.1',
+    readDsh: () => '0.8.0',
+    readPlaywright: () => { throw new Error('playwright package is missing') },
+    readVisual: () => '2 files; sha256 abcdef',
+  })
+  assert.deepEqual(environment.runner, { value: 'mac-mini', reason: null })
+  assert.equal(environment.playwright.value, null)
+  assert.equal(environment.playwright.reason, 'playwright package is missing')
+  assert.equal(environmentInputs(environment).find((row) => row.label === 'Playwright').value, `${UNKNOWN_VALUE}（playwright package is missing）`)
+  const missingRunner = collectHeavyEnvironment({
+    environment: {},
+    nodeVersion: '',
+    readDsh: () => '',
+    readPlaywright: () => '',
+    readVisual: () => '',
+  })
+  for (const item of Object.values(missingRunner)) assert.equal(item.value, null)
+  const rows = environmentInputs(missingRunner)
+  assert.equal(rows.length, 5)
+  assert.ok(rows.every((row) => row.value.startsWith(`${UNKNOWN_VALUE}（`)))
+  assert.equal(environmentInputs(null).every((row) => row.value.includes('environment metadata was not collected')), true)
 })

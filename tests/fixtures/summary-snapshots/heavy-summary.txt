@@ -9,6 +9,11 @@
 - head: bbbbbbbb
 - current main: aaaaaaaa
 - run: heavy-run
+- runner: mac-mini
+- Node: v22.21.1
+- DSH: 0.8.0
+- Playwright: 1.57.0
+- visual baselines: 2 files; sha256 0123456789abcdef
 
 ### Results
 

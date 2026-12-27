@@ -67,5 +67,22 @@
       "detail": "coverage gap report available"
     }
   ],
-  "event": "pull_request"
+  "event": "pull_request",
+  "environment": {
+    "runner": {
+      "value": "mac-mini"
+    },
+    "node": {
+      "value": "v22.21.1"
+    },
+    "dsh": {
+      "value": "0.8.0"
+    },
+    "playwright": {
+      "value": "1.57.0"
+    },
+    "visualBaselines": {
+      "value": "2 files; sha256 0123456789abcdef"
+    }
+  }
 }

@@ -297,9 +297,26 @@ function pngPixelSize(filePath) {
   return { width: head.readUInt32BE(16), height: head.readUInt32BE(20) }
 }
 
+/**
+ * Read the installed Playwright version or throw with the unreadable path.
+ *
+ * @param {string} [rootDir] Repository root that owns node_modules.
+ * @returns {string} Version string.
+ */
+function readPackageVersion(file) {
+  const parsed = JSON.parse(readFileSync(file, 'utf8'))
+  const version = typeof parsed.version === 'string' ? parsed.version.trim() : ''
+  if (version === '') throw new Error(`${file} is unreadable: version is missing`)
+  return version
+}
+
+export function readPlaywrightVersion(rootDir = root) {
+  return readPackageVersion(resolve(rootDir, 'node_modules/playwright/package.json'))
+}
+
 function playwrightVersion() {
   try {
-    return JSON.parse(readFileSync(resolve(root, 'node_modules/playwright/package.json'), 'utf8')).version
+    return readPlaywrightVersion()
   } catch {
     return 'unknown'
   }

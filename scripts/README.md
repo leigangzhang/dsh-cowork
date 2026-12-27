@@ -100,6 +100,7 @@ Scripts invoked by `package.json`, workflows, or other scripts. Register with pu
 | [lib/identity.mjs](lib/identity.mjs) | Worktree and artifact diff identities. | coverage, evidence, reviews, gates |
 | [lib/gate-summary-fragments.mjs](lib/gate-summary-fragments.mjs) | Gate summary fragments and unit/code-health renderers. | gates, code-health, test coverage |
 | [lib/heavy-contract.mjs](lib/heavy-contract.mjs) | Heavy commands and test-unit reuse table. | publish-heavy, heavy-unit-coverage, guard tests |
+| [lib/heavy-environment.mjs](lib/heavy-environment.mjs) | Heavy summary runner, tool, and visual baseline metadata. | [heavy-summary.mjs](ci/heavy-summary.mjs), [heavy-nightly-summary.mjs](ci/heavy-nightly-summary.mjs) |
 | [lib/heavy-visual-baselines.mjs](lib/heavy-visual-baselines.mjs) | Mirrors machine-local visual baselines. | `ci.yml` job `heavy`, `heavy-nightly.yml` |
 | [lib/job-summary.mjs](lib/job-summary.mjs) | Mode summary assembly and fragment CLI. | CI scripts, gates, code-health |
 | [lib/summary-format.mjs](lib/summary-format.mjs) | Job-summary format and 1 MiB writer. | summary modules |
