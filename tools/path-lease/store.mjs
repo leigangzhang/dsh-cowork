@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
-import { existsSync, mkdirSync } from 'node:fs'
+import { lstatSync, mkdirSync, statSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 
 import {
@@ -122,7 +122,6 @@ function attachCleanupError(original, cleanupError) {
 function configureConnection(db) {
   db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
   db.exec('PRAGMA foreign_keys = ON')
-  ensureWal(db)
 }
 
 function ensureWal(db) {
@@ -135,9 +134,8 @@ function ensureWal(db) {
       const mode = row?.journal_mode
       if (mode === 'wal' || mode === 'memory') return
     } catch (error) {
-      if (!isBusyError(error) || Date.now() >= deadline) {
-        throw busyError(error)
-      }
+      if (!isBusyError(error)) throw error
+      if (Date.now() >= deadline) throw busyError(error)
       sleep(delay)
       delay = Math.min(delay * 2, 50)
     }
@@ -264,6 +262,19 @@ function beginImmediate(db, deadline = Date.now() + BUSY_DEADLINE_MS) {
   }
 }
 
+function unsupportedVersionError(version) {
+  return new PathLeaseError(
+    'store_version_unsupported',
+    `共享库版本 ${String(version)} 不受支持` +
+      `（当前 CLI 支持 ${SUPPORTED_USER_VERSION}），已拒绝写入`,
+    {
+      userVersion: version,
+      supported: SUPPORTED_USER_VERSION,
+    },
+    2,
+  )
+}
+
 function ensureSchema(db, options) {
   if (userVersion(db) === SUPPORTED_USER_VERSION) return
   options.beforeMigrateLock?.()
@@ -272,16 +283,7 @@ function ensureSchema(db, options) {
     if (userVersion(db) === 0) {
       applyV1(db)
     } else if (userVersion(db) !== SUPPORTED_USER_VERSION) {
-      throw new PathLeaseError(
-        'store_version_unsupported',
-        `共享库版本 ${String(userVersion(db))} 不受支持` +
-          `（当前 CLI 支持 ${SUPPORTED_USER_VERSION}），已拒绝写入`,
-        {
-          userVersion: userVersion(db),
-          supported: SUPPORTED_USER_VERSION,
-        },
-        2,
-      )
+      throw unsupportedVersionError(userVersion(db))
     }
     db.exec('COMMIT')
   } catch (error) {
@@ -294,12 +296,54 @@ function ensureSchema(db, options) {
   }
 }
 
+function validateExistingHeaderBeforeWrite(db) {
+  const version = userVersion(db)
+  if (version === 0) return
+  if (version !== SUPPORTED_USER_VERSION) throw unsupportedVersionError(version)
+  assertWritableHeader(db)
+}
+
+function storePathExists(dbPath) {
+  const absolute = resolve(dbPath)
+  let current = absolute
+  for (;;) {
+    let stat
+    try {
+      stat = lstatSync(current)
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error
+      const parent = dirname(current)
+      if (parent === current) return false
+      current = parent
+      continue
+    }
+    if (stat.isSymbolicLink()) statSync(current)
+    return current === absolute
+  }
+}
+
+function validateStorePathForWrite(dbPath) {
+  const absolute = resolve(dbPath)
+  let stat
+  try {
+    stat = lstatSync(absolute)
+  } catch (error) {
+    if (error?.code === 'ENOENT') return
+    throw error
+  }
+  if (stat.isSymbolicLink()) statSync(absolute)
+}
+
 /** Open the writable shared lease store, creating and validating its schema. */
 export function openStore(dbPath, options = {}) {
-  mkdirSync(dirname(resolve(dbPath)), { recursive: true })
-  const db = new DatabaseSync(dbPath)
+  const absolute = resolve(dbPath)
+  mkdirSync(dirname(absolute), { recursive: true })
+  validateStorePathForWrite(absolute)
+  const db = new DatabaseSync(absolute)
   try {
     configureConnection(db)
+    validateExistingHeaderBeforeWrite(db)
+    ensureWal(db)
     ensureSchema(db, options)
     assertWritableHeader(db)
     return db
@@ -315,8 +359,9 @@ export function openStore(dbPath, options = {}) {
 
 /** Open the store read-only, returning null when the database does not exist. */
 export function openReadStore(dbPath) {
-  if (!existsSync(dbPath)) return null
-  const db = new DatabaseSync(dbPath, { readOnly: true })
+  const absolute = resolve(dbPath)
+  if (!storePathExists(absolute)) return null
+  const db = new DatabaseSync(absolute, { readOnly: true })
   try {
     db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
     db.exec('PRAGMA foreign_keys = ON')
