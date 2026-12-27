@@ -186,12 +186,7 @@ export function secretProblems(assets) {
  */
 export function protocolProblems(profileAssets, tools) {
   const problems = []
-  for (const asset of profileAssets) {
-    const profiles = profileMapOf(asset, tools.parseYaml)
-    if (profiles instanceof Error) {
-      problems.push(profileParseProblem(asset, profiles))
-      continue
-    }
+  for (const { asset, value: profiles } of profileAssetsWithProblems(profileAssets, tools.parseYaml, profileMapOf, problems)) {
     for (const [name, profile] of Object.entries(profiles)) {
       const protocol = profile?.protocol
       if (typeof protocol !== 'string' || protocol.trim() === '') continue
@@ -204,6 +199,20 @@ export function protocolProblems(profileAssets, tools) {
 /** One parse failure diagnostic shared by every profile check. */
 function profileParseProblem(asset, error) {
   return `${asset.path}: cannot parse profiles: ${error.message}`
+}
+
+/** Read every profile asset through one parser, collecting parse failures once. */
+function profileAssetsWithProblems(profileAssets, parseYaml, read, problems) {
+  const results = []
+  for (const asset of profileAssets) {
+    const value = read(asset, parseYaml)
+    if (value instanceof Error) {
+      problems.push(profileParseProblem(asset, value))
+      continue
+    }
+    results.push({ asset, value })
+  }
+  return results
 }
 
 /** The named profile map of one YAML asset, or a parse error. */
@@ -257,12 +266,7 @@ function oneProtocolProblems(path, name, protocol) {
  */
 export function profileMemberProblems(profileAssets, tools) {
   const problems = []
-  for (const asset of profileAssets) {
-    const entry = profileEntryOf(asset, tools.parseYaml)
-    if (entry instanceof Error) {
-      problems.push(profileParseProblem(asset, entry))
-      continue
-    }
+  for (const { asset, value: entry } of profileAssetsWithProblems(profileAssets, tools.parseYaml, profileEntryOf, problems)) {
     problems.push(...defaultProviderProblems(asset.path, entry?.config))
     for (const [name, profile] of Object.entries(profilesOfEntry(entry))) {
       const members = Array.isArray(profile?.members) ? profile.members : []
@@ -302,12 +306,7 @@ function oneMemberProblems(path, profileName, member, index) {
  */
 export function fallbackRouteProblems(profileAssets, tools) {
   const problems = []
-  for (const asset of profileAssets) {
-    const entry = profileEntryOf(asset, tools.parseYaml)
-    if (entry instanceof Error) {
-      problems.push(profileParseProblem(asset, entry))
-      continue
-    }
+  for (const { asset, value: entry } of profileAssetsWithProblems(profileAssets, tools.parseYaml, profileEntryOf, problems)) {
     problems.push(...configFallbackProblems(asset.path, entry?.config))
     for (const [name, profile] of Object.entries(profilesOfEntry(entry))) {
       problems.push(...profileFallbackProblems(asset.path, name, profile))
@@ -390,12 +389,7 @@ export function profileTableProblems(profileAssets, agentTeamText, tools) {
 function declaredProfileNames(profileAssets, tools) {
   const names = new Set()
   const problems = []
-  for (const asset of profileAssets) {
-    const profiles = profileMapOf(asset, tools.parseYaml)
-    if (profiles instanceof Error) {
-      problems.push(profileParseProblem(asset, profiles))
-      continue
-    }
+  for (const { value: profiles } of profileAssetsWithProblems(profileAssets, tools.parseYaml, profileMapOf, problems)) {
     for (const name of Object.keys(profiles)) names.add(name)
   }
   return { names, problems }

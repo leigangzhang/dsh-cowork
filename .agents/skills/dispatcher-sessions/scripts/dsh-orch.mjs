@@ -972,6 +972,7 @@ async function targets(ports, timeoutMs = DEFAULT_CALL_TIMEOUT_MS, fetchImpl = f
     const probed = await probeTargetPort(port, timeoutMs, fetchImpl)
     results.push(...probed.targets)
     if (probed.error === null) {
+      results.push({ port, targets: probed.targets })
       outcomes.push({ failed: false, timedOut: false })
       continue
     }

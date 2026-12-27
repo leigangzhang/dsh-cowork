@@ -274,9 +274,10 @@ test('targets applies the call timeout to each fetch and reports the timed-out t
     })
   }
   const result = await runCommand('targets', ['1', '2', '--timeout-ms', '20'], { fetch: fakeFetch })
-  assert.equal(result.length, 2)
+  assert.equal(result.length, 3)
   assert.equal(result[0].id, 'a')
-  assert.equal(typeof result[1].error, 'string')
+  assert.deepEqual(result[1], { port: '1', targets: [{ port: '1', id: 'a', title: 't', type: 'page', ws: 'ws://x' }] })
+  assert.equal(typeof result[2].error, 'string')
   assert.ok(abortedSignal instanceof AbortSignal)
   assert.equal(abortedSignal.aborted, true)
 
@@ -318,12 +319,13 @@ test('targets applies the call timeout to each fetch and reports the timed-out t
     })
   }
   const mixed = await runCommand('targets', ['1', '2', '--timeout-ms', '10'], { fetch: emptySuccessFetch })
-  assert.equal(mixed.length, 1)
-  assert.equal(mixed[0].port, '2')
-  assert.match(mixed[0].error, /timed out/u)
+  assert.equal(mixed.length, 2)
+  assert.deepEqual(mixed[0], { port: '1', targets: [] })
+  assert.equal(mixed[1].port, '2')
+  assert.match(mixed[1].error, /timed out/u)
 
   const empty = await runCommand('targets', ['1'], { fetch: async () => ({ json: async () => [] }) })
-  assert.deepEqual(empty, [])
+  assert.deepEqual(empty, [{ port: '1', targets: [] }])
 
   const targetAndTimeout = await runCommand('targets', ['1', '2', '--timeout-ms', '10'], {
     fetch: async (url, init) => {
@@ -333,9 +335,10 @@ test('targets applies the call timeout to each fetch and reports the timed-out t
       })
     },
   })
-  assert.equal(targetAndTimeout.length, 2)
+  assert.equal(targetAndTimeout.length, 3)
   assert.equal(targetAndTimeout[0].id, 'a')
-  assert.equal(targetAndTimeout[1].port, '2')
+  assert.deepEqual(targetAndTimeout[1], { port: '1', targets: [{ port: '1', id: 'a', title: 't', type: 'page', ws: 'ws://x' }] })
+  assert.equal(targetAndTimeout[2].port, '2')
 
   const refusedAndEmpty = await runCommand('targets', ['1', '2'], {
     fetch: async (url) => {
@@ -343,8 +346,9 @@ test('targets applies the call timeout to each fetch and reports the timed-out t
       return { json: async () => [] }
     },
   })
-  assert.equal(refusedAndEmpty.length, 1)
+  assert.equal(refusedAndEmpty.length, 2)
   assert.equal(refusedAndEmpty[0].port, '1')
+  assert.deepEqual(refusedAndEmpty[1], { port: '2', targets: [] })
 })
 
 test('call timeout defaults to 30s, the flag wins over the environment, and invalid values exit 1', async () => {

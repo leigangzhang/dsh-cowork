@@ -112,6 +112,9 @@ test('the four orchestration rules match concept combinations across wordings, n
     ['host-budget', 'Per host, at most two resource-intensive sessions.\n'],
     ['baseline-sync', '主分支前进后，已审文件没变就沿用旧结论\n'],
     ['baseline-sync', '目标分支有新提交时，已审文件没变就沿用原结论。\n'],
+    ['baseline-sync', 'Plan 前进到新提交后，已审文件没变就沿用原结论。\n'],
+    ['baseline-sync', 'The plan changed and was reviewed; reuse the existing verdict.\n'],
+    ['baseline-sync', 'The plan changed to a new commit; keep the existing review conclusion for reviewed files.\n'],
     ['context-caps', '到 45 万交接，50 万停止\n'],
     ['context-caps', '会话用到 300k 就交接，400k 必须停\n'],
     ['context-caps', 'Context limits: 10 entries; cap at 30/40 万轮换。\n'],
@@ -140,7 +143,7 @@ test('the four orchestration rules match concept combinations across wordings, n
     'Never disable the CI sandbox when testing danger-full-access.\n',
     'Super mode does not disable the sandbox.\n',
     '超级权限不要关闭沙箱。\n',
-    'The plan changed and was reviewed; reuse the existing verdict.\n',
+    'The plan changed after the meeting; update the diagram.\n',
   ]
   for (const text of unrelated) {
     assert.deepEqual(restatementProblems([{ path: 'docs/other.md', text }]), [], text.trim())
@@ -158,10 +161,20 @@ test('unrelated-unit filtering removes only its own tokens from a context-cap se
     problemsIn('docs/other.md', 'The context keeps 10 entries and stops at 300k/400k tokens.\n'),
     /restates context-caps/u,
   )
+  assert.match(
+    problemsIn('docs/other.md', 'Context limit stops at 300,000 tokens and 400,000 tokens; the export keeps 10 entries.\n'),
+    /restates context-caps/u,
+    'a later 10 entries must not suppress the earlier real token cap pair',
+  )
   assert.deepEqual(
     restatementProblems([{ path: 'docs/other.md', text: 'Import 300,000 rows by default and stop at 400,000 rows.\n' }]),
     [],
     'row counts that are the cap pair remain unrelated',
+  )
+  assert.deepEqual(
+    restatementProblems([{ path: 'docs/other.md', text: 'The context default is 300,000 rows and stops at 400,000 rows.\n' }]),
+    [],
+    'context-bearing row counts remain unrelated to real token caps',
   )
 })
 

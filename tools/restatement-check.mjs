@@ -249,10 +249,13 @@ function isCapToken(value, unit) {
   return unit !== undefined || value >= 10_000
 }
 
-export function scanCapTokens(text) {
+const CAP_TOKEN_PATTERN = /(?<![\w-])(\d[\d,_]*)\s*(k|K|万|w|W)?(?:\s*\/\s*(\d[\d,_]*)\s*(k|K|万|w|W)?)?/gu
+
+/** Cap-like tokens in one text, optionally dropping each token followed by its own unrelated unit. */
+function capTokens(text, skipUnrelatedUnit = false) {
   const tokens = []
-  const pattern = /(?<![\w-])(\d[\d,_]*)\s*(k|K|万|w|W)?(?:\s*\/\s*(\d[\d,_]*)\s*(k|K|万|w|W)?)?/gu
-  for (const match of text.matchAll(pattern)) {
+  for (const match of text.matchAll(CAP_TOKEN_PATTERN)) {
+    if (skipUnrelatedUnit && OTHER_UNIT_AFTER_CAP.test(text.slice(match.index))) continue
     const firstUnit = match[2] ?? match[4]
     const first = capNumberValue(match[1], firstUnit)
     if (isCapToken(first, firstUnit)) tokens.push(first)
@@ -264,35 +267,22 @@ export function scanCapTokens(text) {
   return tokens
 }
 
-/** Cap-like numbers in context, dropping tokens whose own match is followed by an unrelated unit. */
-function contextCapTokens(text) {
-  const tokens = []
-  const pattern = /(?<![\w-])(\d[\d,_]*)\s*(k|K|万|w|W)?(?:\s*\/\s*(\d[\d,_]*)\s*(k|K|万|w|W)?)?/gu
-  for (const match of text.matchAll(pattern)) {
-    if (OTHER_UNIT_AFTER_CAP.test(text.slice(match.index))) continue
-    const firstUnit = match[2] ?? match[4]
-    const first = capNumberValue(match[1], firstUnit)
-    if (isCapToken(first, firstUnit)) tokens.push(first)
-    if (match[3] === undefined) continue
-    const secondUnit = match[4] ?? match[2]
-    const second = capNumberValue(match[3], secondUnit)
-    if (isCapToken(second, secondUnit)) tokens.push(second)
-  }
-  return tokens
+export function scanCapTokens(text) {
+  return capTokens(text)
 }
 
 /** Whether one sentence states a default or execution cap pair in domain context. */
 function hasContextCapPair(text) {
   if (!CAP_DOMAIN_CONTEXT.test(text)) return false
-  const numbers = new Set(contextCapTokens(text))
+  const numbers = new Set(capTokens(text, true))
   return (numbers.has(300_000) && numbers.has(400_000)) || (numbers.has(450_000) && numbers.has(500_000))
 }
 
 const CONTEXT_CAP_WORDS = /\bhand(?:s|ed|ing)?\s*(?:over|off)\b|\bhandoff\b|\bstop(?:s|ped|ping)?\b|\bcaps?\b|\bcapped\b|\blimit(?:s|ed)?\b|\bceiling\b|\bdefault\b|\bexecution\b|\bmarker\b|交接|停止|上限|封顶|默认|执行/u
 /** Domain context that ties a cap pair to a session or handoff, not batch sizes. */
 const CAP_DOMAIN_CONTEXT = /\b(?:tokens?|contexts?|sessions?|conversations?|handoffs?|hand[- ]over|caps?|limits?|thresholds?|ceilings?|(?:default|execution)\s+pairs?)\b|会话|上下文|交接|上限|阈值|token/iu
-/** A token followed by an unrelated unit such as rows, items, lines, or bytes. */
-const OTHER_UNIT_AFTER_CAP = /(?<![\w-])\d[\d,_]*\s*(?:k|K|万|w|W)?(?:\s*\/\s*\d[\d,_]*\s*(?:k|K|万|w|W)?)?(?:\s*(?:,|and|和|与|、|至|到)\s*\d[\d,_]*\s*(?:k|K|万|w|W)?)?\s*(?:rows?|items?|entries|lines?|bytes?|characters?|records?|cells?|users?|requests?|runs?|times?)\b|(?<![\w-])\d[\d,_]*\s*(?:k|K|万|w|W)?\s*(?:行|条|字节|项|次|个)/iu
+/** The current token followed by its own unrelated unit such as rows, items, lines, or bytes. */
+const OTHER_UNIT_AFTER_CAP = /^(?<![\w-])\d[\d,_]*\s*(?:k|K|万|w|W)?(?:\s*\/\s*\d[\d,_]*\s*(?:k|K|万|w|W)?)?(?:\s*(?:,|and|和|与|、|至|到)\s*\d[\d,_]*\s*(?:k|K|万|w|W)?)?\s*(?:rows?|items?|entries|lines?|bytes?|characters?|records?|cells?|users?|requests?|runs?|times?)\b|^(?<![\w-])\d[\d,_]*\s*(?:k|K|万|w|W)?\s*(?:行|条|字节|项|次|个)/iu
 
 /**
  * Remove Markdown links, reference links, images, link definitions, and
@@ -460,8 +450,8 @@ function superModeProblems(text) {
   ], 'super mode or preset plus sandbox or approval removal')
 }
 
-/** The target branch advancing. */
-const BASELINE_BRANCH_MOVED = /\b(?:base|target|main|primary|default)(?:\s+branch)?\s+(?:advance(?:s|d)?|move(?:s|d)?|update(?:s|d)?|change(?:s|d)?)\b|\bplan\s+branch\s+(?:advance(?:s|d)?|move(?:s|d)?|update(?:s|d)?|change(?:s|d)?)\b|\borigin\/main\s+(?:advance(?:s|d)?|move(?:s|d)?|update(?:s|d)?|change(?:s|d)?)\b|(?:base|基线|主分支|目标分支|主干|main|Plan\s*分支|默认分支)\s*(?:前进|更新|移动|变化|变更|推进|有新提交|有新改动|有新变化|有新变更|有新的提交|有更新)/iu
+/** The target branch advancing, including a changed Plan that carries review or commit meaning. */
+const BASELINE_BRANCH_MOVED = /\b(?:base|target|main|primary|default|plan)(?:\s+branch)?\s+(?:advance(?:s|d)?|move(?:s|d)?|update(?:s|d)?|change(?:s|d)?)\b|\borigin\/main\s+(?:advance(?:s|d)?|move(?:s|d)?|update(?:s|d)?|change(?:s|d)?)\b|(?:base|基线|主分支|目标分支|主干|main|默认分支|Plan(?:\s*分支)?)\s*(?:前进|更新|移动|变化|变更|推进|有新提交|有新改动|有新变化|有新变更|有新的提交|有更新|到新提交|到新的提交|至新提交|至新的提交)/iu
 /** Reviewed content, paths, or the diff. */
 const BASELINE_REVIEWED_MATERIAL = /\breviewed\b|\balready\s+reviewed\b|\bdiff\b|\boverlap(?:s|ping)?\b|已审|审查过的|审过的|重叠/iu
 /** How the review is kept, reused, or reviewed again. */
