@@ -781,10 +781,11 @@ export function evaluatePlanCheck(input = {}) {
   return applySnapshotRules(result, input, result.key)
 }
 
-function git(root, args, { buffer = false } = {}) {
+function git(root, args, { buffer = false, env = undefined } = {}) {
   const result = spawnSync('git', ['-C', root, ...args], {
     encoding: buffer ? 'buffer' : 'utf8',
     maxBuffer: 64 * 1024 * 1024,
+    ...(env === undefined ? {} : { env }),
   })
   if (result.error !== undefined) throw new Error(`git ${args.join(' ')}: ${result.error.message}`)
   if (result.status !== 0) {
@@ -863,12 +864,13 @@ function parseBatchOutput(out, count) {
   return results
 }
 
-function catFileBatch(root, requests) {
+function catFileBatch(root, requests, env = undefined) {
   if (requests.length === 0) return []
   const result = spawnSync('git', ['-C', root, 'cat-file', '--batch'], {
     input: Buffer.from(`${requests.join('\n')}\n`),
     encoding: 'buffer',
     maxBuffer: 64 * 1024 * 1024,
+    ...(env === undefined ? {} : { env }),
   })
   if (result.error !== undefined) throw new Error(`git cat-file --batch: ${result.error.message}`)
   if (result.status !== 0) {
@@ -889,8 +891,8 @@ function readBlobsByOid(root, oids) {
   return blobs
 }
 
-function listSkillBlobs(root, commit) {
-  const raw = git(root, ['ls-tree', '-r', '-z', '--full-tree', commit, '--', '.agents/skills'], { buffer: true })
+function listSkillBlobs(root, commit, env = undefined) {
+  const raw = git(root, ['ls-tree', '-r', '-z', '--full-tree', commit, '--', '.agents/skills'], { buffer: true, env })
   const entries = []
   for (const record of splitNul(raw)) {
     if (record.length === 0) continue
@@ -903,9 +905,9 @@ function listSkillBlobs(root, commit) {
   return entries
 }
 
-function loadHeadReferenceSources(root, commit) {
-  const skills = listSkillBlobs(root, commit)
-  const results = catFileBatch(root, [`${commit}:package.json`, ...skills.map((skill) => skill.oid)])
+function loadHeadReferenceSources(root, commit, env = undefined) {
+  const skills = listSkillBlobs(root, commit, env)
+  const results = catFileBatch(root, [`${commit}:package.json`, ...skills.map((skill) => skill.oid)], env)
   let scripts = []
   const packageBlob = results[0]
   if (packageBlob !== null && packageBlob.type === 'blob') {
@@ -920,7 +922,7 @@ function loadHeadReferenceSources(root, commit) {
   return { scripts, skillFiles }
 }
 
-function headPathExistsSet(root, commit, paths) {
+function headPathExistsSet(root, commit, paths, env = undefined) {
   const existing = new Set()
   const list = [...paths]
   if (list.length === 0) return existing
@@ -929,6 +931,7 @@ function headPathExistsSet(root, commit, paths) {
     input,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
+    ...(env === undefined ? {} : { env }),
   })
   if (result.error !== undefined) throw new Error(`git cat-file --batch-check: ${result.error.message}`)
   if (result.status !== 0) throw new Error(`git cat-file --batch-check: ${String(result.stderr).trim()}`)
@@ -954,13 +957,13 @@ function collectReferenceTestPaths(skillFiles, snapshot) {
   return paths
 }
 
-export function attachReferenceFacts(root, commit, input) {
-  const sources = loadHeadReferenceSources(root, commit)
+export function attachReferenceFacts(root, commit, input, env = undefined) {
+  const sources = loadHeadReferenceSources(root, commit, env)
   const paths = collectReferenceTestPaths(sources.skillFiles, input.headSnapshot)
   input.skillFiles = sources.skillFiles
   input.refFacts = {
     scripts: new Set(sources.scripts),
-    existingPaths: headPathExistsSet(root, commit, paths),
+    existingPaths: headPathExistsSet(root, commit, paths, env),
   }
 }
 

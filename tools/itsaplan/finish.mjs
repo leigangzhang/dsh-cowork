@@ -7,7 +7,7 @@
 import { spawnSync } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
-import { finishChecksum, validateSnapshot } from '../plan/snapshot.mjs'
+import { canonicalJson, finishChecksum, validateSnapshot } from '../plan/snapshot.mjs'
 import { decodeSnapshotBytes } from '../plan/decode.mjs'
 import { boundedQuote, cappedList } from '../plan/format.mjs'
 import { EXIT_INVALID, EXIT_OK, EXIT_USAGE, formatIssue, issueView } from '../plan/cli-write.mjs'
@@ -279,21 +279,25 @@ function captureHeadShowFor(snapshot, root, key, headSha, env) {
   return captureHeadShow(root, key, headSha, env)
 }
 
-function captureBaseFor(planRef, root, key, env) {
-  if (planRef === null) return missingBaseState()
-  return captureBaseState(root, key, planRef.sha, env)
+function captureBaseFor(sha, root, key, env) {
+  if (sha === null || !SHA_RE.test(sha)) return missingBaseState()
+  return captureBaseState(root, key, sha, env)
 }
 
-function captureChangedFor(planRef, headSha, root, key, env) {
-  if (planRef === null) return { ok: false, error: '没有可用的 Plan 引用或 HEAD', entries: [] }
-  if (!SHA_RE.test(headSha ?? '')) return { ok: false, error: '没有可用的 Plan 引用或 HEAD', entries: [] }
-  return captureChangedEntries(root, key, planRef.sha, headSha, env)
+function captureChangedFor(mergeBase, headSha, root, key, env) {
+  if (!mergeBase.ok || !SHA_RE.test(mergeBase.sha ?? '') || !SHA_RE.test(headSha ?? '')) {
+    return { ok: false, error: '没有可用的合并基或 HEAD', entries: [] }
+  }
+  return captureChangedEntries(root, key, mergeBase.sha, headSha, env)
 }
 
-function captureHotFacts(root, key, changed) {
+function captureHotFacts(root, key, changed, env) {
   if (!changed.ok || !hasHotFileChanges(changed.entries, key)) return { hotFileFacts: null, hotFileError: '' }
   try {
-    return { hotFileFacts: readHotFileFacts({ root, key, maxBuffer: GIT_MAX_BUFFER }), hotFileError: '' }
+    return {
+      hotFileFacts: readHotFileFacts({ root, key, maxBuffer: GIT_MAX_BUFFER, env: gitEnv(env) }),
+      hotFileError: '',
+    }
   } catch (error) {
     return { hotFileFacts: null, hotFileError: error instanceof Error ? error.message : String(error) }
   }
@@ -309,10 +313,14 @@ function captureRepoState(root, key, env) {
   const sparse = captureSparse(root, env)
   const snapshot = captureSnapshot(root, key)
   const headShow = captureHeadShowFor(snapshot, root, key, headSha, env)
-  const base = captureBaseFor(planRef, root, key, env)
-  const changed = captureChangedFor(planRef, headSha, root, key, env)
-  const { hotFileFacts, hotFileError } = captureHotFacts(root, key, changed)
-  return { status, headSha, refs, planRefs, planRef, mergeBase, index, sparse, snapshot, headShow, base, changed, hotFileFacts, hotFileError }
+  const base = captureBaseFor(mergeBase.ok ? mergeBase.sha : null, root, key, env)
+  const tip = planRef === null ? missingBaseState() : captureBaseState(root, key, planRef.sha, env)
+  const changed = captureChangedFor(mergeBase, headSha, root, key, env)
+  const { hotFileFacts, hotFileError } = captureHotFacts(root, key, changed, env)
+  return {
+    status, headSha, refs, planRefs, planRef, mergeBase, index, sparse, snapshot, headShow,
+    base, tip, changed, hotFileFacts, hotFileError,
+  }
 }
 
 function validateFlagsState(state, issues) {
@@ -344,7 +352,15 @@ function validateSnapshotHead(state, key, existing, issues) {
   const rel = snapshotRel(key)
   if (!state.headShow.ok) {
     fail(issues, 'finish_snapshot_uncommitted', `快照 ${rel} 未出现在 HEAD 提交中，无法确认工作区与 HEAD 一致`)
-  } else if (existing.originalBytes !== null && !existing.originalBytes.equals(state.headShow.bytes)) {
+    return
+  }
+  if (existing.originalBytes === null) return
+  const head = decodeSnapshotBytes(state.headShow.bytes)
+  const worktree = decodeSnapshotBytes(existing.originalBytes)
+  let same
+  if (head.ok && worktree.ok) same = canonicalJson(worktree.value) === canonicalJson(head.value)
+  else same = existing.originalBytes.equals(state.headShow.bytes)
+  if (!same) {
     fail(issues, 'finish_snapshot_uncommitted', `快照 ${rel} 的工作区内容与 HEAD 提交不一致`)
   }
 }
@@ -448,10 +464,19 @@ function checkEffectiveChanges(root, key, base, headSha, env, issues) {
   }
 }
 
+function checkTipTargetFinish(tipState, taskKey, issues) {
+  if (!tipState.exists || tipState.decodeIssue !== null || tipState.snapshot === null) return
+  const tasks = Array.isArray(tipState.snapshot.tasks) ? tipState.snapshot.tasks : []
+  const tipTask = tasks.find((task) => task.key === taskKey)
+  if (tipTask === undefined || tipTask.finish === null) return
+  fail(issues, 'finish_base_already_finished', `Plan 引用 tip 快照里目标 Task ${boundedQuote(taskKey)} 已有 Finish：${JSON.stringify(tipTask.finish)}；下一步：先按 reopen 流程处理这个 Task，不能直接替换已有 Finish`)
+}
+
 function checkBaseTargetFinish(baseSnapshot, taskKey, issues) {
   const baseTask = baseSnapshot.tasks.find((task) => task.key === taskKey)
-  if (baseTask === undefined || baseTask.finish === null) return
+  if (baseTask === undefined || baseTask.finish === null) return false
   fail(issues, 'finish_base_already_finished', `合并基里目标 Task ${boundedQuote(taskKey)} 已有 Finish：${JSON.stringify(baseTask.finish)}；下一步：先按 reopen 流程处理这个 Task，不能直接替换已有 Finish`)
+  return true
 }
 
 function decodeBaseSnapshot(baseState, issues) {
@@ -492,8 +517,7 @@ function checkBaseSnapshot(baseState, snapshot, key, taskKey, issues) {
   if (value === null) return null
   if (!validateBaseSnapshotValue(value, key, issues)) return null
   checkBaseTargetFinish(value, taskKey, issues)
-  if (snapshot === null) return value
-  checkBaseSnapshotDiff(value, snapshot, taskKey, issues)
+  if (snapshot !== null) checkBaseSnapshotDiff(value, snapshot, taskKey, issues)
   return value
 }
 
@@ -533,6 +557,9 @@ function validateGitState(root, key, taskKey, snapshot, state, env, issues) {
   if (!resolveGitReferences(state, key, context, issues)) return context
   checkEffectiveChanges(root, key, context.mergeBase, state.headSha, env, issues)
   context.baseSnapshot = checkBaseSnapshot(state.base, snapshot, key, taskKey, issues)
+  if (!issues.some((issue) => issue.code === 'finish_base_already_finished')) {
+    checkTipTargetFinish(state.tip, taskKey, issues)
+  }
   if (!state.changed.ok) {
     fail(issues, 'finish_diff_paths', `无法列出合并基到 HEAD 的改动：${boundedQuote(state.changed.error)}`)
   }
@@ -572,9 +599,9 @@ function attachBaseRuleFacts(input, state) {
   if (state.hotFileFacts !== null) input.hotFileFacts = state.hotFileFacts
 }
 
-function attachPackageJsonFacts(root, input, entries, state, gitContext, env) {
+function attachPackageJsonFacts(root, input, entries, gitContext, env) {
   if (!entries.some((entry) => entry.valid && entry.text === 'package.json')) return
-  input.packageJsonVersionChanged = packageJsonChanged(root, state.planRef.sha, gitContext.headSha, env)
+  input.packageJsonVersionChanged = packageJsonChanged(root, gitContext.mergeBase, gitContext.headSha, env)
 }
 
 function buildTaskPrInput(root, branchContext, gitContext, headSnapshot, state, env) {
@@ -589,14 +616,14 @@ function buildTaskPrInput(root, branchContext, gitContext, headSnapshot, state, 
     changedEntries: entries,
     allowMissingSnapshot: true,
     baseSnapshotExists: state.base.exists,
-    basePathExists: treePathProbe(root, state.planRef.sha, env),
+    basePathExists: treePathProbe(root, gitContext.mergeBase, env),
     pathExists: treePathProbe(root, gitContext.headSha, env),
     headSnapshotExists: true,
     headSnapshot,
-    gitContext: { root, baseSha: state.planRef.sha, headSha: gitContext.headSha },
+    gitContext: { root, baseSha: gitContext.mergeBase, headSha: gitContext.headSha },
   }
   attachBaseRuleFacts(input, state)
-  attachPackageJsonFacts(root, input, entries, state, gitContext, env)
+  attachPackageJsonFacts(root, input, entries, gitContext, env)
   if (state.hotFileFacts !== null) input.hotFileFacts = state.hotFileFacts
   return input
 }
@@ -618,7 +645,7 @@ function recordRuleResults(issues, result) {
 function checkTaskPrRules(root, key, branchContext, gitContext, headSnapshot, state, env, issues) {
   const input = buildTaskPrInput(root, branchContext, gitContext, headSnapshot, state, env)
   try {
-    attachReferenceFacts(root, gitContext.headSha, input)
+    attachReferenceFacts(root, gitContext.headSha, input, gitEnv(env))
     recordRuleResults(issues, evaluatePlanCheck(input))
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
