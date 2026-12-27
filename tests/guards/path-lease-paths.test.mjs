@@ -204,19 +204,16 @@ test('path syntax rejection, parsing, ordering, and duplicate kind checks', (t) 
     pathKey: 'src',
     display: 'src/',
     kind: 'dir',
-    literalPath: 'src',
   })
   assert.deepEqual(parseRequestPath('src/'), {
     pathKey: 'src',
     display: 'src/',
     kind: 'dir',
-    literalPath: 'src',
   })
   assert.deepEqual(parseRequestPath('Cafe\u0301/a.ts'), {
     pathKey: 'caf\u00e9/a.ts',
     display: 'Caf\u00e9/a.ts',
     kind: 'file',
-    literalPath: 'Cafe\u0301/a.ts',
   })
 
   const root = initRepo(t, 'pl-parse-')
@@ -284,47 +281,74 @@ test('filesystem kinds, symlink prefixes, conflicts, and change coverage', (t) =
     ),
     true,
   )
-  assert.equal(pathCoveredByLease({ kind: 'file', pathKey: 'a' }, 'a'), true)
-  assert.equal(pathCoveredByLease({ kind: 'file', pathKey: 'a' }, 'a/b'), false)
-  assert.equal(pathCoveredByLease({ kind: 'dir', pathKey: 'src' }, 'src'), true)
-  assert.equal(
-    pathCoveredByLease({ kind: 'dir', pathKey: 'src' }, 'src/a'),
-    true,
-  )
-  assert.equal(pathCoveredByLease({ kind: 'dir', pathKey: 'src' }, 'src2/a'), false)
-
-  const fileLease = [{ kind: 'file', pathKey: foldPath('a') }]
-  const dirLease = [{ kind: 'dir', pathKey: foldPath('src') }]
+  const fileLease = [
+    { pathKey: foldPath('a'), display: 'a', kind: 'file' },
+  ]
+  const dirLease = [
+    { pathKey: foldPath('src'), display: 'src/', kind: 'dir' },
+  ]
+  assert.equal(pathCoveredByLease(fileLease[0], 'a'), true)
+  assert.equal(pathCoveredByLease(fileLease[0], 'a/b'), false)
+  assert.equal(pathCoveredByLease(dirLease[0], 'src'), true)
+  assert.equal(pathCoveredByLease(dirLease[0], 'src/a'), true)
+  assert.equal(pathCoveredByLease(dirLease[0], 'src2/a'), false)
   assert.deepEqual(uncoveredChanges(fileLease, ['A']), ['A'])
   assert.deepEqual(uncoveredChanges(fileLease, ['a/b']), ['a/b'])
   assert.deepEqual(uncoveredChanges(dirLease, ['src/a', 'other/b']), ['other/b'])
 
-  const literalLease = [
-    { kind: 'file', pathKey: foldPath('i'), literalPath: 'i' },
+  const readmeLease = [
+    { pathKey: foldPath('README.md'), display: 'README.md', kind: 'file' },
   ]
-  assert.deepEqual(uncoveredChanges(literalLease, ['i', 'I', '\u0131']), [
+  assert.equal(pathCoveredByLease(readmeLease[0], 'README.md'), true)
+  assert.equal(pathCoveredByLease(readmeLease[0], 'readme.md'), false)
+  assert.deepEqual(uncoveredChangeDetails(readmeLease, ['readme.md']), [
+    { path: 'readme.md', reason: 'spelling_mismatch' },
+  ])
+  const upperDirLease = [
+    { pathKey: foldPath('Src'), display: 'Src/', kind: 'dir' },
+  ]
+  assert.equal(pathCoveredByLease(upperDirLease[0], 'Src/a.ts'), true)
+  assert.equal(pathCoveredByLease(upperDirLease[0], 'src/a.ts'), false)
+  assert.deepEqual(uncoveredChangeDetails(upperDirLease, ['src/a.ts']), [
+    { path: 'src/a.ts', reason: 'spelling_mismatch' },
+  ])
+
+  const dotlessLease = [
+    { pathKey: foldPath('\u0131'), display: '\u0131', kind: 'file' },
+  ]
+  assert.equal(pathCoveredByLease(dotlessLease[0], '\u0131'), true)
+  assert.equal(pathCoveredByLease(dotlessLease[0], 'i'), false)
+  assert.deepEqual(uncoveredChanges(dotlessLease, ['\u0131', 'i', 'I']), [
+    'i',
     'I',
-    '\u0131',
   ])
-  assert.deepEqual(uncoveredChangeDetails(literalLease, ['I', '\u0131']), [
+  assert.deepEqual(uncoveredChangeDetails(dotlessLease, ['i', 'I']), [
+    { path: 'i', reason: 'spelling_mismatch' },
     { path: 'I', reason: 'spelling_mismatch' },
-    { path: '\u0131', reason: 'spelling_mismatch' },
   ])
-  const nfcLease = [
+  const nfdLease = [
     {
-      kind: 'dir',
       pathKey: foldPath('Caf\u00e9'),
-      literalPath: 'Cafe\u0301',
-      display: 'Caf\u00e9/',
+      display: 'Cafe\u0301/',
+      kind: 'dir',
     },
   ]
   assert.deepEqual(
-    uncoveredChanges(nfcLease, ['Caf\u00e9/a', 'Cafe\u0301/a', 'caf\u00e9/a']),
+    uncoveredChanges(nfdLease, ['Caf\u00e9/a', 'Cafe\u0301/a', 'caf\u00e9/a']),
     ['caf\u00e9/a'],
   )
-  assert.deepEqual(uncoveredChangeDetails(nfcLease, ['caf\u00e9/a']), [
+  assert.deepEqual(uncoveredChangeDetails(nfdLease, ['caf\u00e9/a']), [
     { path: 'caf\u00e9/a', reason: 'spelling_mismatch' },
   ])
+  for (const badLease of [
+    null,
+    { kind: 'file', pathKey: 'a' },
+    { kind: 'file', pathKey: 'a', display: 1 },
+    { kind: 'other', pathKey: 'a', display: 'a' },
+    { kind: 'file', display: 'a' },
+  ]) {
+    assertCode(() => pathCoveredByLease(badLease, 'a'), 'invalid_path')
+  }
 })
 
 test('directory index symlinks are found across case and NFD spellings', (t) => {
@@ -368,7 +392,6 @@ test('check reports a leased path or ancestor that became a symlink', (t) => {
   const dirLease = [
     {
       pathKey: foldPath('leased'),
-      literalPath: 'leased',
       display: 'leased/',
       kind: 'dir',
     },
@@ -377,7 +400,7 @@ test('check reports a leased path or ancestor that became a symlink', (t) => {
   const fileLease = [
     {
       pathKey: foldPath('leased/a.txt'),
-      literalPath: 'leased/a.txt',
+      display: 'leased/a.txt',
       kind: 'file',
     },
   ]
@@ -385,7 +408,7 @@ test('check reports a leased path or ancestor that became a symlink', (t) => {
   const selfLease = [
     {
       pathKey: foldPath('linked-file'),
-      literalPath: 'linked-file',
+      display: 'linked-file',
       kind: 'file',
     },
   ]
@@ -480,7 +503,6 @@ test('check finds HEAD-only symlinks under case and NFD directory spellings', (t
   const caseLease = [
     {
       pathKey: foldPath('src'),
-      literalPath: 'src',
       display: 'src/',
       kind: 'dir',
     },
@@ -510,7 +532,6 @@ test('check finds HEAD-only symlinks under case and NFD directory spellings', (t
   const nfdLease = [
     {
       pathKey: foldPath('Caf\u00e9'),
-      literalPath: 'Caf\u00e9',
       display: 'Caf\u00e9/',
       kind: 'dir',
     },
