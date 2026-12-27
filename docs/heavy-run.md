@@ -30,10 +30,10 @@ heavy 不是第二个 required check，也不是代码审查；它只是 `pr-gat
 
 ### 2.1 nightly 的定位、发布窗口与 PR 分工
 
-- **职责。** nightly 在合并后的 `main` 上再跑一遍 `MODES.nightly`，给跳过 heavy 的 PR（core-only、docs-only）和集成 PR 之后的 `main` 兜底，同时它又是发布前提：`release.yml` 只发布满足上文「发布要求」的提交。
-- **发布窗口。** `release.yml` 的 `RELEASE_SHA` 是 `github.sha`；precheck 要求它是 `origin/main` 祖先，并按 `head_sha == RELEASE_SHA` 取该提交最新一条 nightly。因此从 `main` 触发 dry-run 时，窗口是当前 `main` HEAD 的 nightly 已绿且 `main` 没有新提交；仍留在 `main` 历史上、latest nightly 已绿且满足其余前置条件的旧提交，给它打 tag 同样通过 precheck，不要求它是当前 `main` HEAD。
-- **错过窗口。** 可以等下一次定时 nightly（cron `5 15 * * *`，本地 07:05 PST / 08:05 PDT），或按上文用 `gh workflow run heavy-nightly.yml --ref <分支或 tag>` 补跑。定时 run 只验证触发时的 `main` HEAD；`main` 已前进时旧提交只能手动补跑。补跑按 ref 当时的提交检出并断言 `HEAD == $GITHUB_SHA`，把 `origin/main` 指向该提交，所以补跑期间 `main` 再前进不改变这次 run 验证的提交，precheck 仍按 `RELEASE_SHA` 匹配它；`concurrency` 的 `cancel-in-progress: false` 让并发 run 排队而不取消。
-- **集成 PR 与 task PR。** [ci.yml](../.github/workflows/ci.yml) 的 `pull_request` 监听 `main` 与 `plan/**`；[classify-change.mjs](../scripts/ci/classify-change.mjs) 对同仓库 `agent/**`、`task/**`、`plan/**` 分支在 `HEAVY_AUTO` 不为 `false` 时设 `heavy_run=true`。所以 Plan → `main` 集成 PR 与 base 为 `plan/**` 的 task PR 都跑 `scope`/`static`/`unit`/`heavy`/`pr-gate`，task PR 不是只跑 `pr-gate`；docs-only、无 `heavy` label 的 core-only、fork 例外。PR heavy 跑 `MODES.heavy`（只跑 `latest` 宿主，含 `test-mutation`、`coverage-gaps`，复用同 run 的 unit artifact）；nightly 跑 `MODES.nightly`（完整 `static`、`test-unit`、`latest`+`floor` 宿主矩阵，不含这两项 change gate），gate 差异见上文。
+- **职责。** nightly 在合并后的 `main` 上运行 `MODES.nightly`（模式差异见 [§2](#2-适用范围与当前状态)），给跳过 heavy 的 PR 和集成后的 `main` 兜底，也是发布前提（见上文「发布要求」）。
+- **发布窗口。** `release.yml` 的 `RELEASE_SHA` 是 `github.sha`。precheck 要求它是 `origin/main` 的祖先，且该提交最新 nightly 成功（`head_sha == RELEASE_SHA`）。从 `main` 触发 dry-run 时，窗口是当前 `main` HEAD 的 nightly 已成功且 `main` 没有新提交。旧提交若仍在 `main` 历史上、nightly 已成功且其余条件满足，打 tag 同样通过，不要求是当前 `main` HEAD。
+- **错过窗口。** 可等下一次定时 nightly（cron `5 15 * * *`，本地 07:05/08:05），或用 `gh workflow run heavy-nightly.yml --ref <分支或 tag>` 补跑。补跑只验证该 ref 当时的提交，并断言检出的 `HEAD == $GITHUB_SHA`。若用 `--ref main` 且期间 `main` 前进，该次运行只证明旧提交；再从 `main` 触发 release 时 `RELEASE_SHA` 已是新提交，precheck 仍失败。此时需对新 HEAD 再补跑，或改用指向已验证提交的 ref。
+- **PR 与 nightly 的分工。** PR heavy 在合并前验证 PR 的合并提交；nightly 验证已在 `main` 上的提交，并多跑 floor 宿主。docs-only 和无 `heavy` label 的 core-only 跳过 heavy，见 [§3.1](#31-触发条件的设计)。
 
 ## 3. 触发条件与信任边界
 
