@@ -421,6 +421,53 @@ test('collectLedgers warns when the peer drop is unreadable and merge writes a f
   }
 })
 
+test('merge keeps output above 1 MiB on disk and preserves the child exit code', () => {
+  const dir = tempDir()
+  try {
+    const bin = join(dir, 'bin')
+    mkdirSync(bin)
+    const npm = join(bin, 'npm')
+    writeFileSync(npm, [
+      `#!${process.execPath}`,
+      "const { writeSync } = require('node:fs')",
+      "writeSync(1, 'x'.repeat(1100000) + '\\n')",
+      "writeSync(2, 'merge failed tail\\n')",
+      'process.exit(7)',
+      '',
+    ].join('\n'))
+    chmodSync(npm, 0o755)
+    const runDir = join(dir, 'run')
+    mkdirSync(runDir)
+    writeFileSync(join(runDir, 'plan.json'), '{}\n')
+    writeFileSync(join(runDir, 'shard-1.json'), '{}\n')
+    const output = join(dir, 'github-output')
+    writeFileSync(output, '')
+    const environment = {
+      ...process.env,
+      HOME: dir,
+      GITHUB_RUN_ID: '14',
+      GITHUB_OUTPUT: output,
+      RUNNER_TEMP: dir,
+      PATH: `${bin}:${process.env.PATH ?? ''}`,
+    }
+    const originalWrite = process.stdout.write
+    process.stdout.write = () => true
+    let code
+    try {
+      code = mergeCommand({ environment, home: dir, runDir, cwd: dir })
+    } finally {
+      process.stdout.write = originalWrite
+    }
+    assert.equal(code, 7)
+    const log = readFileSync(join(dir, 'merge.log'), 'utf8')
+    assert.ok(log.length > 1_000_000, 'the merge log keeps output above the old 1 MiB buffer')
+    assert.match(log, /merge failed tail/u)
+    assert.match(readFileSync(output, 'utf8'), /^exit_code=7$/m)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('composeSummary reports missing shards, drift, floors, and publish failures in the marker', () => {
   const dir = tempDir()
   try {
@@ -850,6 +897,43 @@ test('writeShardSummary records the preparation stage when a shard leaves no met
     assert.equal(meta.stage, 'install')
     assert.equal(meta.exitCode, null)
     assert.match(meta.reason, /install step failed/u)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a copy-step failure with no shard meta is recorded as stage copy and classified as infrastructure', () => {
+  const dir = tempDir()
+  try {
+    const home = join(dir, 'home')
+    const output = join(dir, 'github-output')
+    const summary = join(dir, 'summary.md')
+    writeFileSync(output, '')
+    writeFileSync(summary, '')
+    writeShardSummary({
+      environment: {
+        HOME: home,
+        GITHUB_RUN_ID: '23',
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: summary,
+        GITHUB_SHA: 'a'.repeat(40),
+        SHARD: '1',
+        SHARDS: '1',
+        DEADLINE: '2026-01-02T05:45:00.000Z',
+        STEP_OUTCOMES: JSON.stringify({ copy: { outcome: 'failure' }, node: { outcome: 'skipped' } }),
+      },
+      home,
+    })
+    const runDir = join(home, '.cache/dsh-cowork/mutation/nightly/23')
+    const meta = JSON.parse(readFileSync(join(runDir, 'meta-1.json'), 'utf8'))
+    assert.equal(meta.stage, 'copy')
+    assert.match(meta.reason, /copy step failed \(failure\)/u)
+    writeFileSync(join(runDir, 'merged.json'), '{"perFile":{}}\n')
+    const { log } = fakeGh(dir)
+    issueCommand({ environment: issueEnv(dir, runDir) })
+    const calls = readFileSync(log, 'utf8')
+    assert.match(calls, /\*\*Failure class:\*\* infrastructure/u)
+    assert.doesNotMatch(calls, /\*\*Failure class:\*\* gate fault/u)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -206,7 +206,7 @@ test('no workflow job calls repository scripts before its workspace has code', (
     /calls a repository script before workspace code/u,
     'a bootstrap step outside the whitelist must turn the guard red',
   )
-  const bootstrapWithoutScripts = workflow.replace('          git -C "$source" archive "$GITHUB_SHA" scripts | tar -x -C "$workspace"', '          git -C "$source" archive "$GITHUB_SHA" docs | tar -x -C "$workspace"')
+  const bootstrapWithoutScripts = workflow.replace('          git -C "$source" archive "$GITHUB_SHA" scripts tools | tar -x -C "$workspace"', '          git -C "$source" archive "$GITHUB_SHA" docs | tar -x -C "$workspace"')
   assert.throws(
     () => assertNoScriptBeforeWorkspace(bootstrapWithoutScripts),
     /calls a repository script before workspace code/u,
@@ -308,9 +308,11 @@ test('the mutation bootstrap copies the run commit scripts from LOCAL_REPO into 
     const workspace = join(tmp, 'workspace')
     const home = join(tmp, 'home')
     mkdirSync(join(repo, 'scripts/ci'), { recursive: true })
+    mkdirSync(join(repo, 'tools'), { recursive: true })
     mkdirSync(workspace)
     mkdirSync(home)
     writeFileSync(join(repo, 'scripts/ci/mutation-nightly.mjs'), 'console.log("run commit")\n')
+    writeFileSync(join(repo, 'tools/placeholder.txt'), 'tools payload\n')
     const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' }
     const git = (args) => {
       const result = spawnSync('git', ['-C', repo, '-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'core.hooksPath=/dev/null', ...args], { encoding: 'utf8', env: gitEnv })
@@ -330,6 +332,50 @@ test('the mutation bootstrap copies the run commit scripts from LOCAL_REPO into 
     }, workspace)
     assert.equal(result.status, 0, result.stderr)
     assert.equal(readFileSync(join(workspace, 'scripts/ci/mutation-nightly.mjs'), 'utf8'), 'console.log("run commit")\n')
+  } finally {
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+})
+
+test('every mutation job bootstrap extracts the directories its imported modules need', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cowork-mutation-imports-'))
+  try {
+    const repo = join(tmp, 'repo')
+    mkdirSync(repo)
+    cpSync(join(root, 'scripts'), join(repo, 'scripts'), { recursive: true })
+    cpSync(join(root, 'tools'), join(repo, 'tools'), { recursive: true })
+    const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' }
+    const git = (args) => {
+      const result = spawnSync('git', ['-C', repo, '-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'core.hooksPath=/dev/null', ...args], { encoding: 'utf8', env: gitEnv })
+      assert.equal(result.status, 0, result.stderr)
+      return String(result.stdout).trim()
+    }
+    git(['init', '-q', '-b', 'main'])
+    git(['add', '.'])
+    git(['commit', '-qm', 'run commit'])
+    const sha = git(['rev-parse', 'HEAD'])
+    for (const job of ['plan', 'shards', 'collect']) {
+      const workspace = join(tmp, `workspace-${job}`)
+      const home = join(tmp, `home-${job}`)
+      mkdirSync(workspace)
+      mkdirSync(home)
+      const checked = runStep(workflow, jobBlock(workflow, job), 'Checkout run scripts', {
+        HOME: home,
+        GITHUB_WORKSPACE: workspace,
+        GITHUB_SHA: sha,
+        LOCAL_REPO: repo,
+        PEER_HOST: 'macbook',
+      }, workspace)
+      assert.equal(checked.status, 0, `${job} bootstrap failed: ${checked.stderr}`)
+      assert.deepEqual(readdirSync(workspace).sort(), ['scripts', 'tools'], `${job} bootstrap must place only the extracted directories in the workspace`)
+      const script = "Promise.all([import('./scripts/ci/mutation-nightly.mjs'), import('./scripts/lanes/mutation-cache.mjs')]).catch((error) => { console.error(error); process.exit(1) })"
+      const loaded = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+        cwd: workspace,
+        encoding: 'utf8',
+        env: { ...process.env, HOME: home },
+      })
+      assert.equal(loaded.status, 0, `${job} bootstrap modules must import without node_modules: ${loaded.stderr}`)
+    }
   } finally {
     rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }

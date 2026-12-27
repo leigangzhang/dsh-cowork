@@ -575,13 +575,26 @@ function shardLedgerFiles(runDir) {
     .map((name) => join(runDir, name))
 }
 
+/**
+ * Child-output cap for logged commands. Node's 1 MiB default is below a full
+ * mutation merge report, so 16 MiB gives the report room while keeping a
+ * runaway child bounded; overflow is logged as a failed command.
+ */
+const MAX_LOGGED_OUTPUT_BYTES = 16 * 1024 * 1024
+
 /** Run one child, capture its output to a runner log, and return the code and signal. */
 function captureLoggedCommand({ environment, command, args, cwd, logName, spawn = spawnSync, spawnOptions = {} } = {}) {
   const logPath = join(runnerTempOf(environment), logName)
-  const result = spawn(command, args, { cwd, env: environment, encoding: 'utf8', ...spawnOptions })
-  if (result.error !== undefined) throw result.error
+  const result = spawn(command, args, { cwd, env: environment, encoding: 'utf8', maxBuffer: MAX_LOGGED_OUTPUT_BYTES, ...spawnOptions })
   const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
   mkdirSync(dirname(logPath), { recursive: true })
+  if (result.error !== undefined) {
+    if (result.error.code !== 'ENOBUFS') throw result.error
+    const notice = `\n[mutation-nightly] child output exceeded the ${String(MAX_LOGGED_OUTPUT_BYTES)}-byte buffer; captured output was truncated\n`
+    const logged = `${output}${notice}`
+    writeFileSync(logPath, logged, 'utf8')
+    return { output: logged, code: 1, signal: result.signal ?? null }
+  }
   writeFileSync(logPath, output, 'utf8')
   const code = typeof result.status === 'number' ? result.status : 1
   return { output, code, signal: result.signal ?? null }

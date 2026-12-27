@@ -16,6 +16,9 @@ import { hashParts } from './cache.mjs'
 /** The plan format; bump when the stored shape changes. */
 export const PLAN_FORMAT = 1
 
+/** Missing-mutant details shown before the rest is summarized by count. */
+const MISSING_MUTANT_DETAIL_LIMIT = 5
+
 /**
  * Attach the occurrence ordinal to every mutant: the zero-based index among
  * mutants of the same file with the same fingerprint.
@@ -309,8 +312,23 @@ function shardLedgerIndexProblems({ index, expected, indices }) {
 function mergedCoverageProblems({ plan, rows }) {
   const problems = []
   const planKeys = new Set((plan.mutants ?? []).map(identityKey))
+  const missing = []
+  const missingByFile = new Map()
   for (const mutant of plan.mutants ?? []) {
-    if (!rows.has(identityKey(mutant))) problems.push(`${mutant.file}: planned mutant ${identityKey(mutant)} is missing from the merged shards`)
+    if (rows.has(identityKey(mutant))) continue
+    missing.push(mutant)
+    const file = String(mutant.file ?? '(unknown file)')
+    missingByFile.set(file, (missingByFile.get(file) ?? 0) + 1)
+  }
+  if (missing.length > 0) {
+    const perFile = [...missingByFile.entries()].map(([file, count]) => `${file}: ${String(count)}`).join(', ')
+    problems.push(`${String(missing.length)} planned mutant(s) are missing from the merged shards (${perFile})`)
+    for (const mutant of missing.slice(0, MISSING_MUTANT_DETAIL_LIMIT)) {
+      problems.push(`${mutant.file}: planned mutant ${identityKey(mutant)} is missing from the merged shards`)
+    }
+    if (missing.length > MISSING_MUTANT_DETAIL_LIMIT) {
+      problems.push(`${String(missing.length - MISSING_MUTANT_DETAIL_LIMIT)} more missing planned mutant(s) omitted`)
+    }
   }
   for (const key of rows.keys()) if (!planKeys.has(key)) problems.push(`${key}: a shard ledger has a mutant outside the plan`)
   return problems

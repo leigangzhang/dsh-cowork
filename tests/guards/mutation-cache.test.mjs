@@ -305,6 +305,57 @@ test('mergeShardLedgers accepts a partition and rejects missing, partial, duplic
   assert.ok(shards.mergeShardLedgers({ plan, ledgers: [broken, ledgers[1]] }).problems.some((problem) => problem.includes('no valid shard index')))
 })
 
+test('mergeShardLedgers summarizes missing mutants by file and bounds detail while still failing', () => {
+  const many = shards.assignOrdinals(Array.from({ length: 60 }, (_, index) => ({
+    file: 'src/a.ts',
+    operator: 'logical',
+    fingerprint: `f${String(index)}`,
+    line: index + 1,
+    column: 1,
+  })))
+  const planMany = shards.buildShardPlan({ mutants: many, shards: 6, scope: { files: ['src/**'] }, sha: 'sha', previousLedger: null, now: new Date(0) })
+  const rowsMany = many.map((mutant) => ({ ...mutant, status: 'killed', durationMs: 1, tests: [] }))
+  const ledgersMany = planMany.shards.map((shard) => ({
+    runId: `run-${String(shard.index)}`,
+    complete: true,
+    durationMs: 1,
+    shard: { index: shard.index, total: 6 },
+    mutants: rowsMany.filter((row) => shard.mutants.some((entry) => shards.identityKey(entry) === shards.identityKey(row))),
+  }))
+  const missingShards = shards.mergeShardLedgers({ plan: planMany, ledgers: [ledgersMany[0]] })
+  assert.ok(missingShards.problems.length > 0)
+  assert.ok(missingShards.problems.length <= 20, `problem lines must stay bounded: ${String(missingShards.problems.length)}`)
+  assert.ok(missingShards.problems.some((problem) => problem.includes('50 planned mutant(s) are missing from the merged shards (src/a.ts: 50)')))
+  assert.equal(missingShards.problems.filter((problem) => problem.includes('are missing from the merged shards (')).length, 1)
+  assert.equal(missingShards.problems.filter((problem) => /: planned mutant .* is missing from the merged shards$/u.test(problem)).length, 5)
+  assert.ok(missingShards.problems.some((problem) => problem.includes('45 more missing planned mutant(s) omitted')))
+
+  const four = shards.assignOrdinals(Array.from({ length: 4 }, (_, index) => ({
+    file: 'src/a.ts',
+    operator: 'logical',
+    fingerprint: `f${String(index)}`,
+    line: index + 1,
+    column: 1,
+  })))
+  const planFour = shards.buildShardPlan({ mutants: four, shards: 2, scope: { files: ['src/**'] }, sha: 'sha', previousLedger: null, now: new Date(0) })
+  const rowsFour = four.map((mutant) => ({ ...mutant, status: 'killed', durationMs: 1, tests: [] }))
+  const ledgersFour = planFour.shards.map((shard) => ({
+    runId: `run-${String(shard.index)}`,
+    complete: true,
+    durationMs: 1,
+    shard: { index: shard.index, total: 2 },
+    mutants: rowsFour.filter((row) => shard.mutants.some((entry) => shards.identityKey(entry) === shards.identityKey(row))),
+  }))
+  const dropped = ledgersFour[0].mutants[0]
+  const oneMissing = shards.mergeShardLedgers({
+    plan: planFour,
+    ledgers: [{ ...ledgersFour[0], mutants: ledgersFour[0].mutants.slice(1) }, ledgersFour[1]],
+  })
+  assert.ok(oneMissing.problems.some((problem) => problem.includes('1 planned mutant(s) are missing from the merged shards (src/a.ts: 1)')))
+  assert.ok(oneMissing.problems.some((problem) => problem.includes(dropped.file) && problem.includes('is missing from the merged shards')))
+  assert.ok(!oneMissing.problems.some((problem) => problem.includes('omitted')))
+})
+
 test('the timeout scaler follows recent non-timeout samples with a bounded factor', () => {
   const scaler = engine.createTimeoutScaler({ window: 4, minSamples: 2, maxFactor: 3 })
   assert.equal(scaler.factor(), 1)
