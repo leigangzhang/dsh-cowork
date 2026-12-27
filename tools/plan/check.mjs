@@ -197,7 +197,7 @@ function pathEntryFromString(text) {
   return { valid: true, key: `s:${text}`, text, matchPath: text, display: text }
 }
 
-function pathEntryFromBytes(bytes) {
+export function pathEntryFromBytes(bytes) {
   const hex = bytes.toString('hex')
   let valid = true
   let text
@@ -954,7 +954,7 @@ function collectReferenceTestPaths(skillFiles, snapshot) {
   return paths
 }
 
-function attachReferenceFacts(root, commit, input) {
+export function attachReferenceFacts(root, commit, input) {
   const sources = loadHeadReferenceSources(root, commit)
   const paths = collectReferenceTestPaths(sources.skillFiles, input.headSnapshot)
   input.skillFiles = sources.skillFiles

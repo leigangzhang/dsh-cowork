@@ -106,8 +106,7 @@ function commitSnapshot(repo) {
   git(['commit', '-q', '-m', 'finish snapshot'], repo)
 }
 
-function initRepo(root, snapshot, bytes = null) {
-  const repo = join(root, 'repo')
+function initRepoAt(repo, snapshot, bytes = null) {
   mkdirSync(repo)
   git(['init', '-q', '-b', 'main'], repo)
   writeRepoFile(repo, '.gitignore', 'ignored.txt\n')
@@ -121,6 +120,12 @@ function initRepo(root, snapshot, bytes = null) {
   }
   const baseSha = git(['rev-parse', 'HEAD'], repo).stdout.trim()
   git(['update-ref', 'refs/remotes/origin/plan/PT-tooling', baseSha], repo)
+  return baseSha
+}
+
+function initRepo(root, snapshot, bytes = null) {
+  const repo = join(root, 'repo')
+  const baseSha = initRepoAt(repo, snapshot, bytes)
   return { repo, baseSha }
 }
 
@@ -671,5 +676,293 @@ test('finish: works from a subdirectory and with hook GIT_DIR/GIT_INDEX_FILE/GIT
     assert.equal(result.code, 0, result.stderr + result.stdout)
     const snapshot = JSON.parse(readFileSync(join(repo, SNAPSHOT_PATH), 'utf8'))
     assert.ok(snapshot.tasks[0].finish !== null)
+  })
+})
+
+test('finish: writes only to a repository whose path ends with spaces, starts with a space, contains a newline or Chinese', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pt6d-finish-paths-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  for (const name of ['sibling ', ' lead', 'a\nb', '中文 目录 ']) {
+    const repo = join(root, name)
+    initRepoAt(repo, makeSnapshot([makeTask('PT-1')]))
+    startTask(repo, 'task/PT-1-work')
+    const twinName = name.trim()
+    const twin = twinName === name ? null : join(root, twinName)
+    if (twin !== null) {
+      initRepoAt(twin, makeSnapshot([makeTask('PT-1')]))
+      startTask(twin, 'task/PT-1-work')
+    }
+    const twinBefore = twin === null ? null : readFileSync(join(twin, SNAPSHOT_PATH), 'utf8')
+    const result = await invoke(repo, ['--finish', 'PT-1', '--by', 'session', '--write', '--json'])
+    assert.equal(result.code, 0, `${JSON.stringify(name)}: ${result.stderr}${result.stdout}`)
+    const snapshot = JSON.parse(readFileSync(join(repo, SNAPSHOT_PATH), 'utf8'))
+    assert.ok(snapshot.tasks[0].finish !== null, JSON.stringify(name))
+    if (twin !== null) {
+      assert.equal(readFileSync(join(twin, SNAPSHOT_PATH), 'utf8'), twinBefore, JSON.stringify(name))
+      assert.equal(JSON.parse(readFileSync(join(twin, SNAPSHOT_PATH), 'utf8')).tasks[0].finish, null)
+    }
+  }
+})
+
+test('finish: switching branch before any git call never writes to the wrong branch', async (t) => {
+  await withGitRepo(t, makeSnapshot([makeTask('PT-1')]), async ({ repo, baseSha }) => {
+    startTask(repo, 'task/PT-1-work')
+    const original = readFileSync(join(repo, SNAPSHOT_PATH), 'utf8')
+    const shimDir = mkdtempSync(join(tmpdir(), 'pt6d-finish-git-'))
+    t.after(() => rmSync(shimDir, { recursive: true, force: true }))
+    const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8', env: GIT_ENV }).stdout.trim()
+    assert.ok(realGit.startsWith('/'), realGit)
+    const counter = join(shimDir, 'count')
+    const shim = join(shimDir, 'git')
+    writeFileSync(shim, `#!/bin/sh
+n=$(cat "$WRAP_COUNTER" 2>/dev/null || echo 0)
+n=$((n + 1))
+echo "$n" > "$WRAP_COUNTER"
+if [ "$n" -eq "$WRAP_K" ]; then
+  "$WRAP_REAL_GIT" -C "$WRAP_REPO" checkout -q -B task/PT-1-other "$WRAP_BASE" >/dev/null 2>&1
+fi
+exec "$WRAP_REAL_GIT" "$@"
+`)
+    chmodSync(shim, 0o755)
+    const env = {
+      PATH: `${shimDir}:${GIT_ENV.PATH}`,
+      WRAP_COUNTER: counter,
+      WRAP_REAL_GIT: realGit,
+      WRAP_REPO: repo,
+      WRAP_BASE: baseSha,
+    }
+    let covered = 0
+    for (let k = 1; k <= 80; k += 1) {
+      git(['checkout', '-q', 'task/PT-1-work'], repo)
+      if (existsSync(join(repo, 'late.txt'))) rmSync(join(repo, 'late.txt'))
+      writeFileSync(join(repo, SNAPSHOT_PATH), original)
+      git(['reset', '--hard', '-q', 'HEAD'], repo)
+      writeFileSync(counter, '0')
+      const result = await invoke(repo, ['--finish', 'PT-1', '--by', 'session', '--write', '--json'], {
+        ...env, WRAP_K: String(k),
+      })
+      const calls = Number(readFileSync(counter, 'utf8'))
+      if (calls < k) break
+      covered = k
+      assert.equal(result.code, 1, `k=${k}: ${result.stdout}`)
+      assert.equal(readFileSync(join(repo, SNAPSHOT_PATH), 'utf8'), original, `k=${k}`)
+      assert.equal(git(['rev-parse', '--abbrev-ref', 'HEAD'], repo).stdout.trim(), 'task/PT-1-other')
+      const other = JSON.parse(readFileSync(join(repo, SNAPSHOT_PATH), 'utf8'))
+      assert.equal(other.tasks[0].finish, null, `k=${k}`)
+    }
+    assert.ok(covered >= 10, `covered ${covered}`)
+  })
+})
+
+function writeManualFinish(repo, taskKey) {
+  const path = join(repo, SNAPSHOT_PATH)
+  const snapshot = JSON.parse(readFileSync(path, 'utf8'))
+  const task = snapshot.tasks.find((entry) => entry.key === taskKey)
+  if (task === undefined || task.finish !== null) return false
+  const headSha = git(['rev-parse', 'HEAD'], repo).stdout.trim()
+  const fields = { at: AT, by: 'session', headSha }
+  task.finish = { ...fields, checksum: finishChecksum('PT', taskKey, fields) }
+  writeFileSync(path, `${JSON.stringify(snapshot, null, 2)}\n`)
+  return true
+}
+
+function commitParitySnapshot(repo, meta, taskKey, preOk) {
+  if (preOk) {
+    commitSnapshot(repo)
+    return
+  }
+  if (meta.writeFinish !== false && writeManualFinish(repo, taskKey)) commitSnapshot(repo)
+}
+
+function runParityCheck(repo, meta) {
+  const headBranch = git(['rev-parse', '--abbrev-ref', 'HEAD'], repo).stdout.trim()
+  const baseBranch = meta.baseBranch ?? 'plan/PT-tooling'
+  const baseRef = meta.baseRef ?? 'refs/remotes/origin/plan/PT-tooling'
+  return spawnSync(process.execPath, [join(ROOT, 'tools/plan/check.mjs'), '--root', repo, '--base', baseRef, '--head', 'HEAD', '--json'], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: {
+      ...GIT_ENV, GITHUB_EVENT_NAME: 'pull_request', [HEAD_REF_ENV]: headBranch, [BASE_REF_ENV]: baseBranch,
+    },
+    timeout: 60_000,
+  })
+}
+
+function assertParityResult(name, expected, finish, preOk, check) {
+  assert.ok(check.status === 0 || check.status === 1, `${name}: ${check.stderr}`)
+  const payload = JSON.parse(check.stdout)
+  const prePayload = parse(finish)
+  const checkOk = check.status === 0
+  assert.equal(preOk, checkOk, `${name}: finish ${finish.code} vs check ${check.status}\n${finish.stderr}${finish.stdout}\n${check.stderr}${check.stdout}`)
+  assert.equal(checkOk, expected.ok, `${name}: ${check.stdout}`)
+  if (expected.rule !== undefined) assert.ok(payload.errors.some((entry) => entry.rule === expected.rule), `${name}: ${check.stdout}`)
+  if (expected.preCode !== undefined) assert.ok(prePayload.errors.some((entry) => entry.code === expected.preCode), `${name}: ${finish.stdout}`)
+}
+
+async function parityCase(t, name, snapshot, prepare, expected, options = {}) {
+  await withGitRepo(t, snapshot, async ({ repo, baseSha }) => {
+    const meta = await prepare(repo, baseSha)
+    const taskKey = meta.taskKey ?? 'PT-1'
+    const finish = await invoke(repo, ['--finish', taskKey, '--by', 'session', '--write', '--json'])
+    const preOk = finish.code === 0
+    commitParitySnapshot(repo, meta, taskKey, preOk)
+    const check = runParityCheck(repo, meta)
+    assertParityResult(name, expected, finish, preOk, check)
+  }, options.bytes ?? null)
+}
+
+test('finish: precheck parity with check.mjs for a good change and rules 6, 10, 11-21', async (t) => {
+  await parityCase(t, 'good', makeSnapshot([makeTask('PT-1')]), async (repo) => {
+    startTask(repo, 'task/PT-1-work')
+    return {}
+  }, { ok: true })
+
+  await parityCase(t, 'rule6', makeSnapshot([makeTask('PT-1')]), async (repo, baseSha) => {
+    startTask(repo, 'task/PT-1-work')
+    git(['update-ref', 'refs/remotes/origin/plan/ZZ-tooling', baseSha], repo)
+    git(['update-ref', '-d', 'refs/remotes/origin/plan/PT-tooling'], repo)
+    return { baseBranch: 'plan/ZZ-tooling', baseRef: 'refs/remotes/origin/plan/ZZ-tooling' }
+  }, { ok: false, rule: 6, preCode: 'finish_plan_ref' })
+
+  await parityCase(t, 'rule10', makeSnapshot([makeTask('PT-1')]), async (repo) => {
+    startTask(repo, 'task/PT-1-work')
+    writeRepoFile(repo, '.plan/AG.lock.json', '{"schemaVersion":1}\n')
+    commitAll(repo, 'other snapshot')
+    return {}
+  }, { ok: false, rule: 10 })
+
+  await parityCase(t, 'rule11', makeSnapshot([makeTask('PT-1')]), async (repo) => {
+    startTask(repo, 'task/PT-2-work')
+    return { taskKey: 'PT-2', writeFinish: false }
+  }, { ok: false, rule: 11 })
+
+  await parityCase(t, 'rule12', makeSnapshot([makeTask('PT-1')]), async (repo) => {
+    startTask(repo, 'task/PT-1-work')
+    writeSnapshot(repo, makeSnapshot([makeTask('PT-1')]))
+    commitSnapshot(repo)
+    return {}
+  }, { ok: false, rule: 12 }, { bytes: '{bad' })
+
+  await parityCase(t, 'rule13', makeSnapshot([makeTask('PT-1')]), async (repo) => {
+    startTask(repo, 'task/PT-1-work')
+    writeSnapshot(repo, makeSnapshot([makeTask('PT-1', { title: 'Tampered' })]))
+    commitSnapshot(repo)
+    return {}
+  }, { ok: false, rule: 13, preCode: 'finish_snapshot_diff' })
+
+  await parityCase(t, 'rule14', makeSnapshot([makeTask('PT-1', { finish: finishFor('PT-1') })]), async (repo) => {
+    startTask(repo, 'task/PT-1-work')
+    return { writeFinish: false }
+  }, { ok: false, rule: 14, preCode: 'finish_base_already_finished' })
+
+  await parityCase(t, 'rule15', makeSnapshot([makeTask('PT-1')]), async (repo) => {
+    startTask(repo, 'task/PT-1-work', 'root.txt')
+    return {}
+  }, { ok: false, rule: 15, preCode: 'finish_rule_15' })
+
+  await parityCase(t, 'rule16', makeSnapshot([makeTask('PT-1', { scope: ['tools/'], sensitivity: 'low' })]), async (repo) => {
+    startTask(repo, 'task/PT-1-work', 'tools/example.txt')
+    return {}
+  }, { ok: false, rule: 16, preCode: 'finish_rule_16' })
+
+  await parityCase(t, 'rule17', makeSnapshot([makeTask('PT-1', { acceptance: ['done', 'npm run missing'] })]), async (repo) => {
+    startTask(repo, 'task/PT-1-work')
+    return {}
+  }, { ok: false, rule: 17 })
+
+  await parityCase(t, 'rule18', makeSnapshot([makeTask('PT-1', { scope: ['.agents/', 'src/'], sensitivity: 'high', approval: APPROVED })]), async (repo) => {
+    startTask(repo, 'task/PT-1-work')
+    writeRepoFile(repo, '.agents/skills/demo/SKILL.md', '# Demo\nRun `npm run missing`.\n')
+    commitAll(repo, 'skill')
+    return {}
+  }, { ok: false, rule: 18 })
+
+  await parityCase(t, 'rule19', makeSnapshot([makeTask('PT-1', { dimension: 'feature' })]), async (repo) => {
+    startTask(repo, 'task/PT-1-work')
+    return {}
+  }, { ok: false, rule: 19 })
+
+  await parityCase(t, 'rule20', makeSnapshot([makeTask('PT-1', { dimension: 'naming' })]), async (repo) => {
+    git(['checkout', '-q', '-b', 'task/PT-1-work'], repo)
+    writeRepoFile(repo, 'src/base.txt', 'base\nbase\n')
+    commitAll(repo, 'naming change')
+    return {}
+  }, { ok: false, rule: 20 })
+
+  await parityCase(t, 'rule21', makeSnapshot([makeTask('PT-1')]), async (repo, baseSha) => {
+    startTask(repo, 'task/PT-1-work')
+    const finalTree = git(['rev-parse', 'HEAD^{tree}'], repo).stdout.trim()
+    const listed = spawnSync('git', ['ls-tree', '-z', baseSha], { cwd: repo, encoding: 'buffer', env: GIT_ENV })
+    assert.equal(listed.status, 0)
+    const entries = listed.stdout.toString('latin1').split('\0').filter(Boolean).map((line) => {
+      const tab = line.indexOf('\t')
+      const [mode, type, oid] = line.slice(0, tab).split(' ')
+      return [mode, type, oid, Buffer.from(line.slice(tab + 1), 'latin1')]
+    })
+    const badName = Buffer.concat([Buffer.from('bad-'), Buffer.from([0xff]), Buffer.from('.txt')])
+    const blob = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: 'bad\n', encoding: 'utf8', env: GIT_ENV })
+    assert.equal(blob.status, 0)
+    const input = Buffer.concat([...entries, ['100644', 'blob', blob.stdout.trim(), badName]].flatMap(([mode, type, oid, name]) => [
+      Buffer.from(`${mode} ${type} ${oid}\t`), name, Buffer.from([0]),
+    ]))
+    const badTree = spawnSync('git', ['mktree', '-z'], { cwd: repo, input, encoding: 'utf8', env: GIT_ENV })
+    assert.equal(badTree.status, 0, badTree.stderr)
+    const badBase = git(['commit-tree', badTree.stdout.trim(), '-p', baseSha, '-m', 'invalid path base'], repo).stdout.trim()
+    git(['update-ref', 'refs/remotes/origin/plan/PT-tooling', badBase], repo)
+    const head = git(['commit-tree', finalTree, '-p', badBase, '-m', 'remove invalid path'], repo).stdout.trim()
+    git(['update-ref', 'refs/heads/task/PT-1-work', head], repo)
+    git(['reset', '--hard', '-q', 'HEAD'], repo)
+    return {}
+  }, { ok: false, rule: 21 })
+})
+
+test('finish: compares snapshot bytes with HEAD even when a clean filter hides worktree changes', async (t) => {
+  await withGitRepo(t, makeSnapshot([makeTask('PT-1')]), async ({ repo, root }) => {
+    startTask(repo, 'task/PT-1-work')
+    const path = join(repo, SNAPSHOT_PATH)
+    const original = readFileSync(path, 'utf8')
+    const originalCopy = join(root, 'original-snapshot.txt')
+    writeFileSync(originalCopy, original)
+    git(['config', 'filter.hide.clean', `cat ${originalCopy}`], repo)
+    writeRepoFile(repo, '.git/info/attributes', '.plan/PT.lock.json filter=hide\n')
+    const modified = original.replace('"title": "Finish plan"', '"title": "Finish plam"')
+    assert.equal(modified.length, original.length)
+    assert.notEqual(modified, original)
+    writeFileSync(path, modified)
+    assert.equal(git(['status', '--porcelain'], repo).stdout, '')
+    const result = await invoke(repo, ['--finish', 'PT-1', '--by', 'session', '--write', '--json'])
+    assert.equal(result.code, 1, result.stdout)
+    const issue = parse(result).errors.find((item) => item.code === 'finish_snapshot_uncommitted')
+    assert.ok(issue)
+    assert.match(issue.message, /HEAD 提交不一致/u)
+    assert.equal(readFileSync(path, 'utf8'), modified)
+  })
+})
+
+test('finish: rejects a git root that is not an ancestor of the current directory', async (t) => {
+  await withGitRepo(t, makeSnapshot([makeTask('PT-1')]), async ({ repo, root }) => {
+    startTask(repo, 'task/PT-1-work')
+    const outside = join(root, 'outside')
+    mkdirSync(outside)
+    const shimDir = mkdtempSync(join(tmpdir(), 'pt6d-finish-root-'))
+    t.after(() => rmSync(shimDir, { recursive: true, force: true }))
+    const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8', env: GIT_ENV }).stdout.trim()
+    const shim = join(shimDir, 'git')
+    writeFileSync(shim, `#!/bin/sh
+case " $* " in
+  *" rev-parse --show-toplevel "*) printf '%s\\n' "$WRAP_OUTSIDE"; exit 0 ;;
+esac
+exec "$WRAP_REAL_GIT" "$@"
+`)
+    chmodSync(shim, 0o755)
+    const before = readFileSync(join(repo, SNAPSHOT_PATH), 'utf8')
+    const result = await invoke(repo, ['--finish', 'PT-1', '--by', 'session', '--write', '--json'], {
+      PATH: `${shimDir}:${GIT_ENV.PATH}`, WRAP_OUTSIDE: outside, WRAP_REAL_GIT: realGit,
+    })
+    assert.equal(result.code, 1, result.stdout)
+    const issue = parse(result).errors.find((item) => item.code === 'finish_git_root')
+    assert.ok(issue)
+    assert.match(issue.message, /不是当前目录的上级/u)
+    assert.equal(readFileSync(join(repo, SNAPSHOT_PATH), 'utf8'), before)
   })
 })
