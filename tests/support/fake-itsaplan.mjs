@@ -203,7 +203,11 @@ function routeList(state, query) {
 function routeIssue(state, rawId) {
   const issue = findIssue(state, rawId)
   if (issue === null) return { status: 404, body: { error: 'Issue not found' } }
-  return { status: 200, body: clone(issue) }
+  const detail = clone(issue)
+  if (detail.initiative === undefined) {
+    detail.initiative = detail.initiativeId == null ? null : { id: detail.initiativeId, title: 'Initiative', status: 'active' }
+  }
+  return { status: 200, body: detail }
 }
 function routeFeed(state, rawId, query) {
   const issue = findIssue(state, rawId)

@@ -1,10 +1,5 @@
-/**
- * Minimal read-only HTTP client for ItsaPlan.
- *
- * The API key is read only from ITSAPLAN_API_KEY and sent only in x-api-key.
- * Redirects are never followed, responses are bounded, and errors never include
- * the key or response bodies.
- */
+// Minimal read-only ItsaPlan client: key from ITSAPLAN_API_KEY only, sent only
+// as x-api-key; no redirects; bounded responses; errors never include the key.
 const DEFAULT_URL = 'http://localhost:3010/'
 const DEFAULT_TIMEOUT_MS = 15_000
 const MAX_RESPONSE_BYTES = 20 * 1024 * 1024
@@ -334,21 +329,7 @@ async function listFeed(issueId, context) {
   return items
 }
 
-/**
- * Build one client. Options are injectable for tests; environment variables
- * `ITSAPLAN_URL` and `ITSAPLAN_API_KEY` are read once here.
- *
- * @param {{
- *   env?: Record<string, string | undefined>,
- *   fetchImpl?: typeof fetch,
- *   sleep?: (ms: number) => Promise<void>,
- *   now?: () => Date,
- *   timeoutMs?: number,
- *   maxResponseBytes?: number,
- *   issuePageSize?: number,
- *   feedPageSize?: number,
- * }} [options]
- */
+/** Build one client; options are injectable for tests, env is read once. */
 export function createItsaPlanClient(options = {}) {
   const env = options.env ?? process.env
   const context = {

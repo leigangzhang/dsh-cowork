@@ -16,7 +16,7 @@ import {
 } from '../../tools/itsaplan/export.mjs'
 import { parseSnapshotArgs } from '../../tools/plan/snapshot-args.mjs'
 import { planTaskConflicts, issueToSnapshotTask } from '../../tools/itsaplan/task.mjs'
-import { finishChecksum, validateSnapshot } from '../../tools/plan/snapshot.mjs'
+import { finishChecksum, snapshotChecksum, validateSnapshot } from '../../tools/plan/snapshot.mjs'
 import { runCli } from '../../tools/plan/cli.mjs'
 
 const MAPPING = JSON.parse(readFileSync(new URL('../../tools/itsaplan/mapping.json', import.meta.url), 'utf8'))
@@ -194,7 +194,6 @@ test('client: validates URL and API key rules without echoing the key', async ()
   await httpsClient.getInitiative(2)
   assert.equal(seen.url, 'https://itsaplan.example/initiatives/2')
 })
-
 test('client: errors never contain the key for success, 4xx, 5xx, bad JSON, network and disconnect', async () => {
   const key = 'fake-secret-4d9e0a7b2c1f'
   const server = await createFakeItsaPlan({
@@ -242,7 +241,6 @@ test('client: errors never contain the key for success, 4xx, 5xx, bad JSON, netw
     return true
   })
 })
-
 test('client: retries GET only, honors bounded Retry-After, timeouts, redirects and response cap', async () => {
   const key = 'fake-retry-key-77aa'
   const server = await createFakeItsaPlan({
@@ -328,7 +326,6 @@ test('client: retries GET only, honors bounded Retry-After, timeouts, redirects 
     await target.close()
   }
 })
-
 test('client: paginates issues and feed fully and rejects stuck cursors', async () => {
   const issues = [1, 2, 3].map((id) => taskIssue(id, `PT-${String(id)}`))
   const activity = issues.flatMap((issue) => feedFor(issue))
@@ -389,7 +386,6 @@ test('client: paginates issues and feed fully and rejects stuck cursors', async 
   await rejectsCode(stuckFeed.getIssueFeed(1), 'pagination_cursor')
   assert.equal(feedCalls, 2)
 })
-
 test('snapshot: preview, write, stable no-change, ordering and plan approval', async () => {
   const first = taskIssue(1, 'PT-1')
   const second = taskIssue(2, 'PT-2', {
@@ -442,7 +438,6 @@ test('snapshot: preview, write, stable no-change, ordering and plan approval', a
   assert.equal(againJson.changed, false)
   assert.equal(validateSnapshot(JSON.parse(written), { expectedKey: 'PT' }).ok, true)
 })
-
 test('snapshot: reports all block and key errors at once and never writes', async () => {
   const duplicateA = taskIssue(1, 'PT-1')
   const duplicateB = { ...taskIssue(2, 'PT-1'), identifier: 'DSHC-2' }
@@ -467,7 +462,6 @@ test('snapshot: reports all block and key errors at once and never writes', asyn
   assert.equal(existsSync(snapshotPath(root, 'PT')), false)
   assert.equal(existsSync(join(root, '.plan')), false)
 })
-
 test('snapshot: document approval rules, edit/version invalidation and tie by id', async () => {
   const base = { mapping: MAPPING, documentVersion: 3 }
   assert.equal(evaluateDocumentApproval([], base).status, 'none')
@@ -516,7 +510,6 @@ test('snapshot: document approval rules, edit/version invalidation and tie by id
   assert.equal(payload.snapshot.approval, null)
   assert.ok(payload.issues.some((item) => item.code === 'plan_approval' && item.message.includes('编辑')))
 })
-
 test('snapshot: task approval invalidated or unconfirmed becomes null with reasons and hints', async () => {
   const changed = taskIssue(1, 'PT-1', { title: 'Changed title' })
   const anonymous = taskIssue(2, 'PT-2')
@@ -541,7 +534,6 @@ test('snapshot: task approval invalidated or unconfirmed becomes null with reaso
   assert.ok(text.includes('可照抄：批准 ') || text.includes('批准 '))
   assert.equal(existsSync(snapshotPath(root, 'PT')), false)
 })
-
 test('snapshot: preserves Finish, rejects changed/missing finished task and handles archived tasks', async () => {
   const one = taskIssue(1, 'PT-1')
   const two = taskIssue(2, 'PT-2')
@@ -576,7 +568,49 @@ test('snapshot: preserves Finish, rejects changed/missing finished task and hand
   assert.ok(missing.stdout.includes('finished_task_missing'))
   assert.deepEqual(JSON.parse(readFileSync(target, 'utf8')), base)
 })
-
+test('snapshot: finished task preserves approval and Finish without re-evaluation', async () => {
+  const issue = taskIssue(1, 'PT-1')
+  const { root, run, server } = await world(test, boardState([issue]))
+  assert.equal((await run(['snapshot', 'PT', '--write'])).code, 0)
+  const target = snapshotPath(root, 'PT')
+  const base = JSON.parse(readFileSync(target, 'utf8'))
+  const finish = { at: T(4), by: 'session', headSha: 'b'.repeat(40) }
+  finish.checksum = finishChecksum('PT', 'PT-1', finish)
+  base.tasks[0].finish = finish
+  base.tasks[0].approval = { decision: 'approved', by: 'existing-approver', at: T(3), note: 'kept' }
+  base.checksum = snapshotChecksum(base)
+  writeFileSync(target, `${JSON.stringify(base, null, 2)}\n`)
+  const changedDescription = description(block()).replace('Human text', 'Edited human text')
+  server.state.issues[0].description = changedDescription
+  server.state.activity.push({
+    id: 999, issueId: 1, kind: 'activity', action: 'description', createdAt: T(3),
+    payload: { from: { value: issue.description }, to: { value: changedDescription } },
+  })
+  const result = await run(['snapshot', 'PT', '--json'])
+  assert.equal(result.code, 0, result.stderr + result.stdout)
+  const payload = JSON.parse(result.stdout)
+  assert.deepEqual(payload.snapshot.tasks[0].approval, base.tasks[0].approval)
+  assert.deepEqual(payload.snapshot.tasks[0].finish, finish)
+  assert.deepEqual(payload.approvalProblems, [])
+  assert.equal(payload.issues.some((item) => String(item.code).startsWith('task_approval_')), false)
+  assert.equal(payload.unchanged, true)
+  const preview = await run(['snapshot', 'PT'])
+  assert.equal(preview.code, 0, preview.stderr + preview.stdout)
+  assert.equal(preview.stdout.includes('重新批准'), false)
+})
+test('snapshot: rejects task detail initiative mismatch or missing', async () => {
+  const other = taskIssue(1, 'PT-1', { initiative: { id: 999, title: 'Other', status: 'active' } })
+  const missing = taskIssue(2, 'PT-2', { initiative: null })
+  const { root, run } = await world(test, boardState([other, missing]))
+  const result = await run(['snapshot', 'PT', '--write', '--json'])
+  assert.equal(result.code, 1)
+  const payload = JSON.parse(result.stdout)
+  const errors = payload.issues.filter((item) => item.code === 'task_initiative_mismatch')
+  assert.equal(errors.length, 2)
+  assert.ok(errors.some((item) => item.message.includes('DSHC-1')))
+  assert.ok(errors.some((item) => item.message.includes('DSHC-2')))
+  assert.equal(existsSync(snapshotPath(root, 'PT')), false)
+})
 test('snapshot: retries once when the board changes mid-read and fails if it keeps changing', async () => {
   const issue = taskIssue(1, 'PT-1')
   const { root, run, server } = await world(test, boardState([issue]))
@@ -604,7 +638,6 @@ test('snapshot: retries once when the board changes mid-read and fails if it kee
   assert.ok(unstable.stderr.includes('读取期间看板发生变化'))
   assert.equal(existsSync(snapshotPath(root, 'PT')), false)
 })
-
 test('snapshot: rejects missing mapping, missing key, auth/server failures and empty goal', async () => {
   const { root, run, server } = await world(test, boardState([taskIssue(1, 'PT-1')]))
   const unknown = await run(['snapshot', 'ZZ'])

@@ -1,10 +1,5 @@
-/**
- * Export one Plan snapshot from ItsaPlan.
- *
- * Reading is marker-checked and retried once when the board changes mid-read.
- * Structure comes only from board content; existing task Finishes are copied
- * verbatim and never created, changed, or deleted here.
- */
+// Export one Plan snapshot from ItsaPlan; reads are marker-checked and retried
+// once on board changes; existing task Finish values are copied verbatim.
 import {
   closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync,
   readFileSync, renameSync, unlinkSync, writeSync,
@@ -91,10 +86,21 @@ function compareIssueIds(left, right) {
   }
   return compareCodePoints(String(left.id), String(right.id))
 }
-function withoutFinish(task) {
+function withoutFinishAndApproval(task) {
   if (!isPlainObject(task)) return task
-  const { finish: _finish, ...rest } = task
+  const { finish: _finish, approval: _approval, ...rest } = task
   return rest
+}
+function cloneApproval(approval) {
+  return approval === null || approval === undefined ? null : structuredClone(approval)
+}
+function finishedTaskMap(existing) {
+  const finished = new Map()
+  if (!existing.exists || existing.snapshot === null) return finished
+  for (const task of existing.snapshot.tasks) {
+    if (task.finish !== null && task.finish !== undefined) finished.set(task.key, task)
+  }
+  return finished
 }
 function cloneFinish(finish) {
   return finish === null || finish === undefined ? null : structuredClone(finish)
@@ -177,17 +183,8 @@ function documentCommentProblem(comment, documentVersion) {
   return null
 }
 
-/**
- * Evaluate the Plan-level approval from PLAN document comments.
- *
- * Only top-level comments by the mapped approver whose first line is exactly
- * 批准 or 撤回批准 count; the latest one decides. Edited comments and comments
- * from another document version count as no approval, with a reason.
- *
- * @param {object[]} comments Document comments.
- * @param {{ mapping: object, documentVersion: number }} options Context.
- * @returns {{ status: string, approval: object | null, reason: string | null }}
- */
+// Only top-level comments by the mapped approver whose first line is exactly
+// 批准 or 撤回批准 count; edited/version-mismatched comments are not approval.
 export function evaluateDocumentApproval(comments, { mapping, documentVersion }) {
   const approverId = mapping.approverUserId
   const candidates = documentApprovalCandidates(comments, approverId)
@@ -257,7 +254,7 @@ function collectSummaryBuckets(summaries, mapping, plan) {
   }
   return { taskSummaries, otherSummaries }
 }
-function parseTaskEntries(taskSummaries, details, issues) {
+function parseTaskEntries(taskSummaries, details, issues, planInitiativeId) {
   const prepared = []
   for (const summary of taskSummaries) {
     const detail = details.get(String(summary.id))
@@ -268,6 +265,13 @@ function parseTaskEntries(taskSummaries, details, issues) {
         message: `issue ${label} 的详情不存在`,
       })
       continue
+    }
+    const actualInitiativeId = isPlainObject(detail.initiative) ? detail.initiative.id : null
+    if (actualInitiativeId !== planInitiativeId) {
+      issues.push({
+        severity: 'error', code: 'task_initiative_mismatch', path: '$',
+        message: `issue ${label} 的 initiative.id（${String(actualInitiativeId)}）不是 Plan 的 initiativeId ${String(planInitiativeId)}`,
+      })
     }
     const parsed = parsePlanTaskBlock(detail.description)
     if (!parsed.ok) {
@@ -320,14 +324,17 @@ function taskApprovalFor(entry, mapping, feedRecords, issues, approvalProblems) 
   }
   return result.approval ?? null
 }
-function convertPreparedTasks(prepared, mapping, feedMap, issues) {
+function convertPreparedTasks(prepared, mapping, feedMap, issues, existing) {
   const planEntries = planEntriesFromPrepared(prepared)
   issues.push(...planTaskConflicts(planEntries))
+  const finished = finishedTaskMap(existing)
   const tasks = []
   const approvalProblems = []
   for (const entry of prepared) {
     if (!entry.parsedOk) continue
-    const approval = taskApprovalFor(entry, mapping, feedMap.get(String(entry.detail.id)) ?? [], issues, approvalProblems)
+    const approval = finished.has(entry.key)
+      ? null
+      : taskApprovalFor(entry, mapping, feedMap.get(String(entry.detail.id)) ?? [], issues, approvalProblems)
     const converted = issueToSnapshotTask(entry.detail, {
       mapping,
       planTasks: planEntries,
@@ -349,10 +356,11 @@ function applyExistingSnapshot(tasks, existing, issues) {
       issues.push({ severity: 'error', code: 'finished_task_missing', path: '$', message: `已有 Finish 的 Task ${oldTask.key} 不在看板的 Task 列表中` })
       continue
     }
-    if (canonicalJson(withoutFinish(oldTask)) !== canonicalJson(withoutFinish(nextTask))) {
+    if (canonicalJson(withoutFinishAndApproval(oldTask)) !== canonicalJson(withoutFinishAndApproval(nextTask))) {
       issues.push({ severity: 'error', code: 'finished_task_changed', path: '$', message: `已有 Finish 的 Task ${oldTask.key} 在看板上的内容已变化，拒绝导出` })
       continue
     }
+    nextTask.approval = cloneApproval(oldTask.approval)
     nextTask.finish = cloneFinish(oldTask.finish)
   }
 }
@@ -441,9 +449,9 @@ function buildSnapshotForBoard({
       message: `已跳过 ${String(buckets.otherSummaries.length)} 个非 Task 类型 issue`,
     })
   }
-  const prepared = parseTaskEntries(buckets.taskSummaries, details, issues)
+  const prepared = parseTaskEntries(buckets.taskSummaries, details, issues, plan.initiativeId)
   reportDuplicateKeys(prepared, issues)
-  const { tasks, approvalProblems } = convertPreparedTasks(prepared, mapping, feeds, issues)
+  const { tasks, approvalProblems } = convertPreparedTasks(prepared, mapping, feeds, issues, existing)
   reportArchivedTasks(prepared, existing, issues)
   applyExistingSnapshot(tasks, existing, issues)
   tasks.sort((left, right) => compareTaskKeys(left.key, right.key))
@@ -571,15 +579,7 @@ const DEFAULT_ATOMIC_OPS = {
   unlink: unlinkSync,
 }
 
-/**
- * Atomically write text through a same-directory temporary file and rename.
- * The operations are injectable so tests can simulate a process killed after a
- * partial write without exposing a truncation window on the target path.
- *
- * @param {string} path Target path.
- * @param {string} text File content.
- * @param {object} [ops] File operation overrides.
- */
+// Atomic same-directory temp file + rename; ops are injectable for kill tests.
 export function writeSnapshotAtomicWith(path, text, ops = {}) {
   const fs = { ...DEFAULT_ATOMIC_OPS, ...ops }
   const directory = dirname(path)
@@ -652,14 +652,7 @@ function mappingFailureText(issues, io) {
   for (const found of issues) io.stderr.write(`dev:plan: ${formatIssue(found)}\n`)
 }
 
-/**
- * Run the `snapshot <KEY>` CLI command.
- *
- * @param {string} root Repository root.
- * @param {{ key: string, write: boolean, json: boolean }} parsed Arguments.
- * @param {object} io CLI streams and environment/clock.
- * @returns {Promise<number>} Exit code 0, 1, or 2.
- */
+// Run the `snapshot <KEY>` CLI command; returns exit code 0, 1, or 2.
 function prepareSnapshotContext(root, parsed, io) {
   const loaded = loadMapping()
   if (!loaded.ok) {
