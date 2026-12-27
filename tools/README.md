@@ -1,13 +1,13 @@
 # Tools index
 
-Files in `tools/` called, imported, or read by repository checks, gates, evidence scripts, or CI. Register each called tool with purpose and caller; tests and uncalled files are not registered. `index-coverage` verifies listed tools and paths exist.
+Files in `tools/` called, imported, or read by checks, gates, evidence scripts, or CI. Register each with purpose and caller; tests and uncalled files excluded. `index-coverage` verifies listed tools and paths exist.
 
 ## Conventions and gates
 
 | File | Responsibility | Called by |
 |---|---|---|
 | [check-invariants.mjs](check-invariants.mjs) | Executable conventions and project-gate runner. | `npm run check:repo-rules`, `npm run check:rules-self-test`; [clean-check.mjs](../scripts/lanes/clean-check.mjs) |
-| [doc-gate-engine.mjs](doc-gate-engine.mjs) | Config-driven document-check engine for declared checks and budgets. | [check-invariants.mjs](check-invariants.mjs), gate/evidence scripts |
+| [doc-gate-engine.mjs](doc-gate-engine.mjs) | Config-driven document-check and budget engine. | [check-invariants.mjs](check-invariants.mjs), gate/evidence scripts |
 | [standing-links.mjs](standing-links.mjs) | Standing-document gate for frozen-plan links and plan-era words. | [check-invariants.mjs](check-invariants.mjs) |
 | [restatement-check.mjs](restatement-check.mjs) | Restatement gate: one rule, one home. | [check-invariants.mjs](check-invariants.mjs) |
 | [ki-evidence.mjs](ki-evidence.mjs) | Closed known issues must cite committed evidence. | [check-invariants.mjs](check-invariants.mjs) |
@@ -20,6 +20,7 @@ Files in `tools/` called, imported, or read by repository checks, gates, evidenc
 | [e2e-coverage.mjs](e2e-coverage.mjs) | Versioned E2E catalog checker. | [check-invariants.mjs](check-invariants.mjs) |
 | [check-evidence-marker.mjs](check-evidence-marker.mjs) | Evidence-marker check for closeout records. | `tests/guards/marker-check.test.mjs` |
 | [m12-migration-drill.mjs](m12-migration-drill.mjs) | v1-to-v2 migration and rollback drill. | `node tools/m12-migration-drill.mjs`; its guard test |
+| [path-lease/paths.mjs](path-lease/paths.mjs) | Path folding, conflicts, git changes, symlink checks. | `tests/guards/path-lease-paths.test.mjs`; path-lease CLI |
 
 ## Invariant contract and verification
 
@@ -55,18 +56,18 @@ Files in `tools/` called, imported, or read by repository checks, gates, evidenc
 | [gates/cli.mjs](gates/cli.mjs) | `npm run gates` entry: parse, run, report. | `npm run gates`, `npm run evidence:record`; [scheduler.mjs](gates/scheduler.mjs) |
 | [gates/graph.mjs](gates/graph.mjs) | Gate declarations, host roles, resource caps. | gate, CI, and evidence scripts |
 | [gates/selection.mjs](gates/selection.mjs) | Affected-scope and gate selection. | scheduler, CLI, guards |
-| [gates/run-loop.mjs](gates/run-loop.mjs) | Scheduler state machine loop and completion. | scheduler, guards |
+| [gates/run-loop.mjs](gates/run-loop.mjs) | Scheduler loop and completion. | scheduler, guards |
 | [gates/lock.mjs](gates/lock.mjs) | Machine-wide heavy lock acquisition. | run-loop, guards |
 | [gates/modes.mjs](gates/modes.mjs) | Base sets, composed modes, runnable graph, fail-fast. | gate, CI, and evidence scripts |
 | [gates/graph-validation.mjs](gates/graph-validation.mjs) | Gate-graph declaration validation. | [scheduler.mjs](gates/scheduler.mjs) |
 | [gates/ledger.mjs](gates/ledger.mjs) | Run ledgers and result reuse. | [scheduler.mjs](gates/scheduler.mjs), [finalize.mjs](gates/finalize.mjs), [cli.mjs](gates/cli.mjs) |
 | [gates/finalize.mjs](gates/finalize.mjs) | Run verdict, ledger write, summary sink. | [scheduler.mjs](gates/scheduler.mjs) |
 | [gates/summary.mjs](gates/summary.mjs) | Runner summary assembly and GITHUB_STEP_SUMMARY writer. | [finalize.mjs](gates/finalize.mjs), guards |
-| [gates/scheduler.mjs](gates/scheduler.mjs) | Schedules a mode, records its ledger, reports the verdict. | [cli.mjs](gates/cli.mjs), [self-test.mjs](gates/self-test.mjs) |
+| [gates/scheduler.mjs](gates/scheduler.mjs) | Schedules modes, records ledgers, reports verdicts. | [cli.mjs](gates/cli.mjs), [self-test.mjs](gates/self-test.mjs) |
 | [gates/process.mjs](gates/process.mjs) | Lock, process groups, spawn, capture, timeouts, termination. | [scheduler.mjs](gates/scheduler.mjs) |
 | [gates/host-floor.mjs](gates/host-floor.mjs) | Same-version floor-host reuse and lane copy. | [scheduler.mjs](gates/scheduler.mjs) |
 | [gates/record-lanes.mjs](gates/record-lanes.mjs) | Derives record-mode lanes without scripts. | [scheduler.mjs](gates/scheduler.mjs) |
-| [gates/rerun.mjs](gates/rerun.mjs) | Counted entry point for rerunning a heavy run. | [cli.mjs](gates/cli.mjs) |
+| [gates/rerun.mjs](gates/rerun.mjs) | Counted entry for rerunning heavy runs. | [cli.mjs](gates/cli.mjs) |
 | [mutation-baseline.json](mutation-baseline.json) | Mutation score floors, equivalent entries, exceptions. | mutation tools, [check-invariants.mjs](check-invariants.mjs), [graph.mjs](gates/graph.mjs) |
 | [mutation-inputs.json](mutation-inputs.json) | Mutation input scope declarations. | mutation cache/project scripts |
 | [fallow-dupes-baseline.json](fallow-dupes-baseline.json) | Fallow duplicate baseline. | [fallow-audit.mjs](code-health/fallow-audit.mjs), `ci.yml` code-health job |
