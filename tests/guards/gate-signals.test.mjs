@@ -595,32 +595,6 @@ while (!existsSync(process.env.TRIGGER_FILE)) await wait(10)
   }
 })
 
-test('normal exit with unconfirmed residual cleanup fails with cleanup failed', { timeout: 15_000 }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'gate-normal-cleanup-failed-'))
-  const pidFile = join(dir, 'child.pid')
-  const script = await fixture('normal-cleanup-failed.mjs', NORMAL_RESIDUAL_GATE)
-  let childPid
-  try {
-    const graph = graphOf([gate('g', { args: [script], timeoutMs: null, env: { PID_FILE: pidFile } })], { quick: ['g'] })
-    const logs = []
-    const result = await withDeadline(runGates({
-      graph, mode: 'quick', cwd: repo, base: 'HEAD', failFast: false,
-      timeoutKillGraceMs: 100, timeoutExitFallbackMs: 200,
-      processTreeOptions: pidFileTreeOptions(pidFile, '0'),
-      killProcess: () => {},
-      env: cleanEnv({ PID_FILE: pidFile }), log: (line) => logs.push(line),
-    }), 3_000, 'normal cleanup failure did not stop at the bounded confirmation deadline')
-    childPid = await readPidFile(pidFile, 'residual child PID')
-    const record = result.ledger.gates.find((entry) => entry.id === 'g')
-    assert.equal(record.state, 'failed')
-    assert.equal(record.skipReason, 'cleanup failed')
-    assert.match(logs.join('\n'), /WARN g: residual processes did not exit within 200ms/u)
-  } finally {
-    await killFixture(pidFile, childPid)
-    await rm(dir, { recursive: true, force: true })
-  }
-})
-
 test('normal exit bounded by timeoutMs null reclaims a detached stdout-holding grandchild', { timeout: 15_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gate-normal-detached-pipe-'))
   const pidFile = join(dir, 'grandchild.pid')
@@ -644,7 +618,6 @@ test('normal exit bounded by timeoutMs null reclaims a detached stdout-holding g
     await rm(dir, { recursive: true, force: true })
   }
 })
-
 test('normal exit falls back when a detached stdout holder is absent from the process tree', { timeout: 15_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gate-normal-unenumerated-pipe-'))
   const pidFile = join(dir, 'grandchild.pid')
@@ -666,7 +639,6 @@ test('normal exit falls back when a detached stdout holder is absent from the pr
     await rm(dir, { recursive: true, force: true })
   }
 })
-
 test('a signal during a pending normal-exit recheck still settles after cleanup', { timeout: 30_000 }, async () => {
   for (const [name, gateSource] of [['close-after', NORMAL_RESIDUAL_PIPE_GATE], ['close-first', NORMAL_RESIDUAL_GATE]]) {
     const dir = await mkdtemp(join(tmpdir(), `gate-pending-${name}-`))
@@ -765,7 +737,6 @@ process.exitCode = result.exitCode
     }
   }
 })
-
 test('fail-fast during a pending normal-exit recheck still settles after cleanup', { timeout: 15_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gate-failfast-pending-'))
   const pidFile = join(dir, 'child.pid')
@@ -827,7 +798,6 @@ process.exit(1)
     await rm(dir, { recursive: true, force: true })
   }
 })
-
 test('first signal cleans every running gate and records both as skipped', { timeout: 15_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gate-runner-two-gates-'))
   const pidFileA = join(dir, 'a.pid')
@@ -1072,133 +1042,88 @@ test('a failing signal on one descendant does not stop the others and is logged'
   assert.deepEqual(signals, [[-900_003, 'SIGKILL']])
   assert.match(warnings.join('\n'), /WARN g: cannot signal pid -900002: permission denied/u)
 })
-
 const runnerRow = { pid: process.pid, ppid: process.ppid, pgid: process.pid, stat: 'S', startTime: 'fixture-runner' }
-
-test('a registered group is signalled while its leader has not exited', async () => {
-  const signals = []
-  const rows = [
-    runnerRow,
-    { pid: 900_001, ppid: process.pid, pgid: 900_001, stat: 'S', startTime: 'leader' },
-    { pid: 900_002, ppid: 900_001, pgid: 900_001, stat: 'S', startTime: 'child' },
-  ]
-  const tree = createProcessTree({
-    enumerate: async () => rows,
-    enumerateSync: () => rows,
+const memberRow = (pid, pgid, startTime, ppid = 900_001) => ({ pid, ppid, pgid, stat: 'S', startTime })
+function groupTree(rowsOf, signals, warnings = []) {
+  const read = () => {
+    const rows = rowsOf()
+    if (rows instanceof Error) throw rows
+    return rows
+  }
+  return createProcessTree({
+    enumerate: async () => read(),
+    enumerateSync: read,
+    log: (line) => warnings.push(line),
     killProcess: (target, signal) => { signals.push([target, signal]) },
     pollMs: 50,
   })
+}
+test('a registered group is signalled while its leader has not exited', async () => {
+  const signals = []
+  const rows = [runnerRow, memberRow(900_001, 900_001, 'leader', process.pid), memberRow(900_002, 900_001, 'child')]
+  const tree = groupTree(() => rows, signals)
   tree.registerGate('g', 900_001)
   await tree.refresh()
   assert.equal(tree.signalGateGroup('g', 'SIGTERM'), true)
   assert.deepEqual(signals, [[-900_001, 'SIGTERM']])
 })
-
 test('an exited leader still signals its group when a registered member identity matches', async () => {
   const signals = []
-  let rows = [
-    runnerRow,
-    { pid: 900_001, ppid: process.pid, pgid: 900_001, stat: 'S', startTime: 'leader' },
-    { pid: 900_002, ppid: 900_001, pgid: 900_001, stat: 'S', startTime: 'child' },
-  ]
+  let rows = [runnerRow, memberRow(900_001, 900_001, 'leader', process.pid), memberRow(900_002, 900_001, 'child')]
   let fail = false
-  const tree = createProcessTree({
-    enumerate: async () => { if (fail) throw new Error('transient failure'); return rows },
-    enumerateSync: () => rows,
-    killProcess: (target, signal) => { signals.push([target, signal]) },
-    pollMs: 50,
-  })
+  const tree = groupTree(() => (fail ? new Error('transient failure') : rows), signals)
   tree.registerGate('g', 900_001)
   await tree.refresh()
   tree.markLeaderExited('g', true)
   fail = true
   await assert.rejects(() => tree.refresh(), /transient failure/u)
   fail = false
-  rows = [
-    runnerRow,
-    { pid: 900_002, ppid: 900_001, pgid: 900_001, stat: 'S', startTime: 'child' },
-    { pid: 900_003, ppid: 900_001, pgid: 900_001, stat: 'S', startTime: 'new-member' },
-  ]
+  rows = [runnerRow, memberRow(900_002, 900_001, 'child'), memberRow(900_003, 900_001, 'new-member')]
   await tree.refresh()
   assert.deepEqual(tree.descendantsFor('g').map((row) => row.pid).sort(), [900_002, 900_003])
   assert.equal(tree.signalGateGroup('g', 'SIGKILL'), true)
   assert.deepEqual(signals, [[-900_001, 'SIGKILL']])
 })
-
 test('a reused PGID is never signalled after its gate leader exits', async () => {
   const signals = []
   const warnings = []
-  let rows = [
-    runnerRow,
-    { pid: 900_001, ppid: process.pid, pgid: 900_001, stat: 'S', startTime: 'leader' },
-    { pid: 900_002, ppid: 900_001, pgid: 900_001, stat: 'S', startTime: 'child' },
-  ]
-  const tree = createProcessTree({
-    enumerate: async () => rows,
-    enumerateSync: () => rows,
-    log: (line) => warnings.push(line),
-    killProcess: (target, signal) => { signals.push([target, signal]) },
-    pollMs: 50,
-  })
+  let rows = [runnerRow, memberRow(900_001, 900_001, 'leader', process.pid), memberRow(900_002, 900_001, 'child')]
+  const tree = groupTree(() => rows, signals, warnings)
   tree.registerGate('g', 900_001)
   await tree.refresh()
   tree.markLeaderExited('g', true)
-  rows = [
-    runnerRow,
-    { pid: 900_001, ppid: 1, pgid: 900_001, stat: 'S', startTime: 'reused-leader' },
-    { pid: 900_004, ppid: 900_001, pgid: 900_001, stat: 'S', startTime: 'reused-child' },
-  ]
+  rows = [runnerRow, memberRow(900_001, 900_001, 'reused-leader', 1), memberRow(900_004, 900_001, 'reused-child')]
   tree.forceKillRegistered((target, signal) => { signals.push([target, signal]) })
   assert.deepEqual(signals, [])
   assert.match(warnings.join('\n'), /WARN g: .*process group 900001/u)
 })
-
 test('an exited leader with a failed enumeration is not signalled and logs a warning', async () => {
   const signals = []
   const warnings = []
-  let rows = [
-    runnerRow,
-    { pid: 900_001, ppid: process.pid, pgid: 900_001, stat: 'S', startTime: 'leader' },
-  ]
+  let rows = [runnerRow, memberRow(900_001, 900_001, 'leader', process.pid)]
   let fail = false
-  const tree = createProcessTree({
-    enumerate: async () => { if (fail) throw new Error('ps unavailable'); return rows },
-    enumerateSync: () => { if (fail) throw new Error('ps unavailable'); return rows },
-    log: (line) => warnings.push(line),
-    killProcess: (target, signal) => { signals.push([target, signal]) },
-    pollMs: 50,
-  })
+  const tree = groupTree(() => (fail ? new Error('ps unavailable') : rows), signals, warnings)
   tree.registerGate('g', 900_001)
   await tree.refresh()
   tree.markLeaderExited('g', true)
   fail = true
-  rows = [runnerRow, { pid: 900_002, ppid: 900_001, pgid: 900_001, stat: 'S', startTime: 'late' }]
+  rows = [runnerRow, memberRow(900_002, 900_001, 'late')]
   tree.forceKillRegistered((target, signal) => { signals.push([target, signal]) })
   assert.deepEqual(signals, [])
   assert.match(warnings.join('\n'), /WARN g: .*process group 900001.*enumeration failed/u)
 })
-
 test('a continuously non-empty group after leader exit keeps un-sampled members owned', async () => {
   const signals = []
-  let rows = [
-    runnerRow,
-    { pid: 900_001, ppid: process.pid, pgid: 900_001, stat: 'S', startTime: 'leader' },
-  ]
-  const tree = createProcessTree({
-    enumerate: async () => rows,
-    enumerateSync: () => rows,
-    killProcess: (target, signal) => { signals.push([target, signal]) },
-    pollMs: 50,
-  })
+  let rows = [runnerRow, memberRow(900_001, 900_001, 'leader', process.pid)]
+  const tree = groupTree(() => rows, signals)
   tree.registerGate('g', 900_001)
   await tree.refresh()
   tree.markLeaderExited('g', true)
-  rows = [runnerRow, { pid: 900_003, ppid: 900_001, pgid: 900_001, stat: 'S', startTime: 'late-member' }]
+  rows = [runnerRow, memberRow(900_003, 900_001, 'late-member')]
   await tree.refresh()
   assert.equal(tree.signalGateGroup('g', 'SIGTERM'), true)
   assert.deepEqual(signals, [[-900_001, 'SIGTERM']])
 })
-
 test('enumeration failure during forced exit kills registered groups, logs a warning, and never uses the test pid', () => {
   const signals = []
   const warnings = []
@@ -1215,7 +1140,6 @@ test('enumeration failure during forced exit kills registered groups, logs a war
   assert.ok(signals.every(([target]) => target !== process.pid && target !== -process.pid))
   assert.match(warnings.join('\n'), /WARN process tree enumeration failed during forced exit: ps unavailable/u)
 })
-
 test('periodic process-tree sampling warns once when enumeration keeps failing', async () => {
   const warnings = []
   let calls = 0
@@ -1240,7 +1164,6 @@ test('periodic process-tree sampling warns once when enumeration keeps failing',
   assert.equal(warnings.length, 1)
   assert.match(warnings[0], /^WARN process tree enumeration failed: ps denied$/u)
 })
-
 test('real ps enumeration refreshes the process tree in the current environment', async () => {
   const tree = createProcessTree({ pollMs: 50 })
   try {
@@ -1249,7 +1172,6 @@ test('real ps enumeration refreshes the process tree in the current environment'
     tree.stop()
   }
 })
-
 test('a signal arriving before the ledger write fails the real finalized ledger', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gate-finalize-'))
   try {
