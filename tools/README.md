@@ -1,6 +1,6 @@
 # Tools index
 
-Tools called, imported, or read by checks, gates, evidence, CI. Register purpose and caller; exclude tests and uncalled files. `index-coverage` checks paths.
+Tools called, imported, or read by checks, gates, evidence, or CI. Register purpose and caller; exclude tests and uncalled files. `index-coverage` checks paths.
 
 ## Conventions and gates
 
@@ -9,9 +9,9 @@ Tools called, imported, or read by checks, gates, evidence, CI. Register purpose
 | [check-invariants.mjs](check-invariants.mjs) | Executable conventions and gate runner. | `npm run check:repo-rules`, `npm run check:rules-self-test`; [clean-check.mjs](../scripts/lanes/clean-check.mjs) |
 | [doc-gate-engine.mjs](doc-gate-engine.mjs) | Document-check engine for checks and budgets. | [check-invariants.mjs](check-invariants.mjs), gate/evidence scripts |
 | [standing-links.mjs](standing-links.mjs) | Standing-document gate: frozen-plan links, plan-era words. | [check-invariants.mjs](check-invariants.mjs) |
-| [restatement-check.mjs](restatement-check.mjs) | Restatement gate: one rule, one home. | [check-invariants.mjs](check-invariants.mjs) |
+| [restatement-check.mjs](restatement-check.mjs) | Restatement: one rule, one home. | [check-invariants.mjs](check-invariants.mjs) |
 | [ki-evidence.mjs](ki-evidence.mjs) | Closed known issues cite committed evidence. | [check-invariants.mjs](check-invariants.mjs) |
-| [note-errors.mjs](note-errors.mjs) | Decision-record lifecycle/tree rules in `.agents/notes/`; [note-path-exceptions.json](note-path-exceptions.json) pins deleted-file paths. | [check-invariants.mjs](check-invariants.mjs) |
+| [note-errors.mjs](note-errors.mjs) | Decision-record lifecycle and tree rules; [note-path-exceptions.json](note-path-exceptions.json) pins deleted-file paths. | [check-invariants.mjs](check-invariants.mjs) |
 | [archived-notes.mjs](archived-notes.mjs) | Frozen archive verifier, append-only manifest sealer. | [check-invariants.mjs](check-invariants.mjs); `node tools/archived-notes.mjs --write` |
 | [orchestration-lint.mjs](orchestration-lint.mjs) | Orchestration protocol and profile lint. | [check-invariants.mjs](check-invariants.mjs) |
 | [closeout-verify.mjs](closeout-verify.mjs) | Closeout numbers reproduce from sources. | [check-invariants.mjs](check-invariants.mjs), [closeout-record.mjs](../scripts/dev/closeout-record.mjs) |
@@ -34,7 +34,7 @@ Tools called, imported, or read by checks, gates, evidence, CI. Register purpose
 | [invariant-rules.mjs](invariant-rules.mjs) | Catalog format and rule types. | invariant modules, [recon-guard.mjs](recon-guard.mjs), [release-gate.mjs](release-gate.mjs), gate scripts |
 | [invariant-catalog-selftest.mjs](invariant-catalog-selftest.mjs) | Contract fixtures, negative controls. | [verify-invariants.mjs](verify-invariants.mjs) |
 | [recon-guard.mjs](recon-guard.mjs) | Recon-finding disposition contract. | [verify-invariants.mjs](verify-invariants.mjs) |
-| [release-gate.mjs](release-gate.mjs) | Severity, blocking-lane coverage rules over evidence. | [verify-invariants.mjs](verify-invariants.mjs), [scripts/evidence/release-gate.mjs](../scripts/evidence/release-gate.mjs) |
+| [release-gate.mjs](release-gate.mjs) | Severity and blocking-lane coverage rules over evidence. | [verify-invariants.mjs](verify-invariants.mjs), [scripts/evidence/release-gate.mjs](../scripts/evidence/release-gate.mjs) |
 | [gates/self-test.mjs](gates/self-test.mjs) | Gate-graph validator counterexamples. | [verify-invariants.mjs](verify-invariants.mjs) |
 
 ## Code health
@@ -45,7 +45,7 @@ Tools called, imported, or read by checks, gates, evidence, CI. Register purpose
 | [code-health/fallow-audit.mjs](code-health/fallow-audit.mjs) | Local `dev:fallow-audit` wrapper. | `npm run dev:fallow-audit`; code-health CLI |
 | [code-health/fallow-gate.mjs](code-health/fallow-gate.mjs) | Complexity gate over saved fallow report. | code-health CLI; `ci.yml` unit |
 | [code-health/fallow-health.mjs](code-health/fallow-health.mjs) | Concise health log and summary. | `npm run dev:fallow-health`; `ci.yml` unit |
-| [code-health/fallow-report.mjs](code-health/fallow-report.mjs) | Local, report-only half of code-health. | `npm run dev:fallow-report` |
+| [code-health/fallow-report.mjs](code-health/fallow-report.mjs) | Local report-only half. | `npm run dev:fallow-report` |
 | [code-health/fallow-script-support.mjs](code-health/fallow-script-support.mjs) | Shared fallow-script plumbing. | fallow scripts |
 
 ## Plan
