@@ -332,6 +332,15 @@ function runnerLockProblems(lockSource) {
   if (stdoutHandler !== '' && !/cancelled/u.test(stdoutHandler)) {
     problems.push('tools/gates/process.mjs: LOCKED after cancellation still resolves as acquired')
   }
+  if (!/\bdetached:\s*true\b/u.test(acquire)) {
+    problems.push('tools/gates/lock.mjs: lock wrapper is not detached from the terminal process group')
+  }
+  if (!/heavy-lock-holder\.mjs/u.test(lockSource)) {
+    problems.push('tools/gates/lock.mjs: holder is not an independent script')
+  }
+  if (!lockSource.includes('machine lock retained')) {
+    problems.push('tools/gates/lock.mjs: release does not warn when the holder retains the lock')
+  }
   return problems
 }
 
@@ -383,6 +392,9 @@ function rule7Problems({ lockSource, browserSource, timeoutTestSource, heavyRunD
     ...lockBudgetProblems({ gates, graphValidationSource }),
   ]
   if (heavyRunDoc.includes('锁文件不会残留')) problems.push('docs/heavy-run.md: claims the lock file never remains')
+  if (!heavyRunDoc.includes('需人工结束')) {
+    problems.push('docs/heavy-run.md: does not state that a stubborn residual process keeps the lock until ended manually')
+  }
   return [...new Set(problems)].sort()
 }
 
@@ -814,6 +826,26 @@ test('rule 7: processes and the machine lock belong to the runner (known pending
     lockSource: live.lockSource.replace('if (cancelled) {\n        child.stdin.end()', 'if (false) {\n        child.stdin.end()'),
   })
   assert.ok(allowingLateLocked.some((problem) => problem.includes('LOCKED after cancellation')), 'allowing a late LOCKED must turn the rule 7 guard red')
+  const attachedWrapper = rule7Problems({
+    ...live,
+    lockSource: live.lockSource.replace('detached: true', 'detached: false'),
+  })
+  assert.ok(attachedWrapper.some((problem) => problem.includes('not detached')), 'attaching the wrapper to the terminal process group must turn the rule 7 guard red')
+  const inlineHolder = rule7Problems({
+    ...live,
+    lockSource: live.lockSource.replace('heavy-lock-holder.mjs', 'inline-holder.mjs'),
+  })
+  assert.ok(inlineHolder.some((problem) => problem.includes('not an independent script')), 'inlining the holder script must turn the rule 7 guard red')
+  const silentRetention = rule7Problems({
+    ...live,
+    lockSource: live.lockSource.replace('machine lock retained', 'machine lock released'),
+  })
+  assert.ok(silentRetention.some((problem) => problem.includes('release does not warn')), 'dropping the retained-lock warning must turn the rule 7 guard red')
+  const missingRetainedDoc = rule7Problems({
+    ...live,
+    heavyRunDoc: live.heavyRunDoc.replace('需人工结束', '自动结束'),
+  })
+  assert.ok(missingRetainedDoc.some((problem) => problem.includes('keeps the lock until ended manually')), 'removing the manual-cleanup statement from the heavy-run guide must turn the rule 7 guard red')
 })
 
 test('rule 8: runtime code, CI helpers, scheduling, and bootstrap keep their boundaries (known pending: R4)', () => {
