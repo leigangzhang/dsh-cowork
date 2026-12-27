@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "project": { "key": "DSHC", "id": 2 },
+  "initiativeId": 2,
+  "documentId": 9,
+  "columns": {
+    "draft": { "id": 6, "name": "Draft" },
+    "ready": { "id": 7, "name": "Ready" },
+    "inflight": { "id": 8, "name": "Inflight" },
+    "finish": { "id": 9, "name": "Finish" },
+    "archived": { "id": 10, "name": "Archived" }
+  },
+  "issueTypeId": null,
+  "fields": {
+    "branch": 1,
+    "worktree": 2,
+    "base_sha": 3,
+    "head_sha": 4,
+    "pr": 5,
+    "exec_session": 6,
+    "review": 7,
+    "sensitivity": 8,
+    "paths": 9,
+    "resources": 10
+  },
+  "options": {
+    "sensitivity": {"low": 1, "high": 2},
+    "resources": {"heavy": null, "live": null, "record": null, "visual": null}
+  },
+  "approverUserId": null,
+  "image": { "digest": null }
+}
