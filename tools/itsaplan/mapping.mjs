@@ -112,19 +112,27 @@ function checkProject(mapping, issues) {
 }
 
 function checkColumn(columns, name, issues) {
-  if (!requireField(columns, name, '$.columns', issues)) return null
+  if (!requireField(columns, name, '$.columns', issues)) return
   const column = columns[name]
   if (!isPlainObject(column)) {
     pushIssue(issues, 'error', 'invalid_type', `$.columns.${name}`, 'expected an object')
-    return null
+    return
   }
+  checkUnknownKeys(column, new Set(['id', 'name']), `$.columns.${name}`, issues)
   checkRequiredId(column, 'id', `$.columns.${name}`, issues)
   if (requireField(column, 'name', `$.columns.${name}`, issues)) {
     if (typeof column.name !== 'string' || column.name.trim() === '') {
       pushIssue(issues, 'error', 'invalid_value', `$.columns.${name}.name`, 'expected a non-empty string')
     }
   }
-  return column.id
+}
+
+function checkColumnIds(columns, issues) {
+  const seen = new Set()
+  for (const [name, column] of Object.entries(columns)) {
+    if (!isPlainObject(column)) continue
+    checkUniqueId(seen, column.id, `$.columns.${name}`, issues)
+  }
 }
 
 function checkColumns(mapping, issues) {
@@ -134,12 +142,9 @@ function checkColumns(mapping, issues) {
     pushIssue(issues, 'error', 'invalid_type', '$.columns', 'expected an object')
     return
   }
-  const ids = new Map()
-  for (const name of COLUMN_NAMES) {
-    const id = checkColumn(columns, name, issues)
-    if (id !== null) ids.set(name, id)
-  }
-  checkUniqueIds(ids, 'columns', issues)
+  checkUnknownKeys(columns, new Set(COLUMN_NAMES), '$.columns', issues)
+  for (const name of COLUMN_NAMES) checkColumn(columns, name, issues)
+  checkColumnIds(columns, issues)
 }
 
 function checkFieldIds(mapping, issues) {

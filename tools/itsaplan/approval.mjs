@@ -3,10 +3,17 @@
  *
  * Only a configured approver account's comments count. The comment body's trimmed
  * first line is exactly 批准, 批准 <12 位指纹>, or 撤回批准; an edited comment takes
- * its editedAt as the effective time. A change to the plan-task block, title,
- * dependencies, or sensitivity after approval invalidates the approval. A
- * fingerprinted approval verifies the current content instead of requiring the
- * activity history to match.
+ * its editedAt as the effective time. A fingerprinted approval verifies the
+ * current content instead of requiring the activity history to match.
+ *
+ * A plain 批准 requires the activity history to replay to the current state. A
+ * title or dependency change after it invalidates it, as does a later created
+ * record with different content. ItsaPlan's description and sensitivity records
+ * carry no previous value, so any such record after a plain approval returns
+ * "无法确认，需要重新批准" even when the block or value looks unchanged; a
+ * description edit outside the block therefore costs a fresh approval. Title
+ * records must carry a `from` value matching the replayed title; a missing or
+ * mismatched `from` is ignored before a later approval, which supersedes it.
  *
  * Not every issue edit is logged by ItsaPlan (attachment embed removal, git issue
  * sync description rewrites, cascading link deletes, comment deletion). The
@@ -128,6 +135,7 @@ function createState() {
     dependencies: new Set(),
     sensitivity: null,
     afterApproval: false,
+    enforceTitleFrom: false,
     changes: new Set(),
   }
 }
@@ -155,6 +163,10 @@ function applyTitle(state, item) {
   const payload = payloadOf(item)
   const next = payload === null ? null : textSideValue(payload.to)
   if (next === null) return '无法读取标题改动记录'
+  if (state.enforceTitleFrom) {
+    const previous = payload === null ? null : textSideValue(payload.from)
+    if (previous !== state.title) return '标题记录的 from 与重放标题不一致'
+  }
   if (state.afterApproval && state.title !== next) state.changes.add('标题')
   state.title = next
   return null
@@ -162,12 +174,11 @@ function applyTitle(state, item) {
 
 function applyDescription(state, item) {
   if (!state.createdSeen) return '活动记录缺少 created 记录'
+  if (state.afterApproval) return '批准后存在描述改动记录，无法确认审批历史'
   const payload = payloadOf(item)
   const description = payload === null ? null : textSideValue(payload.to)
   if (description === null) return '无法读取描述改动的新文本'
-  const next = blockFingerprint(description)
-  if (state.afterApproval && state.block !== next) state.changes.add(BLOCK_LABEL)
-  state.block = next
+  state.block = blockFingerprint(description)
   return null
 }
 
@@ -215,8 +226,8 @@ function applyField(state, item, mapping) {
   if (!state.createdSeen) return '活动记录缺少 created 记录'
   const event = sensitivityEvent({ ...item, sensitivityFieldId: mapping.fields.sensitivity })
   if (event.problem !== undefined) return event.problem
-  if (event.ignored || event.value === undefined) return null
-  if (state.afterApproval && state.sensitivity !== event.value) state.changes.add('sensitivity')
+  if (event.ignored) return null
+  if (state.afterApproval) return '批准后存在 sensitivity 改动记录，无法确认审批历史'
   state.sensitivity = event.value
   return null
 }
@@ -259,6 +270,7 @@ function replayRecords(sorted, approvalIndex, mapping) {
   const state = createState()
   for (const [index, entry] of sorted.entries()) {
     state.afterApproval = approvalIndex !== -1 && index > approvalIndex
+    state.enforceTitleFrom = approvalIndex === -1 || index > approvalIndex
     const problem = applyActivity(state, entry.item, mapping)
     if (problem !== null) return { problem, state }
   }

@@ -11,6 +11,7 @@ import { SCHEMA_VERSION, snapshotChecksum, validateSnapshot } from '../plan/snap
 
 const MARKDOWN = new MarkdownIt({ html: true })
 const BOM = '\uFEFF'
+const NUL = '\u0000'
 export const PLAN_TASK_LANGUAGE = 'plan-task'
 export const PLAN_TASK_FIELDS = [
   'schemaVersion',
@@ -46,6 +47,10 @@ function stripEncodingPrefix(description) {
   return description.startsWith(BOM) ? description.slice(1) : description
 }
 
+// markdown-it replaces a raw NUL with U+FFFD before JSON decoding, so the raw
+// description is checked first. It normalizes CR/CRLF to LF and preserves tabs
+// and lone surrogates; JSON strings reject raw CR/LF either way, and whitespace
+// outside tokens is equivalent.
 function planTaskFences(description) {
   const tokens = MARKDOWN.parse(stripEncodingPrefix(description), {})
   return tokens.filter(
@@ -135,6 +140,50 @@ function validateBlockFields(block) {
   return issues
 }
 
+function selectPlanTaskFence(description) {
+  if (typeof description !== 'string') {
+    return { fence: null, issues: [issue('invalid_description', '$', 'issue description 必须是字符串')] }
+  }
+  if (description.includes(NUL)) {
+    return { fence: null, issues: [issue('nul_in_description', '$', '描述包含 NUL 字符')] }
+  }
+  const fences = planTaskFences(description)
+  if (fences.length === 0) {
+    return { fence: null, issues: [issue('missing_plan_task', '$', '描述里没有语言标记为 plan-task 的顶层代码块')] }
+  }
+  if (fences.length > 1) {
+    const lines = fences.map((fence) => String(fence.map?.[0] ?? '?')).join('、')
+    return {
+      fence: null,
+      issues: [issue('multiple_plan_tasks', '$', `描述里有 ${String(fences.length)} 个 plan-task 代码块（行 ${lines}）`)],
+    }
+  }
+  return { fence: fences[0], issues: [] }
+}
+
+function decodePlanTaskBlock(fence) {
+  const decoded = decodeFence(fence)
+  if (!decoded.ok) return { block: null, issues: decoded.issues }
+  if (!isPlainObject(decoded.value)) {
+    return { block: null, issues: [issue('invalid_block', '$', 'plan-task 代码块必须是 JSON 对象')] }
+  }
+  return { block: decoded.value, issues: [] }
+}
+
+function checkPlanTaskBlock(block) {
+  const fieldIssues = checkFieldSet(block)
+  if (fieldIssues.length > 0) return { ok: false, block: null, issues: fieldIssues }
+  const schemaIssues = checkSchemaVersion(block)
+  if (schemaIssues.length > 0) return { ok: false, block: null, issues: schemaIssues }
+  const validationIssues = validateBlockFields(block)
+  const invalid = validationIssues.some((found) => found.severity === 'error')
+  return {
+    ok: !invalid,
+    block: invalid ? null : block,
+    issues: validationIssues,
+  }
+}
+
 /**
  * Parse one issue description's `plan-task` code block.
  *
@@ -145,31 +194,9 @@ function validateBlockFields(block) {
  * @returns {{ ok: boolean, block: object | null, issues: object[] }}
  */
 export function parsePlanTaskBlock(description) {
-  if (typeof description !== 'string') {
-    return failure([issue('invalid_description', '$', 'issue description 必须是字符串')])
-  }
-  const fences = planTaskFences(description)
-  if (fences.length === 0) {
-    return failure([issue('missing_plan_task', '$', '描述里没有语言标记为 plan-task 的顶层代码块')])
-  }
-  if (fences.length > 1) {
-    const lines = fences.map((fence) => String(fence.map?.[0] ?? '?')).join('、')
-    return failure([issue('multiple_plan_tasks', '$', `描述里有 ${String(fences.length)} 个 plan-task 代码块（行 ${lines}）`)])
-  }
-  const decoded = decodeFence(fences[0])
-  if (!decoded.ok) return failure(decoded.issues)
-  if (!isPlainObject(decoded.value)) {
-    return failure([issue('invalid_block', '$', 'plan-task 代码块必须是 JSON 对象')])
-  }
-  const block = decoded.value
-  const fieldIssues = checkFieldSet(block)
-  if (fieldIssues.length > 0) return failure(fieldIssues)
-  const schemaIssues = checkSchemaVersion(block)
-  if (schemaIssues.length > 0) return failure(schemaIssues)
-  const validationIssues = validateBlockFields(block)
-  return {
-    ok: !validationIssues.some((found) => found.severity === 'error'),
-    block: validationIssues.some((found) => found.severity === 'error') ? null : block,
-    issues: validationIssues,
-  }
+  const selected = selectPlanTaskFence(description)
+  if (selected.fence === null) return failure(selected.issues)
+  const decoded = decodePlanTaskBlock(selected.fence)
+  if (decoded.block === null) return failure(decoded.issues)
+  return checkPlanTaskBlock(decoded.block)
 }

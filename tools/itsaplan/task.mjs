@@ -25,6 +25,12 @@ function failure(issues) {
   return { ok: false, task: null, issues }
 }
 
+function issueIdKey(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  if (typeof value === 'string' && value !== '') return value
+  return null
+}
+
 function fieldRows(issue) {
   const rows = issue.fields ?? issue.fieldValues
   return Array.isArray(rows) ? rows : []
@@ -32,6 +38,20 @@ function fieldRows(issue) {
 
 function findField(issue, fieldId) {
   return fieldRows(issue).find((row) => isPlainObject(row) && row.fieldId === fieldId)
+}
+
+function checkDuplicateFields(issue, issues) {
+  const seen = new Set()
+  for (const row of fieldRows(issue)) {
+    if (!isPlainObject(row)) continue
+    const id = issueIdKey(row.fieldId)
+    if (id === null) continue
+    if (seen.has(id)) {
+      pushIssue(issues, 'error', 'duplicate_field', '$.fields', `字段 ${describeValue(row.fieldId)} 出现多行`)
+      continue
+    }
+    seen.add(id)
+  }
 }
 
 function optionIdsOf(row) {
@@ -77,7 +97,12 @@ function sensitivityOf(issue, mapping, issues) {
 function resourcesOf(issue, mapping, issues) {
   const id = mapping.fields.resources
   const row = findField(issue, id)
-  const optionIds = optionIdsOf(row) ?? []
+  if (row === undefined) return []
+  const optionIds = optionIdsOf(row)
+  if (optionIds === null) {
+    pushIssue(issues, 'error', 'invalid_resources', '$.resources', 'resources 字段格式无效：需要 optionIds 数组')
+    return []
+  }
   const names = new Map(
     Object.entries(mapping.options.resources)
       .filter(([, optionId]) => optionId !== null)
@@ -103,8 +128,8 @@ function resourcesOf(issue, mapping, issues) {
 
 function planEntry(item) {
   if (!isPlainObject(item)) return null
-  const issueId = item.issueId ?? item.issue?.id ?? item.id
-  if (issueId === undefined || typeof item.key !== 'string') return null
+  const issueId = issueIdKey(item.issueId ?? item.issue?.id ?? item.id)
+  if (issueId === null || typeof item.key !== 'string') return null
   return { ...item, issueId, key: item.key }
 }
 
@@ -116,8 +141,12 @@ function planEntries(planTasks) {
 
 function buildPlanLookup(planTasks, ownIssue, ownKey) {
   const lookup = new Map()
-  for (const entry of planEntries(planTasks)) lookup.set(entry.issueId, entry.key)
-  if (!lookup.has(ownIssue.id)) lookup.set(ownIssue.id, ownKey)
+  for (const entry of planEntries(planTasks)) {
+    const id = issueIdKey(entry.issueId)
+    if (id !== null && typeof entry.key === 'string') lookup.set(id, entry.key)
+  }
+  const ownId = issueIdKey(ownIssue.id)
+  if (ownId !== null && !lookup.has(ownId)) lookup.set(ownId, ownKey)
   return lookup
 }
 
@@ -142,9 +171,14 @@ function dependencyKey(link, issue, ownKey, lookup, issues) {
     pushIssue(issues, 'warning', 'malformed_link', '$.dependsOn', 'inward blocks 链接缺少目标 issue，已忽略')
     return null
   }
-  const key = lookup.get(target.id)
+  const targetId = issueIdKey(target.id)
+  if (targetId === null) {
+    pushIssue(issues, 'warning', 'malformed_link', '$.dependsOn', 'inward blocks 链接缺少目标 issue，已忽略')
+    return null
+  }
+  const key = lookup.get(targetId)
   if (key === undefined) return { external: target }
-  if (target.id === issue.id || key === ownKey) {
+  if (targetId === issueIdKey(issue.id) || key === ownKey) {
     pushIssue(issues, 'error', 'self_dependency', '$.dependsOn', `Task ${boundedQuote(ownKey)} 依赖自己`)
     return null
   }
@@ -216,6 +250,10 @@ function validateIssueBasics(issue, issues) {
     pushIssue(issues, 'error', 'invalid_issue', '$.id', 'issue 缺少 id')
     return false
   }
+  if (issueIdKey(issue.id) === null) {
+    pushIssue(issues, 'error', 'invalid_issue', '$.id', 'issue id 必须是数字或非空字符串')
+    return false
+  }
   if (typeof issue.title !== 'string' || issue.title.trim() === '') {
     pushIssue(issues, 'error', 'invalid_value', '$.title', 'issue 标题必须是非空字符串')
     return false
@@ -264,6 +302,7 @@ export function issueToSnapshotTask(issue, options = {}) {
     pushIssue(issues, 'error', 'invalid_mapping', '$', 'mapping 缺少 fields')
     return failure(issues)
   }
+  checkDuplicateFields(issue, issues)
   const sensitivity = sensitivityOf(issue, mapping, issues)
   const resources = resourcesOf(issue, mapping, issues)
   const lookup = buildPlanLookup(options.planTasks ?? [], issue, block.key)
