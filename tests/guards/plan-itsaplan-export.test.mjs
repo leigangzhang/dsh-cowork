@@ -4,13 +4,13 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { spawnSync } from 'node:child_process'
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync,
-  symlinkSync, writeFileSync,
+  existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync,
+  symlinkSync, writeFileSync, writeSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createFakeItsaPlan } from '../support/fake-itsaplan.mjs'
-import { createItsaPlanClient } from '../../tools/itsaplan/client.mjs'
+import { assertRequestUrl, createItsaPlanClient } from '../../tools/itsaplan/client.mjs'
 import {
   evaluateDocumentApproval, runSnapshot, snapshotPath, writeSnapshotAtomicWith,
 } from '../../tools/itsaplan/export.mjs'
@@ -723,4 +723,282 @@ test('snapshot: argument parser, duplicate issue id conflicts and task approval 
   })
   assert.equal(conversion.ok, false)
   assert.ok(conversion.issues.some((item) => item.code === 'duplicate_plan_issue'))
+})
+
+
+test('client: URL guards block path escapes and assertRequestUrl rejects foreign origins', async (t) => {
+  let localHits = 0
+  let foreignHits = 0
+  const start = async (onHit) => {
+    const server = createServer((req, res) => {
+      onHit()
+      res.setHeader('content-type', 'application/json')
+      res.end(JSON.stringify({ id: 2, title: 'ok' }))
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    t.after(() => server.close())
+    return server.address().port
+  }
+  const localPort = await start(() => { localHits += 1 })
+  const foreignPort = await start(() => { foreignHits += 1 })
+  const key = 'fake-url-guard-key'
+  const escapes = [
+    `//127.0.0.1:${foreignPort}`,
+    `/\\127.0.0.1:${foreignPort}`,
+    `/..//127.0.0.1:${foreignPort}`,
+    `/%2f%2f127.0.0.1:${foreignPort}`,
+    `/%5c%5c127.0.0.1:${foreignPort}`,
+    '?x=1',
+    '#frag',
+  ]
+  for (const path of escapes) {
+    const bad = `http://127.0.0.1:${localPort}${path === '?x=1' || path === '#frag' ? `/${path}` : path}`
+    assert.throws(
+      () => createItsaPlanClient({ env: { ITSAPLAN_URL: bad, ITSAPLAN_API_KEY: key } }),
+      (error) => error.code === 'invalid_url',
+    )
+  }
+  assert.equal(localHits, 0)
+  assert.equal(foreignHits, 0)
+  const atBase = `http://127.0.0.1:${localPort}/@127.0.0.1:${foreignPort}/`
+  const client = createItsaPlanClient({ env: { ITSAPLAN_URL: atBase, ITSAPLAN_API_KEY: key } })
+  assert.equal((await client.getInitiative(2)).id, 2)
+  assert.equal(localHits, 1)
+  assert.equal(foreignHits, 0)
+  const base = new URL(`http://127.0.0.1:${localPort}/base/`)
+  assert.equal(
+    assertRequestUrl(base, new URL(`http://127.0.0.1:${localPort}/base/initiatives/2`)).pathname,
+    '/base/initiatives/2',
+  )
+  for (const bad of [
+    new URL(`http://127.0.0.1:${foreignPort}/base/initiatives/2`),
+    new URL(`http://127.0.0.1:${localPort}/other/initiatives/2`),
+    new URL(`http://127.0.0.1:${localPort}/base/`),
+  ]) {
+    assert.throws(
+      () => assertRequestUrl(base, bad),
+      (error) => error.code === 'invalid_request_url',
+    )
+  }
+  assert.equal(localHits, 1)
+  assert.equal(foreignHits, 0)
+})
+
+test('client: feed cursor validates time and id and compares microseconds', async () => {
+  const env = { ITSAPLAN_URL: 'http://127.0.0.1:1/', ITSAPLAN_API_KEY: 'fake-feed-key' }
+  const run = async (pages) => {
+    let calls = 0
+    const fetchImpl = async () => {
+      calls += 1
+      return new Response(JSON.stringify(pages.shift()), { status: 200 })
+    }
+    const client = createItsaPlanClient({ env, fetchImpl, feedPageSize: 1 })
+    return { calls: () => calls, result: await client.getIssueFeed(1) }
+  }
+  for (const cursor of [
+    { ts: 'not-a-time', id: 5 },
+    { ts: '2026-12-27 02:46:45.546194+00', id: '5' },
+    { ts: '2026-12-27 02:46:45.000000+00', id: 5.5 },
+  ]) {
+    let calls = 0
+    const client = createItsaPlanClient({
+      env,
+      feedPageSize: 1,
+      fetchImpl: async () => {
+        calls += 1
+        return new Response(JSON.stringify({ items: [], nextCursor: cursor }), { status: 200 })
+      },
+    })
+    await rejectsCode(client.getIssueFeed(1), 'protocol')
+    assert.equal(calls, 1)
+  }
+  for (const [first, second] of [
+    [
+      { ts: '2026-12-27 02:46:45.546194+00', id: 10 },
+      { ts: '2026-12-27 02:46:45.546193+00', id: 11 },
+    ],
+    [
+      { ts: '2026-12-27 02:46:45.000000+00', id: 10 },
+      { ts: '2026-12-27 02:46:45.0000000+00', id: 10 },
+    ],
+  ]) {
+    let calls = 0
+    const pages = [
+      { items: [], nextCursor: first },
+      { items: [], nextCursor: second },
+    ]
+    const client = createItsaPlanClient({
+      env,
+      feedPageSize: 1,
+      fetchImpl: async () => {
+        calls += 1
+        return new Response(JSON.stringify(pages.shift()), { status: 200 })
+      },
+    })
+    await rejectsCode(client.getIssueFeed(1), 'pagination_cursor')
+    assert.equal(calls, 2)
+  }
+  const result = await run([
+    { items: [], nextCursor: { ts: '2026-12-27 02:46:45.546193+00', id: 10 } },
+    { items: [{ id: 1, kind: 'comment', body: 'x' }], nextCursor: null },
+  ])
+  assert.equal(result.calls(), 2)
+  assert.equal(result.result.length, 1)
+})
+
+test('snapshot: both full reads rerun on every between-read board change', async (t) => {
+  const initiativePath = `/initiatives/${MAPPING.plans.PT.initiativeId}`
+  const documentId = MAPPING.plans.PT.documentId
+  const scenarios = [
+    {
+      name: 'document withdrawal',
+      state: () => boardState([taskIssue(1, 'PT-1')]),
+      mutate: (server) => {
+        server.state.documentComments[documentId].push(documentComment({
+          id: 'doc-withdraw', body: '撤回批准', createdAt: T(8), updatedAt: T(8),
+        }))
+      },
+      verify: (snap) => assert.notEqual(snap.approval?.decision, 'approved'),
+    },
+    {
+      name: 'comment deletion',
+      state: () => boardState([taskIssue(1, 'PT-1')], { comments: [documentComment()] }),
+      mutate: (server) => { server.state.documentComments[documentId] = [] },
+      verify: (snap) => assert.equal(snap.approval, null),
+    },
+    {
+      name: 'issue withdrawal',
+      state: () => boardState([taskIssue(1, 'PT-1')]),
+      mutate: (server) => {
+        server.state.activity.push({
+          id: 99999, issueId: 1, kind: 'comment', action: null, actorUserId: APPROVER,
+          body: '撤回批准', createdAt: T(9), updatedAt: T(9),
+        })
+      },
+      verify: (snap) => assert.notEqual(snap.tasks[0].approval?.decision, 'approved'),
+    },
+    {
+      name: 'description edit without updatedAt change',
+      state: () => boardState([taskIssue(1, 'PT-1')]),
+      mutate: (server) => {
+        server.state.issues[0].description = description(block({ brief: 'Changed brief' }))
+      },
+      verify: (snap) => assert.equal(snap.tasks[0].brief, 'Changed brief'),
+    },
+    {
+      name: 'link removal without updatedAt change',
+      state: () => boardState([
+        taskIssue(1, 'PT-1', {
+          links: [{ kind: 'blocks', direction: 'inward', issue: { id: 2, identifier: 'DSHC-2' } }],
+        }),
+        taskIssue(2, 'PT-2'),
+      ]),
+      mutate: (server) => { server.state.issues[0].links = [] },
+      verify: (snap) => assert.deepEqual(snap.tasks.find((task) => task.key === 'PT-1').dependsOn, []),
+    },
+    {
+      name: 'new Task added',
+      state: () => boardState([taskIssue(1, 'PT-1')]),
+      mutate: (server) => {
+        const added = taskIssue(2, 'PT-2')
+        server.state.issues.push(added)
+        server.state.activity.push(...feedFor(added, true))
+      },
+      verify: (snap) => assert.deepEqual(snap.tasks.map((task) => task.key), ['PT-1', 'PT-2']),
+    },
+  ]
+  for (const scenario of scenarios) {
+    const w = await world(t, scenario.state())
+    let initiativeReads = 0
+    w.server.setAfterRoute((api, pathname) => {
+      if (pathname !== initiativePath) return
+      initiativeReads += 1
+      if (initiativeReads === 2) scenario.mutate(api)
+    })
+    const result = await w.run(['snapshot', 'PT', '--write'])
+    assert.equal(result.code, 0, `${scenario.name}: ${result.stderr}`)
+    scenario.verify(JSON.parse(readFileSync(snapshotPath(w.root, 'PT'), 'utf8')))
+    assert.equal(
+      w.server.requests.filter((request) => request.path === initiativePath).length,
+      4,
+      `${scenario.name}: should rerun one full read pair`,
+    )
+  }
+})
+
+test('snapshot: refuses to overwrite local snapshot changes during a network read', async (t) => {
+  const initial = await world(t, boardState([taskIssue(1, 'PT-1')]))
+  assert.equal((await initial.run(['snapshot', 'PT', '--write'])).code, 0)
+  const target = snapshotPath(initial.root, 'PT')
+  const valid = readFileSync(target, 'utf8')
+  initial.server.state.initiatives[MAPPING.plans.PT.initiativeId].title = 'Changed title'
+  initial.server.setAfterRoute(() => { writeFileSync(target, `${valid} `) })
+  const changed = await initial.run(['snapshot', 'PT', '--write'])
+  assert.equal(changed.code, 1)
+  assert.match(changed.stderr, /重跑/u)
+  assert.equal(readFileSync(target, 'utf8'), `${valid} `)
+
+  const appeared = await world(t, boardState([taskIssue(1, 'PT-1')]))
+  const appearedTarget = snapshotPath(appeared.root, 'PT')
+  appeared.server.setAfterRoute(() => {
+    mkdirSync(join(appeared.root, '.plan'), { recursive: true })
+    writeFileSync(appearedTarget, 'appeared')
+  })
+  const created = await appeared.run(['snapshot', 'PT', '--write'])
+  assert.equal(created.code, 1)
+  assert.match(created.stderr, /重跑/u)
+  assert.equal(readFileSync(appearedTarget, 'utf8'), 'appeared')
+
+  const symlinked = await world(t, boardState([taskIssue(1, 'PT-1')]))
+  const linkTarget = snapshotPath(symlinked.root, 'PT')
+  const outside = join(symlinked.root, 'outside-file')
+  let hooked = false
+  symlinked.server.setAfterRoute(() => {
+    if (hooked) return
+    hooked = true
+    writeFileSync(outside, 'keep')
+    mkdirSync(join(symlinked.root, '.plan'), { recursive: true })
+    symlinkSync(outside, linkTarget)
+  })
+  const rejected = await symlinked.run(['snapshot', 'PT', '--write'])
+  assert.equal(rejected.code, 1)
+  assert.equal(lstatSync(linkTarget).isSymbolicLink(), true)
+  assert.equal(readFileSync(outside, 'utf8'), 'keep')
+})
+
+test('snapshot: atomic writer loops short writes, verifies bytes and cleans temp files', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pt6b-atomic-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const target = join(root, '.plan', 'PT.lock.json')
+  let writeCalls = 0
+  writeSnapshotAtomicWith(target, 'hello world', {
+    write(fd, bytes) {
+      writeCalls += 1
+      const count = Math.min(4, bytes.length)
+      writeSync(fd, bytes.subarray(0, count))
+      return count
+    },
+  })
+  assert.equal(readFileSync(target, 'utf8'), 'hello world')
+  assert.ok(writeCalls >= 3)
+  const temps = () => readdirSync(join(root, '.plan')).filter((name) => name.endsWith('.tmp'))
+  assert.deepEqual(temps(), [])
+  assert.throws(
+    () => writeSnapshotAtomicWith(target, 'new content', { write() { return 0 } }),
+    /没有写出全部字节/u,
+  )
+  assert.equal(readFileSync(target, 'utf8'), 'hello world')
+  assert.deepEqual(temps(), [])
+  assert.throws(
+    () => writeSnapshotAtomicWith(target, 'new content', {
+      write(fd, bytes) {
+        writeSync(fd, Buffer.alloc(bytes.length, 0x78))
+        return bytes.length
+      },
+    }),
+    /不一致/u,
+  )
+  assert.equal(readFileSync(target, 'utf8'), 'hello world')
+  assert.deepEqual(temps(), [])
 })

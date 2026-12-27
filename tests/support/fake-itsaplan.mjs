@@ -328,6 +328,9 @@ function notifyAfterListPage(context, url) {
   if (!url.pathname.startsWith('/projects/') || !url.pathname.endsWith('/issues')) return
   context.afterListPage(context.api)
 }
+function notifyAfterRoute(context, url) {
+  if (context.afterRoute !== null) context.afterRoute(context.api, url.pathname)
+}
 function respondError(res, error) {
   if (!res.headersSent) respondJson(res, 500, { error: error instanceof Error ? error.message : String(error) })
   else res.destroy()
@@ -347,6 +350,7 @@ async function handleRequest(context, req, res) {
     const result = routeRequest(context.state, req.method ?? 'GET', url.pathname, queryObject(url), body)
     respondJson(res, result.status, result.body)
     notifyAfterListPage(context, url)
+    notifyAfterRoute(context, url)
   } catch (error) {
     respondError(res, error)
   }
@@ -369,6 +373,7 @@ async function handleRequest(context, req, res) {
  *   state: { issues: object[], initiatives: object, documents: object, documentComments: object, activity: object[] },
  *   queueFault: (fault: object) => void,
  *   setAfterListPage: (hook: ((server: object) => void) | null) => void,
+ *   setAfterRoute: (hook: ((server: object, pathname: string) => void) | null) => void,
  *   close: () => Promise<void>,
  * }>}
  */
@@ -381,6 +386,7 @@ export async function createFakeItsaPlan(options = {}) {
     faults: [...(options.faults ?? [])],
     requireAuth: options.requireAuth === true,
     afterListPage: null,
+    afterRoute: null,
     api: null,
   }
   const server = createServer((req, res) => {
@@ -403,6 +409,9 @@ export async function createFakeItsaPlan(options = {}) {
     },
     setAfterListPage(hook) {
       context.afterListPage = hook
+    },
+    setAfterRoute(hook) {
+      context.afterRoute = hook
     },
     async close() {
       if (!server.listening) return

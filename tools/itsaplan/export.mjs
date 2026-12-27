@@ -2,7 +2,7 @@
 // once on board changes; existing task Finish values are copied verbatim.
 import {
   closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync,
-  readFileSync, renameSync, unlinkSync, writeSync,
+  readFileSync, renameSync, statSync, unlinkSync, writeSync,
 } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -23,6 +23,13 @@ export class SnapshotPathError extends Error {
     super(message)
     this.name = 'SnapshotPathError'
     this.code = code
+  }
+}
+export class SnapshotChangedError extends Error {
+  constructor(message) {
+    super(message)
+    this.name = 'SnapshotChangedError'
+    this.code = 'snapshot_changed'
   }
 }
 function isPlainObject(value) {
@@ -58,14 +65,15 @@ function checkSnapshotPath(root, key) {
 function loadExistingSnapshot(root, key) {
   const target = checkSnapshotPath(root, key)
   const stats = lstatOrNull(target)
-  if (stats === null) return { exists: false, snapshot: null, issues: [] }
-  const decoded = decodeSnapshotBytes(readFileSync(target))
+  if (stats === null) return { exists: false, snapshot: null, issues: [], originalBytes: null }
+  const originalBytes = readFileSync(target)
+  const decoded = decodeSnapshotBytes(originalBytes)
   if (!decoded.ok) {
-    return { exists: true, snapshot: null, issues: [{ severity: 'error', ...decoded.issue }] }
+    return { exists: true, snapshot: null, issues: [{ severity: 'error', ...decoded.issue }], originalBytes }
   }
   const result = validateSnapshot(decoded.value, { pathExists: () => true, expectedKey: key })
-  if (!result.ok) return { exists: true, snapshot: null, issues: result.issues }
-  return { exists: true, snapshot: decoded.value, issues: [] }
+  if (!result.ok) return { exists: true, snapshot: null, issues: result.issues, originalBytes }
+  return { exists: true, snapshot: decoded.value, issues: [], originalBytes }
 }
 function compareTaskKeys(left, right) {
   const leftMatch = /^(.*?)(\d+)$/u.exec(left)
@@ -211,31 +219,6 @@ export function evaluateDocumentApproval(comments, { mapping, documentVersion })
     },
     reason: latest.action === 'approve' ? null : 'PLAN 顶层批准已撤回',
   }
-}
-function markersOf(initiative, document, summaries) {
-  const issueMarkers = summaries
-    .map((issue) => ({
-      id: String(issue.id),
-      updatedAt: issue.updatedAt ?? null,
-      archived: issue.archived === true,
-      typeId: issue.typeId ?? null,
-      initiativeId: issue.initiativeId ?? null,
-    }))
-    .sort((left, right) => compareCodePoints(left.id, right.id))
-  return {
-    initiative: canonicalJson({
-      title: initiative?.title ?? null,
-      description: initiative?.description ?? null,
-      updatedAt: initiative?.updatedAt ?? null,
-    }),
-    documentVersion: document?.version ?? null,
-    issues: canonicalJson(issueMarkers),
-  }
-}
-function sameMarkers(left, right) {
-  return left.initiative === right.initiative &&
-    left.documentVersion === right.documentVersion &&
-    left.issues === right.issues
 }
 function isArchivedIssue(summary, detail) {
   return summary.archived === true || detail?.archived === true ||
@@ -468,20 +451,16 @@ function buildSnapshotForBoard({
   validateBuiltSnapshot(snapshot, root, key, issues)
   return { snapshot, issues: dedupeIssues(issues), approvalProblems }
 }
-async function fetchBoardRead(client, mapping, plan) {
+async function readBoardComplete(client, mapping, plan) {
   const initiative = await client.getInitiative(plan.initiativeId)
   const document = await client.getDocument(plan.documentId)
+  const comments = await client.listDocumentComments(plan.documentId)
   const summaries = await client.listIssues(mapping.project.key, {
     initiativeId: plan.initiativeId,
     includeArchived: true,
     sort: 'created',
     dir: 'asc',
   })
-  const comments = await client.listDocumentComments(plan.documentId)
-  const markers = markersOf(initiative, document, summaries)
-  return { initiative, document, summaries, comments, markers }
-}
-async function fetchDetailsAndFeeds(client, summaries, mapping, plan) {
   const { taskSummaries } = collectSummaryBuckets(summaries, mapping, plan)
   const details = new Map()
   const feeds = new Map()
@@ -490,32 +469,39 @@ async function fetchDetailsAndFeeds(client, summaries, mapping, plan) {
     details.set(id, await client.getIssue(summary.id))
     feeds.set(id, await client.getIssueFeed(summary.id))
   }
-  return { details, feeds }
+  return { initiative, document, comments, summaries, details, feeds }
 }
-async function readBoardOnce(client, mapping, plan, existing, exportedAt, root) {
-  const first = await fetchBoardRead(client, mapping, plan)
-  const { details, feeds } = await fetchDetailsAndFeeds(client, first.summaries, mapping, plan)
-  const built = buildSnapshotForBoard({
-    key: plan.key,
-    mapping,
-    plan,
-    initiative: first.initiative,
-    document: first.document,
-    comments: first.comments,
-    summaries: first.summaries,
-    details,
-    feeds,
-    existing,
-    exportedAt,
-    root,
+function normalizedBoardData(board, mapping, plan) {
+  const { taskSummaries } = collectSummaryBuckets(board.summaries, mapping, plan)
+  const rows = taskSummaries.map((summary) => String(summary.id)).sort(compareCodePoints)
+  return canonicalJson({
+    initiative: board.initiative,
+    document: board.document,
+    comments: board.comments,
+    summaries: [...board.summaries].sort(compareIssueIds),
+    details: rows.map((id) => [id, board.details.get(id) ?? null]),
+    feeds: rows.map((id) => [id, board.feeds.get(id) ?? null]),
   })
-  const after = await fetchBoardRead(client, mapping, plan)
-  return { stale: !sameMarkers(first.markers, after.markers), built }
 }
 async function readBoardStable(client, mapping, plan, existing, exportedAt, root) {
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const read = await readBoardOnce(client, mapping, plan, existing, exportedAt, root)
-    if (!read.stale) return read.built
+    const first = await readBoardComplete(client, mapping, plan)
+    const second = await readBoardComplete(client, mapping, plan)
+    if (normalizedBoardData(first, mapping, plan) !== normalizedBoardData(second, mapping, plan)) continue
+    return buildSnapshotForBoard({
+      key: plan.key,
+      mapping,
+      plan,
+      initiative: second.initiative,
+      document: second.document,
+      comments: second.comments,
+      summaries: second.summaries,
+      details: second.details,
+      feeds: second.feeds,
+      existing,
+      exportedAt,
+      root,
+    })
   }
   return { staleError: true }
 }
@@ -573,31 +559,66 @@ const DEFAULT_ATOMIC_OPS = {
   mkdir: mkdirSync,
   open: openSync,
   write: writeSync,
+  stat: statSync,
+  readFile: readFileSync,
   fsync: fsyncSync,
   close: closeSync,
   rename: renameSync,
   unlink: unlinkSync,
 }
+const DIR_FSYNC_IGNORED = new Set(['EINVAL', 'ENOTSUP', 'EISDIR', 'EBADF', 'EPERM', 'ENOSYS', 'EACCES'])
+function writeAllBytes(fs, fd, bytes) {
+  let offset = 0
+  while (offset < bytes.length) {
+    const remaining = bytes.length - offset
+    const written = fs.write(fd, bytes.subarray(offset))
+    if (!Number.isInteger(written) || written <= 0 || written > remaining) {
+      throw new Error('写入快照临时文件失败：没有写出全部字节')
+    }
+    offset += written
+  }
+}
+function verifyTempBytes(fs, temp, bytes) {
+  const stats = fs.stat(temp)
+  const content = fs.readFile(temp)
+  if (stats.size !== bytes.length || !Buffer.from(content).equals(bytes)) {
+    throw new Error('快照临时文件大小或内容与预期不一致，拒绝覆盖')
+  }
+}
+function fsyncDirectory(fs, directory) {
+  let fd
+  try {
+    fd = fs.open(directory, 'r')
+    fs.fsync(fd)
+  } catch (error) {
+    if (!DIR_FSYNC_IGNORED.has(error?.code)) throw error
+  } finally {
+    if (fd !== undefined) try { fs.close(fd) } catch {}
+  }
+}
 
 // Atomic same-directory temp file + rename; ops are injectable for kill tests.
 export function writeSnapshotAtomicWith(path, text, ops = {}) {
   const fs = { ...DEFAULT_ATOMIC_OPS, ...ops }
+  const bytes = Buffer.from(String(text), 'utf8')
   const directory = dirname(path)
   fs.mkdir(directory, { recursive: true })
   const temp = join(directory, `.${basename(path)}.${String(process.pid)}.${randomUUID()}.tmp`)
   let fd
   try {
     fd = fs.open(temp, 'wx', 0o600)
-    fs.write(fd, text)
+    writeAllBytes(fs, fd, bytes)
     fs.fsync(fd)
     fs.close(fd)
     fd = undefined
+    verifyTempBytes(fs, temp, bytes)
     fs.rename(temp, path)
   } catch (error) {
     if (fd !== undefined) try { fs.close(fd) } catch {}
     try { fs.unlink(temp) } catch {}
     throw error
   }
+  fsyncDirectory(fs, directory)
 }
 function diffLines(diff, key) {
   const lines = []
@@ -672,9 +693,34 @@ function prepareSnapshotContext(root, parsed, io) {
   }
   return { mapping, plan, existing }
 }
-function writeRequestedSnapshot(root, key, parsed, diff, snapshot) {
+function assertSnapshotUnchanged(root, key, existing) {
+  let target
+  try {
+    target = checkSnapshotPath(root, key)
+  } catch (error) {
+    if (error instanceof SnapshotPathError) {
+      throw new SnapshotChangedError(`写入前快照路径不再安全：${error.message}`)
+    }
+    throw error
+  }
+  const stats = lstatOrNull(target)
+  if (!existing.exists) {
+    if (stats !== null) throw new SnapshotChangedError('本地快照在读取期间出现，请重跑 snapshot 后再写入')
+    return target
+  }
+  if (stats === null || !stats.isFile()) {
+    throw new SnapshotChangedError('本地快照在读取期间被删除或替换，请重跑 snapshot 后再写入')
+  }
+  const current = readFileSync(target)
+  if (!current.equals(existing.originalBytes ?? Buffer.alloc(0))) {
+    throw new SnapshotChangedError('本地快照在读取期间已变化，请重跑 snapshot 后再写入')
+  }
+  // 这里与 rename 之间仍有极短窗口；不加锁，变化时重跑即可恢复一致。
+  return target
+}
+function writeRequestedSnapshot(root, key, parsed, diff, snapshot, existing) {
   if (!parsed.write || !diff.changed) return false
-  const target = checkSnapshotPath(root, key)
+  const target = assertSnapshotUnchanged(root, key, existing)
   writeSnapshotAtomicWith(target, `${JSON.stringify(snapshot, null, 2)}\n`)
   return true
 }
@@ -692,7 +738,9 @@ function emitSnapshotResult({ root, parsed, io, context, result }) {
     return EXIT_INVALID
   }
   const diff = snapshotDiff(context.existing, result.snapshot)
-  const written = writeRequestedSnapshot(root, parsed.key, parsed, diff, result.snapshot)
+  const written = writeRequestedSnapshot(
+    root, parsed.key, parsed, diff, result.snapshot, context.existing,
+  )
   outputSuccess({
     key: parsed.key,
     diff,
@@ -704,6 +752,10 @@ function emitSnapshotResult({ root, parsed, io, context, result }) {
   return EXIT_OK
 }
 function reportSnapshotError(error, io) {
+  if (error instanceof SnapshotChangedError) {
+    io.stderr.write(`dev:plan: ${error.message}\n`)
+    return EXIT_INVALID
+  }
   const expected = error instanceof SnapshotPathError || error?.name === 'ItsaPlanError'
   if (!expected) throw error
   io.stderr.write(`dev:plan: ${error.message}\n`)

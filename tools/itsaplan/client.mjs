@@ -44,7 +44,7 @@ function parseBaseUrl(raw) {
 function isLocalHostname(hostname) {
   return hostname === 'localhost' || hostname === '127.0.0.1'
 }
-function validateBaseUrl(url) {
+function checkBaseScheme(url) {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new ItsaPlanError('ITSAPLAN_URL 只接受 http 或 https', { code: 'invalid_url' })
   }
@@ -55,14 +55,36 @@ function validateBaseUrl(url) {
     throw new ItsaPlanError('ITSAPLAN_URL 使用 http 时主机必须是 localhost 或 127.0.0.1', { code: 'invalid_url' })
   }
 }
+function hasQueryOrHash(url, raw) {
+  return url.search !== '' || url.hash !== '' || raw.includes('?') || raw.includes('#')
+}
+function hasPathEscape(url, raw) {
+  return raw.includes('\\') || url.pathname.includes('//') || /%2f|%5c/iu.test(url.pathname)
+}
+function validateBaseUrl(url, raw) {
+  checkBaseScheme(url)
+  if (hasQueryOrHash(url, raw)) {
+    throw new ItsaPlanError('ITSAPLAN_URL 不能包含 query 或 hash', { code: 'invalid_url' })
+  }
+  if (hasPathEscape(url, raw)) {
+    throw new ItsaPlanError('ITSAPLAN_URL 路径不能包含双斜杠、反斜杠或编码斜杠', { code: 'invalid_url' })
+  }
+}
 function baseUrlFromEnv(env) {
-  const url = parseBaseUrl(envBaseUrl(env))
-  validateBaseUrl(url)
-  return ensureTrailingSlash(url)
+  const raw = envBaseUrl(env)
+  const url = parseBaseUrl(raw)
+  validateBaseUrl(url, raw)
+  if (!url.pathname.endsWith('/')) url.pathname = `${url.pathname}/`
+  return url
 }
 
-function ensureTrailingSlash(url) {
-  return url.pathname.endsWith('/') ? url : new URL(`${url.pathname}/${url.search}${url.hash}`, url.origin)
+function assertRequestUrl(base, url) {
+  const basePath = base.pathname.endsWith('/') ? base.pathname : `${base.pathname}/`
+  if (url.origin !== base.origin || !url.pathname.startsWith(basePath) ||
+    url.pathname.length <= basePath.length) {
+    throw new ItsaPlanError('ItsaPlan 请求 URL 超出校验过的来源或基础路径', { code: 'invalid_request_url' })
+  }
+  return url
 }
 
 function apiKeyFromEnv(env) {
@@ -160,6 +182,7 @@ function redirectError(status, path) {
 }
 
 async function fetchOnce(url, path, context) {
+  assertRequestUrl(context.baseUrl, url)
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), context.timeoutMs)
   try {
@@ -233,7 +256,7 @@ function queryWithoutEmpty(filters) {
 function issueCursorId(page, path) {
   const last = page[page.length - 1]
   const id = last?.id
-  if (typeof id !== 'number' || !Number.isFinite(id)) {
+  if (!Number.isSafeInteger(id) || id < 0) {
     throw new ItsaPlanError(`ItsaPlan ${path} 分页缺少有效的 issue id`, { code: 'protocol' })
   }
   return id
@@ -278,27 +301,74 @@ async function listIssues(projectKey, filters, context) {
   return issued
 }
 
-function feedCursorKey(cursor) {
-  if (cursor === undefined || cursor === null) return null
-  if (typeof cursor !== 'object' || Array.isArray(cursor) || typeof cursor.ts !== 'string' || typeof cursor.id !== 'number') {
+const CURSOR_TIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}(?::?\d{2})?)$/u
+function cursorOffsetSeconds(zone) {
+  if (zone === 'Z') return 0
+  const digits = zone.slice(1).replace(':', '')
+  const hours = Number(digits.slice(0, 2))
+  const minutes = digits.length > 2 ? Number(digits.slice(2, 4)) : 0
+  if (hours > 23 || minutes > 59) return null
+  return (zone[0] === '+' ? 1 : -1) * (hours * 3600 + minutes * 60)
+}
+function utcPartsProbe(parts) {
+  const probe = new Date(0)
+  probe.setUTCFullYear(parts[0], parts[1] - 1, parts[2])
+  probe.setUTCHours(parts[3], parts[4], parts[5], 0)
+  return probe
+}
+function utcPartsMatch(probe, parts) {
+  const actual = [
+    probe.getUTCFullYear(), probe.getUTCMonth() + 1, probe.getUTCDate(),
+    probe.getUTCHours(), probe.getUTCMinutes(), probe.getUTCSeconds(),
+  ]
+  return actual.every((value, index) => value === parts[index])
+}
+function parseCursorTime(value) {
+  const match = typeof value === 'string' ? CURSOR_TIME_PATTERN.exec(value) : null
+  if (match === null) return null
+  const parts = match.slice(1, 7).map(Number)
+  const offset = cursorOffsetSeconds(match[8])
+  if (offset === null) return null
+  const probe = utcPartsProbe(parts)
+  if (!utcPartsMatch(probe, parts)) return null
+  return {
+    seconds: Math.floor(probe.getTime() / 1000) - offset,
+    fraction: (match[7] ?? '').replace(/0+$/u, ''),
+  }
+}
+function compareCursorTime(left, right) {
+  if (left.seconds !== right.seconds) return left.seconds - right.seconds
+  if (left.fraction === right.fraction) return 0
+  return left.fraction < right.fraction ? -1 : 1
+}
+function parseFeedCursor(cursor) {
+  if (typeof cursor !== 'object' || cursor === null || Array.isArray(cursor) ||
+    typeof cursor.ts !== 'string' || !Number.isSafeInteger(cursor.id) || cursor.id < 0) {
     throw new ItsaPlanError('ItsaPlan 活动记录 nextCursor 格式无效', { code: 'protocol' })
   }
-  return `${cursor.ts}|${String(cursor.id)}`
+  const time = parseCursorTime(cursor.ts)
+  if (time === null) {
+    throw new ItsaPlanError('ItsaPlan 活动记录 nextCursor 时间无效', { code: 'protocol' })
+  }
+  return {
+    key: `${String(time.seconds)}:${time.fraction}|${String(cursor.id)}`,
+    time,
+    id: cursor.id,
+    cursor,
+  }
 }
 
 function assertAdvancingFeedCursor(previous, next) {
-  const key = feedCursorKey(next)
-  if (key === null) return null
-  if (previous === null) return { key, cursor: next }
-  if (key === previous.key) {
+  const parsed = parseFeedCursor(next)
+  if (previous === null) return parsed
+  if (parsed.key === previous.key) {
     throw new ItsaPlanError('ItsaPlan 活动记录游标重复，拒绝继续分页', { code: 'pagination_cursor' })
   }
-  const previousTime = Date.parse(previous.key.slice(0, previous.key.indexOf('|')))
-  const nextTime = Date.parse(next.ts)
-  if (nextTime < previousTime || (nextTime === previousTime && next.id <= previous.cursor.id)) {
+  const order = compareCursorTime(parsed.time, previous.time)
+  if (order < 0 || (order === 0 && parsed.id <= previous.id)) {
     throw new ItsaPlanError('ItsaPlan 活动记录游标没有前进，拒绝继续分页', { code: 'pagination_cursor' })
   }
-  return { key, cursor: next }
+  return parsed
 }
 
 function feedPageQuery(cursor, limit) {
@@ -330,6 +400,7 @@ async function listFeed(issueId, context) {
 }
 
 /** Build one client; options are injectable for tests, env is read once. */
+export { assertRequestUrl }
 export function createItsaPlanClient(options = {}) {
   const env = options.env ?? process.env
   const context = {
