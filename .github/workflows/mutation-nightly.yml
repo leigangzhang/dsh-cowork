@@ -80,8 +80,8 @@ jobs:
       shards_runs_on: ${{ steps.summarize.outputs.shards_runs_on }}
     steps:
       # Inline bootstrap exception: this workflow does not use actions/checkout,
-      # so before any repository script runs, copy the run commit's scripts from
-      # the machine-local stage or LOCAL_REPO into the workspace. Dispatch values
+      # so before any repository script runs, copy the run commit's scripts, tools, and .github/workflows
+      # from the machine-local stage or LOCAL_REPO into the workspace. Dispatch values
       # are validated here before they reach git or ssh.
       - name: Checkout run scripts
         id: bootstrap
@@ -123,7 +123,7 @@ jobs:
             exit 1
           fi
           workspace="${GITHUB_WORKSPACE:-$PWD}"
-          git -C "$source" archive "$GITHUB_SHA" scripts | tar -x -C "$workspace"
+          git -C "$source" archive "$GITHUB_SHA" scripts tools .github/workflows | tar -x -C "$workspace"
 
       - name: Prepare run paths
         id: paths
@@ -253,8 +253,8 @@ jobs:
       # The stage is machine-local: plan created it on mac-mini and rsynced it to
       # macbook before this job was scheduled.
       # Inline bootstrap exception: this workflow does not use actions/checkout,
-      # so before any repository script runs, copy the run commit's scripts from
-      # the machine-local stage or LOCAL_REPO into the workspace. Dispatch values
+      # so before any repository script runs, copy the run commit's scripts, tools, and .github/workflows
+      # from the machine-local stage or LOCAL_REPO into the workspace. Dispatch values
       # are validated here before they reach git or ssh.
       - name: Checkout run scripts
         id: bootstrap
@@ -296,7 +296,7 @@ jobs:
             exit 1
           fi
           workspace="${GITHUB_WORKSPACE:-$PWD}"
-          git -C "$source" archive "$GITHUB_SHA" scripts | tar -x -C "$workspace"
+          git -C "$source" archive "$GITHUB_SHA" scripts tools .github/workflows | tar -x -C "$workspace"
 
       - name: Checkout staged worktree
         id: copy
@@ -394,8 +394,8 @@ jobs:
       # The stage lives on this machine; collect reads the same copy plan
       # created before the shards ran.
       # Inline bootstrap exception: this workflow does not use actions/checkout,
-      # so before any repository script runs, copy the run commit's scripts from
-      # the machine-local stage or LOCAL_REPO into the workspace. Dispatch values
+      # so before any repository script runs, copy the run commit's scripts, tools, and .github/workflows
+      # from the machine-local stage or LOCAL_REPO into the workspace. Dispatch values
       # are validated here before they reach git or ssh.
       - name: Checkout run scripts
         id: bootstrap
@@ -437,7 +437,7 @@ jobs:
             exit 1
           fi
           workspace="${GITHUB_WORKSPACE:-$PWD}"
-          git -C "$source" archive "$GITHUB_SHA" scripts | tar -x -C "$workspace"
+          git -C "$source" archive "$GITHUB_SHA" scripts tools .github/workflows | tar -x -C "$workspace"
 
       - name: Checkout staged worktree
         id: copy

@@ -62,7 +62,8 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [mutation-baseline.test.mjs](mutation-baseline.test.mjs) | Mutation baseline publishing advances its orphan branch. |
 | [mutation-cache.test.mjs](mutation-cache.test.mjs) | Mutation cache paths, keys, and result format stay stable. |
 | [mutation-nightly-workflow.test.mjs](mutation-nightly-workflow.test.mjs) | The mutation nightly is manual/scheduled and pins its machines. |
-| [mutation-nightly-script.test.mjs](mutation-nightly-script.test.mjs) | Mutation-nightly staging, shards, merge, publish, and issues. |
+| [mutation-nightly-merge-log.test.mjs](mutation-nightly-merge-log.test.mjs) | Merge log capture and truncation. |
+| [mutation-nightly-script.test.mjs](mutation-nightly-script.test.mjs) | Mutation-nightly staging, shards, publish, and issues. |
 | [mutation.test.mjs](mutation.test.mjs) | Mutation operators and mutant collection follow the decision record. |
 | [negative-controls.test.mjs](negative-controls.test.mjs) | Negative-control shards parse and partition the control set completely. |
 | [nightly-common.test.mjs](nightly-common.test.mjs) | Shared nightly helpers fail on bad inputs. |
@@ -88,5 +89,5 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [ui-system-boundary.test.mjs](ui-system-boundary.test.mjs) | UI rules stay host-neutral except the product-facts reference. |
 | [verdict-marker.test.mjs](verdict-marker.test.mjs) | The v2 review marker parses back to the reviewed identity and merge base. |
 | [workflow.test.mjs](workflow.test.mjs) | The workflow manifest shape, surface evidence, and PR-description ownership hold. |
-| [visual-lane.mjs](visual-lane.mjs) | The shared visual-lane wiring helper used by its test and the conventions self-test. |
+| [visual-lane.mjs](visual-lane.mjs) | The shared visual-lane wiring helper. |
 | [visual-lane.test.mjs](visual-lane.test.mjs) | The visual lane wiring and tolerance stay pinned. |

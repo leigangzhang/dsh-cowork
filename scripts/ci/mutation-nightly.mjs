@@ -575,13 +575,26 @@ function shardLedgerFiles(runDir) {
     .map((name) => join(runDir, name))
 }
 
+/**
+ * Child-output cap for logged commands. Node's 1 MiB default is below a full
+ * mutation merge report, so 16 MiB gives the report room while keeping a
+ * runaway child bounded; overflow is logged as a failed command.
+ */
+const MAX_LOGGED_OUTPUT_BYTES = 16 * 1024 * 1024
+
 /** Run one child, capture its output to a runner log, and return the code and signal. */
-function captureLoggedCommand({ environment, command, args, cwd, logName, spawn = spawnSync, spawnOptions = {} } = {}) {
+function captureLoggedCommand({ environment, command, args, cwd, logName, spawn = spawnSync, spawnOptions = {}, maxLoggedOutputBytes = MAX_LOGGED_OUTPUT_BYTES } = {}) {
   const logPath = join(runnerTempOf(environment), logName)
-  const result = spawn(command, args, { cwd, env: environment, encoding: 'utf8', ...spawnOptions })
-  if (result.error !== undefined) throw result.error
+  const result = spawn(command, args, { cwd, env: environment, encoding: 'utf8', maxBuffer: maxLoggedOutputBytes, ...spawnOptions })
   const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
   mkdirSync(dirname(logPath), { recursive: true })
+  if (result.error !== undefined) {
+    if (result.error.code !== 'ENOBUFS') throw result.error
+    const notice = `\n[mutation-nightly] child output exceeded the ${String(maxLoggedOutputBytes)}-byte buffer; captured output was truncated\n`
+    const logged = `${output}${notice}`
+    writeFileSync(logPath, logged, 'utf8')
+    return { output: logged, code: 1, signal: result.signal ?? null }
+  }
   writeFileSync(logPath, output, 'utf8')
   const code = typeof result.status === 'number' ? result.status : 1
   return { output, code, signal: result.signal ?? null }
@@ -595,7 +608,7 @@ function writeOptionalOutputs(environment, outputs) {
 }
 
 /** Merge the shard ledgers and copy the merged ledger to the next-plan cache. */
-export function mergeCommand({ environment = process.env, home = homeOf(environment), runDir, cwd = process.cwd(), spawn = spawnSync } = {}) {
+export function mergeCommand({ environment = process.env, home = homeOf(environment), runDir, cwd = process.cwd(), spawn = spawnSync, maxLoggedOutputBytes = MAX_LOGGED_OUTPUT_BYTES } = {}) {
   const merged = join(runDir, 'merged.json')
   const plan = join(runDir, 'plan.json')
   const shardFiles = shardLedgerFiles(runDir)
@@ -612,6 +625,7 @@ export function mergeCommand({ environment = process.env, home = homeOf(environm
     logName: 'merge.log',
     spawn,
     spawnOptions: { stdio: ['ignore', 'pipe', 'pipe'] },
+    maxLoggedOutputBytes,
   })
   emitBufferedOutput('mutation merge', output, code, environment)
   writeOutputs(environment, { exit_code: String(code), signal: signal ?? '' })
