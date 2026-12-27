@@ -1,4 +1,4 @@
-import test, { after, before } from 'node:test'
+import test, { after, before, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import {
@@ -36,6 +36,7 @@ let repo
 before(async () => { repo = await initFixtureRepo() })
 after(async () => { await cleanupFixtureRepo() })
 
+describe('heavy lock hardening', { concurrency: 4 }, () => {
 test('holder liveness handles pid reuse, EPERM, missing start identity, and malformed targets', () => {
   const perms = () => { const error = new Error('operation not permitted'); error.code = 'EPERM'; throw error }
   assert.equal(holderIsAlive({ pid: 123, processStart: 'a' }, () => true, () => 'b'), false)
@@ -145,17 +146,34 @@ test('malformed record grace and all wait branches use monotonic deadlines and r
 
     const rollback = join(dir, 'rollback.lock')
     await writeFile(rollback, '{still not json')
-    const realNow = Date.now
-    const rollbackStarted = realNow()
+    const rollbackOut = join(dir, 'rollback.json')
+    const rollbackRelease = join(dir, 'rollback.release')
+    const rollbackHelper = await gateFile(dir, 'clock-rollback.mjs', `
+import { existsSync, writeFileSync } from 'node:fs'
+import { acquireLock } from ${JSON.stringify(lockUrl)}
+const realNow = Date.now
+Date.now = () => realNow() - 3_600_000
+const started = realNow()
+const held = await acquireLock(process.env.LOCK_PATH, ['rollback'], { waitSeconds: 2 })
+writeFileSync(process.env.OUT_FILE, JSON.stringify({ pid: process.pid, token: held.token, elapsed: realNow() - started }))
+while (!existsSync(process.env.RELEASE_FILE)) await new Promise((resolveWait) => setTimeout(resolveWait, 10))
+await held.release()
+`)
+    const rollbackStarted = Date.now()
+    const rollbackChild = spawn(node, [rollbackHelper], {
+      env: cleanEnv({ LOCK_PATH: rollback, OUT_FILE: rollbackOut, RELEASE_FILE: rollbackRelease }),
+      stdio: 'ignore',
+    })
     try {
-      Date.now = () => realNow() - 3_600_000
-      const held = await withDeadline(acquireLock(rollback, ['rollback'], { waitSeconds: 2 }), 5_000, 'clock rollback blocked stale takeover')
-      const elapsed = realNow() - rollbackStarted
+      await withDeadline(waitForFile(rollbackOut), 5_000, 'clock rollback blocked stale takeover')
+      const elapsed = Date.now() - rollbackStarted
       assert.ok(elapsed < 1_800, `clock rollback grace took ${String(elapsed)}ms instead of the monotonic grace`)
-      assert.equal(JSON.parse(readFileSync(rollback, 'utf8')).pid, process.pid)
-      await held.release()
+      assert.equal(JSON.parse(readFileSync(rollback, 'utf8')).pid, rollbackChild.pid)
+      writeFileSync(rollbackRelease, 'release')
+      const rollbackExit = await waitChildClose(rollbackChild, 5_000)
+      assert.equal(rollbackExit.code, 0)
     } finally {
-      Date.now = realNow
+      killSpawned(rollbackChild)
     }
     assert.equal(existsSync(rollback), false)
 
@@ -803,4 +821,5 @@ test('holder tolerates a closed stdout before LOCKED and releases or guards as E
     if (pre !== undefined) await pre.release()
     await rm(dir, { recursive: true, force: true })
   }
+})
 })

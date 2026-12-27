@@ -1,4 +1,4 @@
-import test, { after, before } from 'node:test'
+import test, { after, before, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import {
@@ -36,19 +36,25 @@ let repo
 before(async () => { repo = await initFixtureRepo() })
 after(async () => { await cleanupFixtureRepo() })
 
+describe('heavy lock release', { concurrency: 4 }, () => {
 test('the normal release path keeps the lock until the gate exits and then removes it', { timeout: 15_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'heavy-lock-normal-'))
   const lockPath = join(dir, 'heavy.lock')
   const started = join(dir, 'started')
+  const finish = join(dir, 'finish')
   const script = await gateFile(dir, 'gate.mjs', `
-import { writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 writeFileSync(process.env.STARTED_FILE, String(process.pid))
-setTimeout(() => {}, 250)
+const timer = setInterval(() => {
+  if (!existsSync(process.env.FINISH_FILE)) return
+  clearInterval(timer)
+  process.exit(0)
+}, 10)
 `)
   const logs = []
   try {
     const running = runGates({
-      graph: graphOf([gate('g', { args: [script], env: { STARTED_FILE: started } })]),
+      graph: graphOf([gate('g', { args: [script], env: { STARTED_FILE: started, FINISH_FILE: finish } })]),
       mode: 'quick', cwd: repo, base: 'HEAD', ledgerDir: join(dir, 'ledgers'),
       timeoutKillGraceMs: 50, timeoutExitFallbackMs: 150,
       processTreeOptions: EMPTY_TREE,
@@ -57,6 +63,7 @@ setTimeout(() => {}, 250)
     })
     await waitForFile(started)
     assert.equal(existsSync(lockPath), true, 'normal gate ran without the machine lock')
+    writeFileSync(finish, 'exit')
     const result = await withDeadline(running, 5_000, 'normal run did not finish')
     assert.equal(result.exitCode, 0)
     await waitForGone(lockPath)
@@ -617,4 +624,5 @@ process.exit(1)
     if (unitPid !== undefined) await killFixture(unitPid)
     await rm(dir, { recursive: true, force: true })
   }
+})
 })

@@ -1,4 +1,4 @@
-import test, { after, before } from 'node:test'
+import test, { after, before, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -340,10 +340,11 @@ const NORMAL_RESIDUAL_GATE = gateFixture({ message: 'normal-residual-before-exit
 const NORMAL_RESIDUAL_PIPE_GATE = gateFixture({ message: 'normal-residual-pipe-before-exit', childSource: IGNORE_TERM, childOptions: { stdio: ['ignore', 'inherit', 'inherit'] }, exitAfter: 80 })
 const NORMAL_DETACHED_PIPE_GATE = gateFixture({ message: 'normal-detached-before-exit', childSource: 'setInterval(() => {}, 1000)', childOptions: { detached: true, stdio: ['ignore', 'inherit', 'inherit'] }, exitAfter: 180 })
 
+describe('gate signals and residual cleanup', { concurrency: 4 }, () => {
 test('the first SIGINT/SIGTERM/SIGHUP cleans up running gate groups, releases the lock, and writes a signal ledger', { timeout: 30_000 }, async () => {
   for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM']) {
     const dir = await mkdtemp(join(tmpdir(), `gate-runner-first-${signal}-`))
-    const runner = await spawnRunner(dir, { useWrapper: true })
+    const runner = await spawnRunner(dir, { useWrapper: true, graceMs: 100, fallbackMs: 250 })
     let grandchildPid
     try {
       await waitGateStarted(runner.pidFile, runner.lockPath, runner)
@@ -475,7 +476,7 @@ test('default ps enumeration reclaims a timeout detached grandchild sampled befo
   const script = await fixture('real-ps-timeout-gate.mjs', DETACHED_STUBBORN_GATE)
   let grandchildPid
   try {
-    const graph = graphOf([gate('g', { args: [script], timeoutMs: 2_000, env: { PID_FILE: pidFile } })], { quick: ['g'] })
+    const graph = graphOf([gate('g', { args: [script], timeoutMs: 1_000, env: { PID_FILE: pidFile } })], { quick: ['g'] })
     const logs = []
     let resolveSample
     const sampled = new Promise((resolve) => { resolveSample = resolve })
@@ -500,9 +501,9 @@ test('default ps enumeration reclaims a timeout detached grandchild sampled befo
     assert.equal(result.exitCode, 1)
     const gateRecord = result.ledger.gates.find((entry) => entry.id === 'g')
     assert.equal(gateRecord.state, 'failed')
-    assert.equal(gateRecord.skipReason, 'timeout after 2000ms')
+    assert.equal(gateRecord.skipReason, 'timeout after 1000ms')
     assert.equal(await waitUntilGone(grandchildPid), true, 'detached grandchild survived default-ps timeout cleanup')
-    assert.match(logs.join('\n'), /^TIMEOUT g after 2000ms$/mu)
+    assert.match(logs.join('\n'), /^TIMEOUT g after 1000ms$/mu)
   } finally {
     await killFixture(pidFile, grandchildPid)
     await rm(dir, { recursive: true, force: true })
@@ -1039,4 +1040,5 @@ test('a signal arriving before the ledger write fails the real finalized ledger'
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
 })
