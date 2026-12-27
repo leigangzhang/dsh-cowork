@@ -116,7 +116,7 @@ function gitBytes(cwd, args) {
 
 function decodeGitPathBytes(buffer, label, root) {
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(buffer)
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buffer)
   } catch {
     throw new PathLeaseError(
       'invalid_path_encoding',

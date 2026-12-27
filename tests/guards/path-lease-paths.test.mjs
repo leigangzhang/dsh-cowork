@@ -547,6 +547,20 @@ test('check finds HEAD-only symlinks under case and NFD directory spellings', (t
   )
 })
 
+test('git path decoding keeps a leading U+FEFF in committed file names', (t) => {
+  const { root, base } = makeRepo(t, 'pl-bom-')
+  const bomPath = '\uFEFFx'
+  writeFileSync(join(root, bomPath), 'bom\n')
+  runGit(root, ['add', '--', bomPath])
+  runGit(root, ['commit', '-qm', 'bom file'])
+  const changes = readChangesForCheck(root, base)
+  assert.deepEqual(changes.changed, [bomPath])
+  const xPaths = parseRequestPaths(root, ['x'])
+  assert.equal(pathCoveredByLease(xPaths[0], bomPath), false)
+  assert.deepEqual(uncoveredChanges(xPaths, changes.changed), [bomPath])
+  assertCode(() => parseRequestPaths(root, [bomPath]), 'invalid_path')
+})
+
 test('git path reads reject invalid UTF-8 bytes', (t) => {
   const { root, base } = makeRepo(t, 'pl-invalid-utf8-')
   const blob = runGit(root, ['hash-object', '-w', 'src/seed.txt']).trim()
