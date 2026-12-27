@@ -42,10 +42,10 @@ Tools called, imported, or read by checks, gates, evidence, or CI. Register purp
 | File | Responsibility | Called by |
 |---|---|---|
 | [code-health/cli.mjs](code-health/cli.mjs) | Audits and judges one report. | `npm run check:code-health`; gate `check-code-health` |
-| [code-health/fallow-audit.mjs](code-health/fallow-audit.mjs) | Local `dev:fallow-audit` wrapper. | `npm run dev:fallow-audit`; code-health CLI |
+| [code-health/fallow-audit.mjs](code-health/fallow-audit.mjs) | `dev:fallow-audit` wrapper. | `npm run dev:fallow-audit`; code-health CLI |
 | [code-health/fallow-gate.mjs](code-health/fallow-gate.mjs) | Complexity gate over saved fallow report. | code-health CLI; `ci.yml` unit |
 | [code-health/fallow-health.mjs](code-health/fallow-health.mjs) | Concise health log and summary. | `npm run dev:fallow-health`; `ci.yml` unit |
-| [code-health/fallow-report.mjs](code-health/fallow-report.mjs) | Local report-only half. | `npm run dev:fallow-report` |
+| [code-health/fallow-report.mjs](code-health/fallow-report.mjs) | Report-only half. | `npm run dev:fallow-report` |
 | [code-health/fallow-script-support.mjs](code-health/fallow-script-support.mjs) | Shared fallow-script plumbing. | fallow scripts |
 
 ## Plan
@@ -53,7 +53,7 @@ Tools called, imported, or read by checks, gates, evidence, or CI. Register purp
 | File | Responsibility | Called by |
 |---|---|---|
 | [plan/check.mjs](plan/check.mjs), [plan/check-hot-files.mjs](plan/check-hot-files.mjs), [plan/check-integration.mjs](plan/check-integration.mjs), [plan/check-sync.mjs](plan/check-sync.mjs), [plan/check-snapshot-pr.mjs](plan/check-snapshot-pr.mjs), [plan/check-sync-git.mjs](plan/check-sync-git.mjs), [plan/check-refs.mjs](plan/check-refs.mjs), [plan/check-naming.mjs](plan/check-naming.mjs), [plan/commands.mjs](plan/commands.mjs), [plan/cli.mjs](plan/cli.mjs), [plan/cli-write.mjs](plan/cli-write.mjs), [plan/cli-gate.mjs](plan/cli-gate.mjs), [plan/snapshot-args.mjs](plan/snapshot-args.mjs), [plan/snapshot.mjs](plan/snapshot.mjs), [plan/decode.mjs](plan/decode.mjs), [plan/scope.mjs](plan/scope.mjs), [plan/paths.mjs](plan/paths.mjs), [plan/format.mjs](plan/format.mjs), [plan/board.mjs](plan/board.mjs), [plan/events.mjs](plan/events.mjs), [plan/store.mjs](plan/store.mjs), [plan/lease.mjs](plan/lease.mjs), [plan/write.mjs](plan/write.mjs), [plan/workflow.mjs](plan/workflow.mjs), [plan/gate.mjs](plan/gate.mjs), [plan/merge.mjs](plan/merge.mjs), [plan/ready.mjs](plan/ready.mjs), [plan/loader.mjs](plan/loader.mjs) | `validate`, `show`, `index`, SQLite, `check:plan-check`. | `dev:plan`; `check:plan-check`; `tests/guards/plan-*.test.mjs` |
-| [itsaplan/mapping.json](itsaplan/mapping.json), [itsaplan/mapping.mjs](itsaplan/mapping.mjs), [itsaplan/plan-task.mjs](itsaplan/plan-task.mjs), [itsaplan/task.mjs](itsaplan/task.mjs), [itsaplan/approval.mjs](itsaplan/approval.mjs), [itsaplan/client.mjs](itsaplan/client.mjs), [itsaplan/export.mjs](itsaplan/export.mjs), [itsaplan/finish.mjs](itsaplan/finish.mjs) | Mapping/parser/tasks, approval, client/export/finish. | `tests/guards/plan-itsaplan*.test.mjs`; `tests/guards/plan-finish.test.mjs` |
+| [itsaplan/mapping.json](itsaplan/mapping.json), [itsaplan/mapping.mjs](itsaplan/mapping.mjs), [itsaplan/plan-task.mjs](itsaplan/plan-task.mjs), [itsaplan/task.mjs](itsaplan/task.mjs), [itsaplan/approval.mjs](itsaplan/approval.mjs), [itsaplan/client.mjs](itsaplan/client.mjs), [itsaplan/export.mjs](itsaplan/export.mjs), [itsaplan/finish.mjs](itsaplan/finish.mjs) | Mapping/parser, tasks, approval, client/export, finish. | `tests/guards/plan-itsaplan*.test.mjs`; `tests/guards/plan-finish.test.mjs` |
 
 ## Gate graph, ledgers, and baselines
 
