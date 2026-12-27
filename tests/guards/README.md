@@ -27,8 +27,8 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [evidence-gate.test.mjs](evidence-gate.test.mjs) | Committed release evidence matches the catalog structure. |
 | [fallow-gate.test.mjs](fallow-gate.test.mjs) | The fallow gate accepts clean ranges and blocks introduced findings. |
 | [gate-artifact.test.mjs](gate-artifact.test.mjs) | Gate artifacts bind head, diff hash, porcelain, and scope groups. |
-| [gate-signals.test.mjs](gate-signals.test.mjs) | Signals, process-tree cleanup, forced exit, and exit fallback terminate owned groups. |
-| [gate-timeout.test.mjs](gate-timeout.test.mjs) | Hung, interrupted, and lock-waiting gates terminate with their groups and release the lock. |
+| [gate-signals.test.mjs](gate-signals.test.mjs) | Signals, cleanup, forced exit, and exit fallback terminate owned groups. |
+| [gate-timeout.test.mjs](gate-timeout.test.mjs) | Hung, interrupted, and lock-waiting gates terminate groups and release the lock. |
 | [gates-cli.test.mjs](gates-cli.test.mjs) | The gates CLI parses options and rejects malformed invocations. |
 | [gates-graph.test.mjs](gates-graph.test.mjs) | The gate graph validates and every gate declares legal fields. |
 | [gates-record.test.mjs](gates-record.test.mjs) | Reuse keys cover inputs, artifacts, and toolchain versions. |
@@ -71,15 +71,16 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [orchestration-lint.test.mjs](orchestration-lint.test.mjs) | The stage template and profile lint reject drifted assets. |
 | [pack-path-independence.test.mjs](pack-path-independence.test.mjs) | Packed files do not depend on their checkout path. |
 | [packaging.test.mjs](packaging.test.mjs) | Package identity, entry points, and declared platforms stay valid. |
-| [public-surface.test.mjs](public-surface.test.mjs) | The public tool, route, preset, and export surface keeps its size and ownership. |
+| [process-tree.test.mjs](process-tree.test.mjs) | Process-tree ownership, identity, enumeration, warning, and refresh rules. |
+| [public-surface.test.mjs](public-surface.test.mjs) | The public tool, route, preset, and export surface keeps size and ownership. |
 | [recon-guard.test.mjs](recon-guard.test.mjs) | Every recon finding has one home and only parsed table rows count. |
 | [release-gate.test.mjs](release-gate.test.mjs) | The release gate self-test covers every rule and reports blocking evidence. |
-| [release-workflow.test.mjs](release-workflow.test.mjs) | Release requires successful Heavy Nightly on the release head before publishing. |
+| [release-workflow.test.mjs](release-workflow.test.mjs) | Release requires Heavy Nightly success on the release head before publishing. |
 | [require-jobs.test.mjs](require-jobs.test.mjs) | pr-gate accepts successes and scope-declared skips; names required heavy skips. |
 | [restatement.test.mjs](restatement.test.mjs) | Copied rules are red and pointers to their home are green. |
 | [review-gate.test.mjs](review-gate.test.mjs) | Review verdicts bind the reviewed head, base, and binary diff. |
 | [session-cost.test.mjs](session-cost.test.mjs) | Session-cost output keeps only ids and numbers and marks missing files. |
-| [source-budget.test.mjs](source-budget.test.mjs) | Source files stay under the read-size ceilings. |
+| [source-budget.test.mjs](source-budget.test.mjs) | Source files stay under read-size ceilings. |
 | [standing-links.test.mjs](standing-links.test.mjs) | Standing documents link only the plan index and state current behavior. |
 | [tool-schema-budget.test.mjs](tool-schema-budget.test.mjs) | The tool-schema budget accepts the surface and rejects one more tool. |
 | [test-git-init.test.mjs](test-git-init.test.mjs) | Test repositories initialize explicit main rather than machine git config. |

@@ -513,24 +513,36 @@ async function confirmGone(ctx, entry) {
   }
 }
 
+function markGroupEmptyIfGone(ctx, entry, pid) {
+  if (!entry.groupActive) return
+  if (ctx.processTree !== undefined) {
+    if (!ctx.processTree.hasGroup(entry.gate.id)) markGroupEmpty(ctx, entry)
+    return
+  }
+  if (!processGroupAlive(pid)) markGroupEmpty(ctx, entry)
+}
+
+function trySignalGroup(ctx, entry, signal, fresh) {
+  if (!entry.groupActive) return
+  try {
+    signalGroup(ctx, entry, signal, fresh)
+  } catch (error) {
+    warnSignalFailure(ctx, entry, error)
+  }
+}
+
+function residualProcessCount(entry, initialLive) {
+  return Math.max(initialLive, entry.groupActive ? 1 : 0)
+}
+
 /** Refresh the tree, mark the group empty or signal it, and TERM escaped descendants. */
 async function startCleanupSignals(ctx, entry, pid) {
   const enumerated = await refreshProcessTree(ctx, entry, 'before cleanup')
   entry.enumerationFailed = !enumerated
-  if (entry.groupActive) {
-    if (ctx.processTree !== undefined) {
-      if (!ctx.processTree.hasGroup(entry.gate.id)) markGroupEmpty(ctx, entry)
-    } else if (!processGroupAlive(pid)) markGroupEmpty(ctx, entry)
-  }
+  markGroupEmptyIfGone(ctx, entry, pid)
   const initialLive = liveDescendantRows(ctx, entry).length
-  entry.residualCount = Math.max(initialLive, entry.groupActive ? 1 : 0)
-  if (entry.groupActive) {
-    try {
-      signalGroup(ctx, entry, 'SIGTERM', enumerated)
-    } catch (error) {
-      warnSignalFailure(ctx, entry, error)
-    }
-  }
+  entry.residualCount = residualProcessCount(entry, initialLive)
+  trySignalGroup(ctx, entry, 'SIGTERM', enumerated)
   if (entry.groupActive || initialLive === 0) return false
   await signalDescendants(ctx, entry, 'SIGTERM')
   return true

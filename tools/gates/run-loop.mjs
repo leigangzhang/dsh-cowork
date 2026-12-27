@@ -410,34 +410,33 @@ function failGate(ctx, entry, record, detail = failureDetail(entry.result), reas
   }
 }
 
-function completeGate(ctx, entry) {
-  if (entry.timeoutHandle !== undefined) clearTimeout(entry.timeoutHandle)
-  if (entry.terminationFallbackHandle !== undefined) clearTimeout(entry.terminationFallbackHandle)
-  ctx.running.delete(entry.gate.id)
-  const record = ctx.records.get(entry.gate.id)
-  recordGateCommand(ctx, entry, record)
-  if (entry.timedOut) {
-    const reason = `timeout after ${String(entry.gate.timeoutMs)}ms${entry.cleanupFailed ? '; cleanup failed' : ''}`
-    const detail = entry.cleanupFailed ? `${timeoutDetail(entry)}; cleanup failed` : timeoutDetail(entry)
-    failGate(ctx, entry, record, detail, reason)
+function settleTimedOutGate(ctx, entry, record) {
+  const reason = `timeout after ${String(entry.gate.timeoutMs)}ms${entry.cleanupFailed ? '; cleanup failed' : ''}`
+  const detail = entry.cleanupFailed ? `${timeoutDetail(entry)}; cleanup failed` : timeoutDetail(entry)
+  failGate(ctx, entry, record, detail, reason)
+}
+
+function settleInterruptedGate(ctx, entry, record) {
+  if (!entry.cleanupFailed) {
+    skipInterruptedGate(ctx, entry, record)
     return
   }
-  if (entry.interrupted) {
-    if (entry.cleanupFailed) {
-      const trigger = ctx.stopReason ?? 'fail-fast'
-      failGate(ctx, entry, record, 'cleanup failed', `${trigger}; cleanup failed`)
-    } else {
-      skipInterruptedGate(ctx, entry, record)
-    }
-    return
-  }
+  const trigger = ctx.stopReason ?? 'fail-fast'
+  failGate(ctx, entry, record, 'cleanup failed', `${trigger}; cleanup failed`)
+}
+
+function markGatePassed(ctx, entry, record) {
+  record.state = 'passed'
+  flushGateOutput(ctx, entry, `PASS ${entry.gate.id} ${String(record.durationMs)}ms`, false)
+}
+
+function settleCompletedGate(ctx, entry, record) {
   if (entry.cleanupFailed) {
     failGate(ctx, entry, record, 'cleanup failed', 'cleanup failed')
     return
   }
   if (entry.result.code === 0) {
-    record.state = 'passed'
-    flushGateOutput(ctx, entry, `PASS ${entry.gate.id} ${String(record.durationMs)}ms`, false)
+    markGatePassed(ctx, entry, record)
     return
   }
   if (record.attempts <= entry.gate.retries) {
@@ -445,6 +444,23 @@ function completeGate(ctx, entry) {
     return
   }
   failGate(ctx, entry, record)
+}
+
+function completeGate(ctx, entry) {
+  if (entry.timeoutHandle !== undefined) clearTimeout(entry.timeoutHandle)
+  if (entry.terminationFallbackHandle !== undefined) clearTimeout(entry.terminationFallbackHandle)
+  ctx.running.delete(entry.gate.id)
+  const record = ctx.records.get(entry.gate.id)
+  recordGateCommand(ctx, entry, record)
+  if (entry.timedOut) {
+    settleTimedOutGate(ctx, entry, record)
+    return
+  }
+  if (entry.interrupted) {
+    settleInterruptedGate(ctx, entry, record)
+    return
+  }
+  settleCompletedGate(ctx, entry, record)
 }
 
 function failureDetail(result) {
