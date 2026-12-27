@@ -52,7 +52,7 @@ Each guard rejects an invalid fixture and accepts the live tree. New guards add 
 | [invariants.test.mjs](invariants.test.mjs) | The repository verification contract and its synthetic fixture are green. |
 | [ki-evidence.test.mjs](ki-evidence.test.mjs) | Closed known issues cite evidence. |
 | [lane-environment.test.mjs](lane-environment.test.mjs) | Lane env isolation guard. |
-| [lane-result.test.mjs](lane-result.test.mjs) | Run ids come from the gate run or fresh safe id; results land under lanes. |
+| [lane-result.test.mjs](lane-result.test.mjs) | Lane results. |
 | [live-assertions.test.mjs](live-assertions.test.mjs) | Live route and capability assertions follow their declared rules. |
 | [live-budget.test.mjs](live-budget.test.mjs) | Live budget proxy counts requests/tokens, enforces limits, names balance failures. |
 | [live-preflight.test.mjs](live-preflight.test.mjs) | The live lane fails without a provider key or declared model identity. |
@@ -69,6 +69,7 @@ Each guard rejects an invalid fixture and accepts the live tree. New guards add 
 | [nightly-common.test.mjs](nightly-common.test.mjs) | Shared nightly helpers reject bad inputs. |
 | [nightly-issue.test.mjs](nightly-issue.test.mjs) | Nightly issue template and lifecycle. |
 | [orchestration-lint.test.mjs](orchestration-lint.test.mjs) | The stage template and profile lint reject drifted assets. |
+| [path-lease-paths.test.mjs](path-lease-paths.test.mjs) | Path checks. |
 | [pack-path-independence.test.mjs](pack-path-independence.test.mjs) | Packed files do not depend on their checkout path. |
 | [packaging.test.mjs](packaging.test.mjs) | Package identity, entry points, and declared platforms stay valid. |
 | [public-surface.test.mjs](public-surface.test.mjs) | The public tool, route, preset, and export surface keeps size and ownership. |
