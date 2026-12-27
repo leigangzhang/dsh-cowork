@@ -155,16 +155,31 @@ function findPlanRefs(root, key, env, issues) {
   return refs[0]
 }
 
-function checkMergeBase(root, planRef, headSha, env, issues) {
+function checkEffectiveChanges(root, base, headSha, key, env, issues) {
+  const rel = snapshotRel(key)
+  const result = spawnSync('git', gitArgs(root, [
+    'diff', '--quiet', base, headSha, '--', '.', `:(exclude)${rel}`,
+  ]), { encoding: 'utf8', env, maxBuffer: GIT_MAX_BUFFER })
+  if (result.error) {
+    fail(issues, 'finish_diff', `无法比较合并基与 HEAD：${boundedQuote(result.error.message)}`)
+    return
+  }
+  if (result.status === 0) {
+    fail(issues, 'finish_no_commits', `HEAD 相对合并基 ${base.slice(0, 12)} 除快照 ${rel} 外没有改动`)
+    return
+  }
+  if (result.status !== 1) {
+    fail(issues, 'finish_diff', `无法比较合并基与 HEAD：${boundedQuote(result.stderr.trim() || `git diff 退出码 ${String(result.status)}`)}`)
+  }
+}
+
+function checkMergeBase(root, key, planRef, headSha, env, issues) {
   const base = gitText(root, ['merge-base', planRef, headSha], env)
   if (!base.ok || !/^[0-9a-f]{40}$/u.test(base.text)) {
     fail(issues, 'finish_merge_base', `无法计算 ${planRef} 与 HEAD 的合并基`)
     return null
   }
-  const count = gitText(root, ['rev-list', '--count', `${base.text}..${headSha}`], env)
-  if (!count.ok || Number(count.text) < 1) {
-    fail(issues, 'finish_no_commits', `HEAD 在合并基 ${base.text.slice(0, 12)} 之后必须有新提交`)
-  }
+  checkEffectiveChanges(root, base.text, headSha, key, env, issues)
   return base.text
 }
 
@@ -202,7 +217,7 @@ function checkGitContext(root, key, taskKey, snapshot, env, issues) {
   const headSha = head.text
   const planRef = findPlanRefs(root, key, env, issues)
   if (planRef === null) return headSha
-  const mergeBase = checkMergeBase(root, planRef, headSha, env, issues)
+  const mergeBase = checkMergeBase(root, key, planRef, headSha, env, issues)
   if (mergeBase === null) return headSha
   const base = gitBytes(root, ['show', `${mergeBase}:${snapshotRel(key)}`], env)
   checkBaseSnapshot(base.ok ? base.bytes : null, snapshot, key, taskKey, issues)

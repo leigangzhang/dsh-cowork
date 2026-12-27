@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -136,11 +136,11 @@ function stream() {
   return { write(value) { chunks.push(String(value)) }, text() { return chunks.join('') } }
 }
 
-async function invoke(repo, args) {
+async function invoke(repo, args, extraEnv = {}) {
   const stdout = stream()
   const stderr = stream()
   const code = await runCli(['snapshot', 'PT', ...args], {
-    cwd: repo, stdout, stderr, clock: CLOCK, env: GIT_ENV, resolveCheckoutRoot: () => repo,
+    cwd: repo, stdout, stderr, clock: CLOCK, env: { ...GIT_ENV, ...extraEnv }, resolveCheckoutRoot: () => repo,
   })
   return { code, stdout: stdout.text(), stderr: stderr.text() }
 }
@@ -376,6 +376,58 @@ test('finish: rejects missing or ambiguous plan refs, no new commits, base snaps
     const invalidBase = await invoke(repo, ['--finish', 'PT-1', '--by', 'a'])
     assert.equal(invalidBase.code, 1)
     assert.match(invalidBase.stdout, /合并基快照无法解析/u)
+  })
+})
+
+test('finish: rejects empty commits, reverted changes and snapshot-only changes', async (t) => {
+  await withGitRepo(t, makeSnapshot([makeTask('PT-1')]), async ({ repo }) => {
+    git(['checkout', '-q', '-b', 'task/PT-1-work'], repo)
+    git(['commit', '-q', '--allow-empty', '-m', 'empty'], repo)
+    const before = readFileSync(join(repo, SNAPSHOT_PATH), 'utf8')
+    const result = await invoke(repo, ['--finish', 'PT-1', '--by', 'a', '--write'])
+    assert.equal(result.code, 1)
+    assert.match(result.stdout, /finish_no_commits/u)
+    assert.equal(readFileSync(join(repo, SNAPSHOT_PATH), 'utf8'), before)
+  })
+  await withGitRepo(t, makeSnapshot([makeTask('PT-1')]), async ({ repo }) => {
+    startTask(repo, 'task/PT-1-work')
+    git(['rm', '-q', 'src/work.txt'], repo)
+    commitAll(repo, 'revert work')
+    const result = await invoke(repo, ['--finish', 'PT-1', '--by', 'a', '--write'])
+    assert.equal(result.code, 1)
+    assert.match(result.stdout, /finish_no_commits/u)
+  })
+  await withGitRepo(t, makeSnapshot([makeTask('PT-1')]), async ({ repo }) => {
+    git(['checkout', '-q', '-b', 'task/PT-1-work'], repo)
+    writeSnapshot(repo, makeSnapshot([makeTask('PT-1')], { title: 'Only snapshot changed' }))
+    commitAll(repo, 'snapshot only')
+    const result = await invoke(repo, ['--finish', 'PT-1', '--by', 'a', '--write'])
+    assert.equal(result.code, 1)
+    assert.match(result.stdout, /finish_no_commits/u)
+    assert.match(result.stdout, /finish_snapshot_diff/u)
+  })
+})
+
+test('finish: reports an unexpected git diff status as an error', async (t) => {
+  await withGitRepo(t, makeSnapshot([makeTask('PT-1')]), async ({ root, repo }) => {
+    startTask(repo, 'task/PT-1-work')
+    const realGit = spawnSync('/bin/sh', ['-c', 'command -v git'], {
+      encoding: 'utf8', env: GIT_ENV,
+    }).stdout.trim()
+    assert.ok(realGit !== '')
+    const bin = join(root, 'bin')
+    mkdirSync(bin)
+    const wrapper = join(bin, 'git')
+    writeFileSync(wrapper, '#!/bin/sh\nif [ "$3" = diff ] && [ "$4" = --quiet ]; then\n  echo diff-failed >&2\n  exit 2\nfi\nexec "$REAL_GIT" "$@"\n')
+    chmodSync(wrapper, 0o755)
+    const before = readFileSync(join(repo, SNAPSHOT_PATH), 'utf8')
+    const result = await invoke(repo, ['--finish', 'PT-1', '--by', 'a', '--write'], {
+      PATH: `${bin}:${GIT_ENV.PATH}`, REAL_GIT: realGit,
+    })
+    assert.equal(result.code, 1)
+    assert.match(result.stdout, /finish_diff/u)
+    assert.match(result.stdout, /diff-failed/u)
+    assert.equal(readFileSync(join(repo, SNAPSHOT_PATH), 'utf8'), before)
   })
 })
 
