@@ -331,8 +331,42 @@ function parseEntry(entry) {
     pathKey: foldPath(body),
     display: `${normalized}${directory ? '/' : ''}`,
     kind: directory ? 'dir' : 'file',
-    literalPath: body,
   }
+}
+
+function isLeaseKind(value) {
+  return value === 'file' || value === 'dir'
+}
+
+function isLeasePath(leasePath) {
+  if (leasePath === null || typeof leasePath !== 'object') return false
+  return (
+    typeof leasePath.pathKey === 'string' &&
+    leasePath.pathKey !== '' &&
+    typeof leasePath.display === 'string' &&
+    isLeaseKind(leasePath.kind)
+  )
+}
+
+function leaseDisplayPath(leasePath) {
+  if (!isLeasePath(leasePath)) {
+    throw new PathLeaseError(
+      'invalid_path',
+      '租约路径记录无效：需要 pathKey、display 和 kind',
+      null,
+      2,
+    )
+  }
+  const displayPath = leasePath.display.replace(/\/$/u, '')
+  if (displayPath === '') {
+    throw new PathLeaseError(
+      'invalid_path',
+      '租约路径记录无效：display 不能为空',
+      null,
+      2,
+    )
+  }
+  return displayPath
 }
 
 /** Parse one request path without checking the filesystem. */
@@ -449,11 +483,11 @@ function checkDirectorySymlinks(root, literalPath) {
   )
 }
 
-function checkFinalKind(parsed, stats) {
+function checkFinalKind(parsed, literalPath, stats) {
   if (parsed.kind === 'file' && stats.isDirectory()) {
     throw new PathLeaseError(
       'path_kind_mismatch',
-      `${parsed.literalPath} 是目录，请写成 ${parsed.literalPath}/`,
+      `${literalPath} 是目录，请写成 ${literalPath}/`,
       { kind: 'dir' },
       2,
     )
@@ -461,7 +495,7 @@ function checkFinalKind(parsed, stats) {
   if (parsed.kind === 'dir' && !stats.isDirectory()) {
     throw new PathLeaseError(
       'path_kind_mismatch',
-      `${parsed.literalPath}/ 目前是文件，请去掉结尾斜杠写成 ${parsed.literalPath}`,
+      `${literalPath}/ 目前是文件，请去掉结尾斜杠写成 ${literalPath}`,
       { kind: 'file' },
       2,
     )
@@ -470,7 +504,8 @@ function checkFinalKind(parsed, stats) {
 
 /** Check one parsed path on disk for kind, symlink prefixes, and directory symlinks. */
 export function checkPathOnDisk(root, parsed) {
-  const segments = parsed.literalPath.split('/')
+  const literalPath = leaseDisplayPath(parsed)
+  const segments = literalPath.split('/')
   const stats = prefixStats(root, segments)
   for (let index = 0; index < stats.length; index += 1) {
     const entry = stats[index]
@@ -491,10 +526,10 @@ export function checkPathOnDisk(root, parsed) {
         2,
       )
     }
-    if (index === segments.length - 1) checkFinalKind(parsed, entry)
+    if (index === segments.length - 1) checkFinalKind(parsed, literalPath, entry)
   }
   if (parsed.kind === 'dir') {
-    checkDirectorySymlinks(root, parsed.literalPath)
+    checkDirectorySymlinks(root, literalPath)
   }
   return parsed
 }
@@ -542,37 +577,40 @@ export function pathsConflict(leftPaths, rightPaths) {
 }
 
 function coverageKey(leasePath) {
-  return String(leasePath.literalPath ?? leasePath.pathKey).normalize('NFC')
+  return leaseDisplayPath(leasePath).normalize('NFC')
+}
+
+function pathCoversKey(kind, leaseKey, changedKey) {
+  if (kind === 'file') return leaseKey === changedKey
+  return changedKey === leaseKey || changedKey.startsWith(`${leaseKey}/`)
 }
 
 /** True when one lease path covers a changed path for one-way check coverage. */
 export function pathCoveredByLease(leasePath, changedPath) {
   const changedKey = posix.normalize(changedPath).normalize('NFC')
   const leaseKey = coverageKey(leasePath)
-  if (leasePath.kind === 'file') return leaseKey === changedKey
-  return (
-    changedKey === leaseKey || changedKey.startsWith(`${leaseKey}/`)
-  )
+  return pathCoversKey(leasePath.kind, leaseKey, changedKey)
 }
 
 /** Return uncovered changes annotated with spelling mismatch or outside lease. */
 export function uncoveredChangeDetails(leasePaths, changedPaths) {
+  const leases = leasePaths.map((leasePath) => {
+    const displayPath = leaseDisplayPath(leasePath)
+    return {
+      kind: leasePath.kind,
+      key: displayPath.normalize('NFC'),
+      foldedKey: foldPath(displayPath),
+    }
+  })
   const details = []
   for (const path of changedPaths) {
     const normalized = posix.normalize(path).normalize('NFC')
-    if (
-      leasePaths.some((leasePath) =>
-        pathCoveredByLease(leasePath, normalized),
-      )
-    ) {
+    if (leases.some((lease) => pathCoversKey(lease.kind, lease.key, normalized))) {
       continue
     }
     const folded = foldPath(normalized)
-    const foldedCovered = leasePaths.some((leasePath) =>
-      pathCoveredByLease(
-        { kind: leasePath.kind, pathKey: leasePath.pathKey },
-        folded,
-      ),
+    const foldedCovered = leases.some((lease) =>
+      pathCoversKey(lease.kind, lease.foldedKey, folded),
     )
     details.push({
       path,
@@ -681,10 +719,6 @@ export function readChangesForCheck(root, base) {
   return readGitChanges(root, base)
 }
 
-function leaseLiteralPath(leasePath) {
-  return leasePath.literalPath ?? leasePath.display.replace(/\/$/u, '')
-}
-
 function changedSymlinkFindings(root, changes) {
   const findings = new Set(changes.changedSymlinks)
   for (const path of changes.changed) {
@@ -701,8 +735,7 @@ function changedSymlinkFindings(root, changes) {
 }
 
 function treeSymlinkFindings(leasePath, changes) {
-  const leaseKey =
-    leasePath.pathKey ?? foldPath(leaseLiteralPath(leasePath))
+  const leaseKey = foldPath(leaseDisplayPath(leasePath))
   const findings = []
   for (const [path, mode] of changes.treeModes) {
     if (mode !== '120000') continue
@@ -718,7 +751,7 @@ function treeSymlinkFindings(leasePath, changes) {
 
 function leaseDirectorySymlinks(root, leasePath, changes) {
   const findings = treeSymlinkFindings(leasePath, changes)
-  const literalPath = leaseLiteralPath(leasePath)
+  const literalPath = leaseDisplayPath(leasePath)
   const symlinkPrefix = detectSymlinkPrefix(root, literalPath)
   if (symlinkPrefix !== null) findings.push(symlinkPrefix)
   if (symlinkPrefix === null) {
@@ -737,7 +770,7 @@ function symlinkFindingsForChanges(root, leasePaths, changes) {
     if (leasePath.kind !== 'dir') {
       const prefix = detectSymlinkPrefix(
         root,
-        leaseLiteralPath(leasePath),
+        leaseDisplayPath(leasePath),
       )
       if (prefix !== null) findings.add(prefix)
       for (const path of treeSymlinkFindings(leasePath, changes)) {
