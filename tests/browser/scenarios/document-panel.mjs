@@ -127,6 +127,37 @@ async function scenarioDiagram(page) {
   await page.getByTestId('document-list').waitFor()
 }
 
+const RETRY_BUTTON_SELECTOR = '[data-testid="document-retry"], [data-testid="document-list-retry"]'
+
+/** Record the real user click on a retry button so background reloads cannot release a failed read. */
+async function recordRetryClicks(page) {
+  await page.evaluate((selector) => {
+    const controller = new AbortController()
+    document.addEventListener('click', (event) => {
+      const target = event.target
+      if (!(target instanceof Element)) return
+      const retry = target.closest(selector)
+      if (retry === null) return
+      document.documentElement.dataset.coworkRetryClicked = retry.getAttribute('data-testid') ?? ''
+    }, { capture: true, signal: controller.signal })
+    globalThis.__coworkRetryClickAbort = controller
+  }, RETRY_BUTTON_SELECTOR)
+}
+
+async function stopRecordingRetryClicks(page) {
+  await page.evaluate(() => {
+    globalThis.__coworkRetryClickAbort?.abort()
+    delete globalThis.__coworkRetryClickAbort
+    delete document.documentElement.dataset.coworkRetryClicked
+  })
+}
+
+async function retryClicked(page, testId) {
+  return page.evaluate((id) => (
+    document.documentElement.dataset.coworkRetryClicked === id
+  ), testId)
+}
+
 async function scenarioErrors(page) {
   // 先进入一次查看器再返回，等返回触发的列表重读结束，
   // 这样后面的 W1 失败路由只会命中查看器的读取。
@@ -157,51 +188,52 @@ async function scenarioErrors(page) {
   await Promise.all(reloaded)
   await page.getByTestId('document-list').waitFor({ timeout: 15_000 })
 
-  // 查看器加载失败：错误条中文，重试后加载成功。
-  // The panel's list hook stays mounted behind the viewer and also reads W1;
-  // fail only the read that arrives while the viewer surface is mounted so a
-  // background list reload cannot turn the list into an error page under the click.
-  let failViewer = true
-  await page.route('**/api/cowork/documents/W1*', async (route) => {
-    if (!failViewer) return route.continue()
-    const viewerMounted = await page.evaluate(() => (
-      document.querySelector('[data-testid="document-viewer-state"], [data-testid="document-tab"]') !== null
-    ))
-    if (!viewerMounted) return route.continue()
-    await route.fulfill({
-      status: 500,
-      contentType: 'application/json',
-      body: JSON.stringify({ error: { code: 'internal', message: '文档接口暂不可用' } }),
+  await recordRetryClicks(page)
+  try {
+    // 查看器加载失败：错误条中文，重试后加载成功。
+    // The panel's list hook stays mounted behind the viewer and also reads W1;
+    // fail only the read that arrives while the viewer surface is mounted so a
+    // background list reload cannot turn the list into an error page under the click.
+    await page.route('**/api/cowork/documents/W1*', async (route) => {
+      const viewerMounted = await page.evaluate(() => (
+        document.querySelector('[data-testid="document-viewer-state"], [data-testid="document-tab"]') !== null
+      ))
+      if (!viewerMounted) return route.continue()
+      if (await retryClicked(page, 'document-retry')) return route.continue()
+      await route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: { code: 'internal', message: '文档接口暂不可用' } }),
+      })
     })
-  })
-  await page.getByTestId('document-row-W1').click()
-  const viewerError = page.getByTestId('document-viewer-error')
-  await viewerError.waitFor({ timeout: 15_000 })
-  assert.match(await testText(page, 'document-viewer-error'), /服务器内部错误/)
-  failViewer = false
-  await page.getByTestId('document-retry').click()
-  await page.getByTestId('document-tab').waitFor({ timeout: 15_000 })
-  await page.unroute('**/api/cowork/documents/W1*')
+    await page.getByTestId('document-row-W1').click()
+    const viewerError = page.getByTestId('document-viewer-error')
+    await viewerError.waitFor({ timeout: 15_000 })
+    assert.match(await testText(page, 'document-viewer-error'), /服务器内部错误/)
+    await page.getByTestId('document-retry').click()
+    await page.getByTestId('document-tab').waitFor({ timeout: 15_000 })
 
-  // 返回列表时 studio 读取失败：列表错误条与重试。
-  let failStudio = true
-  await page.route('**/api/cowork/studio*', async (route) => {
-    if (!failStudio) return route.continue()
-    await route.fulfill({
-      status: 500,
-      contentType: 'application/json',
-      body: JSON.stringify({ error: { code: 'internal', message: '工作项接口暂不可用' } }),
+    // 返回列表时 studio 读取失败：列表错误条与重试。
+    await page.route('**/api/cowork/studio*', async (route) => {
+      if (await retryClicked(page, 'document-list-retry')) return route.continue()
+      await route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: { code: 'internal', message: '工作项接口暂不可用' } }),
+      })
     })
-  })
-  await page.getByTestId('document-back').click()
-  const listError = page.getByTestId('document-list-error')
-  await listError.waitFor({ timeout: 15_000 })
-  assert.match(await testText(page, 'document-list-error'), /服务器内部错误/)
-  failStudio = false
-  await page.getByTestId('document-list-retry').click()
-  await page.getByTestId('document-list').waitFor({ timeout: 15_000 })
-  await page.getByTestId('document-row-W1').waitFor()
-  await page.unroute('**/api/cowork/studio*')
+    await page.getByTestId('document-back').click()
+    const listError = page.getByTestId('document-list-error')
+    await listError.waitFor({ timeout: 15_000 })
+    assert.match(await testText(page, 'document-list-error'), /服务器内部错误/)
+    await page.getByTestId('document-list-retry').click()
+    await page.getByTestId('document-list').waitFor({ timeout: 15_000 })
+    await page.getByTestId('document-row-W1').waitFor()
+  } finally {
+    await page.unroute('**/api/cowork/documents/W1*')
+    await page.unroute('**/api/cowork/studio*')
+    await stopRecordingRetryClicks(page)
+  }
 }
 
 async function scenarioOpenFromPlan(page) {

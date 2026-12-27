@@ -30,10 +30,10 @@ heavy 不是第二个 required check，也不是代码审查；它只是 `pr-gat
 
 ### 2.1 nightly 的定位、发布窗口与 PR 分工
 
-- **职责。** nightly 是发布前提：定时运行验证届时的 `main` HEAD，手动补跑验证 `--ref` 指向的提交；precheck 另行确认发布提交在 `main` 历史上。模式差异见 [§2](#2-适用范围与当前状态)。
-- **发布窗口。** `release.yml` 的 `RELEASE_SHA` 是 `github.sha`。发布要求同一提交最新一次 nightly 成功，较新的失败或未完成运行会让旧的成功失效。从 `main` 触发 dry-run 时，窗口是当前 `main` HEAD 的最新一次 nightly 已成功且 `main` 没有新提交。旧提交若仍在 `main` 历史上、自身最新一次 nightly 已成功且其余条件满足，打 tag 同样通过。
-- **错过窗口。** 下一次定时运行验证届时的 `main` HEAD；发布固定旧提交须用指向它的分支或 tag 按 [上文「发布要求」](#2-适用范围与当前状态) 补跑，要求该提交最新一次 nightly 成功后再重跑 release。`main` 前进后，只有新提交尚无成功 nightly 时这项检查才失败。
-- **PR 与 nightly 的分工。** PR heavy 验证触发时 GitHub 生成的合并提交，Plan 分支 → `main` 的集成 PR 也一样；它不能代替 nightly。定时 nightly 验证触发时已在 `main` 上的提交并多跑 floor 宿主；手动补跑验证 `--ref` 指向的提交。跳过 heavy 的条件见 [§3.1](#31-触发条件的设计)。
+- **职责。** nightly 是发布前提：定时运行验证届时的 `main` HEAD，手动补跑验证 `--ref` 指向的提交。模式差异见 [§2](#2-适用范围与当前状态)。
+- **发布窗口。** `release.yml` 的 `RELEASE_SHA` 是 `github.sha`。同一提交较新的失败或未完成运行会让旧的成功失效。从 `main` 触发 dry-run 时，窗口是当前 `main` HEAD 的最新一次 nightly 已成功且 `main` 没有新提交。旧提交若仍在 `main` 历史上、自身最新一次 nightly 已成功且其余条件满足，打 tag 同样通过。
+- **错过窗口。** 下一次定时运行验证届时的 `main` HEAD；发布固定旧提交按 [上文「发布要求」](#2-适用范围与当前状态) 补跑。`main` 前进后，只有新提交的最新一次 nightly 缺失或未成功时，这项检查才失败。
+- **PR 与 nightly 的分工。** PR heavy 验证触发时 GitHub 生成的合并提交，Plan 分支 → `main` 的集成 PR 也一样；它不能代替 nightly。定时 nightly 验证触发时已在 `main` 上的提交并多跑 floor 宿主。跳过 heavy 的条件见 [§3.1](#31-触发条件的设计)。
 
 ## 3. 触发条件与信任边界
 
@@ -45,7 +45,7 @@ heavy 不是第二个 required check，也不是代码审查；它只是 `pr-gat
 - **core-only**（只改 `src/domains/**`、`src/store/**`、`tests/domains/**`、`tests/store/**`、`docs/**`、`.agents/**`、`README.md`，且不碰 `package.json`、`package-lock.json`、`cordis.patch.yml`）在没有 `heavy` label 时跳过 `heavy`；
 - 其余同仓库 PR 的 `heavy` 为 required；`heavy_run` 只有在 head 分支是 `agent/**`、`task/**`、`plan/**` 之一且仓库变量 `HEAVY_AUTO` 不为 `false`，或者 PR 带 `heavy` label 时为 true；
 - 非 docs-only 的 fork PR 的 `heavy` 仍为 required，但 `heavy_run=false`，`pr-gate` 失败并提示需要同仓库 PR；需要先把改动转到同仓库分支；
-- `heavy` 的 `needs` 是 `[scope, static, unit]`：`static` 或 `unit` 失败时 GitHub 自动把 `heavy` 标记为 skipped，这不是 `scope` 的跳过判定，`pr-gate` 仍因 `static`/`unit` 失败而失败；
+- `heavy` 的 `needs` 是 `[scope, static, unit]`；依赖失败导致的 skipped 不算 `scope` 的跳过判定；
 - 任何 label 事件都会完整重跑当前合并提交；`recheck` 用于重新运行，`heavy` 强制需要 heavy 的同仓库 PR 运行它；
 - `main` 上的 [heavy-nightly.yml](../.github/workflows/heavy-nightly.yml) 与 [mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) 只由 `schedule`/`workflow_dispatch` 触发，不执行 PR head。
 
@@ -96,7 +96,7 @@ sequenceDiagram
 1. **Checkout merge commit**：workflow 内联 bootstrap。校验 `$LOCAL_REPO/.git`，清空 workspace，从 `HEAVY_REPO_PATH` 克隆（不检出），再用权限 0600 的临时 git 配置文件注入 extraheader，从真实 origin 按 SHA 拉取合并提交并 `git checkout --detach FETCH_HEAD`（token 不进入命令行参数，trap 覆盖 EXIT/INT/TERM 删除配置文件）；`ci.yml` 的 heavy job 复用同一写法。这是 heavy 的内联 bootstrap 例外，因为 checkout 之前仓库脚本还不存在（支持本地 checkout 只有自己 refs、提交只存在于 origin 的 KI-88 情形）；mutation-nightly 的 job 也有同类内联 bootstrap。
 2. **Prepare runner**：运行 [heavy-prepare.mjs](../scripts/ci/heavy-prepare.mjs)，要求 runner 的 `node --version` 与 `.node-version` 一致，写入 `npm_config_cache=$HOME/.cache/dsh-cowork/npm`，设置临时测试仓库默认分支为 `main`，初始化 `HEAVY_COMMANDS_FILE`。
 3. **Install dependencies**：`npm ci --prefer-offline --no-audit --no-fund` 与 `npx playwright install chromium`。
-4. **Prepare visual baselines**：运行 [heavy-visual-baselines.mjs](../scripts/lib/heavy-visual-baselines.mjs)，mirror 本地 baselines 到检出 workspace；缺失时给出路径与 `npm run dev:visual-update`。`heavy-nightly` 在 `Install Chromium` 后、`Run nightly mode` 前运行同一个脚本，输入同样是 `LOCAL_REPO`（`HEAVY_REPO_PATH`）与 workspace 路径。
+4. **Prepare visual baselines**：运行 [heavy-visual-baselines.mjs](../scripts/lib/heavy-visual-baselines.mjs)，mirror 本地 baselines 到检出 workspace；缺失时给出路径与 `npm run dev:visual-update`。
 5. **Prepare pre-run identity**：用 [gate-artifact.mjs](../scripts/review/gate-artifact.mjs) 记录运行前的 head/base/diff/porcelain。
 6. **Download test-unit**：下载同一运行的 `unit` job 上传的 `test-unit` artifact 到临时目录。
 7. **Prepare unit coverage reuse**：运行 [heavy-unit-coverage.mjs](../scripts/ci/heavy-unit-coverage.mjs)，由 [heavy-contract.mjs](../scripts/lib/heavy-contract.mjs) 的 `check-unit` 比较 artifact 的 head、base、diff、干净工作树和通过的 `test-unit` gate。匹配时复制 `coverage/unit.*` 并记录 `HEAVY_UNIT_COVERAGE_SOURCE=ci-run` 与 `HEAVY_UNIT_COVERAGE_RUN_ID`；不匹配时记录原因，下一步本地补跑。
@@ -109,9 +109,9 @@ sequenceDiagram
 
 ## 5. 身份与覆盖率复用的设计
 
-- **合并提交身份。** PR job 的 `github.sha` 是 `refs/pull/N/merge` 合并提交，`HEAD^1` 是当时的 base，`HEAD^2` 是 PR head。重跑或 base 前进会得到不同合并提交，因此旧结果不能迁移；新提交必须重新运行。`publish-heavy` 会校验 base 仍是 head 的祖先、运行前后 head/base/diff/porcelain 一致、记录当前 `main`，并把不匹配写成失败原因。
+- **合并提交身份。** PR job 的 `github.sha` 是 `refs/pull/N/merge` 合并提交，`HEAD^1` 是当时的 base，`HEAD^2` 是 PR head。`publish-heavy` 会校验 base 仍是 head 的祖先、运行前后 head/base/diff/porcelain 一致、记录当前 `main`，并把不匹配写成失败原因。
 - **`--full-index` 与可复现的 diff。** [gate-artifact.mjs](../scripts/review/gate-artifact.mjs) 使用固定参数 `-c diff.algorithm=myers diff --no-ext-diff --no-textconv --binary --full-index` 计算 base..head 的二进制 diff SHA-256。`--full-index` 让 blob id 不依赖 `core.abbrev=auto`：完整 clone 与 ref-limited clone 的 `index` 行可能因对象数量不同而缩写不同，固定 full index 后同一对提交在不同检出得到同一个 `diffSha256`。unit 复用因此不依赖 runner 或工作区的 git 缩写配置。
-- **覆盖率复用。** `unit` job 上传同一次运行的覆盖率 artifact 与 gate ledger；heavy 的 `heavy-contract` 只在 artifact 的 head/base/diff、干净工作树和通过的 `test-unit` gate 全部匹配时才复用，并记录 `source=ci-run`、`runId`、`reason`。任何不匹配都回退到本地 `Run unit mode`，原因写入结果；heavy 不会在 `coverage-gaps` 不可用时伪造覆盖率。这样既省去重复的 2–3 分钟 unit mode，也避免把其他提交或脏工作区的覆盖率拼进来。
+- **覆盖率复用。** 复用条件、回退与 `source=ci-run`/`runId` 记录见 [步骤 7](#4-一次-heavy-运行的时序)，匹配时同样记录 `reason`；heavy 不会在 `coverage-gaps` 不可用时伪造覆盖率。这样既省去重复的 2–3 分钟 unit mode，也避免把其他提交或脏工作区的覆盖率拼进来。
 - **结果结构。** `heavy-result.json` 包括 `formatVersion`、`head`、`base`、`currentMain`、`diffSha256`、`porcelain`、`commands[]`（name、command、blocking、exitCode、signal）、`result`（pass/fail）、`reasons[]`、`unitCoverage` 与有界 `coverageGaps`（最多读取 64 KiB，清洗控制字符并限制为 12,000 字符 / 300 行）。`publish-heavy` 还会把 `Prepare runner`、`Install dependencies`、`Prepare visual baselines`、`Prepare pre-run identity`、`Download test-unit`、`Prepare unit coverage reuse`、`Run unit mode`、`Run heavy mode` 的 step outcome 纳入失败原因，避免前序步骤失败却被聚合器当作通过。
 
 ## 6. action 下载与归档缓存
@@ -160,7 +160,7 @@ runner 以 launchd 服务运行，服务名 `actions.runner.leigangzhang-dsh-cow
 
 ## 7. 结果如何进入 pr-gate
 
-`heavy` job 自身的成功或失败决定 `pr-gate` 对这个 need 的判定：`pr-gate` 用 [require-jobs.mjs](../scripts/ci/require-jobs.mjs) 接收 `scope`/`static`/`unit`/`heavy` 的结果，只允许成功，或 `scope` 声明为不需要的 skipped；`static`/`unit` 失败导致 `heavy` 被依赖自动跳过时，`pr-gate` 仍因 `static`/`unit` 失败而失败。`heavy-result.json` 是排查 artifact，不生成 commit status 或 check run，也没有评论流程；PR 的审查者和维护者通过下载 artifact 与查看日志核对结果，但不能把它当作 CI 自动强制。
+`heavy` job 自身的成功或失败决定 `pr-gate` 对这个 need 的判定，规则见 [§2](#2-适用范围与当前状态) 与 [require-jobs.mjs](../scripts/ci/require-jobs.mjs)。`heavy-result.json` 是排查 artifact，不生成 commit status 或 check run，也没有评论流程；PR 的审查者和维护者通过下载 artifact 与查看日志核对结果，但不能把它当作 CI 自动强制。
 
 ## 8. 宿主矩阵：地板与最新
 
@@ -176,7 +176,7 @@ heavy 的宿主通道跑两个角色（PLAN-V0.4 §7 E10）：
 - 负向控制：把 `DSH_BIN_FLOOR` 指向低于地板或不可执行的二进制，再以 `DSH_HOST_ROLE=floor DSH_HOST_SMOKE_STRICT=1` 跑 `npm run test:host-smoke`，会以非零退出并报出 `expected >=0.2.1-rc.2 (package.json engines.dsh)`。
 - 角色由 `DSH_HOST_ROLE` 选择，只有 graph 里的宿主门禁会设置它；`test-host-smoke` 与 `test-e2e` 在 [graph.mjs](../tools/gates/graph.mjs) 声明 `roles: ['latest', 'floor']`，由展开逻辑生成 `<id>` 与 `<id>-floor`（floor 自动排在 latest 之后，同版本复用映射也来自展开），其它车道（browser、budget、live）始终用 `latest`。
 - 运行范围：PR 的 `gates heavy` 只跑 `latest`；`gates nightly`（Heavy Nightly）与 `gates record` 跑两个角色。`record` 在 `release.json` 写入 `hosts[]`（角色、版本、二进制路径 SHA-256、通过的 gate），`release:verify` 要求两个角色都有记录，缺地板记录时阻塞。同一版本时 `record` 的 floor 门禁也按上述规则跳过，floor lane 带 `reusedFrom`，`hosts[]` 的 floor 行带 `reusedFrom` 列表标注复用来源（`test-host-smoke`、`test-e2e`）；`release:verify` 接受这种带标注的同版本记录并保留同二进制警告，但缺任一角色或标注格式错误仍阻塞。
-- 两个角色可以指向同一个二进制（本机当前两者都是 `/Users/ray/bin/dsh`，0.2.1-rc.2）。此时 nightly/record 的 floor 门禁按同版本规则复用 latest 并带 `reusedFrom` 标注；`evidence:compose` 与 `release:verify` 会打印 `WARNING host matrix: …`，写明两行记录的是同一个二进制、这不是双版本证据；角色记录与矩阵检查仍然成立，但不能据此宣称「最新宿主已验证」。限制与发版前要求见 KNOWN_ISSUES KI-95。
+- 两个角色可以指向同一个二进制（本机当前两者都是 `/Users/ray/bin/dsh`，0.2.1-rc.2）。`evidence:compose` 与 `release:verify` 会打印 `WARNING host matrix: …`，写明两行记录的是同一个二进制、这不是双版本证据；角色记录与矩阵检查仍然成立，但不能据此宣称「最新宿主已验证」。限制与发版前要求见 KNOWN_ISSUES KI-95。
 - 本地录制示例（路径按机器替换）；机器锁由 runner 在运行 host/live 门禁时统一获取，不再套外层 `heavy-lock`：
 
 ```sh
@@ -196,7 +196,7 @@ npm run gates -- record
 - plan：准备 worktree → 合并两机缓存 → 快照运行前缓存索引 → `plan --shards 6` → 经 SSH 把 plan 交给 macbook 并校验 sha256；peer 铺树或 plan 送达失败时用带 `heavy` 标签的 mac-mini 单机跑全部分片。
 - shards：从本机 stage 复制 worktree 到工作区并校验 `HEAD == $GITHUB_SHA`（`Checkout staged worktree`，不从 GitHub checkout），再 `npm ci`、经 `npm run test:mutation` 拿机器级 heavy 锁、跑 `--shard k/6 --no-cache-read --deadline-at`，账本与运行信息写到 `~/.cache/dsh-cowork/mutation/nightly/<run-id>/`；每个分片在 `GIT_CONFIG_GLOBAL=/dev/null` 下运行，把失败首行 `FAIL test:mutation` 和 runner 写进 `meta-<n>.json`，并保留 `shard-<n>.log`（计划缺失时也写 meta）。
 - 测试仓库分支：测试与测试支持代码建仓必须显式 `git init -q -b main`，不能依赖 runner 的全局 `init.defaultBranch`。根因是 macbook 的 PATH 先解析到 `/usr/local/bin/git` 2.33.0，它不读 Apple 系统级 gitconfig 的 `init.defaultBranch=main`，`git init -q` 建出 `master` 使 `tests/domains/isolation/checkout.test.mjs` 的 `checkout/main-required` 用例失败；`-b` 需要 git ≥ 2.28（两台机器最旧 2.33.0）。分片保留 `GIT_CONFIG_GLOBAL=/dev/null` 隔离个人 hook/签名配置，因此测试必须自带分支名；guard 禁止测试代码出现不带 `-b`/`--initial-branch` 的 `git init`。
-- collect（`if: always()`）：同步缓存、取回 macbook 的账本、用 `mutation-cache report --brief` 在日志打印分片计数与失败行（完整分片表进 job summary）、`merge` 并判下限；只有 `merge` 退出码为 0 时才执行 `Require mutation floors`、`Require cache match` 和 `Upload mutation baseline`（都以 `steps.merge.outputs.exit_code == '0'` 门控），随后始终写 summary 并开关 `mutation-nightly` 工单。工单沿用统一模板与生命周期：Result 只计 failure/cancelled 的步骤和阻断 gate；分片准备阶段（copy/install 等）失败归 infrastructure，未上报 ledger 归 gate fault，正常结束但不达标归 product；再次变红更新正文并评论，恢复时评论 run/commit 后只关闭 bot 创建的 issue。
+- collect（`if: always()`）：同步缓存、取回 macbook 的账本、用 `mutation-cache report --brief` 在日志打印分片计数与失败行（完整分片表进 job summary）、`merge` 并判下限；只有 `merge` 退出码为 0 时才执行 `Require mutation floors`、`Require cache match` 和 `Upload mutation baseline`（都以 `steps.merge.outputs.exit_code == '0'` 门控），随后始终写 summary 并开关 `mutation-nightly` 工单。工单沿用统一模板与生命周期：Result 只计 failure/cancelled 的步骤和阻断 gate；分片准备阶段（copy/install 等）失败归 infrastructure，未上报 ledger 归 gate fault，正常结束但不达标归 product。
 - 红的判据：分片缺失或崩溃、`merge` 不过（含低于下限）、漂移非零、推分支失败。退回只在 plan 阶段按 peer 准备与 plan 送达结果决定：此时 macbook 离线不判红，分片改用带 `heavy` 标签的 mac-mini；分片派出后 macbook 掉线不会自动退回。
 
 ### 9.1 两机维护
@@ -251,6 +251,14 @@ kill -KILL -- -<pgid>
 
 机器锁 `/tmp/dsh-cowork-heavy.lock` 若其 holder pid 已不存在会被下一次 runner 取锁时的 `heavy-lock.mjs` 自动回收；不要用 `cat` 打印整个锁文件。只有确认 pid 对应本仓库的宿主的可执行名后才整组清理。
 
+### 10.2 变红后的分诊与重跑
+
+nightly 或集成 PR 的 heavy 变红后，先按 [failure-triage](../.agents/skills/failure-triage/SKILL.md) 冻结证据：run、attempt、head、失败 gate 与检查项、首个稳定错误和产物；归因后再决定修复或重跑。
+
+冻结后仅在证据指向 runner 基础设施或外部 provider 瞬态、且失败与本次改动无关时，允许重跑一次：`npm run gates -- heavy:rerun <run-id>`（[rerun.mjs](../tools/gates/rerun.mjs)）；该入口同样适用于 heavy-nightly，Flake policy 见 [testing.md](testing.md#flake-policy)。同一检查项已重跑过、断言失败与本次改动有关、同一检查连续失败两次时不许重跑。
+
+重跑通过仍须在 ItsaPlan 看板 DSHC 项目的 Draft 登记 run、检查项、首次错误与怀疑原因；同一检查项已有条目时追加到原条目，不写 [KNOWN_ISSUES.md](KNOWN_ISSUES.md)。这与 [nightly 工单](#2-适用范围与当前状态) 并存：GitHub issue 自动记录整次运行的失败与恢复，Draft 记录逐检查项的分诊。
+
 ## 11. 回滚
 
 heavy 只是 `pr-gate` 的一个 need，ruleset 不单独要求它；回滚不需要改 ruleset：
@@ -263,15 +271,12 @@ heavy 只是 `pr-gate` 的一个 need，ruleset 不单独要求它；回滚不�
 ## 12. 常见错误
 
 - **把 heavy job 绿色当成所有 host 行为通过**：heavy 只跑 `MODES.heavy`；`check-code-health` 在 `unit` job，`check-invariant-delta`/`check-typescript` 在 `static` job。
-- **依赖旧提交或旧合并提交的结果**：新提交必须重新运行；`heavy-result.json` 按运行上传，不能跨提交引用。
-- **只看 job 状态不看结果文件**：`heavy-result.json` 记录 head/base/current main/diff/porcelain/各命令退出码与信号；排查失败时读它和日志。
 - **工作区不干净**：runner 上的未跟踪文件会进入 `porcelain`，publisher 会写出失败结果。
 - **`npm ci` 慢**：先看 npm debug log 里大 tarball 的下载源与耗时，再确认持久 cache 是否命中；不要靠修改 runner 的 `~/.npmrc` 回退到不稳定的镜像。
 - **把 visual baselines 放进 git**：baselines 是机器本地数据，缺失时在 `HEAVY_REPO_PATH` 执行 `npm run dev:visual-update`。
 - **在默认分支还没有 workflow 改动时期待 PR 触发**：workflow 文件以 PR 合并提交/默认分支上的版本运行；合并前先在分支上验证 guard 和脚本。
 - **重放 action 下载失败**：先看 `Set up job` 是否只有 `Download action repository ...` 后出现 `HttpClient.Timeout`；按 §6 检查变量名、目录布局和缓存命中，不要把超时当作测试失败，也不要跳过 heavy。
 - **gate 超时后留下宿主或浏览器进程**：先读 ledger/summary 中的 `timeout after <ms>ms`、`signal` 与机器锁状态，再按 §10.1 只查 PID 与可执行名并整组清理；确认 `browser-panel` 的失败/信号路径已关闭它自己启动的浏览器和 detached 宿主进程组，不要把残留进程当成测试本身偶发失败。
-- **在 self-hosted job 里给 PR 代码写权限**：heavy 只读且不做 PR 评论/状态；需要发布状态时先重新设计信任边界，不要直接加 `pull-requests: write` 或 fork 入口。
 
 ## 13. 事实来源
 
