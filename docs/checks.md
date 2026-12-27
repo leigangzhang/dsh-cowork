@@ -51,7 +51,7 @@ Guard: in [tests/guards/checks-rules.test.mjs](../tests/guards/checks-rules.test
 
 ## Rule 7 — Processes and locks belong to the runner
 
-Only the gate runner acquires the machine lock; npm scripts carry no wrapper. Every gate runs in its own process group; timeout, fail-fast, and cancellation share SIGTERM, grace, SIGKILL, then a bounded fallback wait. The grace is the gate's declared cleanup budget plus the shared margin, not aligned by hand. Its timeout plus grace stays below the job limit; `graph-validation` rejects a graph that exceeds it. A gate script cleans up only the processes it started.
+Only the gate runner acquires the machine lock; npm scripts carry no wrapper. Each gate runs in its own detached process group; an injectable enumerator tracks and confirms descendants. Timeout, fail-fast, SIGINT, SIGTERM, and SIGHUP share SIGTERM, grace, SIGKILL, bounded confirmation; a second signal force-kills and exits. Grace is the cleanup budget plus the shared margin; timeout plus grace stays below the job limit, enforced by `graph-validation`. Gate scripts clean up only processes they started.
 
 Guard: check lock cancellation, grace handling, cleanup paths, and the timeout-plus-grace bound; assert every gate's computed grace still equals the historical 20s.
 

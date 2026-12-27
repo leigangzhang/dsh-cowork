@@ -13,6 +13,7 @@ import {
   flushGateOutput,
   interruptGate,
   needsMachineLock,
+  signalNumber,
   startGate,
   terminateGateGroup,
 } from './process.mjs'
@@ -185,30 +186,51 @@ function settleRunningForAbort(ctx, cause) {
   }
 }
 
-/** Install the runner's SIGINT/SIGTERM handling for one run. */
+/** Install the runner's SIGHUP/SIGINT/SIGTERM handling for one run. */
 export function installRunnerSignals(ctx) {
-  let received = false
-  let repeatedLogged = false
+  let firstSignal = null
+  let forceExitStarted = false
+  const safeLog = (line) => {
+    try { ctx.log(line) } catch { /* Exit fallback must not throw. */ }
+  }
+  const forceKill = () => {
+    try {
+      ctx.processTree?.forceKillRegistered(ctx.killProcess)
+    } catch (error) {
+      safeLog(`WARN force exit: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  const forceExit = (signal) => {
+    if (forceExitStarted) return
+    forceExitStarted = true
+    safeLog(`SIGNAL ${signal}: forcing exit`)
+    forceKill()
+    process.exit(128 + signalNumber(signal))
+  }
   const onSignal = (signal) => {
-    if (received) {
-      if (!repeatedLogged) {
-        repeatedLogged = true
-        ctx.log(`SIGNAL ${signal}: cleanup already in progress`)
-      }
+    if (firstSignal !== null) {
+      forceExit(signal)
       return
     }
-    received = true
+    firstSignal = signal
+    ctx.signalReceived = signal
     ctx.stopReason = 'signal'
     ctx.log(`SIGNAL ${signal}: terminating running gates`)
     cancelLockAcquisition(ctx)
     interruptRunningGates(ctx)
   }
-  const signals = ['SIGINT', 'SIGTERM']
-  // Register both synchronously, adjacent, before any lock wait starts.
-  process.on(signals[0], onSignal)
-  process.on(signals[1], onSignal)
+  const onExit = () => {
+    if (forceExitStarted) return
+    forceExitStarted = true
+    forceKill()
+  }
+  const signals = ['SIGHUP', 'SIGINT', 'SIGTERM']
+  // Register all handlers synchronously, adjacent, before any lock wait starts.
+  for (const signal of signals) process.on(signal, onSignal)
+  process.on('exit', onExit)
   return () => {
     for (const signal of signals) process.off(signal, onSignal)
+    process.off('exit', onExit)
   }
 }
 
@@ -388,23 +410,33 @@ function failGate(ctx, entry, record, detail = failureDetail(entry.result), reas
   }
 }
 
-function completeGate(ctx, entry) {
-  if (entry.timeoutHandle !== undefined) clearTimeout(entry.timeoutHandle)
-  if (entry.terminationFallbackHandle !== undefined) clearTimeout(entry.terminationFallbackHandle)
-  ctx.running.delete(entry.gate.id)
-  const record = ctx.records.get(entry.gate.id)
-  recordGateCommand(ctx, entry, record)
-  if (entry.timedOut) {
-    failGate(ctx, entry, record, timeoutDetail(entry), `timeout after ${String(entry.gate.timeoutMs)}ms`)
-    return
-  }
-  if (entry.interrupted) {
+function settleTimedOutGate(ctx, entry, record) {
+  const reason = `timeout after ${String(entry.gate.timeoutMs)}ms${entry.cleanupFailed ? '; cleanup failed' : ''}`
+  const detail = entry.cleanupFailed ? `${timeoutDetail(entry)}; cleanup failed` : timeoutDetail(entry)
+  failGate(ctx, entry, record, detail, reason)
+}
+
+function settleInterruptedGate(ctx, entry, record) {
+  if (!entry.cleanupFailed) {
     skipInterruptedGate(ctx, entry, record)
     return
   }
+  const trigger = ctx.stopReason ?? 'fail-fast'
+  failGate(ctx, entry, record, 'cleanup failed', `${trigger}; cleanup failed`)
+}
+
+function markGatePassed(ctx, entry, record) {
+  record.state = 'passed'
+  flushGateOutput(ctx, entry, `PASS ${entry.gate.id} ${String(record.durationMs)}ms`, false)
+}
+
+function settleCompletedGate(ctx, entry, record) {
+  if (entry.cleanupFailed) {
+    failGate(ctx, entry, record, 'cleanup failed', 'cleanup failed')
+    return
+  }
   if (entry.result.code === 0) {
-    record.state = 'passed'
-    flushGateOutput(ctx, entry, `PASS ${entry.gate.id} ${String(record.durationMs)}ms`, false)
+    markGatePassed(ctx, entry, record)
     return
   }
   if (record.attempts <= entry.gate.retries) {
@@ -412,6 +444,23 @@ function completeGate(ctx, entry) {
     return
   }
   failGate(ctx, entry, record)
+}
+
+function completeGate(ctx, entry) {
+  if (entry.timeoutHandle !== undefined) clearTimeout(entry.timeoutHandle)
+  if (entry.terminationFallbackHandle !== undefined) clearTimeout(entry.terminationFallbackHandle)
+  ctx.running.delete(entry.gate.id)
+  const record = ctx.records.get(entry.gate.id)
+  recordGateCommand(ctx, entry, record)
+  if (entry.timedOut) {
+    settleTimedOutGate(ctx, entry, record)
+    return
+  }
+  if (entry.interrupted) {
+    settleInterruptedGate(ctx, entry, record)
+    return
+  }
+  settleCompletedGate(ctx, entry, record)
 }
 
 function failureDetail(result) {

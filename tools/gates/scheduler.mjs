@@ -58,6 +58,7 @@ import {
 } from './ledger.mjs'
 import { DEFAULT_LOCK_WAIT_SECONDS } from './lock.mjs'
 import { DEFAULT_GATE_OUTPUT_LIMIT_BYTES, TIMEOUT_EXIT_FALLBACK_MS } from './process.mjs'
+import { createProcessTree } from './process-tree.mjs'
 import { abortRun, installRunnerSignals, runGateLoop } from './run-loop.mjs'
 import { selectGates } from './selection.mjs'
 
@@ -142,6 +143,9 @@ export function defaultMaxGates() {
  * @param {number} [options.lockWaitSeconds] Lock wait bound.
  * @param {number} [options.timeoutKillGraceMs] Time between SIGTERM and SIGKILL for a timed-out or interrupted gate.
  * @param {number} [options.timeoutExitFallbackMs] Bound on draining pipes of a terminating gate after escalation.
+ * @param {object} [options.processTree] Injected process-tree registry (tests supply injected enumerators).
+ * @param {object} [options.processTreeOptions] Options forwarded to `createProcessTree` when no registry is injected.
+ * @param {(target: number, signal: string) => void} [options.killProcess] Signal primitive forwarded to the process tree.
  * @param {number} [options.gateOutputLimitBytes] Memory cap before a gate's output spills to a log file.
  * @param {string|null} [options.commandsFile] JSONL file receiving `{name, exitCode}`
  *   rows in aggregate order after each run (the heavy workflow's publisher input).
@@ -160,6 +164,7 @@ export function defaultMaxGates() {
 export async function runGates(options) {
   const ctx = prepareRun(options)
   const uninstallSignals = installRunnerSignals(ctx)
+  ctx.processTree.start()
   try {
     try {
       await runGateLoop(ctx)
@@ -169,6 +174,8 @@ export async function runGates(options) {
     }
   } finally {
     uninstallSignals()
+    ctx.processTree.stop()
+    ctx.processTree.clearRegistered?.()
   }
 }
 
@@ -212,6 +219,9 @@ function buildRunContext({ options, graph, mode, modeGateIds, run, selection, id
     commandSignals: new Map(),
     commandsPath: options.commandsFile == null ? null : resolve(run.cwd, options.commandsFile),
     errorLog: options.errorLog ?? ((line) => process.stderr.write(`${line}\n`)),
+    processTree: options.processTree ?? createProcessTree({ log: run.log, ...(options.processTreeOptions ?? {}) }),
+    killProcess: options.killProcess,
+    signalReceived: null,
     onReady: options.onReady ?? null,
     readyReported: false,
     abortError: null,

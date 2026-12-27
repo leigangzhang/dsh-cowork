@@ -122,6 +122,7 @@ async function run(graph, mode, overrides = {}) {
     base: 'HEAD',
     stdio: 'ignore',
     env: cleanEnv(),
+    processTreeOptions: { pollMs: 50, enumerate: async () => [], enumerateSync: () => [] },
     ...overrides,
   })
 }

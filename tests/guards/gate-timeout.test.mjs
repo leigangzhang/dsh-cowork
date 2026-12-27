@@ -1,6 +1,6 @@
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFile, spawn, spawnSync } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -13,6 +13,7 @@ import {
 } from '../../tools/gates/process.mjs'
 import { CLEANUP_FORCE_EXIT_MS, SHUTDOWN_TIMEOUT_MS } from '../../scripts/lib/dsh-host-session.mjs'
 import { CLEANUP_GRACE_MARGIN_MS, cleanupGraceMs } from '../../tools/gates/process.mjs'
+import { TEST_PGID, assertSafePid, killIfAlive } from '../support/fixture-process.mjs'
 
 /**
  * Per-gate timeout behavior of `tools/gates/scheduler.mjs`.
@@ -85,21 +86,34 @@ function graphOf(gates, modes) {
   return { gates, modes, resources: { host: 1, live: 1 }, releaseLanes: ['unit'] }
 }
 
+function pidFileRows(pidFile, sameGroup = false) {
+  try {
+    const gatePid = Number(readFileSync(`${pidFile}.gate`, 'utf8').trim())
+    const childPid = Number(readFileSync(pidFile, 'utf8').trim())
+    if (!Number.isSafeInteger(gatePid) || gatePid <= 1 || !Number.isSafeInteger(childPid) || childPid <= 1) return []
+    const rows = [{ pid: process.pid, ppid: process.ppid, pgid: process.pid, stat: 'S', startTime: 'fixture-runner' }]
+    if (isAlive(gatePid)) rows.push({ pid: gatePid, ppid: process.pid, pgid: gatePid, stat: 'S', startTime: 'fixture-leader' })
+    rows.push({ pid: childPid, ppid: gatePid, pgid: sameGroup ? gatePid : childPid, stat: 'S', startTime: 'fixture-child' })
+    return rows
+  } catch {
+    return []
+  }
+}
+
+function pidFileTreeOptions(pidFile, pollMs = 20, sameGroup = false) {
+  return {
+    pollMs,
+    enumerate: async () => pidFileRows(pidFile, sameGroup),
+    enumerateSync: () => pidFileRows(pidFile, sameGroup),
+  }
+}
+
 async function fixture(name, source) {
   const path = join(fixtures, name)
   await writeFile(path, source)
   return path
 }
 
-const TEST_PGID = (() => {
-  const pgid = Number(spawnSync('ps', ['-o', 'pgid=', '-p', String(process.pid)], { encoding: 'utf8' }).stdout?.trim())
-  return Number.isSafeInteger(pgid) && pgid > 1 ? pgid : process.pid
-})()
-const assertSafePid = (pid, label = 'PID') => {
-  assert.ok(Number.isSafeInteger(pid) && pid > 1, `${label} must be a positive integer greater than 1, got ${String(pid)}`)
-  assert.ok(pid !== process.pid && pid !== TEST_PGID, `${label} ${String(pid)} must not be the test process pid or process group id`)
-  return pid
-}
 async function readPidFile(path, label = 'PID') {
   return assertSafePid(Number((await readFile(path, 'utf8')).trim()), label)
 }
@@ -120,19 +134,11 @@ async function waitUntilGone(pid, timeoutMs = 3000) {
   return !isAlive(pid)
 }
 
-async function killIfAlive(pid) {
-  if (pid === undefined) return
-  const safePid = assertSafePid(pid, 'fixture PID')
-  for (const target of [-safePid, safePid]) {
-    try { process.kill(target, 'SIGKILL') } catch { /* already exited */ }
-  }
-}
-
 /** Kill a fixture's gate process group and its recorded child, if either remains. */
 async function killFixture(pidFile, childPid) {
   const gatePid = await readOptionalPidFile(`${pidFile}.gate`, 'fixture gate PID')
-  await killIfAlive(gatePid)
-  await killIfAlive(childPid)
+  if (gatePid !== undefined) await killIfAlive(gatePid)
+  if (childPid !== undefined) await killIfAlive(childPid)
 }
 
 const SPAWNING_GATE = `
@@ -279,6 +285,7 @@ test('a timed-out gate terminates its process group, records timeout, and lets t
       base: 'HEAD',
       failFast: false,
       timeoutKillGraceMs: 100,
+      processTreeOptions: { pollMs: 50, enumerate: async () => [], enumerateSync: () => [] },
       commandsFile: commandsPath,
       env: cleanEnv({ GITHUB_STEP_SUMMARY: summaryPath, PID_FILE: pidFile }),
       log: (line) => logs.push(line),
@@ -323,7 +330,7 @@ function withDeadline(promise, ms, message) {
   ]).finally(() => clearTimeout(timer))
 }
 
-test('a timed-out gate with a detached stdout-holding grandchild finishes via the fallback bound', { timeout: 10_000 }, async () => {
+test('a timed-out gate with a detached stdout-holding grandchild is reclaimed within the fallback bound', { timeout: 10_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gate-timeout-detached-'))
   const pidFile = join(dir, 'grandchild.pid')
   const script = await fixture('detached-stdout-gate.mjs', DETACHED_STDOUT_GATE)
@@ -345,6 +352,7 @@ test('a timed-out gate with a detached stdout-holding grandchild finishes via th
         failFast: false,
         timeoutKillGraceMs,
         timeoutExitFallbackMs: TIMEOUT_EXIT_FALLBACK_MS,
+        processTreeOptions: pidFileTreeOptions(pidFile),
         env: cleanEnv({ PID_FILE: pidFile }),
         log: (line) => logs.push(line),
       }),
@@ -358,7 +366,7 @@ test('a timed-out gate with a detached stdout-holding grandchild finishes via th
     assert.equal(detached.state, 'failed')
     assert.equal(detached.skipReason, `timeout after ${String(timeoutMs)}ms`)
     assert.ok(elapsed < timeoutMs + timeoutKillGraceMs + TIMEOUT_EXIT_FALLBACK_MS + 1_500, `runner took ${String(elapsed)}ms`)
-    assert.equal(isAlive(grandchildPid), true, 'the fixture grandchild should still hold stdout open when the runner finishes')
+    assert.equal(await waitUntilGone(grandchildPid), true, `detached grandchild ${String(grandchildPid)} survived the timeout cleanup`)
     const text = logs.join('\n')
     assert.ok(text.includes('detached-before-timeout'), 'cached output from before the timeout was lost')
     assert.match(text, /^TIMEOUT detached after 200ms$/mu)
@@ -393,33 +401,35 @@ test('removing the timeout exit fallback turns the detached-grandchild regressio
   )
 })
 
-function assertFailFastGroupLivenessWiring(processSource, runnerSource) {
-  assert.match(processSource, /const alive = \(\) => Number\.isSafeInteger\(pid\) && pid > 0 && processGroupAlive\(pid\)/u)
-  assert.match(processSource, /if \(!alive\(\)\) return/u)
-  assert.match(processSource, /while \(Date\.now\(\) < deadline && alive\(\)\)/u)
-  assert.match(processSource, /if \(alive\(\)\) killGroup\(pid, 'SIGKILL'\)/u)
-  assert.match(runnerSource, /function isTerminatingEntry\(entry\) \{\s*return entry\.timedOut \|\| entry\.interrupted\s*\}/u)
+function assertFailFastGroupLivenessWiring(processSource) {
+  assert.match(processSource, /async function waitForGroupGrace\(pid, deadline, onTick\) \{[\s\S]*?processGroupAlive\(pid\)[\s\S]*?while \(Date\.now\(\) < deadline && alive\(\)\)/u)
+  assert.match(processSource, /function isTerminatingEntry\(entry\) \{\s*return entry\.timedOut \|\| entry\.interrupted\s*\}/u)
+  assert.match(processSource, /function liveDescendantRows\(ctx, entry\) \{\s*return ctx\.processTree\?\.liveDescendantRows\(entry\.gate\.id\) \?\? \[\]\s*\}/u)
 }
 
 test('removing the process-group liveness probe or interrupted fallback turns the fail-fast guard red', () => {
   const processSource = readFileSync(resolve(root, 'tools/gates/process.mjs'), 'utf8')
-  const runnerSource = readFileSync(resolve(root, 'tools/gates/process.mjs'), 'utf8')
-  assertFailFastGroupLivenessWiring(processSource, runnerSource)
+  assertFailFastGroupLivenessWiring(processSource)
   assert.throws(
     () => assertFailFastGroupLivenessWiring(
-      processSource.replace("const alive = () => Number.isSafeInteger(pid) && pid > 0 && processGroupAlive(pid)", "const alive = () => Number.isSafeInteger(pid) && pid > 0 && process.kill(pid, 0)"),
-      runnerSource,
+      processSource.replaceAll('processGroupAlive(pid)', 'process.kill(pid, 0)'),
     ),
     /processGroupAlive/u,
     'checking only the leader pid must turn the fail-fast guard red',
   )
   assert.throws(
     () => assertFailFastGroupLivenessWiring(
-      processSource,
-      runnerSource.replace('return entry.timedOut || entry.interrupted', 'return entry.timedOut'),
+      processSource.replace('return entry.timedOut || entry.interrupted', 'return entry.timedOut'),
     ),
     /interrupted/u,
     'dropping the interrupted fallback path must turn the guard red',
+  )
+  assert.throws(
+    () => assertFailFastGroupLivenessWiring(
+      processSource.replace('return ctx.processTree?.liveDescendantRows(entry.gate.id) ?? []', 'return []'),
+    ),
+    /liveDescendantRows/u,
+    'dropping the cached descendant sweep must turn the guard red',
   )
 })
 
@@ -457,6 +467,7 @@ test('a SIGTERM-ignoring gate group is killed with SIGKILL after the grace', { t
       base: 'HEAD',
       failFast: false,
       timeoutKillGraceMs: 120,
+      processTreeOptions: { pollMs: 50, enumerate: async () => [], enumerateSync: () => [] },
       env: cleanEnv({ PID_FILE: pidFile }),
       log: (line) => logs.push(line),
     })
@@ -495,6 +506,7 @@ test('fail-fast waits the shared cleanup grace for a gate whose cleanup takes lo
       max: 2,
       failFast: true,
       timeoutKillGraceMs: 1_200,
+      processTreeOptions: pidFileTreeOptions(pidFile),
       env: cleanEnv({ PID_FILE: pidFile }),
       log: (line) => logs.push(line),
     })
@@ -532,6 +544,7 @@ test('fail-fast kills a stubborn grandchild after its leader exits and still set
         failFast: true,
         timeoutKillGraceMs,
         timeoutExitFallbackMs: 1_000,
+        processTreeOptions: pidFileTreeOptions(pidFile, 20, true),
         env: cleanEnv({ PID_FILE: pidFile }),
       }),
       timeoutKillGraceMs + 1_000 + 3_000,
@@ -571,6 +584,7 @@ test('a timed-out gate whose heavy-lock wrapper holds the lock still releases it
       base: 'HEAD',
       failFast: false,
       timeoutKillGraceMs: 100,
+      processTreeOptions: { pollMs: 50, enumerate: async () => [], enumerateSync: () => [] },
       env: cleanEnv({ DSH_HEAVY_LOCK: lockPath, PID_FILE: pidFile }),
     })
     grandchildPid = await readPidFile(pidFile, 'grandchild PID')
@@ -599,92 +613,6 @@ function waitChildClose(child, timeoutMs = 10_000) {
     })
   })
 }
-
-test('SIGTERM to the runner terminates running gate groups and releases the machine lock', { timeout: 15_000 }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'gate-runner-signal-'))
-  const pidFile = join(dir, 'grandchild.pid')
-  const lockPath = join(dir, 'heavy.lock')
-  const script = await fixture('signal-runner-gate.mjs', STUBBORN_GATE)
-  const runnerUrl = new URL('../../tools/gates/scheduler.mjs', import.meta.url).href
-  const childScript = join(dir, 'signal-runner.mjs')
-  await writeFile(childScript, `
-import { runGates } from ${JSON.stringify(runnerUrl)}
-
-const gate = {
-  id: 'locked',
-  label: 'locked',
-  command: process.execPath,
-  args: [${JSON.stringify(lockScript)}, '--', process.execPath, ${JSON.stringify(script)}],
-  env: {},
-  needs: [],
-  after: [],
-  resource: 'host',
-  exclusive: false,
-  reach: [],
-  inputs: [],
-  reuse: 'never',
-  requiresBuild: false,
-  shards: 0,
-  allowFailure: false,
-  testGate: false,
-  retries: 0,
-  retryReason: null,
-  releaseLane: null,
-  base: 'none',
-  cleanupBudgetMs: 15_000,
-  summary: 'gate',
-  prepare: null,
-  hostRole: null,
-  timeoutMs: null,
-}
-const graph = { gates: [gate], modes: { quick: ['locked'] }, resources: { host: 1, live: 1 }, releaseLanes: ['unit'] }
-const env = { ...process.env, DSH_HEAVY_LOCK: process.env.LOCK_PATH, PID_FILE: process.env.PID_FILE }
-delete env.DSH_HEAVY_LOCK_HELD
-delete env.GITHUB_STEP_SUMMARY
-const result = await runGates({
-  graph,
-  mode: 'quick',
-  cwd: process.env.REPO,
-  base: 'HEAD',
-  failFast: true,
-  timeoutKillGraceMs: 600,
-  env,
-  log: (line) => console.error(line),
-})
-process.exitCode = result.exitCode
-`, 'utf8')
-  const child = spawn(process.execPath, [childScript], {
-    cwd: repo,
-    env: { ...process.env, REPO: repo, PID_FILE: pidFile, LOCK_PATH: lockPath },
-    stdio: ['ignore', 'ignore', 'pipe'],
-  })
-  let stderr = ''
-  child.stderr.on('data', (chunk) => { stderr += String(chunk) })
-  let grandchildPid
-  try {
-    const deadline = Date.now() + 8_000
-    while (Date.now() < deadline && !(existsSync(pidFile) && existsSync(lockPath))) {
-      await new Promise((resolveWait) => setTimeout(resolveWait, 50))
-    }
-    assert.equal(existsSync(pidFile), true, `gate did not start: ${stderr}`)
-    assert.equal(existsSync(lockPath), true, `machine lock was not taken: ${stderr}`)
-    child.kill('SIGTERM')
-    await new Promise((resolveWait) => setTimeout(resolveWait, 150))
-    child.kill('SIGTERM')
-    const result = await waitChildClose(child)
-    assert.equal(result.code, 1, `expected runner exit 1, got code=${String(result.code)} signal=${String(result.signal)}`)
-    assert.match(stderr, /SIGNAL SIGTERM: terminating running gates/u)
-    assert.match(stderr, /SIGNAL SIGTERM: cleanup already in progress/u)
-    assert.match(stderr, /SKIP locked \(signal\)/u)
-    grandchildPid = await readPidFile(pidFile, 'grandchild PID')
-    assert.equal(await waitUntilGone(grandchildPid), true, `grandchild ${String(grandchildPid)} survived runner SIGTERM`)
-    assert.equal(existsSync(lockPath), false, 'the machine lock survived runner SIGTERM')
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-    await killFixture(pidFile, grandchildPid)
-    await rm(dir, { recursive: true, force: true })
-  }
-})
 
 async function waitForFileState(path, present, timeoutMs = 5_000) {
   const deadline = Date.now() + timeoutMs
@@ -776,7 +704,7 @@ const result = await runGates({
   log: (line) => console.error(line),
   onReady: () => {
     if (typeof process.send !== 'function') return
-    const ready = process.listenerCount('SIGINT') > 0 && process.listenerCount('SIGTERM') > 0
+    const ready = process.listenerCount('SIGHUP') > 0 && process.listenerCount('SIGINT') > 0 && process.listenerCount('SIGTERM') > 0
     process.send(ready ? 'gates-ready' : 'gates-ready-missing-sigterm')
   },
 })
