@@ -136,11 +136,12 @@ function stream() {
   return { write(value) { chunks.push(String(value)) }, text() { return chunks.join('') } }
 }
 
-async function invoke(repo, args, extraEnv = {}) {
+async function invoke(repo, args, extraEnv = {}, options = {}) {
   const stdout = stream()
   const stderr = stream()
   const code = await runCli(['snapshot', 'PT', ...args], {
     cwd: repo, stdout, stderr, clock: CLOCK, env: { ...GIT_ENV, ...extraEnv }, resolveCheckoutRoot: () => repo,
+    ...options,
   })
   return { code, stdout: stdout.text(), stderr: stderr.text() }
 }
@@ -508,5 +509,167 @@ test('finish: two parallel Task branches finish independently and merge cleanly'
     assert.equal(merged.tasks[1].finish.by, 'two')
     assert.equal(merged.tasks[2].finish, null)
     assert.equal(validateSnapshot(merged, { expectedKey: 'PT' }).ok, true)
+  })
+})
+
+test('finish: rejects replacing a Finish that already exists in the base snapshot', async (t) => {
+  const baseFinish = finishFor('PT-1', { at: '2026-12-26T11:00:00.000Z', by: 'base', headSha: 'b'.repeat(40) })
+  await withGitRepo(t, makeSnapshot([makeTask('PT-1', { finish: baseFinish })]), async ({ repo }) => {
+    git(['checkout', '-q', '-b', 'task/PT-1-work'], repo)
+    writeSnapshot(repo, makeSnapshot([makeTask('PT-1')]))
+    writeRepoFile(repo, 'src/work.txt', 'work\n')
+    commitAll(repo, 'clear finish and add work')
+    const result = await invoke(repo, ['--finish', 'PT-1', '--by', 'session', '--write', '--json'])
+    assert.equal(result.code, 1)
+    const issue = parse(result).errors.find((item) => item.code === 'finish_base_already_finished')
+    assert.ok(issue)
+    assert.match(issue.message, /已有 Finish/u)
+    assert.match(issue.message, /reopen/u)
+    assert.equal(JSON.parse(readFileSync(join(repo, SNAPSHOT_PATH), 'utf8')).tasks[0].finish, null)
+  })
+})
+
+async function flagCase(t, flag) {
+  await withGitRepo(t, makeSnapshot([makeTask('PT-1')]), async ({ repo }) => {
+    startTask(repo, 'task/PT-1-work')
+    writeFileSync(join(repo, 'src/base.txt'), 'changed\n')
+    git(['update-index', flag, 'src/base.txt'], repo)
+    const result = await invoke(repo, ['--finish', 'PT-1', '--by', 'session', '--write', '--json'])
+    assert.equal(result.code, 1)
+    const issue = parse(result).errors.find((item) => item.code === 'finish_index_flags')
+    assert.ok(issue)
+    assert.match(issue.message, /src\/base\.txt/u)
+    assert.match(issue.message, new RegExp(flag === '--assume-unchanged' ? 'assume-unchanged' : 'skip-worktree', 'u'))
+    assert.equal(JSON.parse(readFileSync(join(repo, SNAPSHOT_PATH), 'utf8')).tasks[0].finish, null)
+  })
+}
+
+test('finish: rejects assume-unchanged and skip-worktree tracked files', async (t) => {
+  await flagCase(t, '--assume-unchanged')
+  await flagCase(t, '--skip-worktree')
+})
+
+test('finish: lists at most five flagged files and reports the total', async (t) => {
+  await withGitRepo(t, makeSnapshot([makeTask('PT-1')]), async ({ repo }) => {
+    startTask(repo, 'task/PT-1-work')
+    for (let index = 0; index < 7; index += 1) writeRepoFile(repo, `src/flag-${index}.txt`, 'x\n')
+    commitAll(repo, 'flag files')
+    for (let index = 0; index < 7; index += 1) git(['update-index', '--assume-unchanged', `src/flag-${index}.txt`], repo)
+    const result = await invoke(repo, ['--finish', 'PT-1', '--by', 'session', '--write', '--json'])
+    assert.equal(result.code, 1)
+    const issue = parse(result).errors.find((item) => item.code === 'finish_index_flags')
+    assert.ok(issue)
+    assert.match(issue.message, /7 个/u)
+    assert.match(issue.message, /src\/flag-4\.txt/u)
+    assert.doesNotMatch(issue.message, /src\/flag-5\.txt/u)
+  })
+})
+
+test('finish: rejects sparse-checkout worktrees with a reason', async (t) => {
+  await withGitRepo(t, makeSnapshot([makeTask('PT-1')]), async ({ repo }) => {
+    startTask(repo, 'task/PT-1-work')
+    const sparseInit = ['sparse-checkout', 'init', '--cone']
+    git(sparseInit, repo)
+    const result = await invoke(repo, ['--finish', 'PT-1', '--by', 'session', '--write', '--json'])
+    assert.equal(result.code, 1)
+    const issue = parse(result).errors.find((item) => item.code === 'finish_sparse_checkout')
+    assert.ok(issue)
+    assert.match(issue.message, /稀疏检出/u)
+    const committed = JSON.parse(git(['show', `HEAD:${SNAPSHOT_PATH}`], repo).stdout)
+    assert.equal(committed.tasks[0].finish, null)
+  })
+})
+
+test('finish: applies Task PR scope and high-sensitivity rules 15 and 16', async (t) => {
+  await withGitRepo(t, makeSnapshot([makeTask('PT-1')]), async ({ repo }) => {
+    startTask(repo, 'task/PT-1-work', 'root.txt')
+    for (const args of [['--finish', 'PT-1', '--by', 'session', '--write', '--json'], ['--finish', 'PT-1', '--by', 'session', '--json']]) {
+      const result = await invoke(repo, args)
+      assert.equal(result.code, 1)
+      const issue = parse(result).errors.find((item) => item.code === 'finish_rule_15')
+      assert.ok(issue)
+      assert.match(issue.message, /^规则 15：/u)
+      assert.match(issue.message, /root\.txt/u)
+    }
+    assert.equal(JSON.parse(readFileSync(join(repo, SNAPSHOT_PATH), 'utf8')).tasks[0].finish, null)
+  })
+  await withGitRepo(t, makeSnapshot([makeTask('PT-1', { scope: ['tools/'], sensitivity: 'low' })]), async ({ repo }) => {
+    startTask(repo, 'task/PT-1-work', 'tools/example.txt')
+    const result = await invoke(repo, ['--finish', 'PT-1', '--by', 'session', '--write', '--json'])
+    assert.equal(result.code, 1)
+    const issue = parse(result).errors.find((item) => item.code === 'finish_rule_16')
+    assert.ok(issue)
+    assert.match(issue.message, /^规则 16：/u)
+    assert.match(issue.message, /tools\/example\.txt/u)
+  })
+})
+
+test('finish: rechecks branch, HEAD, worktree and plan ref before writing', async (t) => {
+  await withGitRepo(t, makeSnapshot([makeTask('PT-1')]), async ({ repo }) => {
+    startTask(repo, 'task/PT-1-work')
+    const clock = () => {
+      git(['checkout', '-q', '-b', 'task/PT-1-other'], repo)
+      return CLOCK()
+    }
+    const result = await invoke(repo, ['--finish', 'PT-1', '--by', 'session', '--write', '--json'], {}, { clock })
+    assert.equal(result.code, 1)
+    const issue = parse(result).errors.find((item) => item.code === 'finish_state_changed')
+    assert.ok(issue)
+    assert.match(issue.message, /当前分支/u)
+    assert.match(issue.message, /重跑/u)
+    assert.doesNotMatch(issue.message, /HEAD/u)
+    assert.equal(JSON.parse(readFileSync(join(repo, SNAPSHOT_PATH), 'utf8')).tasks[0].finish, null)
+  })
+  await withGitRepo(t, makeSnapshot([makeTask('PT-1')]), async ({ repo }) => {
+    startTask(repo, 'task/PT-1-work')
+    const clock = () => {
+      git(['commit', '--allow-empty', '-q', '-m', 'late'], repo)
+      return CLOCK()
+    }
+    const result = await invoke(repo, ['--finish', 'PT-1', '--by', 'session', '--write', '--json'], {}, { clock })
+    assert.equal(result.code, 1)
+    const issue = parse(result).errors.find((item) => item.code === 'finish_state_changed')
+    assert.ok(issue)
+    assert.match(issue.message, /HEAD/u)
+    assert.doesNotMatch(issue.message, /当前分支/u)
+  })
+  await withGitRepo(t, makeSnapshot([makeTask('PT-1')]), async ({ repo }) => {
+    startTask(repo, 'task/PT-1-work')
+    const clock = () => {
+      writeRepoFile(repo, 'late.txt', 'late\n')
+      return CLOCK()
+    }
+    const result = await invoke(repo, ['--finish', 'PT-1', '--by', 'session', '--write', '--json'], {}, { clock })
+    assert.equal(result.code, 1)
+    const issue = parse(result).errors.find((item) => item.code === 'finish_state_changed')
+    assert.ok(issue)
+    assert.match(issue.message, /工作区/u)
+  })
+  await withGitRepo(t, makeSnapshot([makeTask('PT-1')]), async ({ repo, baseSha }) => {
+    startTask(repo, 'task/PT-1-work')
+    const clock = () => {
+      const tree = git(['rev-parse', `${baseSha}^{tree}`], repo).stdout.trim()
+      const moved = git(['commit-tree', tree, '-p', baseSha, '-m', 'moved ref'], repo).stdout.trim()
+      git(['update-ref', 'refs/remotes/origin/plan/PT-tooling', moved], repo)
+      return CLOCK()
+    }
+    const result = await invoke(repo, ['--finish', 'PT-1', '--by', 'session', '--write', '--json'], {}, { clock })
+    assert.equal(result.code, 1)
+    const issue = parse(result).errors.find((item) => item.code === 'finish_state_changed')
+    assert.ok(issue)
+    assert.match(issue.message, /Plan 引用/u)
+    assert.doesNotMatch(issue.message, /合并基/u)
+  })
+})
+
+test('finish: works from a subdirectory and with hook GIT_DIR/GIT_INDEX_FILE/GIT_WORK_TREE environment', async (t) => {
+  await withGitRepo(t, makeSnapshot([makeTask('PT-1')]), async ({ repo }) => {
+    startTask(repo, 'task/PT-1-work')
+    const result = await invoke(repo, ['--finish', 'PT-1', '--by', 'session', '--write', '--json'], {
+      GIT_DIR: '.git', GIT_INDEX_FILE: '.git/index', GIT_WORK_TREE: '.',
+    }, { cwd: join(repo, 'src') })
+    assert.equal(result.code, 0, result.stderr + result.stdout)
+    const snapshot = JSON.parse(readFileSync(join(repo, SNAPSHOT_PATH), 'utf8'))
+    assert.ok(snapshot.tasks[0].finish !== null)
   })
 })

@@ -9,7 +9,13 @@ import { finishChecksum, validateSnapshot } from '../plan/snapshot.mjs'
 import { decodeSnapshotBytes } from '../plan/decode.mjs'
 import { boundedQuote, cappedList } from '../plan/format.mjs'
 import { EXIT_INVALID, EXIT_OK, EXIT_USAGE, formatIssue, issueView } from '../plan/cli-write.mjs'
-import { matchTargetTask, parseBranch, snapshotDifferences } from '../plan/check.mjs'
+import {
+  evaluatePlanCheck,
+  matchTargetTask,
+  packageJsonVersionChanged,
+  parseBranch,
+  snapshotDifferences,
+} from '../plan/check.mjs'
 import {
   SnapshotChangedError,
   SnapshotPathError,
@@ -34,9 +40,20 @@ function gitArgs(root, args) {
   return ['-C', root, ...args]
 }
 
+const GIT_LOCATION_ENV = [
+  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_COMMON_DIR', 'GIT_NAMESPACE', 'GIT_PREFIX',
+]
+
+function gitEnv(env) {
+  const sanitized = { ...env }
+  for (const key of GIT_LOCATION_ENV) delete sanitized[key]
+  return sanitized
+}
+
 function gitText(root, args, env) {
   const result = spawnSync('git', gitArgs(root, args), {
-    encoding: 'utf8', env, maxBuffer: GIT_MAX_BUFFER,
+    encoding: 'utf8', env: gitEnv(env), maxBuffer: GIT_MAX_BUFFER,
   })
   if (result.error) return { ok: false, text: '', stderr: result.error.message }
   return { ok: result.status === 0, text: result.stdout.trim(), stderr: result.stderr.trim() }
@@ -44,10 +61,38 @@ function gitText(root, args, env) {
 
 function gitBytes(root, args, env) {
   const result = spawnSync('git', gitArgs(root, args), {
-    encoding: 'buffer', env, maxBuffer: GIT_MAX_BUFFER,
+    encoding: 'buffer', env: gitEnv(env), maxBuffer: GIT_MAX_BUFFER,
   })
   if (result.error) return { ok: false, bytes: null, stderr: result.error.message }
   return { ok: result.status === 0, bytes: result.stdout, stderr: result.stderr.toString('utf8').trim() }
+}
+
+function flagReason(tag) {
+  if (tag === 'S') return 'skip-worktree'
+  if (tag === 's') return 'assume-unchanged、skip-worktree'
+  if (tag >= 'a' && tag <= 'z') return 'assume-unchanged'
+  return null
+}
+
+function checkWorktreeFlags(root, env, issues) {
+  const sparse = gitText(root, ['config', '--bool', '--get', 'core.sparseCheckout'], env)
+  if (sparse.ok && sparse.text === 'true') {
+    fail(issues, 'finish_sparse_checkout', '仓库启用了稀疏检出（core.sparseCheckout=true），工作区不完整，无法确认 Finish 前的改动；请先关闭稀疏检出再重试')
+    return
+  }
+  const result = gitText(root, ['ls-files', '-v'], env)
+  if (!result.ok) {
+    fail(issues, 'finish_git_flags', `无法读取 git 索引标记：${boundedQuote(result.stderr)}`)
+    return
+  }
+  const flagged = []
+  for (const line of result.text.split('\n')) {
+    if (line.length < 3 || line[1] !== ' ') continue
+    const reason = flagReason(line[0])
+    if (reason !== null) flagged.push(`${line.slice(2)}（${reason}）`)
+  }
+  if (flagged.length === 0) return
+  fail(issues, 'finish_index_flags', `工作区有 ${String(flagged.length)} 个带 assume-unchanged 或 skip-worktree 标记的文件（最多列 ${String(LISTED)} 个）：${cappedList(flagged, { limit: LISTED })}；这些标记会让 git 漏报改动，下一步：用 git update-index --no-assume-unchanged / --no-skip-worktree 清除标记后再重试`)
 }
 
 function readSnapshotContext(root, key, env, issues) {
@@ -159,7 +204,7 @@ function checkEffectiveChanges(root, base, headSha, key, env, issues) {
   const rel = snapshotRel(key)
   const result = spawnSync('git', gitArgs(root, [
     'diff', '--quiet', base, headSha, '--', '.', `:(exclude)${rel}`,
-  ]), { encoding: 'utf8', env, maxBuffer: GIT_MAX_BUFFER })
+  ]), { encoding: 'utf8', env: gitEnv(env), maxBuffer: GIT_MAX_BUFFER })
   if (result.error) {
     fail(issues, 'finish_diff', `无法比较合并基与 HEAD：${boundedQuote(result.error.message)}`)
     return
@@ -183,45 +228,128 @@ function checkMergeBase(root, key, planRef, headSha, env, issues) {
   return base.text
 }
 
+function checkBaseTargetFinish(baseSnapshot, taskKey, issues) {
+  const baseTask = baseSnapshot.tasks.find((task) => task.key === taskKey)
+  if (baseTask === undefined || baseTask.finish === null) return
+  fail(issues, 'finish_base_already_finished', `合并基里目标 Task ${boundedQuote(taskKey)} 已有 Finish：${JSON.stringify(baseTask.finish)}；下一步：先按 reopen 流程处理这个 Task，不能直接替换已有 Finish`)
+}
+
 function checkBaseSnapshot(baseBytes, snapshot, key, taskKey, issues) {
   if (baseBytes === null) {
     fail(issues, 'finish_base_snapshot_missing', '合并基没有快照文件，无法确认本次改动只包含目标 Finish')
-    return
+    return null
   }
   const decoded = decodeSnapshotBytes(baseBytes)
   if (!decoded.ok) {
     fail(issues, 'finish_base_snapshot_invalid', `合并基快照无法解析：${decoded.issue.message}`)
-    return
+    return null
   }
   const result = validateSnapshot(decoded.value, { pathExists: () => true, expectedKey: key })
   if (!result.ok) {
     for (const issue of result.issues.filter((found) => found.severity === 'error')) {
       fail(issues, `finish_base_snapshot_${issue.code}`, `合并基快照校验失败：${issue.message}`)
     }
-    return
+    return null
   }
-  if (snapshot === null) return
+  checkBaseTargetFinish(decoded.value, taskKey, issues)
+  if (snapshot === null) return decoded.value
   const diffs = snapshotDifferences(decoded.value, snapshot, taskKey)
   if (diffs.length > 0) {
     const paths = cappedList(diffs.map((entry) => entry.path), { limit: LISTED })
     fail(issues, 'finish_snapshot_diff', `合并基快照与 HEAD 快照除目标 Task ${boundedQuote(taskKey)} 的 Finish 外有 ${String(diffs.length)} 处差异：${paths}`)
   }
+  return decoded.value
 }
 
 function checkGitContext(root, key, taskKey, snapshot, env, issues) {
   const head = gitText(root, ['rev-parse', '--verify', 'HEAD^{commit}'], env)
   if (!head.ok || !/^[0-9a-f]{40}$/u.test(head.text)) {
     fail(issues, 'finish_head', '无法读取当前 HEAD 提交')
-    return null
+    return { headSha: null, mergeBase: null, baseSnapshot: null }
   }
   const headSha = head.text
   const planRef = findPlanRefs(root, key, env, issues)
-  if (planRef === null) return headSha
+  if (planRef === null) return { headSha, mergeBase: null, baseSnapshot: null }
   const mergeBase = checkMergeBase(root, key, planRef, headSha, env, issues)
-  if (mergeBase === null) return headSha
+  if (mergeBase === null) return { headSha, mergeBase: null, baseSnapshot: null }
   const base = gitBytes(root, ['show', `${mergeBase}:${snapshotRel(key)}`], env)
-  checkBaseSnapshot(base.ok ? base.bytes : null, snapshot, key, taskKey, issues)
-  return headSha
+  const baseSnapshot = checkBaseSnapshot(base.ok ? base.bytes : null, snapshot, key, taskKey, issues)
+  return { headSha, mergeBase, baseSnapshot }
+}
+
+function changedPaths(root, base, head, env) {
+  const result = spawnSync('git', gitArgs(root, [
+    'diff-tree', '-r', '-z', '--name-only', '--no-renames', '--ignore-submodules=none', base, head,
+  ]), { encoding: 'buffer', env: gitEnv(env), maxBuffer: GIT_MAX_BUFFER })
+  if (result.error) return { ok: false, error: result.error.message }
+  if (result.status !== 0) return { ok: false, error: result.stderr.toString('utf8').trim() || `git diff-tree 退出码 ${String(result.status)}` }
+  return { ok: true, paths: result.stdout.toString('utf8').split('\0').filter((path) => path !== '') }
+}
+
+function packageJsonChanged(root, base, head, env) {
+  const before = gitText(root, ['show', `${base}:package.json`], env)
+  const after = gitText(root, ['show', `${head}:package.json`], env)
+  return packageJsonVersionChanged(before.ok ? before.text : '', after.ok ? after.text : '')
+}
+
+function checkTaskPrRules(root, key, branchContext, gitContext, headSnapshot, env, issues) {
+  const diff = changedPaths(root, gitContext.mergeBase, gitContext.headSha, env)
+  if (!diff.ok) {
+    fail(issues, 'finish_diff_paths', `无法列出合并基到 HEAD 的改动：${boundedQuote(diff.error)}`)
+    return
+  }
+  const result = evaluatePlanCheck({
+    prContext: true,
+    headBranch: branchContext.branch,
+    baseBranch: `plan/${key}-finish`,
+    changed: diff.paths,
+    baseSnapshotExists: gitContext.baseSnapshot !== null,
+    baseSnapshot: gitContext.baseSnapshot,
+    basePathExists: () => true,
+    pathExists: () => true,
+    headSnapshotExists: true,
+    headSnapshot,
+    namingEntries: [],
+    packageJsonVersionChanged: packageJsonChanged(root, gitContext.mergeBase, gitContext.headSha, env),
+  })
+  for (const error of result.errors) {
+    if (error.rule >= 11 && error.rule <= 16) {
+      fail(issues, `finish_rule_${String(error.rule)}`, error.message)
+    }
+  }
+}
+
+function captureWriteState(root, key, env) {
+  const branch = gitText(root, ['symbolic-ref', '--quiet', '--short', 'HEAD'], env)
+  const head = gitText(root, ['rev-parse', '--verify', 'HEAD^{commit}'], env)
+  const status = gitText(root, ['status', '--porcelain', '--untracked-files=normal'], env)
+  const refs = gitText(root, ['for-each-ref', '--format=%(refname) %(objectname)', SNAPSHOT_REF_PREFIX], env)
+  for (const result of [branch, head, status, refs]) {
+    if (!result.ok) return { ok: false, error: result.stderr || 'git 查询失败' }
+  }
+  const prefix = `${SNAPSHOT_REF_PREFIX}${key}-`
+  const planRef = refs.text.split('\n').filter((line) => line.startsWith(prefix)).join('\n')
+  const refName = planRef.split(' ')[0] ?? ''
+  const merge = refName === '' ? { ok: false, text: '' } : gitText(root, ['merge-base', refName, head.text], env)
+  return { ok: true, state: { branch: branch.text, headSha: head.text, status: status.text, planRef, mergeBase: merge.ok ? merge.text : null } }
+}
+
+function verifyWriteState(root, key, env, initial, issues) {
+  checkWorktreeFlags(root, env, issues)
+  const current = captureWriteState(root, key, env)
+  if (!current.ok) {
+    fail(issues, 'finish_state_changed', `写入前无法复核仓库前置条件（${boundedQuote(current.error)}）；请重跑命令`)
+    return
+  }
+  const changed = []
+  if (current.state.branch !== initial.branch) changed.push('当前分支')
+  if (current.state.headSha !== initial.headSha) changed.push('HEAD')
+  if (current.state.status !== initial.status) changed.push('工作区/暂存区状态')
+  if (current.state.planRef !== initial.planRef) changed.push('Plan 引用')
+  if (current.state.mergeBase !== initial.mergeBase) changed.push('合并基')
+  if (changed.length > 0) {
+    fail(issues, 'finish_state_changed', `检查后仓库状态已变化（${changed.join('、')}）；请重跑命令`)
+  }
 }
 
 function buildUpdatedSnapshot(snapshot, key, taskKey, headSha, by, at) {
@@ -285,34 +413,63 @@ function reportSuccess(parsed, info, io) {
   for (const step of nextSteps(parsed, info.written)) io.stdout.write(`  ${step}\n`)
 }
 
-export async function runSnapshotFinish(root, parsed, io) {
+function worktreeRoot(root, env) {
+  const result = gitText(root, ['rev-parse', '--show-toplevel'], env)
+  return result.ok && result.text !== '' ? result.text : root
+}
+
+function checkOrReport(issues, parsed, io) {
+  if (!issues.some((issue) => issue.severity === 'error')) return false
+  reportFailure(parsed, issues, io)
+  return true
+}
+
+function prepareFinish(root, parsed, io) {
+  const issues = []
+  checkWorktreeFlags(root, io.env, issues)
+  const snapshotContext = readSnapshotContext(root, parsed.key, io.env, issues)
+  const branchContext = readBranchContext(root, parsed.key, io.env, issues)
+  checkTaskContext(snapshotContext.snapshot, parsed.key, parsed.finish, branchContext, issues)
+  const gitContext = checkGitContext(root, parsed.key, parsed.finish, snapshotContext.snapshot, io.env, issues)
+  if (checkOrReport(issues, parsed, io)) return { exit: EXIT_INVALID }
+  const initialState = parsed.write ? captureWriteState(root, parsed.key, io.env) : null
+  if (parsed.write && !initialState.ok) {
+    fail(issues, 'finish_state_changed', `写入前无法记录仓库状态（${boundedQuote(initialState.error)}）；请重跑命令`)
+    reportFailure(parsed, issues, io)
+    return { exit: EXIT_INVALID }
+  }
+  const built = buildUpdatedSnapshot(snapshotContext.snapshot, parsed.key, parsed.finish, gitContext.headSha, parsed.by, io.clock().toISOString())
+  checkUpdatedSnapshot(snapshotContext.snapshot, built.snapshot, parsed.key, parsed.finish, issues)
+  if (checkOrReport(issues, parsed, io)) return { exit: EXIT_INVALID }
+  checkTaskPrRules(root, parsed.key, branchContext, gitContext, built.snapshot, io.env, issues)
+  if (checkOrReport(issues, parsed, io)) return { exit: EXIT_INVALID }
+  return { issues, snapshotContext, initialState, built }
+}
+
+function writeFinishedSnapshot(root, parsed, io, prepared) {
+  verifyWriteState(root, parsed.key, io.env, prepared.initialState.state, prepared.issues)
+  if (checkOrReport(prepared.issues, parsed, io)) return EXIT_INVALID
+  // The recheck narrows the window, but a branch switch or write between this
+  // check and rename cannot be excluded without taking a repository lock.
+  const target = assertSnapshotUnchanged(root, parsed.key, prepared.snapshotContext.existing)
+  const warning = writeSnapshotAtomicWith(target, snapshotTextFor(prepared.snapshotContext.existing, prepared.built.snapshot), io.atomicOps)
+  if (warning !== null) {
+    prepared.issues.push({ severity: 'warning', code: 'write_unconfirmed', path: snapshotRel(parsed.key), message: warning })
+  }
+  reportSuccess(parsed, { finish: prepared.built.finish, issues: prepared.issues, written: true }, io)
+  return EXIT_OK
+}
+
+export async function runSnapshotFinish(startRoot, parsed, io) {
   try {
-    const issues = []
-    const snapshotContext = readSnapshotContext(root, parsed.key, io.env, issues)
-    const branchContext = readBranchContext(root, parsed.key, io.env, issues)
-    checkTaskContext(snapshotContext.snapshot, parsed.key, parsed.finish, branchContext, issues)
-    const headSha = checkGitContext(root, parsed.key, parsed.finish, snapshotContext.snapshot, io.env, issues)
-    if (issues.some((issue) => issue.severity === 'error')) {
-      reportFailure(parsed, issues, io)
-      return EXIT_INVALID
-    }
-    const built = buildUpdatedSnapshot(snapshotContext.snapshot, parsed.key, parsed.finish, headSha, parsed.by, io.clock().toISOString())
-    checkUpdatedSnapshot(snapshotContext.snapshot, built.snapshot, parsed.key, parsed.finish, issues)
-    if (issues.some((issue) => issue.severity === 'error')) {
-      reportFailure(parsed, issues, io)
-      return EXIT_INVALID
-    }
+    const root = worktreeRoot(startRoot, io.env)
+    const prepared = prepareFinish(root, parsed, io)
+    if (prepared.exit !== undefined) return prepared.exit
     if (!parsed.write) {
-      reportSuccess(parsed, { finish: built.finish, issues, written: false }, io)
+      reportSuccess(parsed, { finish: prepared.built.finish, issues: prepared.issues, written: false }, io)
       return EXIT_OK
     }
-    const target = assertSnapshotUnchanged(root, parsed.key, snapshotContext.existing)
-    const warning = writeSnapshotAtomicWith(target, snapshotTextFor(snapshotContext.existing, built.snapshot), io.atomicOps)
-    if (warning !== null) {
-      issues.push({ severity: 'warning', code: 'write_unconfirmed', path: snapshotRel(parsed.key), message: warning })
-    }
-    reportSuccess(parsed, { finish: built.finish, issues, written: true }, io)
-    return EXIT_OK
+    return writeFinishedSnapshot(root, parsed, io, prepared)
   } catch (error) {
     if (error instanceof SnapshotChangedError) {
       io.stderr.write(`dev:plan: ${error.message}\n`)

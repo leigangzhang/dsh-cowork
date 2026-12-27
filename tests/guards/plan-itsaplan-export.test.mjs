@@ -4,11 +4,11 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { spawnSync } from 'node:child_process'
 import {
-  existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync,
-  symlinkSync, writeFileSync, writeSync,
+  existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync,
+  rmSync, symlinkSync, writeFileSync, writeSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { createFakeItsaPlan } from '../support/fake-itsaplan.mjs'
 import { assertRequestUrl, createItsaPlanClient } from '../../tools/itsaplan/client.mjs'
 import {
@@ -1067,6 +1067,41 @@ test('snapshot: directory fsync ignores only unsupported codes and warns on perm
   })
   assert.equal(unsupportedCode, 0)
   assert.equal(JSON.parse(unsupportedOut.text).issues.some((item) => item.code === 'write_unconfirmed'), false)
+})
+
+test('snapshot: default directory fsync surfaces low-level permission errors as a warning', async (t) => {
+  const { root, env } = await world(t, boardState([taskIssue(1, 'PT-1')]))
+  const stdout = STREAM()
+  const directory = dirname(snapshotPath(root, 'PT'))
+  let directoryFd = null
+  const code = await runSnapshot(root, parseSnapshotArgs(['PT', '--write', '--json']), {
+    env,
+    clock: FIXED_CLOCK,
+    stdout,
+    stderr: STREAM(),
+    atomicOps: {
+      open(path, flags, mode) {
+        const fd = openSync(path, flags, mode)
+        if (path === directory) directoryFd = fd
+        return fd
+      },
+      fsync(fd) {
+        if (fd === directoryFd) {
+          const error = new Error('directory fsync denied')
+          error.code = 'EACCES'
+          throw error
+        }
+        return fsyncSync(fd)
+      },
+    },
+  })
+  assert.equal(code, 0, stdout.text)
+  const payload = JSON.parse(stdout.text)
+  assert.equal(payload.written, true)
+  const warning = payload.issues.find((item) => item.code === 'write_unconfirmed')
+  assert.ok(warning)
+  assert.match(warning.message, /已写入，但未确认落盘/u)
+  assert.match(warning.message, /directory fsync denied/u)
 })
 
 test('snapshot: comment and activity page order changes do not trigger a board change', async (t) => {
