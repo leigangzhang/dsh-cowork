@@ -805,7 +805,7 @@ test('pre-push: task/* uses the unique origin/plan/<KEY>-* on first push and wit
   })
 })
 
-test('pre-push: task/* and sync/* set PLAN_CHECK vars while plan/* and agent/* clear caller values', () => {
+test('pre-push: task/*, sync/* and snapshot/* set PLAN_CHECK vars while plan/* and agent/* clear caller values', () => {
   withTemp((root) => {
     const fixture = setupPrePushFixture(root)
     const stale = { PLAN_CHECK_HEAD_REF: 'stale/head', PLAN_CHECK_BASE_REF: 'stale/base' }
@@ -825,6 +825,16 @@ test('pre-push: task/* and sync/* set PLAN_CHECK vars while plan/* and agent/* c
     const syncEntry = readLog(fixture.log)[0]
     assert.equal(syncEntry.headRef, 'sync/PT-20261231')
     assert.equal(syncEntry.baseRef, 'plan/PT-tooling')
+    clearLog(fixture.log)
+
+    git(['checkout', '-q', '-b', 'snapshot/PT-20261226', 'plan/PT-tooling'], fixture.repo)
+    commitFile(fixture.repo, 'snapshot.txt')
+    const snapshotPush = push(fixture.repo, ['origin', 'snapshot/PT-20261226'], fixture.log, stale)
+    assert.equal(snapshotPush.status, 0, `${snapshotPush.stdout}${snapshotPush.stderr}`)
+    const snapshotEntry = readLog(fixture.log)[0]
+    assert.equal(snapshotEntry.headRef, 'snapshot/PT-20261226')
+    assert.equal(snapshotEntry.baseRef, 'plan/PT-tooling')
+    assert.equal(snapshotEntry.base, 'refs/remotes/origin/plan/PT-tooling')
     clearLog(fixture.log)
 
     git(['checkout', '-q', '-b', 'plan/PT-new', 'main'], fixture.repo)
@@ -853,13 +863,20 @@ test('pre-push: two managed refs each receive their own PLAN_CHECK values', () =
     commitFile(fixture.repo, 'shared.txt')
     const head = git(['rev-parse', 'HEAD'], fixture.repo).stdout.trim()
     git(['branch', 'sync/PT-20261231'], fixture.repo)
-    const both = push(fixture.repo, ['origin', 'task/PT-1-x', 'sync/PT-20261231'], fixture.log)
+    git(['branch', 'snapshot/PT-20261226-2'], fixture.repo)
+    const both = push(fixture.repo, [
+      'origin', 'task/PT-1-x', 'sync/PT-20261231', 'snapshot/PT-20261226-2',
+    ], fixture.log)
     assert.equal(both.status, 0, `${both.stdout}${both.stderr}`)
     const entries = readLog(fixture.log)
-    assert.equal(entries.length, 2)
+    assert.equal(entries.length, 3)
     assert.deepEqual(
       entries.map((entry) => [entry.headRef, entry.baseRef]).sort(),
-      [['sync/PT-20261231', 'plan/PT-tooling'], ['task/PT-1-x', 'plan/PT-tooling']].sort(),
+      [
+        ['snapshot/PT-20261226-2', 'plan/PT-tooling'],
+        ['sync/PT-20261231', 'plan/PT-tooling'],
+        ['task/PT-1-x', 'plan/PT-tooling'],
+      ].sort(),
     )
     assert.ok(entries.every((entry) => entry.head === head))
   })

@@ -6,7 +6,7 @@
 # fix the change instead of bypassing with --no-verify.
 #
 # git writes the refs being pushed to stdin as `<local ref> <local sha> <remote ref> <remote sha>`.
-# task/<KEY>-* and sync/<KEY>-* compare against the unique full ref refs/remotes/origin/plan/<KEY>-*;
+# task/<KEY>-*, sync/<KEY>-* and snapshot/<KEY>-* compare against the unique full ref refs/remotes/origin/plan/<KEY>-*;
 # plan/* compares against origin/main; other branches keep the upstream-or-origin/main behavior.
 # Managed refs must point at the current HEAD, all refs are checked before any gate runs, and remote
 # deletions are skipped.
@@ -38,7 +38,7 @@ resolve_base_for_branch() {
   local branch="$1"
   local base
   case "$branch" in
-    task/*|sync/*)
+    task/*|sync/*|snapshot/*)
       local rest="${branch#*/}"
       if [[ "$rest" == *-* ]]; then
         local key="${rest%%-*}"
@@ -138,7 +138,7 @@ while IFS= read -r line; do
       ;;
   esac
   case "$branch" in
-    task/*|sync/*|plan/*)
+    task/*|sync/*|snapshot/*|plan/*)
       if [ -z "$head_sha" ]; then
         head_sha="$(git rev-parse HEAD)"
       fi
@@ -154,7 +154,7 @@ while IFS= read -r line; do
   run_head_ref=''
   run_base_ref=''
   case "$branch" in
-    task/*|sync/*)
+    task/*|sync/*|snapshot/*)
       run_head_ref="$branch"
       case "$base" in
         refs/remotes/origin/*) run_base_ref="${base#refs/remotes/origin/}" ;;
