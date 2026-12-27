@@ -13,6 +13,7 @@ import {
   flushGateOutput,
   interruptGate,
   needsMachineLock,
+  signalNumber,
   startGate,
   terminateGateGroup,
 } from './process.mjs'
@@ -185,30 +186,51 @@ function settleRunningForAbort(ctx, cause) {
   }
 }
 
-/** Install the runner's SIGINT/SIGTERM handling for one run. */
+/** Install the runner's SIGHUP/SIGINT/SIGTERM handling for one run. */
 export function installRunnerSignals(ctx) {
-  let received = false
-  let repeatedLogged = false
+  let firstSignal = null
+  let forceExitStarted = false
+  const safeLog = (line) => {
+    try { ctx.log(line) } catch { /* Exit fallback must not throw. */ }
+  }
+  const forceKill = () => {
+    try {
+      ctx.processTree?.forceKillRegistered(ctx.killProcess)
+    } catch (error) {
+      safeLog(`WARN force exit: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  const forceExit = (signal) => {
+    if (forceExitStarted) return
+    forceExitStarted = true
+    safeLog(`SIGNAL ${signal}: forcing exit`)
+    forceKill()
+    process.exit(128 + signalNumber(signal))
+  }
   const onSignal = (signal) => {
-    if (received) {
-      if (!repeatedLogged) {
-        repeatedLogged = true
-        ctx.log(`SIGNAL ${signal}: cleanup already in progress`)
-      }
+    if (firstSignal !== null) {
+      forceExit(signal)
       return
     }
-    received = true
+    firstSignal = signal
+    ctx.signalReceived = signal
     ctx.stopReason = 'signal'
     ctx.log(`SIGNAL ${signal}: terminating running gates`)
     cancelLockAcquisition(ctx)
     interruptRunningGates(ctx)
   }
-  const signals = ['SIGINT', 'SIGTERM']
-  // Register both synchronously, adjacent, before any lock wait starts.
-  process.on(signals[0], onSignal)
-  process.on(signals[1], onSignal)
+  const onExit = () => {
+    if (forceExitStarted) return
+    forceExitStarted = true
+    forceKill()
+  }
+  const signals = ['SIGHUP', 'SIGINT', 'SIGTERM']
+  // Register all handlers synchronously, adjacent, before any lock wait starts.
+  for (const signal of signals) process.on(signal, onSignal)
+  process.on('exit', onExit)
   return () => {
     for (const signal of signals) process.off(signal, onSignal)
+    process.off('exit', onExit)
   }
 }
 
@@ -394,8 +416,16 @@ function completeGate(ctx, entry) {
   ctx.running.delete(entry.gate.id)
   const record = ctx.records.get(entry.gate.id)
   recordGateCommand(ctx, entry, record)
+  if (entry.cleanupFailed) {
+    failGate(ctx, entry, record, 'cleanup failed', 'cleanup failed')
+    return
+  }
   if (entry.timedOut) {
     failGate(ctx, entry, record, timeoutDetail(entry), `timeout after ${String(entry.gate.timeoutMs)}ms`)
+    return
+  }
+  if (entry.cleanupFailed) {
+    failGate(ctx, entry, record, 'cleanup failed', 'cleanup failed')
     return
   }
   if (entry.interrupted) {

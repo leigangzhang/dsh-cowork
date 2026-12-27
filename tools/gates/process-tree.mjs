@@ -1,0 +1,363 @@
+/**
+ * Process-tree registration for one gate run.
+ *
+ * Every gate owns a detached process group and may leave descendants outside
+ * that group. The registry remembers each gate's known descendants with their
+ * process-group id and start time, refreshes them through an injectable
+ * enumeration (at most once per poll interval from the timer, plus one refresh
+ * before termination), and only signals a descendant whose identity still
+ * matches the fresh enumeration.
+ */
+
+import { execFile, spawnSync } from 'node:child_process'
+
+/** Interval between asynchronous process-tree samples. */
+export const PROCESS_TREE_POLL_MS = 5_000
+/** Upper bound for the synchronous enumeration used by forced exit paths. */
+export const FORCE_EXIT_ENUMERATION_TIMEOUT_MS = 500
+const PS_ARGS = ['-axo', 'pid=,ppid=,pgid=,stat=,lstart=']
+const PS_TIMEOUT_MS = 2_000
+const PS_MAX_BUFFER = 4 * 1024 * 1024
+
+/**
+ * Parse `ps -axo pid=,ppid=,pgid=,stat=,lstart=` output.
+ *
+ * @param {string} text Raw stdout.
+ * @returns {Array<{pid: number, ppid: number, pgid: number, stat: string, startTime: string}>} Processes.
+ */
+export function parseProcessTable(text) {
+  const rows = []
+  for (const line of text.split(/\r?\n/u)) {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+?)\s*$/u.exec(line)
+    if (match === null) continue
+    const pid = Number(match[1])
+    const ppid = Number(match[2])
+    const pgid = Number(match[3])
+    if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(ppid) || !Number.isSafeInteger(pgid)) continue
+    rows.push({ pid, ppid, pgid, stat: match[4], startTime: match[5].replace(/\s+/gu, ' ') })
+  }
+  return rows
+}
+
+function psFailure(result) {
+  if (result.error !== undefined && result.error !== null) throw result.error
+  if (result.status !== 0) throw new Error(result.stderr?.trim() || `ps exited with ${String(result.status)}`)
+}
+
+/** Enumerate every process through ps without blocking the event loop. */
+function enumerateWithPs() {
+  return new Promise((resolve, reject) => {
+    execFile('ps', PS_ARGS, { encoding: 'utf8', timeout: PS_TIMEOUT_MS, maxBuffer: PS_MAX_BUFFER }, (error, stdout) => {
+      if (error !== null) reject(error)
+      else resolve(parseProcessTable(stdout))
+    })
+  })
+}
+
+/** Enumerate every process through ps with a bounded synchronous call. */
+function enumerateWithPsSync() {
+  const result = spawnSync('ps', PS_ARGS, {
+    encoding: 'utf8',
+    timeout: FORCE_EXIT_ENUMERATION_TIMEOUT_MS,
+    maxBuffer: PS_MAX_BUFFER,
+  })
+  psFailure(result)
+  return parseProcessTable(result.stdout)
+}
+
+const isSafePid = (pid) => Number.isSafeInteger(pid) && pid > 1
+const isZombie = (row) => typeof row.stat === 'string' && row.stat.startsWith('Z')
+
+/** Whether one pid still exists; EPERM means it exists but is not ours to probe. */
+function pidExists(pid) {
+  if (!isSafePid(pid)) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return /** @type {{code?: string}} */ (error).code === 'EPERM'
+  }
+}
+
+function defaultKill(pid, signal) {
+  process.kill(pid, signal)
+}
+
+/**
+ * Create one run's process-tree registry.
+ *
+ * @param {object} [options] Registry options.
+ * @param {() => Promise<object[]>|object[]} [options.enumerate] Asynchronous enumerator.
+ * @param {() => object[]} [options.enumerateSync] Synchronous enumerator.
+ * @param {number} [options.pollMs] Timer interval.
+ * @param {(line: string) => void} [options.log] Warning sink.
+ * @param {(target: number, signal: string) => void} [options.killProcess] Signal primitive.
+ * @returns {object} Registry.
+ */
+export function createProcessTree(options = {}) {
+  const enumerate = options.enumerate ?? enumerateWithPs
+  const enumerateSync = options.enumerateSync ?? enumerateWithPsSync
+  const pollMs = options.pollMs ?? PROCESS_TREE_POLL_MS
+  const log = options.log ?? (() => {})
+  const killProcess = options.killProcess ?? defaultKill
+  if (!Number.isSafeInteger(pollMs) || pollMs <= 0) throw new Error(`processTreePollMs must be a positive integer, got ${String(pollMs)}`)
+  const gates = new Map()
+  let lastRows = new Map()
+  let runnerPgid = null
+  let parentPgid = null
+  let refreshing = null
+  let timer = null
+
+  const warn = (line) => {
+    try { log(line) } catch { /* Logging must not break process cleanup. */ }
+  }
+
+  function registerGate(gateId, leaderPid) {
+    gates.set(gateId, { leaderPid, groupRegistered: true, descendants: new Map() })
+  }
+
+  function removeGate(gateId) {
+    gates.delete(gateId)
+  }
+
+  function markGroupGone(gateId) {
+    const gate = gates.get(gateId)
+    if (gate === undefined) return
+    gate.groupRegistered = false
+    if (gate.descendants.size === 0) gates.delete(gateId)
+  }
+
+  function hasRegisteredWork() {
+    return gates.size > 0
+  }
+
+  function clearRegistered() {
+    gates.clear()
+    lastRows = new Map()
+  }
+
+  function descendantsFor(gateId) {
+    return [...(gates.get(gateId)?.descendants.values() ?? [])]
+  }
+
+  function liveDescendantRows(gateId) {
+    const live = []
+    for (const row of descendantsFor(gateId)) {
+      if (gateRowAlive(row)) live.push(row)
+    }
+    return live
+  }
+
+  function gateRowAlive(row) {
+    return !isZombie(row) && pidExists(row.pid)
+  }
+
+  function pruneDead(gateId) {
+    const gate = gates.get(gateId)
+    if (gate === undefined) return 0
+    for (const row of [...gate.descendants.values()]) {
+      if (!gateRowAlive(row)) gate.descendants.delete(row.pid)
+    }
+    if (!gate.groupRegistered && gate.descendants.size === 0) gates.delete(gateId)
+    return gate.descendants.size
+  }
+
+  function ownedRows(rows) {
+    const byPid = new Map(rows.map((row) => [row.pid, row]))
+    const children = new Map()
+    for (const row of rows) {
+      if (!children.has(row.ppid)) children.set(row.ppid, [])
+      children.get(row.ppid).push(row)
+    }
+    return { byPid, children }
+  }
+
+  function adoptedRow(gate, index, pid, owner) {
+    if (pid === gate.leaderPid || owner.has(pid)) return null
+    const current = index.byPid.get(pid)
+    if (current === undefined) return null
+    const cached = gate.descendants.get(pid)
+    if (cached !== undefined && cached.startTime !== current.startTime) return null
+    return current
+  }
+
+  function collectFromRoots(gate, index, owner, owned) {
+    const roots = gate.groupRegistered
+      ? [...index.byPid.values()].filter((row) => row.pgid === gate.leaderPid).map((row) => row.pid)
+      : []
+    const queue = [...roots]
+    const seen = new Set(queue)
+    while (queue.length > 0) {
+      const pid = queue.shift()
+      for (const child of index.children.get(pid) ?? []) {
+        if (seen.has(child.pid)) continue
+        seen.add(child.pid)
+        queue.push(child.pid)
+      }
+      const current = adoptedRow(gate, index, pid, owner)
+      if (current === null) continue
+      owner.set(pid, gate)
+      owned.set(pid, current)
+    }
+  }
+
+  function collectCached(gate, index, owner, owned) {
+    for (const cached of gate.descendants.values()) {
+      if (owner.has(cached.pid)) continue
+      const current = index.byPid.get(cached.pid)
+      if (current === undefined || current.startTime !== cached.startTime) continue
+      owner.set(cached.pid, gate)
+      owned.set(cached.pid, current)
+    }
+  }
+
+  function merge(rows) {
+    const index = ownedRows(rows)
+    lastRows = index.byPid
+    runnerPgid = index.byPid.get(process.pid)?.pgid ?? null
+    parentPgid = index.byPid.get(process.ppid)?.pgid ?? null
+    const owner = new Map()
+    const collected = [...gates].map(([gateId, gate]) => {
+      const owned = new Map()
+      collectFromRoots(gate, index, owner, owned)
+      collectCached(gate, index, owner, owned)
+      return { gateId, gate, owned }
+    })
+    for (const { gateId, gate, owned } of collected) {
+      if (!gates.has(gateId)) continue
+      gate.descendants = owned
+      if (!gate.groupRegistered && owned.size === 0) gates.delete(gateId)
+    }
+  }
+
+  async function refresh() {
+    while (refreshing !== null) {
+      try { await refreshing } catch { /* A failed older sample does not block a fresh one. */ }
+    }
+    const task = (async () => {
+      const rows = await enumerate()
+      if (!Array.isArray(rows)) throw new Error('enumerator did not return an array')
+      merge(rows)
+      return rows
+    })()
+    refreshing = task
+    try { return await task } finally { if (refreshing === task) refreshing = null }
+  }
+
+  function signalTargetFor(row) {
+    if (row.pgid === row.pid && runnerPgid !== null && row.pgid !== runnerPgid && row.pgid !== parentPgid) return -row.pid
+    return row.pid
+  }
+
+  function safeSignal(kill, target, signal, gateId) {
+    try {
+      kill(target, signal)
+      return true
+    } catch (error) {
+      if (/** @type {{code?: string}} */ (error).code === 'ESRCH') return false
+      warn(`WARN ${gateId}: cannot signal pid ${String(target)}: ${error instanceof Error ? error.message : String(error)}`)
+      return false
+    }
+  }
+
+  function verifiedRow(gate, row) {
+    const current = lastRows.get(row.pid)
+    if (current === undefined || current.startTime !== row.startTime) return null
+    if (!isSafePid(current.pid) || current.pid === process.pid || current.pid === process.ppid) return null
+    if (gate.groupRegistered && current.pgid === gate.leaderPid) return null
+    return current
+  }
+
+  function signalVerifiedRows(gateId, gate, rows, signal, kill) {
+    let signaled = 0
+    for (const row of rows) {
+      const current = verifiedRow(gate, row)
+      if (current === null) continue
+      if (safeSignal(kill, signalTargetFor(current), signal, gateId)) signaled += 1
+    }
+    return signaled
+  }
+
+  async function signalVerifiedDescendants(gateId, signal, kill = killProcess) {
+    const cached = descendantsFor(gateId)
+    await refresh()
+    const gate = gates.get(gateId)
+    if (gate === undefined) return 0
+    return signalVerifiedRows(gateId, gate, cached, signal, kill)
+  }
+
+  function signalRegisteredGroups(kill, onlyIfPresent) {
+    let signaled = 0
+    for (const [gateId, gate] of [...gates]) {
+      if (!gate.groupRegistered) continue
+      if (onlyIfPresent) {
+        const present = [...lastRows.values()].some((row) => row.pgid === gate.leaderPid && !isZombie(row))
+        if (!present) {
+          markGroupGone(gateId)
+          continue
+        }
+      }
+      if (safeSignal(kill, -gate.leaderPid, 'SIGKILL', gateId)) signaled += 1
+    }
+    return signaled
+  }
+
+  function signalVerifiedInSnapshot(kill) {
+    let signaled = 0
+    for (const [gateId, gate] of [...gates]) {
+      if (!gates.has(gateId)) continue
+      signaled += signalVerifiedRows(gateId, gate, gate.descendants.values(), 'SIGKILL', kill)
+    }
+    return signaled
+  }
+
+  function forceKillRegistered(kill = killProcess) {
+    if (!hasRegisteredWork()) return { enumerationFailed: false, groups: 0, descendants: 0 }
+    let rows
+    try {
+      rows = enumerateSync()
+      if (!Array.isArray(rows)) throw new Error('synchronous enumerator did not return an array')
+      merge(rows)
+    } catch (error) {
+      const groups = signalRegisteredGroups(kill, false)
+      warn(`WARN process tree enumeration failed during forced exit: ${error instanceof Error ? error.message : String(error)}`)
+      return { enumerationFailed: true, groups, descendants: 0 }
+    }
+    const groups = signalRegisteredGroups(kill, true)
+    const descendants = signalVerifiedInSnapshot(kill)
+    return { enumerationFailed: false, groups, descendants }
+  }
+
+  function start() {
+    if (timer !== null) return
+    timer = setInterval(() => {
+      if (refreshing !== null) return
+      void refresh().catch((error) => {
+        warn(`WARN process tree enumeration failed: ${error instanceof Error ? error.message : String(error)}`)
+      })
+    }, pollMs)
+    timer.unref()
+  }
+
+  function stop() {
+    if (timer === null) return
+    clearInterval(timer)
+    timer = null
+  }
+
+  return {
+    registerGate,
+    removeGate,
+    markGroupGone,
+    hasRegisteredWork,
+    clearRegistered,
+    descendantsFor,
+    liveDescendantRows,
+    pruneDead,
+    refresh,
+    signalVerifiedDescendants,
+    forceKillRegistered,
+    start,
+    stop,
+  }
+}

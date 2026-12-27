@@ -72,12 +72,26 @@ export function writeRunLedger(ctx) {
   const ledgerPath = join(ctx.ledgerDir, `${ctx.runId}.json`)
   atomicWriteFile(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`)
   writeJobSummaryForRun(ctx, ledger)
-  return { ledger, ledgerPath, exitCode: ledger.summary.verdict === 'passed' ? 0 : 1 }
+  const signal = typeof ctx.signalReceived === 'string' && ctx.signalReceived !== ''
+  const result = {
+    ledger,
+    ledgerPath,
+    exitCode: ledger.summary.verdict === 'passed' && !signal ? 0 : 1,
+  }
+  ctx.persistedLedgerResult = result
+  return result
 }
 
 /** Build and write the run ledger, then return it with the verdict exit code. */
 export function finalizeRun(ctx) {
-  return writeRunLedger(ctx)
+  if (ctx.persistedLedgerResult === undefined) return writeRunLedger(ctx)
+  const result = ctx.persistedLedgerResult
+  if (result.exitCode === 0 && typeof ctx.signalReceived === 'string' && ctx.signalReceived !== '') {
+    const signaled = { ...result, exitCode: 1 }
+    ctx.persistedLedgerResult = signaled
+    return signaled
+  }
+  return result
 }
 
 /**
@@ -109,7 +123,7 @@ export function reportPersistenceFailure(ctx, cause, persistError) {
  */
 function summarizeRun(ctx, ledgerGates) {
   const byId = new Map(ctx.graph.gates.map((gate) => [gate.id, gate]))
-  const verdict = runVerdict(byId, ledgerGates, ctx.abortReason)
+  const verdict = runVerdict(byId, ledgerGates, ctx.abortReason, ctx.signalReceived)
   const finishedMs = Date.now()
   const durations = new Map(ledgerGates.filter((gate) => gate.durationMs !== null).map((gate) => [gate.id, gate.durationMs]))
   const stateIds = ledgerStateIds(ledgerGates)
@@ -130,8 +144,9 @@ function summarizeRun(ctx, ledgerGates) {
 }
 
 /** The verdict: failed on a blocking failure or skip, else incomplete or passed. */
-function runVerdict(byId, ledgerGates, abortReason = null) {
+function runVerdict(byId, ledgerGates, abortReason = null, signalReceived = null) {
   if (typeof abortReason === 'string' && abortReason !== '') return 'failed'
+  if (typeof signalReceived === 'string' && signalReceived !== '') return 'failed'
   const blocking = (gate) => !byId.get(gate.id).allowFailure
   const failedBlocking = ledgerGates.filter((gate) => gate.state === 'failed' && blocking(gate))
   const skippedBlocking = ledgerGates.filter((gate) => gate.state === 'skipped' && blocking(gate)
