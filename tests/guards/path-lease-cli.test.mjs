@@ -1,0 +1,176 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, sep } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { closeStore, openReadStore, readLeaseRows } from '../../tools/path-lease/store.mjs'
+import { runCli } from '../../tools/path-lease/cli.mjs'
+
+const TMP_REAL = realpathSync(tmpdir())
+const GIT_ENV = {
+  ...process.env,
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_TERMINAL_PROMPT: '0',
+}
+
+function tmpDir(t, prefix = 'pl-') {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)))
+  assert.ok(dir.startsWith(TMP_REAL + sep), 'temp directory must live under tmpdir')
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+
+function git(cwd, args) {
+  const result = spawnSync('git', args, { cwd, env: GIT_ENV, encoding: 'utf8' })
+  assert.equal(result.status, 0, `git ${args.join(' ')} failed: ${result.stderr}`)
+  return result.stdout
+}
+
+function commit(repo, message, files) {
+  for (const [name, content] of files) {
+    mkdirSync(dirname(join(repo, name)), { recursive: true })
+    writeFileSync(join(repo, name), content)
+    git(repo, ['add', name])
+  }
+  git(repo, [
+    '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
+    'commit', '-m', message,
+  ])
+}
+
+function makeRepo(t, prefix = 'pl-repo-') {
+  const repo = tmpDir(t, prefix)
+  git(repo, ['init', '-b', 'main'])
+  commit(repo, 'init', [['.gitignore', '.dsh-cowork/\n'], ['seed.txt', 'seed\n']])
+  return repo
+}
+
+function clk(value) {
+  return () => new Date(value)
+}
+
+function dbFor(root) {
+  return join(root, '.dsh-cowork', 'plan-shared', 'path-leases.db')
+}
+
+async function cli(argv, options = {}) {
+  let out = ''
+  let err = ''
+  const exitCode = await runCli(argv, {
+    ...options,
+    stdout: { write: (text) => { out += text } },
+    stderr: { write: (text) => { err += text } },
+  })
+  return { exitCode, out, err }
+}
+
+test('CLI emits JSON only on stdout and Chinese errors on stderr', async (t) => {
+  const root = makeRepo(t)
+  const acquireArgs = [
+    'acquire', '--plan', 'RT', '--task', 'T1', '--session', 'S1',
+    '--paths', 'src/a.ts', '--json',
+  ]
+  const a = await cli(acquireArgs, { cwd: root })
+  assert.equal(a.exitCode, 0, a.err)
+  const acquired = JSON.parse(a.out)
+  assert.equal(acquired.ok, true)
+  assert.equal(acquired.acquired, true)
+  const conflictArgs = [
+    'acquire', '--plan', 'RT', '--task', 'T2', '--session', 'S2',
+    '--paths', 'src/a.ts', '--json',
+  ]
+  const conflict = await cli(conflictArgs, { cwd: root })
+  assert.equal(conflict.exitCode, 1)
+  const parsed = JSON.parse(conflict.out)
+  assert.equal(parsed.ok, false)
+  assert.equal(parsed.code, 'lease_conflict')
+  assert.match(parsed.message, /RT\/T1/)
+  const textError = await cli(['who', '--path', '../bad'], { cwd: root })
+  assert.equal(textError.exitCode, 2)
+  assert.match(textError.err, /路径租约/)
+  assert.equal(textError.out, '')
+  const help = await cli(['--help'], { cwd: root })
+  assert.equal(help.exitCode, 0)
+  assert.match(help.out, /path-lease|路径租约/i)
+  const listed = await cli(['list', '--json'], { cwd: root })
+  assert.equal(JSON.parse(listed.out).leases.length, 1)
+  const releaseArgs = [
+    'release', '--plan', 'RT', '--task', 'T1', '--session', 'S1',
+    '--generation', '1', '--json',
+  ]
+  const released = await cli(releaseArgs, { cwd: root })
+  assert.equal(JSON.parse(released.out).released, true)
+  const badArgs = [
+    'acquire', '--plan', 'RT', '--task', 'T1', '--session', 'S1',
+    '--paths', 'src/a.ts', '--ttl-minutes', '4', '--json',
+  ]
+  const bad = await cli(badArgs, { cwd: root })
+  assert.equal(bad.exitCode, 2)
+  assert.equal(JSON.parse(bad.out).code, 'invalid_request')
+  const db = openReadStore(dbFor(root))
+  try {
+    assert.equal(readLeaseRows(db).length, 1)
+  } finally {
+    closeStore(db)
+  }
+})
+
+test('CLI works from a linked worktree against the main checkout database', async (t) => {
+  const root = makeRepo(t)
+  const wt = join(tmpDir(t, 'pl-wt-'), 'tree')
+  git(root, ['worktree', 'add', '-b', 'feature-wt', wt])
+  const acquireArgs = [
+    'acquire', '--plan', 'RT', '--task', 'T1', '--session', 'S1',
+    '--paths', 'feature.txt', '--json',
+  ]
+  const a = await cli(acquireArgs, { cwd: wt })
+  assert.equal(a.exitCode, 0, a.err)
+  const listed = await cli(['list', '--json'], { cwd: root })
+  const parsed = JSON.parse(listed.out)
+  assert.equal(parsed.leases.length, 1)
+  assert.equal(parsed.leases[0].paths[0].path, 'feature.txt')
+  assert.equal(existsSync(dbFor(wt)), false)
+})
+
+test('CLI renders the lease layer reclaimed wording and check refusal', async (t) => {
+  const root = makeRepo(t)
+  const firstArgs = [
+    'acquire', '--plan', 'RT', '--task', 'T1', '--session', 'S1',
+    '--paths', 'src/a.ts', '--ttl-minutes', '5',
+  ]
+  const first = await cli(firstArgs, {
+    cwd: root,
+    clock: clk('2026-01-01T00:00:00.000Z'),
+  })
+  assert.equal(first.exitCode, 0, first.err)
+  const takeoverArgs = [
+    'acquire', '--plan', 'RT', '--task', 'T2', '--session', 'S2',
+    '--paths', 'src/a.ts',
+  ]
+  const takeover = await cli(takeoverArgs, {
+    cwd: root,
+    clock: clk('2026-01-01T00:06:00.000Z'),
+  })
+  assert.equal(takeover.exitCode, 0, takeover.err)
+  assert.match(
+    takeover.out,
+    /已回收过期租约：RT\/T1（会话 S1，generation 1，路径 src\/a\.ts，过期 1 分钟）/,
+  )
+  assert.doesNotMatch(takeover.out, /已回收过期租约 RT\/T1/)
+  const db = new DatabaseSync(dbFor(root))
+  db.exec(`UPDATE meta SET value = '999' WHERE key = 'fold_rule_version'`)
+  db.close()
+  const checkArgs = [
+    'check', '--plan', 'RT', '--task', 'T2', '--session', 'S2',
+    '--generation', '1', '--base', 'HEAD', '--json',
+  ]
+  const refused = await cli(checkArgs, { cwd: root })
+  assert.equal(refused.exitCode, 2)
+  assert.equal(JSON.parse(refused.out).code, 'rules_version_mismatch')
+  const readable = await cli(['list', '--json'], { cwd: root })
+  assert.equal(readable.exitCode, 0)
+  assert.equal(JSON.parse(readable.out).rulesMismatch, true)
+})

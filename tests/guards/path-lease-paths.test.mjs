@@ -30,8 +30,11 @@ import {
   pathCoveredByLease,
   pathsConflict,
   readChangesForCheck,
+  resolveMainCheckoutRoot,
+  resolveWorktreeRoot,
   sanitizeText,
   segmentPrefixConflict,
+  uncoveredChangeDetails,
   uncoveredChanges,
 } from '../../tools/path-lease/paths.mjs'
 
@@ -60,6 +63,20 @@ function runGit(cwd, args, env = GIT_ENV) {
     result.status,
     0,
     `git ${args.join(' ')} failed: ${result.stderr}`,
+  )
+  return result.stdout
+}
+
+/** Run git with raw byte input/output for paths that are not valid UTF-8. */
+function runGitBytes(cwd, args, input) {
+  const result = spawnSync('git', ['-C', cwd, ...args], {
+    input,
+    env: GIT_ENV,
+  })
+  assert.equal(
+    result.status,
+    0,
+    `git ${args.join(' ')} failed: ${result.stderr.toString()}`,
   )
   return result.stdout
 }
@@ -144,7 +161,9 @@ test('node version guard, text sanitization, and fold rules', () => {
     ' a\\u0000b\\u000a\\u0009c ',
   )
   assert.equal(foldPath('CAF\u00c9'), foldPath('cafe\u0301'))
-  assert.equal(foldPath('Stra\u00dfe'), foldPath('STRASSE'))
+  assert.equal(foldPath('CAF\u00c9'), 'caf\u00e9')
+  assert.equal(foldPath('Stra\u00dfe'), 'strasse')
+  assert.equal(foldPath('\u017f'), 's')
   assert.equal(FOLD_RULE_VERSION, 1)
   assert.equal(CONFLICT_RULE_VERSION, 1)
   assert.equal(CLOCK_ROLLBACK_TOLERANCE_MS, 60_000)
@@ -197,7 +216,7 @@ test('path syntax rejection, parsing, ordering, and duplicate kind checks', (t) 
     pathKey: 'caf\u00e9/a.ts',
     display: 'Caf\u00e9/a.ts',
     kind: 'file',
-    literalPath: 'Caf\u00e9/a.ts',
+    literalPath: 'Cafe\u0301/a.ts',
   })
 
   const root = initRepo(t, 'pl-parse-')
@@ -276,9 +295,103 @@ test('filesystem kinds, symlink prefixes, conflicts, and change coverage', (t) =
 
   const fileLease = [{ kind: 'file', pathKey: foldPath('a') }]
   const dirLease = [{ kind: 'dir', pathKey: foldPath('src') }]
-  assert.deepEqual(uncoveredChanges(fileLease, ['A']), [])
+  assert.deepEqual(uncoveredChanges(fileLease, ['A']), ['A'])
   assert.deepEqual(uncoveredChanges(fileLease, ['a/b']), ['a/b'])
   assert.deepEqual(uncoveredChanges(dirLease, ['src/a', 'other/b']), ['other/b'])
+
+  const literalLease = [
+    { kind: 'file', pathKey: foldPath('i'), literalPath: 'i' },
+  ]
+  assert.deepEqual(uncoveredChanges(literalLease, ['i', 'I', '\u0131']), [
+    'I',
+    '\u0131',
+  ])
+  assert.deepEqual(uncoveredChangeDetails(literalLease, ['I', '\u0131']), [
+    { path: 'I', reason: 'spelling_mismatch' },
+    { path: '\u0131', reason: 'spelling_mismatch' },
+  ])
+  const nfcLease = [
+    {
+      kind: 'dir',
+      pathKey: foldPath('Caf\u00e9'),
+      literalPath: 'Cafe\u0301',
+      display: 'Caf\u00e9/',
+    },
+  ]
+  assert.deepEqual(
+    uncoveredChanges(nfcLease, ['Caf\u00e9/a', 'Cafe\u0301/a', 'caf\u00e9/a']),
+    ['caf\u00e9/a'],
+  )
+  assert.deepEqual(uncoveredChangeDetails(nfcLease, ['caf\u00e9/a']), [
+    { path: 'caf\u00e9/a', reason: 'spelling_mismatch' },
+  ])
+})
+
+test('directory index symlinks are found across case and NFD spellings', (t) => {
+  const caseRepo = makeRepo(t, 'pl-index-case-')
+  symlinkSync('seed.txt', join(caseRepo.root, 'src', 'index-link'))
+  runGit(caseRepo.root, ['add', '-A'])
+  runGit(caseRepo.root, ['commit', '-qm', 'index symlink'])
+  rmSync(join(caseRepo.root, 'src', 'index-link'))
+  assertCode(
+    () => parseRequestPaths(caseRepo.root, ['SRC/']),
+    'symlink_in_directory',
+  )
+
+  const nfdRepo = initRepo(t, 'pl-index-nfd-')
+  runGit(nfdRepo, ['config', 'core.precomposeunicode', 'false'])
+  const nfdDir = 'Cafe\u0301'
+  mkdirSync(join(nfdRepo, nfdDir))
+  writeFileSync(join(nfdRepo, nfdDir, 'seed.txt'), 'seed')
+  symlinkSync('seed.txt', join(nfdRepo, nfdDir, 'link'))
+  runGit(nfdRepo, ['add', '-A'])
+  runGit(nfdRepo, ['commit', '-qm', 'nfd index symlink'])
+  rmSync(join(nfdRepo, nfdDir, 'link'))
+  assertCode(
+    () => parseRequestPaths(nfdRepo, ['Caf\u00e9/']),
+    'symlink_in_directory',
+  )
+})
+
+test('check reports a leased path or ancestor that became a symlink', (t) => {
+  const { root, base } = makeRepo(t, 'pl-lease-symlink-')
+  runGit(root, ['checkout', '-qb', 'feature'])
+  writeFileSync(join(root, 'other.txt'), 'x')
+  runGit(root, ['add', 'other.txt'])
+  runGit(root, ['commit', '-qm', 'other'])
+  mkdirSync(join(root, 'leased'))
+  writeFileSync(join(root, 'leased', 'a.txt'), 'a')
+  rmSync(join(root, 'leased'), { recursive: true })
+  symlinkSync('src', join(root, 'leased'))
+  symlinkSync('seed.txt', join(root, 'linked-file'))
+  const changes = readChangesForCheck(root, base)
+  const dirLease = [
+    {
+      pathKey: foldPath('leased'),
+      literalPath: 'leased',
+      display: 'leased/',
+      kind: 'dir',
+    },
+  ]
+  assert.ok(checkSymlinkFindings(root, dirLease, changes).includes('leased'))
+  const fileLease = [
+    {
+      pathKey: foldPath('leased/a.txt'),
+      literalPath: 'leased/a.txt',
+      kind: 'file',
+    },
+  ]
+  assert.ok(checkSymlinkFindings(root, fileLease, changes).includes('leased'))
+  const selfLease = [
+    {
+      pathKey: foldPath('linked-file'),
+      literalPath: 'linked-file',
+      kind: 'file',
+    },
+  ]
+  assert.ok(
+    checkSymlinkFindings(root, selfLease, changes).includes('linked-file'),
+  )
 })
 
 test('real filesystem NFC/NFD names fold to the same key', (t) => {
@@ -345,6 +458,102 @@ test('directory checks fail on tracked symlinks, local symlinks, and scan errors
   } finally {
     chmodSync(lockedPath, 0o755)
   }
+})
+
+test('check finds HEAD-only symlinks under case and NFD directory spellings', (t) => {
+  const caseRepo = initRepo(t, 'pl-head-case-')
+  mkdirSync(join(caseRepo, 'SRC'))
+  writeFileSync(join(caseRepo, 'SRC', 'seed.txt'), 'seed')
+  symlinkSync('seed.txt', join(caseRepo, 'SRC', 'head-link'))
+  runGit(caseRepo, ['add', '-A'])
+  runGit(caseRepo, ['commit', '-qm', 'base with symlink'])
+  const caseBase = runGit(caseRepo, ['rev-parse', 'HEAD']).trim()
+  runGit(caseRepo, ['checkout', '-qb', 'feature'])
+  writeFileSync(join(caseRepo, 'other.txt'), 'x')
+  runGit(caseRepo, ['add', 'other.txt'])
+  runGit(caseRepo, ['commit', '-qm', 'other'])
+  rmSync(join(caseRepo, 'SRC', 'head-link'))
+  const caseChanges = readChangesForCheck(caseRepo, caseBase)
+  assert.deepEqual(caseChanges.changed, ['other.txt'])
+  assert.equal(caseChanges.changedSymlinks.length, 0)
+  assert.equal(existsSync(join(caseRepo, 'SRC', 'head-link')), false)
+  const caseLease = [
+    {
+      pathKey: foldPath('src'),
+      literalPath: 'src',
+      display: 'src/',
+      kind: 'dir',
+    },
+  ]
+  assert.ok(
+    checkSymlinkFindings(caseRepo, caseLease, caseChanges).includes(
+      'SRC/head-link',
+    ),
+  )
+
+  const nfdRepo = initRepo(t, 'pl-head-nfd-')
+  runGit(nfdRepo, ['config', 'core.precomposeunicode', 'false'])
+  const nfdDir = 'Cafe\u0301'
+  mkdirSync(join(nfdRepo, nfdDir))
+  writeFileSync(join(nfdRepo, nfdDir, 'seed.txt'), 'seed')
+  symlinkSync('seed.txt', join(nfdRepo, nfdDir, 'head-link'))
+  runGit(nfdRepo, ['add', '-A'])
+  runGit(nfdRepo, ['commit', '-qm', 'base nfd with symlink'])
+  const nfdBase = runGit(nfdRepo, ['rev-parse', 'HEAD']).trim()
+  runGit(nfdRepo, ['checkout', '-qb', 'feature'])
+  writeFileSync(join(nfdRepo, 'other.txt'), 'x')
+  runGit(nfdRepo, ['add', 'other.txt'])
+  runGit(nfdRepo, ['commit', '-qm', 'other'])
+  rmSync(join(nfdRepo, nfdDir, 'head-link'))
+  const nfdChanges = readChangesForCheck(nfdRepo, nfdBase)
+  assert.deepEqual(nfdChanges.changed, ['other.txt'])
+  const nfdLease = [
+    {
+      pathKey: foldPath('Caf\u00e9'),
+      literalPath: 'Caf\u00e9',
+      display: 'Caf\u00e9/',
+      kind: 'dir',
+    },
+  ]
+  const nfdFindings = checkSymlinkFindings(nfdRepo, nfdLease, nfdChanges)
+  assert.ok(
+    nfdFindings.some(
+      (path) =>
+        path.normalize('NFC').startsWith('Caf\u00e9/') &&
+        path.endsWith('head-link'),
+    ),
+  )
+})
+
+test('git path reads reject invalid UTF-8 bytes', (t) => {
+  const { root, base } = makeRepo(t, 'pl-invalid-utf8-')
+  const blob = runGit(root, ['hash-object', '-w', 'src/seed.txt']).trim()
+  const entry = Buffer.concat([
+    Buffer.from(`100644 ${blob}\tbad`),
+    Buffer.from([0xff]),
+    Buffer.from([0]),
+  ])
+  runGitBytes(root, ['update-index', '-z', '--index-info'], entry)
+  assertCode(() => parseRequestPaths(root, ['src/']), 'invalid_path_encoding')
+  assertCode(() => readChangesForCheck(root, base), 'invalid_path_encoding')
+})
+
+test('main checkout and worktree roots resolve from nested directories', (t) => {
+  const { root } = makeRepo(t, 'pl-roots-')
+  assert.equal(resolveMainCheckoutRoot(join(root, 'src')), realpathSync(root))
+  assert.equal(resolveWorktreeRoot(join(root, 'src')), realpathSync(root))
+  const wt = join(tmpDir(t, 'pl-worktree-'), 'work')
+  runGit(root, ['worktree', 'add', '-q', '-b', 'wt-branch', wt])
+  assert.equal(resolveWorktreeRoot(join(wt, 'src')), realpathSync(wt))
+  assert.equal(
+    resolveMainCheckoutRoot(join(wt, 'src')),
+    realpathSync(root),
+  )
+  const bare = tmpDir(t, 'pl-bare-')
+  runGit(bare, ['init', '--bare', '-q'])
+  assertCode(() => resolveMainCheckoutRoot(bare), 'repo_root_unresolved')
+  const plain = tmpDir(t, 'pl-plain-')
+  assertCode(() => resolveWorktreeRoot(plain), 'repo_root_unresolved')
 })
 
 test('git change reads reject failures and symlink findings scan leased dirs', (t) => {
