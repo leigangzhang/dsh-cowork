@@ -1,8 +1,9 @@
 {
   "schemaVersion": 1,
   "project": { "key": "DSHC", "id": 2 },
-  "initiativeId": 2,
-  "documentId": 9,
+  "plans": {
+    "PT": { "initiativeId": 2, "documentId": 9 }
+  },
   "columns": {
     "draft": { "id": 6, "name": "Draft" },
     "ready": { "id": 7, "name": "Ready" },
@@ -10,7 +11,7 @@
     "finish": { "id": 9, "name": "Finish" },
     "archived": { "id": 10, "name": "Archived" }
   },
-  "issueTypeId": null,
+  "issueTypeId": 4,
   "fields": {
     "branch": 1,
     "worktree": 2,
@@ -25,9 +26,9 @@
   },
   "options": {
     "sensitivity": {"low": 1, "high": 2},
-    "resources": {"heavy": null, "live": null, "record": null, "visual": null}
+    "resources": {"heavy": 3, "live": 4, "record": 5, "visual": 6}
   },
-  "approverUserId": null,
+  "approverUserId": "9p2CNkyX78CpVRhDDEDbZqQKRDVddmmU",
   "image": {
     "services": [
       {"service": "api", "repository": "ghcr.io/croffasia/itsaplan-api", "tag": "2.1.0", "digest": "sha256:ba4537dddb6937fb32500d502ce6da475b5c29097107f1426e643bf527f0a059"},

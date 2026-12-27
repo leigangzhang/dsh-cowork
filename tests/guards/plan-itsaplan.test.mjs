@@ -44,17 +44,14 @@ function makeIssue(overrides = {}) {
 function codes(result) {
   return result.issues.map((found) => found.code)
 }
-test('mapping: default file is valid with null-value warnings only', () => {
+test('mapping: default file is valid with all required values', () => {
   const result = validateMapping(BASE_MAPPING)
   assert.equal(result.ok, true)
-  assert.deepEqual(result.issues.map((found) => [found.severity, found.code, found.path]), [
-    ['warning', 'unset_value', '$.issueTypeId'],
-    ['warning', 'unset_value', '$.options.resources.heavy'],
-    ['warning', 'unset_value', '$.options.resources.live'],
-    ['warning', 'unset_value', '$.options.resources.record'],
-    ['warning', 'unset_value', '$.options.resources.visual'],
-    ['warning', 'unset_value', '$.approverUserId'],
-  ])
+  assert.deepEqual(result.issues, [])
+  assert.equal(BASE_MAPPING.issueTypeId, 4)
+  assert.equal(BASE_MAPPING.approverUserId, '9p2CNkyX78CpVRhDDEDbZqQKRDVddmmU')
+  assert.deepEqual(BASE_MAPPING.plans, { PT: { initiativeId: 2, documentId: 9 } })
+  assert.deepEqual(BASE_MAPPING.options.resources, { heavy: 3, live: 4, record: 5, visual: 6 })
   assert.equal(loadMapping(MAPPING_PATH).ok, true)
 })
 test('mapping: each invalid shape has a red counterpart', () => {
@@ -63,13 +60,29 @@ test('mapping: each invalid shape has a red counterpart', () => {
     ['missing field', (m) => { delete m.project }, 'missing_field'],
     ['project key', (m) => { m.project.key = 'bad-key' }, 'invalid_value'],
     ['project id', (m) => { m.project.id = 0 }, 'invalid_value'],
+    ['issue type missing', (m) => { delete m.issueTypeId }, 'missing_field'],
+    ['issue type null', (m) => { m.issueTypeId = null }, 'invalid_value'],
+    ['plans missing', (m) => { delete m.plans }, 'missing_field'],
+    ['plans not object', (m) => { m.plans = [] }, 'invalid_type'],
+    ['plans empty', (m) => { m.plans = {} }, 'invalid_value'],
+    ['plan key invalid', (m) => { m.plans['bad-key'] = { initiativeId: 3, documentId: 10 } }, 'invalid_value'],
+    ['plan entry missing initiative', (m) => { delete m.plans.PT.initiativeId }, 'missing_field'],
+    ['plan entry missing document', (m) => { delete m.plans.PT.documentId }, 'missing_field'],
+    ['plan entry unknown field', (m) => { m.plans.PT.extra = 1 }, 'unknown_field'],
+    ['duplicate initiative id', (m) => { m.plans.PT2 = { initiativeId: 2, documentId: 10 } }, 'duplicate_id'],
+    ['duplicate document id', (m) => { m.plans.PT2 = { initiativeId: 3, documentId: 9 } }, 'duplicate_id'],
+    ['legacy top-level initiative', (m) => { m.initiativeId = 2 }, 'unknown_field'],
     ['duplicate ids', (m) => { m.columns.ready.id = m.columns.draft.id }, 'duplicate_id'],
     ['column missing', (m) => { delete m.columns.archived }, 'missing_field'],
     ['column name', (m) => { m.columns.draft.name = '  ' }, 'invalid_value'],
     ['field id missing', (m) => { delete m.fields.branch }, 'missing_field'],
     ['field id bad', (m) => { m.fields.branch = -1 }, 'invalid_value'],
     ['option id bad', (m) => { m.options.sensitivity.high = 'x' }, 'invalid_value'],
+    ['resource null', (m) => { m.options.resources.heavy = null }, 'invalid_value'],
+    ['resource missing', (m) => { delete m.options.resources.visual }, 'missing_field'],
     ['resource unknown', (m) => { m.options.resources.other = 1 }, 'unknown_field'],
+    ['approver missing', (m) => { delete m.approverUserId }, 'missing_field'],
+    ['approver null', (m) => { m.approverUserId = null }, 'invalid_value'],
     ['approver id blank', (m) => { m.approverUserId = ' ' }, 'invalid_value'],
     ['image missing', (m) => { delete m.image }, 'missing_field'],
     ['image services missing', (m) => { delete m.image.services }, 'missing_field'],
@@ -178,6 +191,11 @@ test('issue to task: maps block, title, fields, inward blocks and deterministic 
     finish,
   })
   assert.deepEqual(result.issues.map((found) => found.code), ['malformed_link', 'external_dependency'])
+  assert.ok(result.issues.find((found) => found.code === 'external_dependency').message.includes('OTHER-1'))
+  const emptyIdentifier = issueToSnapshotTask(makeIssue({
+    links: [{ kind: 'blocks', direction: 'inward', issue: { id: 99, identifier: '' } }],
+  }), { mapping: MAPPING, planTasks, approval, finish })
+  assert.ok(emptyIdentifier.issues.find((found) => found.code === 'external_dependency').message.includes('99'))
   const reordered = issueToSnapshotTask({
     ...issue,
     links: [...issue.links].reverse(),
@@ -210,25 +228,53 @@ test('issue to task: errors for invalid inputs, self-dependency, cycles and reso
   const map = new Map([[11, 'PT-2']])
   assert.equal(issueToSnapshotTask(cycleIssue, { mapping: MAPPING, planTasks: map }).ok, true)
 })
+const ISSUE_TITLE = 'PT1 映射与解析'
+const SENSITIVITY = MAPPING.fields.sensitivity
+const T = (seconds) => `2026-01-01T00:00:${String(seconds).padStart(2, '0')}.000Z`
 function comment(id, body, time, overrides = {}) {
   return { kind: 'comment', id, action: null, actorUserId: 'user-approver', body, createdAt: time, ...overrides }
 }
-function activity(id, action, time, payload) {
-  return { kind: 'activity', id, action, actorUserId: 'user-approver', payload, createdAt: time }
+function activity(id, action, time, payload, overrides = {}) {
+  return { kind: 'activity', id, action, actorUserId: 'user-approver', payload, createdAt: time, ...overrides }
 }
-const T = (seconds) => `2026-01-01T00:00:${String(seconds).padStart(2, '0')}.000Z`
-function evaluate(records, mapping = MAPPING) {
-  return evaluateApproval(records, { mapping })
+function approvalIssue(overrides = {}) {
+  return {
+    id: 10,
+    title: ISSUE_TITLE,
+    description: description(),
+    links: [],
+    fields: [{ fieldId: SENSITIVITY, name: 'sensitivity', fieldType: 'select', optionIds: [] }],
+    ...overrides,
+  }
+}
+function created(overrides = {}, time = T(0), id = 100) {
+  return activity(id, 'created', time, {
+    title: { value: ISSUE_TITLE },
+    description: { value: description() },
+    ...overrides,
+  })
+}
+function sensitivityEventRecord(id, time, optionId) {
+  return activity(id, 'field', time, {
+    subject: { id: SENSITIVITY },
+    to: optionId === null ? {} : { id: optionId, value: '选项' },
+  })
+}
+function evaluate(records, options = {}) {
+  const mapping = options.mapping ?? MAPPING
+  const issue = Object.hasOwn(options, 'issue') ? options.issue : approvalIssue()
+  const complete = options.complete ?? true
+  return evaluateApproval(records, { mapping, issue, complete })
 }
 test('approval: only approver comments with exact first line count', () => {
-  assert.equal(evaluate([]).status, 'none')
-  assert.equal(evaluate([comment(1, ' 批准 ', T(1))]).status, 'approved')
-  assert.equal(evaluate([comment(1, '批准\n备注', T(1))]).status, 'approved')
-  assert.equal(evaluate([comment(1, '批准', T(1), { actorUserId: 'claudecode' })]).status, 'none')
+  assert.equal(evaluate([created()]).status, 'none')
+  assert.equal(evaluate([created(), comment(1, ' 批准 ', T(1))]).status, 'approved')
+  assert.equal(evaluate([created(), comment(1, '批准\n备注', T(1))]).status, 'approved')
+  assert.equal(evaluate([created(), comment(1, '批准', T(1), { actorUserId: 'claudecode' })]).status, 'none')
   for (const body of ['不批准', '批准吗？', '> 批准', '同意', '']) {
-    assert.equal(evaluate([comment(1, body, T(1))]).status, 'none', body)
+    assert.equal(evaluate([created(), comment(1, body, T(1))]).status, 'none', body)
   }
-  const result = evaluate([comment(7, '批准', T(2))])
+  const result = evaluate([created(), comment(7, '批准', T(2))])
   assert.deepEqual(result.approval, {
     decision: 'approved',
     by: 'user-approver',
@@ -237,19 +283,26 @@ test('approval: only approver comments with exact first line count', () => {
   })
 })
 test('approval: editedAt controls effective time and ties sort by id', () => {
-  const changed = [activity(2, 'title', T(3), { from: 'a', to: 'b' })]
+  const titleB = approvalIssue({ title: 'b' })
+  const changed = [created(), activity(2, 'title', T(3), { to: { value: 'b' } })]
   const editedBefore = comment(1, '批准', T(2), { editedAt: T(1) })
-  assert.equal(evaluate([...changed, editedBefore]).status, 'invalidated')
+  assert.equal(evaluate([...changed, editedBefore], { issue: titleB }).status, 'invalidated')
   const editedAfter = comment(1, '批准', T(2), { editedAt: T(4) })
-  assert.equal(evaluate([...changed, editedAfter]).status, 'approved')
-  const tie = [comment(1, '批准', T(2)), comment(2, '撤回批准', T(2))]
+  assert.equal(evaluate([...changed, editedAfter], { issue: titleB }).status, 'approved')
+  const tie = [created(), comment(1, '批准', T(2)), comment(2, '撤回批准', T(2))]
   assert.equal(evaluate(tie).status, 'withdrawn')
   assert.equal(evaluate([...tie].reverse()).status, 'withdrawn')
-  const reverseIds = [comment(2, '批准', T(2)), comment(1, '撤回批准', T(2))]
+  const reverseIds = [created(), comment(2, '批准', T(2)), comment(1, '撤回批准', T(2))]
   assert.equal(evaluate(reverseIds).status, 'approved')
+  const ten = [created(), comment(2, '批准', T(2)), comment(10, '撤回批准', T(2))]
+  assert.equal(evaluate(ten).status, 'withdrawn')
+  assert.equal(evaluate([...ten].reverse()).status, 'withdrawn')
+  const strings = [created(), comment('a', '批准', T(2)), comment('b', '撤回批准', T(2))]
+  assert.equal(evaluate(strings).status, 'withdrawn')
+  assert.equal(evaluate([...strings].reverse()).status, 'withdrawn')
 })
 test('approval: withdrawal then re-approval uses the last action', () => {
-  const withdrawn = evaluate([comment(1, '批准', T(1)), comment(2, '撤回批准', T(2))])
+  const withdrawn = evaluate([created(), comment(1, '批准', T(1)), comment(2, '撤回批准', T(2))])
   assert.equal(withdrawn.status, 'withdrawn')
   assert.deepEqual(withdrawn.approval, {
     decision: 'rejected',
@@ -258,6 +311,7 @@ test('approval: withdrawal then re-approval uses the last action', () => {
     note: 'ItsaPlan 评论 #2：撤回批准',
   })
   const again = evaluate([
+    created(),
     comment(1, '批准', T(1)),
     comment(2, '撤回批准', T(2)),
     comment(3, '批准', T(3)),
@@ -266,84 +320,195 @@ test('approval: withdrawal then re-approval uses the last action', () => {
   assert.equal(again.approval.at, T(3))
 })
 test('approval: changes after approval invalidate with reasons', () => {
-  const approve = comment(1, '批准', T(1))
+  const approve = comment(12, '批准', T(2))
   const changedBlock = description(blockText({ brief: '改过' }))
-  const changedCreated = activity(2, 'created', T(2), {
-    title: 't',
-    description: { value: changedBlock },
-  })
-  const created = activity(1, 'created', T(0), {
-    title: 't',
+  const createdTitle = activity(100, 'created', T(0), {
+    title: { value: 't' },
     description: { value: description() },
   })
   const cases = [
-    ['标题', [approve, activity(2, 'title', T(2), { from: 'a', to: 'b' })]],
-    ['标题', [created, approve, activity(2, 'title', T(2), { from: 'a', to: 'b' })]],
-    ['plan-task 块', [created, approve, activity(2, 'description', T(2), { to: { value: description(blockText({ brief: '改过' })) } })]],
-    ['sensitivity', [created, approve, activity(2, 'field', T(2), {
-      subject: { id: MAPPING.fields.sensitivity },
-      to: { id: 2, value: '高' },
-    })]],
+    ['标题', [created(), approve, activity(2, 'title', T(3), { from: { value: ISSUE_TITLE }, to: { value: 'b' } })], { title: 'b' }],
+    ['标题', [createdTitle, approve, activity(2, 'title', T(3), { from: { value: 't' }, to: { value: 'b' } })], { title: 'b' }],
+    ['plan-task 块', [created(), approve, activity(2, 'description', T(3), { to: { value: changedBlock } })], { description: changedBlock }],
+    ['sensitivity', [
+      created(),
+      sensitivityEventRecord(11, T(1), 1),
+      approve,
+      sensitivityEventRecord(13, T(3), 2),
+    ], { fields: [{ fieldId: SENSITIVITY, optionIds: [2] }] }],
   ]
-  for (const [name, records] of cases) {
-    const result = evaluate(records)
+  for (const [name, records, issue] of cases) {
+    const result = evaluate(records, { issue: approvalIssue(issue) })
     assert.equal(result.status, 'invalidated', name)
     assert.equal(result.approval, null)
     assert.ok(result.reason.includes(name), `${name}: ${result.reason}`)
   }
-  const add = [approve, activity(2, 'link_add', T(2), { subject: { value: 'blocked_by' } })]
-  assert.equal(evaluate(add).status, 'invalidated')
-  const remove = [approve, activity(2, 'link_remove', T(2), { subject: { value: 'blocked_by' } })]
-  assert.equal(evaluate(remove).status, 'invalidated')
-  const prose = [created, approve, activity(2, 'description', T(2), { to: { value: description(blockText(), '只是正文变了') } })]
-  assert.equal(evaluate(prose).status, 'approved')
+  const addIssue = approvalIssue({ links: [{ kind: 'blocks', direction: 'inward', issue: { id: 11 } }] })
+  const add = [created(), approve, activity(2, 'link_add', T(3), { subject: { value: 'blocked_by' }, to: { value: 'DSHC-2', id: 11 } })]
+  assert.equal(evaluate(add, { issue: addIssue }).status, 'invalidated')
+  const remove = [
+    created(),
+    activity(2, 'link_add', T(1), { subject: { value: 'blocked_by' }, to: { value: 'DSHC-2', id: 11 } }),
+    approve,
+    activity(3, 'link_remove', T(3), { subject: { value: 'blocked_by' }, to: { value: 'DSHC-2', id: 11 } }),
+  ]
+  const removed = evaluate(remove)
+  assert.equal(removed.status, 'invalidated')
+  assert.ok(removed.reason.includes('依赖'))
+  const proseText = description(blockText(), '只是正文变了')
+  const prose = [created(), approve, activity(2, 'description', T(3), { to: { value: proseText } })]
+  assert.equal(evaluate(prose, { issue: approvalIssue({ description: proseText }) }).status, 'approved')
   const ignored = [
-    activity(0, 'field', T(0), { subject: { id: MAPPING.fields.sensitivity }, to: { id: 1, value: '低' } }),
+    created(),
+    sensitivityEventRecord(11, T(1), 1),
     approve,
-    activity(2, 'link_add', T(2), { subject: { value: 'blocks' } }),
-    activity(3, 'field', T(2), { subject: { id: MAPPING.fields.branch }, to: { id: 2 } }),
-    activity(4, 'field', T(2), { subject: { id: MAPPING.fields.sensitivity }, to: { id: 1 } }),
+    activity(2, 'link_add', T(3), { subject: { value: 'blocks' }, to: { value: 'DSHC-3', id: 12 } }),
+    activity(3, 'field', T(3), { subject: { id: MAPPING.fields.branch }, to: { id: 2 } }),
+    sensitivityEventRecord(4, T(4), 1),
   ]
-  assert.equal(evaluate(ignored).approval.decision, 'approved')
+  assert.equal(evaluate(ignored, {
+    issue: approvalIssue({ fields: [{ fieldId: SENSITIVITY, optionIds: [1] }] }),
+  }).approval.decision, 'approved')
   const reapprove = evaluate([
-    approve,
-    activity(2, 'title', T(2), { from: 'a', to: 'b' }),
-    comment(3, '批准', T(3)),
-  ])
+    created(),
+    comment(11, '批准', T(1)),
+    activity(2, 'title', T(2), { to: { value: 'b' } }),
+    comment(12, '批准', T(3)),
+  ], { issue: approvalIssue({ title: 'b' }) })
   assert.equal(reapprove.status, 'approved')
-  const multi = [created, approve,
-    activity(2, 'title', T(2), { from: 'a', to: 'b' }),
-    activity(3, 'link_remove', T(2), { subject: { value: 'blocked_by' } }),
+  const multi = [created(), approve,
+    activity(2, 'title', T(3), { to: { value: 'b' } }),
+    activity(3, 'link_remove', T(3), { subject: { value: 'blocked_by' }, to: { value: 'DSHC-2', id: 11 } }),
   ]
-  assert.ok(evaluate(multi).reason.includes('依赖、标题'))
-  const changedCreatedInvalid = [created, approve, changedCreated]
-  assert.equal(evaluate(changedCreatedInvalid).status, 'invalidated')
+  assert.ok(evaluate(multi, { issue: approvalIssue({ title: 'b' }) }).reason.includes('依赖、标题'))
+  const changedCreated = activity(2, 'created', T(3), {
+    title: { value: ISSUE_TITLE },
+    description: { value: changedBlock },
+  })
+  assert.equal(evaluate([created(), approve, changedCreated], {
+    issue: approvalIssue({ description: changedBlock }),
+  }).status, 'invalidated')
 })
-test('approval: unreadable or incomplete records need fresh approval', () => {
+test('approval: string issue ids are comparable', () => {
+  const records = [
+    created(),
+    activity(2, 'link_add', T(1), { subject: { value: 'blocked_by' }, to: { value: 'OTHER-1', id: 'ext-1' } }),
+    comment(3, '批准', T(2)),
+  ]
+  const issue = approvalIssue({ links: [{ kind: 'blocks', direction: 'inward', issue: { id: 'ext-1' } }] })
+  assert.equal(evaluate(records, { issue }).status, 'approved')
+})
+test('approval: changed then reverted still needs fresh approval', () => {
+  const result = evaluate([
+    created(),
+    comment(12, '批准', T(1)),
+    activity(2, 'title', T(2), { to: { value: 'b' } }),
+    activity(3, 'title', T(3), { to: { value: ISSUE_TITLE } }),
+  ])
+  assert.equal(result.status, 'invalidated')
+  assert.ok(result.reason.includes('标题'))
+})
+test('approval: comment deletion after approval needs fresh approval', () => {
+  const after = evaluate([
+    created(),
+    comment(1, '批准', T(1)),
+    activity(2, 'comment_deleted', T(2), {}),
+  ])
+  assert.equal(after.status, 'unconfirmed')
+  assert.ok(after.reason.includes('评论删除'))
+  const deletedWithdrawal = evaluate([
+    created(),
+    comment(1, '批准', T(1)),
+    comment(2, '撤回批准', T(2)),
+    activity(3, 'comment_deleted', T(3), {}),
+  ])
+  assert.equal(deletedWithdrawal.status, 'unconfirmed')
+  const before = evaluate([
+    created(),
+    activity(2, 'comment_deleted', T(1), {}),
+    comment(3, '批准', T(2)),
+  ])
+  assert.equal(before.status, 'approved')
+})
+test('approval: unlogged current-state changes need fresh approval', () => {
+  const changedBlock = description(blockText({ brief: '附件移除后' }))
+  const base = [created(), comment(1, '批准', T(1))]
+  const cases = [
+    ['attachment embed removal', base, approvalIssue({ description: changedBlock }), 'plan-task 块'],
+    ['git sync rewrite', base, approvalIssue({ description: description(blockText({ brief: '同步重写' })) }), 'plan-task 块'],
+    ['title', base, approvalIssue({ title: '外部改写' }), '标题'],
+    ['sensitivity', base, approvalIssue({ fields: [{ fieldId: SENSITIVITY, optionIds: [2] }] }), 'sensitivity'],
+  ]
+  for (const [label, records, issue, expected] of cases) {
+    const result = evaluate(records, { issue })
+    assert.equal(result.status, 'unconfirmed', label)
+    assert.ok(result.reason.includes(expected), `${label}: ${result.reason}`)
+  }
+  const linkRecords = [
+    created(),
+    activity(2, 'link_add', T(1), { subject: { value: 'blocked_by' }, to: { value: 'DSHC-2', id: 11 } }),
+    comment(3, '批准', T(2)),
+  ]
+  const cascade = evaluate(linkRecords, { issue: approvalIssue({ links: [] }) })
+  assert.equal(cascade.status, 'unconfirmed')
+  assert.ok(cascade.reason.includes('依赖'))
+  const linkIssue = approvalIssue({ links: [{ kind: 'blocks', direction: 'inward', issue: { id: 11 } }] })
+  const removed = evaluate([
+    created(),
+    activity(2, 'link_add', T(1), { subject: { value: 'blocked_by' }, to: { value: 'DSHC-2', id: 11 } }),
+    comment(3, '批准', T(2)),
+    activity(4, 'field', T(3), { subject: { id: MAPPING.fields.branch }, to: { id: 2 } }),
+  ], { issue: linkIssue })
+  assert.equal(removed.status, 'approved')
+  const malformedLink = evaluate([
+    created(),
+    comment(1, '批准', T(1)),
+  ], { issue: approvalIssue({ links: [{ kind: 'blocks', direction: 'inward', issue: {} }] }) })
+  assert.equal(malformedLink.status, 'unconfirmed')
+})
+test('approval: incomplete records and missing current state need fresh approval', () => {
   const approve = comment(1, '批准', T(1))
-  const created = activity(1, 'created', T(0), { title: 't', description: { value: description() } })
+  const base = [created(), approve]
+  assert.equal(evaluate(base).status, 'approved')
+  const completeFalse = evaluate(base, { complete: false })
+  assert.equal(completeFalse.status, 'unconfirmed')
+  assert.ok(completeFalse.reason.includes(UNCONFIRMED_REASON))
+  const missingCreated = evaluate([approve])
+  assert.equal(missingCreated.status, 'unconfirmed')
+  assert.ok(missingCreated.reason.includes('created'))
   const badCases = [
-    [approve, activity(2, 'link_add', T(2), { subject: {} })],
-    [approve, activity(2, 'field', T(2), { subject: {}, to: { id: 2 } })],
-    [approve, activity(2, 'field', T(2), { subject: { id: MAPPING.fields.sensitivity }, to: {} })],
-    [approve, activity(2, 'description', T(2), {})],
-    [approve, activity(2, 'description', T(2), { to: { value: description() } })],
-    [{ ...approve, createdAt: 'nope' }],
+    [created(), approve, activity(2, 'link_add', T(2), { subject: {} })],
+    [created(), approve, activity(2, 'field', T(2), { subject: {}, to: { id: 2 } })],
+    [created(), approve, sensitivityEventRecord(2, T(2), null)],
+    [created(), approve, activity(2, 'description', T(2), {})],
+    [created(), approve, activity(2, 'description', T(2), { to: { value: 3 } })],
+    [created(), { ...approve, createdAt: 'nope' }],
+    [created(), approve, activity(2, 'title', T(2), { to: {} })],
   ]
   for (const [index, records] of badCases.entries()) {
     const result = evaluate(records)
-    if (index === badCases.length - 1) {
-      assert.equal(result.status, 'unconfirmed')
-      assert.ok(codes(result).includes('invalid_record_time'))
-    } else {
-      assert.equal(result.status, 'unconfirmed', String(index))
-    }
+    assert.equal(result.status, 'unconfirmed', String(index))
     assert.ok(result.reason.includes(UNCONFIRMED_REASON))
+  }
+  const badTime = evaluate([created(), { ...approve, createdAt: 'nope' }])
+  assert.ok(codes(badTime).includes('invalid_record_time'))
+  for (const [label, issue] of [
+    ['missing object', undefined],
+    ['missing description', approvalIssue({ description: undefined })],
+    ['missing title', approvalIssue({ title: undefined })],
+    ['missing links', approvalIssue({ links: undefined })],
+    ['missing fields', approvalIssue({ fields: undefined, fieldValues: undefined })],
+    ['missing sensitivity', approvalIssue({ fields: [] })],
+    ['multiple sensitivity', approvalIssue({ fields: [{ fieldId: SENSITIVITY, optionIds: [1, 2] }] })],
+  ]) {
+    const result = evaluate(base, { issue })
+    assert.equal(result.status, 'unconfirmed', label)
+    assert.ok(result.reason.includes(UNCONFIRMED_REASON), label)
   }
   const noApprover = structuredClone(MAPPING)
   noApprover.approverUserId = null
-  assert.equal(evaluate([], noApprover).status, 'unconfirmed')
-  assert.equal(evaluate([], {}).ok, false)
+  assert.equal(evaluate([], { mapping: noApprover }).status, 'unconfirmed')
+  assert.equal(evaluate([], { mapping: {} }).ok, false)
 })
 async function withServer(options, run) {
   const server = await createFakeItsaPlan(options)

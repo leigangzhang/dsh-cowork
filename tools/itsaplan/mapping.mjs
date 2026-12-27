@@ -1,9 +1,9 @@
 /**
  * ItsaPlan board mapping and its validation.
  *
- * The mapping file pins the ids the plan tooling reads from ItsaPlan. Values the
- * research could not observe stay null and validate as warnings: an unresolved
- * value is never guessed. Structural problems are errors.
+ * The mapping file pins the ids the plan tooling reads from ItsaPlan. Every
+ * value is required; malformed or unresolved ids fail validation instead of
+ * falling back to a guessed default.
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -159,7 +159,7 @@ function checkFieldIds(mapping, issues) {
   checkUniqueIds(ids, 'fields', issues)
 }
 
-function checkOptionGroup(options, group, names, issues, { nullable }) {
+function checkOptionGroup(options, group, names, issues) {
   if (!requireField(options, group, '$.options', issues)) return
   const values = options[group]
   if (!isPlainObject(values)) {
@@ -171,10 +171,6 @@ function checkOptionGroup(options, group, names, issues, { nullable }) {
   for (const name of names) {
     const path = `$.options.${group}.${name}`
     if (!requireField(values, name, `$.options.${group}`, issues)) continue
-    if (values[name] === null && nullable) {
-      pushIssue(issues, 'warning', 'unset_value', path, 'option id is not set')
-      continue
-    }
     checkPositiveInteger(values[name], path, issues)
     ids.set(name, values[name])
   }
@@ -189,28 +185,51 @@ function checkOptions(mapping, issues) {
     return
   }
   checkUnknownKeys(options, new Set(['sensitivity', 'resources']), '$.options', issues)
-  checkOptionGroup(options, 'sensitivity', SENSITIVITY_NAMES, issues, { nullable: false })
-  checkOptionGroup(options, 'resources', RESOURCE_NAMES, issues, { nullable: true })
-}
-
-function checkOptionalId(mapping, field, issues) {
-  if (!requireField(mapping, field, '$', issues)) return
-  if (mapping[field] === null) {
-    pushIssue(issues, 'warning', 'unset_value', `$.${field}`, `${field} is not set`)
-    return
-  }
-  checkPositiveInteger(mapping[field], `$.${field}`, issues)
+  checkOptionGroup(options, 'sensitivity', SENSITIVITY_NAMES, issues)
+  checkOptionGroup(options, 'resources', RESOURCE_NAMES, issues)
 }
 
 function checkApprover(mapping, issues) {
   if (!requireField(mapping, 'approverUserId', '$', issues)) return
   const value = mapping.approverUserId
-  if (value === null) {
-    pushIssue(issues, 'warning', 'unset_value', '$.approverUserId', 'approver account id is not set')
-    return
-  }
   if (typeof value !== 'string' || value.trim() === '') {
     pushIssue(issues, 'error', 'invalid_value', '$.approverUserId', 'expected a non-empty string')
+  }
+}
+
+function checkPlanEntry(key, entry, issues) {
+  const path = `$.plans.${key}`
+  if (!isPlainObject(entry)) {
+    pushIssue(issues, 'error', 'invalid_type', path, 'expected an object')
+    return null
+  }
+  checkUnknownKeys(entry, new Set(['initiativeId', 'documentId']), path, issues)
+  checkRequiredId(entry, 'initiativeId', path, issues)
+  checkRequiredId(entry, 'documentId', path, issues)
+  return entry
+}
+
+function checkPlans(mapping, issues) {
+  if (!requireField(mapping, 'plans', '$', issues)) return
+  const plans = mapping.plans
+  if (!isPlainObject(plans)) {
+    pushIssue(issues, 'error', 'invalid_type', '$.plans', 'expected an object')
+    return
+  }
+  const keys = Object.keys(plans)
+  if (keys.length === 0) {
+    pushIssue(issues, 'error', 'invalid_value', '$.plans', 'expected at least one plan')
+    return
+  }
+  const initiatives = new Set()
+  const documents = new Set()
+  for (const key of keys) {
+    const problem = planKeyProblem(key)
+    if (problem !== null) pushIssue(issues, 'error', 'invalid_value', `$.plans.${key}`, problem)
+    const entry = checkPlanEntry(key, plans[key], issues)
+    if (entry === null) continue
+    checkUniqueId(initiatives, entry.initiativeId, `$.plans.${key}.initiativeId`, issues)
+    checkUniqueId(documents, entry.documentId, `$.plans.${key}.documentId`, issues)
   }
 }
 
@@ -271,14 +290,13 @@ export function validateMapping(mapping) {
     return { ok: false, issues }
   }
   checkUnknownKeys(mapping, new Set([
-    'schemaVersion', 'project', 'initiativeId', 'documentId', 'issueTypeId',
+    'schemaVersion', 'project', 'plans', 'issueTypeId',
     'columns', 'fields', 'options', 'approverUserId', 'image',
   ]), '$', issues)
   checkSchemaVersion(mapping, issues)
   checkProject(mapping, issues)
-  checkRequiredId(mapping, 'initiativeId', '$', issues)
-  checkRequiredId(mapping, 'documentId', '$', issues)
-  checkOptionalId(mapping, 'issueTypeId', issues)
+  checkPlans(mapping, issues)
+  checkRequiredId(mapping, 'issueTypeId', '$', issues)
   checkColumns(mapping, issues)
   checkFieldIds(mapping, issues)
   checkOptions(mapping, issues)

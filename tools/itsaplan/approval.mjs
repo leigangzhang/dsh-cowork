@@ -6,9 +6,12 @@
  * the effective time. A change to the plan-task block, title, dependencies, or
  * sensitivity after approval invalidates the approval.
  *
- * The change log records all four classes (see the report for source lines), so
- * malformed or unreadable change records return "无法确认，需要重新批准" instead
- * of being treated as unchanged.
+ * Not every issue edit is logged by ItsaPlan (attachment embed removal, git issue
+ * sync description rewrites, cascading link deletes, comment deletion). The
+ * activity feed is therefore replayed into recorded final values and compared
+ * with the issue's current state; a mismatch, missing history, or deletion after
+ * approval returns "无法确认，需要重新批准" instead of treating the issue as
+ * unchanged.
  */
 import { canonicalJson } from '../plan/snapshot.mjs'
 import { parsePlanTaskBlock } from './plan-task.mjs'
@@ -17,7 +20,7 @@ export const APPROVE_LINE = '批准'
 export const WITHDRAW_LINE = '撤回批准'
 export const UNCONFIRMED_REASON = '无法确认，需要重新批准'
 const UNKNOWN_BLOCK = Symbol('unknown block')
-const SENSITIVITY_UNSET = Symbol('sensitivity unset')
+const BLOCK_LABEL = 'plan-task 块'
 
 function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -63,9 +66,7 @@ function orderedRecords(records) {
     if (!isPlainObject(item)) continue
     const stamps = effectiveStamp(item)
     const ms = parseTimestamp(stamps)
-    if (ms === null) {
-      return { ok: false, records: [], badItem: item }
-    }
+    if (ms === null) return { ok: false, records: [] }
     result.push({
       item,
       index,
@@ -75,7 +76,7 @@ function orderedRecords(records) {
     })
   }
   result.sort(compareRecords)
-  return { ok: true, records: result, badItem: null }
+  return { ok: true, records: result }
 }
 
 function actionOfComment(item, approverId) {
@@ -95,12 +96,8 @@ function textSideValue(side) {
   return null
 }
 
-function descriptionSnapshot(item) {
-  const payload = isPlainObject(item.payload) ? item.payload : null
-  if (payload === null) return null
-  if (item.action === 'created') return textSideValue(payload.description)
-  if (item.action === 'description') return textSideValue(payload.to)
-  return null
+function payloadOf(item) {
+  return isPlainObject(item.payload) ? item.payload : null
 }
 
 function blockFingerprint(description) {
@@ -110,146 +107,124 @@ function blockFingerprint(description) {
   return `invalid:${codes}`
 }
 
-function updateBlockState(state, item) {
-  if (item.action !== 'created' && item.action !== 'description') return null
-  const description = descriptionSnapshot(item)
-  if (description === null) {
-    if (state.afterApproval) return '无法读取描述改动的新文本'
-    return null
-  }
-  const fingerprint = blockFingerprint(description)
-  const previous = state.block
-  state.block = fingerprint
-  state.blockKnown = true
-  if (!state.afterApproval) return null
-  if (previous === UNKNOWN_BLOCK) return '批准时没有可还原的 plan-task 块快照'
-  if (previous !== fingerprint) state.changes.add('plan-task 块')
+function idKey(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  if (typeof value === 'string' && value !== '') return value
   return null
 }
 
-function fieldSubject(item) {
-  const payload = isPlainObject(item.payload) ? item.payload : null
-  return isPlainObject(payload?.subject) ? payload.subject : null
-}
-
-function fieldValue(item) {
-  const payload = isPlainObject(item.payload) ? item.payload : null
-  if (!isPlainObject(payload?.to)) return { known: false, value: null }
-  if (Object.hasOwn(payload.to, 'id')) return { known: true, value: payload.to.id ?? null }
-  if (Object.hasOwn(payload.to, 'value')) return { known: true, value: payload.to.value ?? null }
-  return { known: false, value: null }
-}
-
-function updateSensitivityState(state, item, sensitivityFieldId) {
-  const subject = fieldSubject(item)
-  if (subject === null || !Object.hasOwn(subject, 'id')) {
-    return '无法识别字段改动记录'
+function createState() {
+  return {
+    createdSeen: false,
+    title: null,
+    block: UNKNOWN_BLOCK,
+    dependencies: new Set(),
+    sensitivity: null,
+    afterApproval: false,
+    changes: new Set(),
   }
-  if (subject.id !== sensitivityFieldId) return null
-  const next = fieldValue(item)
-  if (!next.known) return '无法读取 sensitivity 改动记录'
-  const changed = state.sensitivity !== next.value
-  state.sensitivity = next.value
-  if (state.afterApproval && changed) state.changes.add('sensitivity')
+}
+
+function applyCreated(state, item) {
+  const payload = payloadOf(item)
+  const title = payload === null ? null : textSideValue(payload.title)
+  const description = payload === null ? null : textSideValue(payload.description)
+  if (title === null || description === null) return '无法读取 created 记录'
+  const block = blockFingerprint(description)
+  if (state.afterApproval && state.createdSeen) {
+    if (state.title !== title) state.changes.add('标题')
+    if (state.block !== block) state.changes.add(BLOCK_LABEL)
+  }
+  state.createdSeen = true
+  state.title = title
+  state.block = block
+  state.dependencies = new Set()
+  state.sensitivity = null
   return null
 }
 
-function updateLinkState(state, item) {
-  const subject = fieldSubject(item)
-  if (subject === null || typeof subject.value !== 'string') {
-    return '无法识别依赖链接改动记录'
+function applyTitle(state, item) {
+  if (!state.createdSeen) return '活动记录缺少 created 记录'
+  const payload = payloadOf(item)
+  const next = payload === null ? null : textSideValue(payload.to)
+  if (next === null) return '无法读取标题改动记录'
+  if (state.afterApproval && state.title !== next) state.changes.add('标题')
+  state.title = next
+  return null
+}
+
+function applyDescription(state, item) {
+  if (!state.createdSeen) return '活动记录缺少 created 记录'
+  const payload = payloadOf(item)
+  const description = payload === null ? null : textSideValue(payload.to)
+  if (description === null) return '无法读取描述改动的新文本'
+  const next = blockFingerprint(description)
+  if (state.afterApproval && state.block !== next) state.changes.add(BLOCK_LABEL)
+  state.block = next
+  return null
+}
+
+function dependencyTarget(item) {
+  const payload = payloadOf(item)
+  if (payload === null) return { problem: '无法识别依赖链接改动记录' }
+  const subject = payload.subject
+  if (!isPlainObject(subject) || typeof subject.value !== 'string') {
+    return { problem: '无法识别依赖链接改动记录' }
   }
-  if (subject.value !== 'blocked_by') return null
+  if (subject.value !== 'blocked_by') return { ignored: true }
+  const target = isPlainObject(payload.to) ? idKey(payload.to.id) : null
+  if (target === null) return { problem: '无法读取依赖链接改动记录' }
+  return { target }
+}
+
+function applyLink(state, item) {
+  if (!state.createdSeen) return '活动记录缺少 created 记录'
+  const parsed = dependencyTarget(item)
+  if (parsed.problem !== undefined) return parsed.problem
+  if (parsed.ignored) return null
+  if (item.action === 'link_add') state.dependencies.add(parsed.target)
+  else state.dependencies.delete(parsed.target)
   if (state.afterApproval) state.changes.add('依赖')
   return null
 }
 
-function handleActivity(state, item, mapping) {
-  if (item.action === 'title') {
-    if (state.afterApproval) state.changes.add('标题')
-    return null
-  }
-  if (item.action === 'created' || item.action === 'description') {
-    return updateBlockState(state, item)
-  }
-  if (item.action === 'link_add' || item.action === 'link_remove') return updateLinkState(state, item)
-  if (item.action === 'field') {
-    return updateSensitivityState(state, item, mapping.fields.sensitivity)
-  }
+function sensitivityEvent(item) {
+  const payload = payloadOf(item)
+  const subject = payload?.subject
+  if (!isPlainObject(subject) || !Object.hasOwn(subject, 'id')) return { problem: '无法识别字段改动记录' }
+  if (subject.id !== item.sensitivityFieldId) return { ignored: true }
+  const to = payload?.to
+  if (!isPlainObject(to) || !Object.hasOwn(to, 'id')) return { problem: '无法读取 sensitivity 改动记录' }
+  return { value: idKey(to.id) }
+}
+
+function applyField(state, item, mapping) {
+  if (!state.createdSeen) return '活动记录缺少 created 记录'
+  const event = sensitivityEvent({ ...item, sensitivityFieldId: mapping.fields.sensitivity })
+  if (event.problem !== undefined) return event.problem
+  if (event.ignored || event.value === undefined) return null
+  if (state.afterApproval && state.sensitivity !== event.value) state.changes.add('sensitivity')
+  state.sensitivity = event.value
   return null
 }
 
-function replayToApproval(records, approvalIndex, mapping) {
-  const state = {
-    block: UNKNOWN_BLOCK,
-    blockKnown: false,
-    sensitivity: SENSITIVITY_UNSET,
-    afterApproval: false,
-    changes: new Set(),
-  }
-  for (let index = 0; index <= approvalIndex; index += 1) {
-    const problem = handleActivity(state, records[index].item, mapping)
-    if (problem !== null) {
-      // Pre-approval records only need enough history to establish state.
-      state.blockKnown = state.blockKnown || state.block !== UNKNOWN_BLOCK
-    }
-  }
-  state.afterApproval = true
-  return state
+const ACTIVITY_HANDLERS = {
+  created: applyCreated,
+  title: applyTitle,
+  description: applyDescription,
+  link_add: applyLink,
+  link_remove: applyLink,
+  field: (state, item, mapping) => applyField(state, item, mapping),
 }
 
-function scanAfterApproval(records, approvalIndex, state, mapping) {
-  for (let index = approvalIndex + 1; index < records.length; index += 1) {
-    const item = records[index].item
-    if (item.kind !== 'activity' && (typeof item.action !== 'string' || item.action === '')) continue
-    const problem = handleActivity(state, item, mapping)
-    if (problem !== null) return problem
+function applyActivity(state, item, mapping) {
+  const action = item.action
+  if (typeof action !== 'string' || action === '') return null
+  if (action === 'comment_deleted') {
+    return state.afterApproval ? '批准后存在评论删除记录，无法确认审批历史' : null
   }
-  return null
-}
-
-function approvalRecord(kind, entry, approverId) {
-  const note = `ItsaPlan 评论 #${String(entry.item.id ?? '?')}`
-  if (kind === 'approve') {
-    return { decision: 'approved', by: approverId, at: entry.at, note }
-  }
-  return { decision: 'rejected', by: approverId, at: entry.at, note: `${note}：${WITHDRAW_LINE}` }
-}
-
-function unconfirmed(detail, issues = []) {
-  return {
-    ok: true,
-    status: 'unconfirmed',
-    approval: null,
-    reason: `${UNCONFIRMED_REASON}：${detail}`,
-    issues: [
-      issue('approval_unconfirmed', `${UNCONFIRMED_REASON}：${detail}`),
-      ...issues,
-    ],
-  }
-}
-
-function approvalInput(mapping, records) {
-  if (!isPlainObject(mapping) || !isPlainObject(mapping.fields)) {
-    return {
-      result: {
-        ok: false,
-        status: 'unconfirmed',
-        approval: null,
-        reason: `${UNCONFIRMED_REASON}：mapping 无效`,
-        issues: [issue('invalid_mapping', 'mapping 缺少 fields')],
-      },
-    }
-  }
-  const approverId = mapping.approverUserId
-  if (typeof approverId !== 'string' || approverId.trim() === '') {
-    return { result: unconfirmed('mapping 未配置 approverUserId') }
-  }
-  const ordered = orderedRecords(records)
-  if (!ordered.ok) {
-    return { result: unconfirmed('活动记录缺少有效时间', [issue('invalid_record_time', '活动记录缺少有效时间')]) }
-  }
-  return { approverId, sorted: ordered.records }
+  const handler = Object.hasOwn(ACTIVITY_HANDLERS, action) ? ACTIVITY_HANDLERS[action] : null
+  return handler === null ? null : handler(state, item, mapping)
 }
 
 function latestApproval(sorted, approverId) {
@@ -264,9 +239,118 @@ function latestApproval(sorted, approverId) {
   return { approvalIndex, approvalAction }
 }
 
+function replayRecords(sorted, approvalIndex, mapping) {
+  const state = createState()
+  for (const [index, entry] of sorted.entries()) {
+    state.afterApproval = approvalIndex !== -1 && index > approvalIndex
+    const problem = applyActivity(state, entry.item, mapping)
+    if (problem !== null) return { problem, state }
+  }
+  if (!state.createdSeen) return { problem: '活动记录缺少 created 记录', state }
+  return { problem: null, state }
+}
+
+function currentSensitivity(issue, mapping) {
+  const rows = Array.isArray(issue.fields) ? issue.fields : issue.fieldValues
+  if (!Array.isArray(rows)) return { problem: '当前 issue 缺少 sensitivity 字段' }
+  const row = rows.find((entry) => isPlainObject(entry) && entry.fieldId === mapping.fields.sensitivity)
+  if (row === undefined || !Array.isArray(row.optionIds)) {
+    return { problem: '当前 issue 缺少 sensitivity 字段' }
+  }
+  if (row.optionIds.length > 1) return { problem: '当前 issue sensitivity 字段不是单选项' }
+  return { value: row.optionIds.length === 0 ? null : idKey(row.optionIds[0]) }
+}
+
+function currentDependencies(issue) {
+  if (!Array.isArray(issue.links)) return { problem: '当前 issue 缺少链接' }
+  const dependencies = new Set()
+  for (const link of issue.links) {
+    if (!isPlainObject(link) || link.kind !== 'blocks' || link.direction !== 'inward') continue
+    const target = idKey(link.issue?.id)
+    if (target === null) return { problem: '当前 issue 的依赖链接不完整' }
+    dependencies.add(target)
+  }
+  return { dependencies }
+}
+
+function currentState(issue, mapping) {
+  if (!isPlainObject(issue)) return { problem: '缺少当前 issue 状态' }
+  if (typeof issue.description !== 'string') return { problem: '当前 issue 缺少描述' }
+  if (typeof issue.title !== 'string') return { problem: '当前 issue 缺少标题' }
+  const links = currentDependencies(issue)
+  if (links.problem !== undefined) return { problem: links.problem }
+  const sensitivity = currentSensitivity(issue, mapping)
+  if (sensitivity.problem !== undefined) return { problem: sensitivity.problem }
+  return {
+    block: blockFingerprint(issue.description),
+    title: issue.title,
+    dependencies: links.dependencies,
+    sensitivity: sensitivity.value,
+  }
+}
+
+function sameIds(left, right) {
+  if (left.size !== right.size) return false
+  for (const value of left) if (!right.has(value)) return false
+  return true
+}
+
+function stateDifferences(state, current) {
+  const differences = []
+  if (state.block !== current.block) differences.push(BLOCK_LABEL)
+  if (state.title !== current.title) differences.push('标题')
+  if (!sameIds(state.dependencies, current.dependencies)) differences.push('依赖')
+  if (state.sensitivity !== current.sensitivity) differences.push('sensitivity')
+  return differences
+}
+
+function approvalRecord(kind, entry, approverId) {
+  const note = `ItsaPlan 评论 #${String(entry.item.id ?? '?')}`
+  if (kind === 'approve') return { decision: 'approved', by: approverId, at: entry.at, note }
+  return { decision: 'rejected', by: approverId, at: entry.at, note: `${note}：${WITHDRAW_LINE}` }
+}
+
+function unconfirmed(detail, issues = []) {
+  const message = `${UNCONFIRMED_REASON}：${detail}`
+  return {
+    ok: true,
+    status: 'unconfirmed',
+    approval: null,
+    reason: message,
+    issues: [issue('approval_unconfirmed', message), ...issues],
+  }
+}
+
+function approvalInput(mapping, records, options) {
+  if (!isPlainObject(mapping) || !isPlainObject(mapping.fields)) {
+    return {
+      result: {
+        ok: false,
+        status: 'unconfirmed',
+        approval: null,
+        reason: `${UNCONFIRMED_REASON}：mapping 无效`,
+        issues: [issue('invalid_mapping', 'mapping 缺少 fields')],
+      },
+    }
+  }
+  if (options.complete === false) {
+    return { result: unconfirmed('活动记录不完整', [issue('incomplete_feed', '活动记录不完整')]) }
+  }
+  const approverId = mapping.approverUserId
+  if (typeof approverId !== 'string' || approverId.trim() === '') {
+    return { result: unconfirmed('mapping 未配置 approverUserId') }
+  }
+  const ordered = orderedRecords(records)
+  if (!ordered.ok) {
+    return { result: unconfirmed('活动记录缺少有效时间', [issue('invalid_record_time', '活动记录缺少有效时间')]) }
+  }
+  const current = currentState(options.issue, mapping)
+  if (current.problem !== undefined) return { result: unconfirmed(current.problem) }
+  return { approverId, sorted: ordered.records, current }
+}
+
 function invalidatedApproval(state) {
-  const changed = [...state.changes].sort()
-  const detail = changed.join('、')
+  const detail = [...state.changes].sort().join('、')
   return {
     ok: true,
     status: 'invalidated',
@@ -276,18 +360,7 @@ function invalidatedApproval(state) {
   }
 }
 
-/**
- * Evaluate approval from one issue's activity feed records.
- *
- * @param {object[]} records FeedItemRow-like records from GET /issues/:id/feed.
- * @param {{ mapping: object }} options Mapping with `approverUserId` and `fields.sensitivity`.
- * @returns {{ ok: boolean, status: string, approval: object | null, reason: string | null, issues: object[] }}
- */
-export function evaluateApproval(records, options = {}) {
-  const input = approvalInput(options.mapping, records)
-  if (input.result !== undefined) return input.result
-  const { approverId, sorted } = input
-  const { approvalIndex, approvalAction } = latestApproval(sorted, approverId)
+function settledResult(approvalIndex, approvalAction, winner, approverId) {
   if (approvalIndex === -1) {
     return {
       ok: true,
@@ -297,7 +370,6 @@ export function evaluateApproval(records, options = {}) {
       issues: [],
     }
   }
-  const winner = sorted[approvalIndex]
   if (approvalAction === 'withdraw') {
     return {
       ok: true,
@@ -307,10 +379,33 @@ export function evaluateApproval(records, options = {}) {
       issues: [],
     }
   }
-  const state = replayToApproval(sorted, approvalIndex, options.mapping)
-  const problem = scanAfterApproval(sorted, approvalIndex, state, options.mapping)
-  if (problem !== null) return unconfirmed(problem)
-  if (state.changes.size > 0) return invalidatedApproval(state)
+  return null
+}
+
+/**
+ * Evaluate approval from one issue's activity feed records.
+ *
+ * @param {object[]} records FeedItemRow-like records from GET /issues/:id/feed.
+ * @param {{ mapping: object, issue: object, complete?: boolean }} options
+ *   Mapping, the issue's current detail (description, title, links, fields), and
+ *   whether the feed covers the whole history (false forces unconfirmed).
+ * @returns {{ ok: boolean, status: string, approval: object | null, reason: string | null, issues: object[] }}
+ */
+export function evaluateApproval(records, options = {}) {
+  const input = approvalInput(options.mapping, records, options)
+  if (input.result !== undefined) return input.result
+  const { approverId, sorted, current } = input
+  const { approvalIndex, approvalAction } = latestApproval(sorted, approverId)
+  const replay = replayRecords(sorted, approvalIndex, options.mapping)
+  if (replay.problem !== null) return unconfirmed(replay.problem)
+  const differences = stateDifferences(replay.state, current)
+  if (differences.length > 0) {
+    return unconfirmed(`活动记录与当前 issue 不一致：${differences.join('、')}`)
+  }
+  const winner = approvalIndex === -1 ? null : sorted[approvalIndex]
+  const settled = settledResult(approvalIndex, approvalAction, winner, approverId)
+  if (settled !== null) return settled
+  if (replay.state.changes.size > 0) return invalidatedApproval(replay.state)
   return {
     ok: true,
     status: 'approved',
