@@ -31,6 +31,7 @@ const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/u
 export function validateRunnerPathVariable(value, variableName) {
   if (value.startsWith('-')) throw new Error(`${variableName} must not start with '-'`)
   if (CONTROL_CHARACTERS.test(value)) throw new Error(`${variableName} must not contain control characters`)
+  if (value !== value.trim()) throw new Error(`${variableName} must not have leading or trailing whitespace`)
   if (!isAbsolute(value)) throw new Error(`${variableName} must be an absolute path`)
   return value
 }

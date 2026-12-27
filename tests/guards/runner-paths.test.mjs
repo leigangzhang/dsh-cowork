@@ -16,6 +16,7 @@ import {
   validateRunnerPathVariable,
 } from '../../scripts/lib/runner-paths.mjs'
 import { collectHeavyEnvironment, environmentInputs } from '../../scripts/lib/heavy-environment.mjs'
+import { binaryForHostRole } from '../../scripts/lib/dsh-host-session.mjs'
 import { prepareRunner } from '../../scripts/ci/heavy-prepare.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -41,7 +42,22 @@ test('runner path validation and source precedence are exact', () => {
   assert.throws(() => validateRunnerPathVariable('/a\nb', 'DSH_REPO'), /DSH_REPO must not contain control characters/u)
   assert.throws(() => validateRunnerPathVariable('dsh', 'DSH_BIN_PATH'), /DSH_BIN_PATH must be an absolute path/u)
   assert.throws(() => validateRunnerPathVariable('relative/repo', 'DSH_REPO'), /DSH_REPO must be an absolute path/u)
-  assert.equal(validateRunnerPathVariable('/Users/alice/bin/dsh ', 'DSH_BIN_PATH'), '/Users/alice/bin/dsh ')
+  assert.throws(
+    () => validateRunnerPathVariable('/Users/alice/bin/dsh ', 'DSH_BIN_PATH'),
+    /DSH_BIN_PATH must not have leading or trailing whitespace/u,
+  )
+  assert.throws(
+    () => validateRunnerPathVariable(' /Users/alice/bin/dsh', LOCAL_DSH_VARIABLE),
+    /DSH_COWORK_LOCAL_DSH_BIN_PATH must not have leading or trailing whitespace/u,
+  )
+  assert.throws(
+    () => validateRunnerPathVariable('/Users/alice/repo ', LOCAL_REPOSITORY_VARIABLE),
+    /DSH_COWORK_LOCAL_REPO_PATH must not have leading or trailing whitespace/u,
+  )
+  assert.throws(
+    () => validateRunnerPathVariable('/Users/alice/repo ', REPOSITORY_REPOSITORY_VARIABLE),
+    /HEAVY_REPO_PATH must not have leading or trailing whitespace/u,
+  )
   const input = { localVariable: LOCAL_REPOSITORY_VARIABLE, repositoryVariable: REPOSITORY_REPOSITORY_VARIABLE, role: 'test' }
   const cases = [
     {
@@ -142,6 +158,18 @@ test('repository and dsh resolution check the local path and never fall back aft
       /DSH_COWORK_LOCAL_REPO_PATH must be an absolute path/u,
     )
     assert.throws(
+      () => resolveLocalRepository({
+        environment: { [LOCAL_REPOSITORY_VARIABLE]: `${repo} `, [REPOSITORY_REPOSITORY_VARIABLE]: fallbackRepo },
+      }),
+      /DSH_COWORK_LOCAL_REPO_PATH must not have leading or trailing whitespace/u,
+    )
+    assert.throws(
+      () => resolveLocalRepository({
+        environment: { [REPOSITORY_REPOSITORY_VARIABLE]: `${fallbackRepo} ` },
+      }),
+      /HEAVY_REPO_PATH must not have leading or trailing whitespace/u,
+    )
+    assert.throws(
       () => resolveDshBinary({ environment: { [REPOSITORY_DSH_VARIABLE]: 'dsh' } }),
       /DSH_BIN_PATH must be an absolute path/u,
     )
@@ -161,6 +189,47 @@ test('repository and dsh resolution check the local path and never fall back aft
       () => resolveDshBinary({ environment: { [LOCAL_DSH_VARIABLE]: linkDirectory } }),
       /DSH_COWORK_LOCAL_DSH_BIN_PATH is not executable.*not a regular file/u,
     )
+  })
+})
+
+test('validated dsh path is used by both the summary and the latest host matrix', () => {
+  withTemp((directory) => {
+    const valid = executable(join(directory, 'dsh'))
+    writeFileSync(valid, '#!/bin/sh\necho 0.8.0\n')
+    const padded = executable(`${valid} `)
+    writeFileSync(padded, '#!/bin/sh\necho 0.9.0\n')
+    const cases = [
+      { name: 'local dsh variable', variable: LOCAL_DSH_VARIABLE },
+      { name: 'repository dsh variable', variable: REPOSITORY_DSH_VARIABLE },
+    ]
+    for (const entry of cases) {
+      const environmentFor = (path) => ({ [entry.variable]: path })
+      for (const [label, value] of [['trailing whitespace', `${valid} `], ['leading whitespace', ` ${valid}`]]) {
+        assert.throws(
+          () => resolveDshBinary({ environment: environmentFor(value) }),
+          new RegExp(`${entry.variable} must not have leading or trailing whitespace`, 'u'),
+          `${entry.name} ${label}`,
+        )
+      }
+      const environment = {
+        RUNNER_NAME: 'mac-mini',
+        LOCAL_REPO: '/Users/alice/my repo',
+        LOCAL_REPO_SOURCE: `runner .env variable ${LOCAL_REPOSITORY_VARIABLE}`,
+        DSH_BIN_LATEST: valid,
+        ...environmentFor(valid),
+      }
+      const resolved = resolveDshBinary({ environment })
+      assert.equal(resolved.value, valid, `${entry.name}: validated binary`)
+      assert.equal(binaryForHostRole('latest', environment), resolved.value, `${entry.name}: host matrix binary`)
+      const summary = collectHeavyEnvironment({
+        environment,
+        workspace: '/workspace',
+        nodeVersion: 'v22.21.1',
+        readPlaywright: () => '1.58.2',
+        readVisual: () => '2 files; sha256 abcdef',
+      })
+      assert.equal(summary.dsh.value, '0.8.0', `${entry.name}: summary executes the validated binary`)
+    }
   })
 })
 
@@ -201,13 +270,13 @@ test('heavy environment reports repository provenance and resolves the local dsh
     })
     assert.equal(fallback.dsh.value, '0.8.0')
     assert.match(fallback.repository.value, /repository variable HEAVY_REPO_PATH/u)
-    const exact = join(directory, 'dsh ')
-    writeFileSync(exact, '#!/bin/sh\necho 0.9.0\n')
-    chmodSync(exact, 0o755)
-    const exactEnvironment = collectHeavyEnvironment({
+    const trailing = `${dsh} `
+    writeFileSync(trailing, '#!/bin/sh\necho 0.9.0\n')
+    chmodSync(trailing, 0o755)
+    const trailingEnvironment = collectHeavyEnvironment({
       environment: {
         RUNNER_NAME: 'macbook',
-        [LOCAL_DSH_VARIABLE]: exact,
+        [LOCAL_DSH_VARIABLE]: trailing,
         LOCAL_REPO: '/Users/alice/repo',
         LOCAL_REPO_SOURCE: `repository variable ${REPOSITORY_REPOSITORY_VARIABLE}`,
       },
@@ -216,7 +285,10 @@ test('heavy environment reports repository provenance and resolves the local dsh
       readPlaywright: () => '1.57.0',
       readVisual: () => '2 files; sha256 abcdef',
     })
-    assert.deepEqual(exactEnvironment.dsh, { value: '0.9.0', reason: null })
+    assert.deepEqual(trailingEnvironment.dsh, {
+      value: null,
+      reason: 'DSH_COWORK_LOCAL_DSH_BIN_PATH must not have leading or trailing whitespace',
+    })
     const missing = collectHeavyEnvironment({
       environment: { RUNNER_NAME: 'mac-mini' },
       workspace: '/workspace',
@@ -348,11 +420,21 @@ test('both heavy checkouts clone with --no-local while the source repository is 
       const wrapper = `
         i=0
         (
+          child=''
+          stop() {
+            if [ -n "$child" ]; then kill "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true; fi
+            exit 0
+          }
+          trap stop TERM INT
           while true; do
             i=$((i+1))
             printf '%s\\n' "$i" > "$CLONE_ROUNDS_FILE"
-            git -C "$LOCAL_REPO" fetch --prune origin >/dev/null 2>&1 || true
-            git -C "$LOCAL_REPO" gc --prune=now --quiet >/dev/null 2>&1 || true
+            git -C "$LOCAL_REPO" fetch --prune origin >/dev/null 2>&1 &
+            child=$!
+            wait "$child" || true
+            git -C "$LOCAL_REPO" gc --prune=now --quiet >/dev/null 2>&1 &
+            child=$!
+            wait "$child" || true
           done
         ) &
         bg=$!
@@ -381,6 +463,8 @@ test('both heavy checkouts validate repository path sources in shell with spaces
     withTemp((directory) => {
       const repo = join(directory, 'repo with space')
       mkdirSync(join(repo, '.git'), { recursive: true })
+      const paddedRepo = `${repo} `
+      mkdirSync(join(paddedRepo, '.git'), { recursive: true })
       const fallback = join(directory, 'fallback repo')
       mkdirSync(join(fallback, '.git'), { recursive: true })
       let envCounter = 0
@@ -436,6 +520,21 @@ test('both heavy checkouts validate repository path sources in shell with spaces
           name: 'repository relative path',
           extra: { [REPOSITORY_REPOSITORY_VARIABLE]: 'relative-repo' },
           expected: /HEAVY_REPO_PATH must be an absolute path/u,
+        },
+        {
+          name: 'local leading whitespace',
+          extra: { [LOCAL_REPOSITORY_VARIABLE]: ` ${repo}`, [REPOSITORY_REPOSITORY_VARIABLE]: fallback },
+          expected: /DSH_COWORK_LOCAL_REPO_PATH must not have leading or trailing whitespace/u,
+        },
+        {
+          name: 'local trailing whitespace',
+          extra: { [LOCAL_REPOSITORY_VARIABLE]: paddedRepo, [REPOSITORY_REPOSITORY_VARIABLE]: fallback },
+          expected: /DSH_COWORK_LOCAL_REPO_PATH must not have leading or trailing whitespace/u,
+        },
+        {
+          name: 'repository trailing whitespace',
+          extra: { [REPOSITORY_REPOSITORY_VARIABLE]: paddedRepo },
+          expected: /HEAVY_REPO_PATH must not have leading or trailing whitespace/u,
         },
         {
           name: 'local newline',
