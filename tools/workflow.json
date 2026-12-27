@@ -628,7 +628,7 @@
       "linkPathPrefixes": [
         "docs/plan/"
       ],
-      "why": "A skill states process, facts, and rules; referencing a frozen plan file makes the skill stale when a version closes. Every line is scanned regardless of Markdown syntax or fences: literal text plus each split, decoded, normalized path fragment is checked."
+      "why": "A skill states process, facts, and rules; referencing a frozen plan file makes the skill stale when a version closes. Every line is scanned regardless of Markdown syntax or fences: literal text plus each split, decoded, normalized path fragment is checked. The sole exemption is a parseable http(s) URL on a host outside this repository."
     },
     {
       "id": "contract-sections",

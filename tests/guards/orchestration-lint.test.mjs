@@ -149,6 +149,32 @@ test('a protocol longer than the plugin shows is red for the captain and for the
   assert.match(protocolProblems([{ path: 'x.yml', text: '- id: agent-teams\n  config:\n    profiles: [unterminated\n' }], { parseYaml: parseYamlSubset }).join('\n'), /cannot parse profiles/u)
 })
 
+test('every profile check reports a YAML parse failure once in aggregation', () => {
+  const malformed = { path: 'x.yml', text: '- id: agent-teams\n  config:\n    profiles: [unterminated\n' }
+  const tools = { parseYaml: parseYamlSubset }
+  const table = '# AgentTeam\n\n## Choose the profile\n\n| Work shape | Profile |\n|---|---|\n| one | `alpha` |\n'
+  for (const [label, run] of [
+    ['protocol', () => protocolProblems([malformed], tools)],
+    ['member', () => profileMemberProblems([malformed], tools)],
+    ['fallback', () => fallbackRouteProblems([malformed], tools)],
+    ['table', () => profileTableProblems([malformed], table, tools)],
+  ]) {
+    const problems = run()
+    assert.equal(problems.filter((problem) => problem.includes('cannot parse profiles')).length, 1,
+      `${label} check must report the parse failure`)
+  }
+  const aggregated = orchestrationLintProblems({
+    assets: [{
+      path: '.agents/skills/dispatcher-sessions/references/agent-team.md',
+      text: table,
+    }],
+    profileAssets: [malformed],
+    yaml: tools,
+  }).problems
+  assert.equal(aggregated.filter((problem) => problem.includes('cannot parse profiles')).length, 1,
+    'the same parse failure must not repeat across profile checks')
+})
+
 test('the repository profile stays inside the visible protocol limit', () => {
   const asset = { path: '.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml', text: read('.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml') }
   assert.deepEqual(protocolProblems([asset], { parseYaml: parseYamlSubset }), [])
@@ -384,6 +410,10 @@ test('profile cap numbers are checked per captain protocol in order and normaliz
   assert.match(
     problemsFor([['one', '【队长】50 万硬停，30/40 万轮换。']]).join('\n'),
     /profile one cap numbers \(50\/30\/40 万\)/u,
+  )
+  assert.match(
+    problemsFor([['one', '【队长】30/40 万轮换，40 万交接，30 万硬停。']]).join('\n'),
+    /profile one cap numbers \(30\/40\/40\/30 万\)/u,
   )
 })
 

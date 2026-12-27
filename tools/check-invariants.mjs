@@ -1687,9 +1687,11 @@ function notePathSelfTestCases() {
       name: 'note paths: a numeric extension suffix is checked unless it names an existing directory',
       fail: () => {
         const missing = notePathErrors({ entries: entry('See `docs/gone.1`.\n'), catalog, exists: () => false })
-        const directory = notePathErrors({ entries: entry('See `docs/plan/v0.2`.\n'), catalog, exists: () => 'not-file' })
+        const directory = notePathErrors({ entries: entry('See `docs/plan/v0.2`.\n'), catalog, exists: () => 'directory' })
+        const notFile = notePathErrors({ entries: entry('See `docs/plan/v0.2`.\n'), catalog, exists: () => 'not-file' })
         return missing.some((error) => error.includes('backtick repository path does not exist: docs/gone.1'))
           && directory.length === 0
+          && notFile.some((error) => error.includes('backtick repository path is not a file: docs/plan/v0.2'))
       },
     },
     {

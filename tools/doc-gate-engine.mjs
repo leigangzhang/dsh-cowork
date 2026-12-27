@@ -223,11 +223,38 @@ function compileForbiddenRegexes(check) {
   return check.regex.map((pattern) => compileForbiddenRegex(check, pattern))
 }
 
+const HTTP_URL = /https?:\/\/[^\s<>()[\]"'`]+/giu
+
+/** GitHub-hosted URL forms can point back into this repository, so they stay checked. */
+function isRepositoryHost(hostname) {
+  const host = hostname.toLowerCase()
+  return host === 'github.com' || host.endsWith('.github.com')
+    || host === 'githubusercontent.com' || host.endsWith('.githubusercontent.com')
+}
+
+/** A complete, parseable http(s) URL on another host is an external reference, not a repo path. */
+function isAllowedExternalUrl(candidate) {
+  let url
+  try {
+    url = new URL(candidate)
+  } catch {
+    return false
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
+  return !isRepositoryHost(url.hostname)
+}
+
+/** Remove allowed external URLs so neither literal text nor decoded fragments inside them match. */
+function withoutAllowedExternalUrls(line) {
+  return line.replace(HTTP_URL, (candidate) => (isAllowedExternalUrl(candidate) ? ' ' : candidate))
+}
+
 function forbiddenLineErrors(rel, text, compiled) {
   const violations = []
   text.split('\n').forEach((line, index) => {
+    const checked = withoutAllowedExternalUrls(line)
     for (const [pattern, regex] of compiled) {
-      if (regex.test(line)) violations.push(`${rel}:${index + 1}: matches forbidden pattern '${pattern}'`)
+      if (regex.test(checked)) violations.push(`${rel}:${index + 1}: matches forbidden pattern '${pattern}'`)
     }
   })
   return violations
@@ -335,7 +362,7 @@ function forbiddenFragmentErrors(rel, text, prefixes, seen) {
   const segmentMatchers = forbiddenSegmentMatchers(prefixes)
   const violations = []
   for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
-    for (const fragment of pathFragments(line)) {
+    for (const fragment of pathFragments(withoutAllowedExternalUrls(line))) {
       const match = forbiddenPrefixFor(fragment, rel, prefixes, segmentMatchers)
       if (match === undefined) continue
       const key = `${match.prefix}\0${match.path}`
@@ -897,12 +924,12 @@ function linkPrefixProbeFailures() {
   const missed = expected.filter((name) => !caught.has(name))
   const clean = withFixtures(
     {
-      'AGENTS.md': '# A\n\n[data-conversation-scroll]:has(.cwi-viewer) > [data-composer-seat] { display: none }\n\nSee [the guide](docs/planning/README.md), docs/checks.md, and a docs / plan b.\n',
+      'AGENTS.md': '# A\n\n[data-conversation-scroll]:has(.cwi-viewer) > [data-composer-seat] { display: none }\n\nSee [the guide](docs/planning/README.md), docs/checks.md, and a docs / plan b.\n\nSee https://manual.example/docs/%70lan/overview and https://docs.example/docs/plan/overview.\n',
     },
     (dir) => checkForbiddenRegex(dir, check),
   )
   if (missed.length === 0 && clean.length === 0) {
-    console.log('PASS forbidden-regex-link-prefix: split, decoded path fragments rejected in every container; unrelated paths accepted')
+    console.log('PASS forbidden-regex-link-prefix: split, decoded path fragments rejected in every container; unrelated paths and external URLs accepted')
     return 0
   }
   console.error(`FAIL forbidden-regex-link-prefix: missed ${missed.join(', ')} or rejected clean document`)

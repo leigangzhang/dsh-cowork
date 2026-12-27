@@ -310,6 +310,41 @@ test('targets applies the call timeout to each fetch and reports the timed-out t
     assert.equal(error.exitCode, EXIT.usage)
     return true
   })
+
+  const emptySuccessFetch = async (url, init) => {
+    if (url.includes(':1/')) return { json: async () => [] }
+    return await new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(init.signal.reason ?? new Error('aborted')), { once: true })
+    })
+  }
+  const mixed = await runCommand('targets', ['1', '2', '--timeout-ms', '10'], { fetch: emptySuccessFetch })
+  assert.equal(mixed.length, 1)
+  assert.equal(mixed[0].port, '2')
+  assert.match(mixed[0].error, /timed out/u)
+
+  const empty = await runCommand('targets', ['1'], { fetch: async () => ({ json: async () => [] }) })
+  assert.deepEqual(empty, [])
+
+  const targetAndTimeout = await runCommand('targets', ['1', '2', '--timeout-ms', '10'], {
+    fetch: async (url, init) => {
+      if (url.includes(':1/')) return { json: async () => [{ id: 'a', title: 't', type: 'page', webSocketDebuggerUrl: 'ws://x' }] }
+      return await new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal.reason ?? new Error('aborted')), { once: true })
+      })
+    },
+  })
+  assert.equal(targetAndTimeout.length, 2)
+  assert.equal(targetAndTimeout[0].id, 'a')
+  assert.equal(targetAndTimeout[1].port, '2')
+
+  const refusedAndEmpty = await runCommand('targets', ['1', '2'], {
+    fetch: async (url) => {
+      if (url.includes(':1/')) throw new Error('connect ECONNREFUSED 127.0.0.1:1')
+      return { json: async () => [] }
+    },
+  })
+  assert.equal(refusedAndEmpty.length, 1)
+  assert.equal(refusedAndEmpty[0].port, '1')
 })
 
 test('call timeout defaults to 30s, the flag wins over the environment, and invalid values exit 1', async () => {

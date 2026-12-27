@@ -967,19 +967,23 @@ async function probeTargetPort(port, timeoutMs, fetchImpl) {
 
 async function targets(ports, timeoutMs = DEFAULT_CALL_TIMEOUT_MS, fetchImpl = fetch) {
   const results = []
-  let timedOutPorts = 0
+  const outcomes = []
   for (const port of ports) {
     const probed = await probeTargetPort(port, timeoutMs, fetchImpl)
     results.push(...probed.targets)
-    if (probed.error === null) continue
+    if (probed.error === null) {
+      outcomes.push({ failed: false, timedOut: false })
+      continue
+    }
     results.push({ port, error: probed.error })
-    if (probed.timedOut) timedOutPorts += 1
+    outcomes.push({ failed: true, timedOut: probed.timedOut })
   }
-  const allFailed = results.length > 0 && results.every((entry) => entry.error !== undefined)
+  const allFailed = outcomes.length > 0 && outcomes.every((outcome) => outcome.failed)
   if (allFailed) {
     const reasons = results.map((entry) => `${entry.port}: ${entry.error}`).join('; ')
     const message = `no inspector target answered on ${ports.join(', ')} (${reasons})`
-    throw new OrchestrationError(message, timedOutPorts === results.length ? EXIT.callFailed : EXIT.usage)
+    const allTimedOut = outcomes.every((outcome) => outcome.timedOut)
+    throw new OrchestrationError(message, allTimedOut ? EXIT.callFailed : EXIT.usage)
   }
   return results
 }

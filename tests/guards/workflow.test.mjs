@@ -450,6 +450,13 @@ test('implemented note paths must exist or carry a registered exception', () => 
       'a numeric extension suffix is still a path candidate')
     assert.ok(!numeric.some((error) => error.includes('docs/plan/v0.2')),
       'an all-digit suffix is accepted when the path is an existing repository directory')
+    const nonFileDirectory = notePathErrors({
+      entries: [{ path: '.agents/notes/implemented/feature/2026-01-02-y.md', text: 'See `docs/plan/v0.2`.\n' }],
+      catalog: { version: 1, why: 'test', exceptions: [] },
+      exists: () => 'not-file',
+    })
+    assert.ok(nonFileDirectory.some((error) => error.includes('backtick repository path is not a file: docs/plan/v0.2')),
+      'a numeric suffix does not exempt a non-directory special file')
 
     writeNote('History: `src/gone.ts`.')
     const missing = implementedNotePathErrors(dir, catalog())
@@ -656,6 +663,9 @@ test('skills do not require four sections and reject frozen plan references', ()
       '[data-x]:has(.y) { display: none }',
       'See [planning](../../../docs/planning.md).',
       'a docs / plan b',
+      'See https://manual.example/docs/%70lan/overview.',
+      'See https://manual.example/docs/plan/overview.',
+      'See https://manual.example/docs/plan/overview and docs/checks.md.',
     ]) {
       writeFileSync(skill, `${front}${body}\n`)
       assert.deepEqual(checkForbiddenRegex(dir, planCheck), [], `unrelated text was rejected: ${body}`)
@@ -682,6 +692,12 @@ test('skills do not require four sections and reject frozen plan references', ()
       ['bold-wrapped path', '**docs/%70lan/R.md**'],
       ['comma-prefixed path', 'see a,docs/%70lan/R.md'],
       ['path inside external URL', 'https://github.com/x/y/blob/main/docs/%70lan/R.md'],
+      ['path inside repository tree URL', 'https://github.com/leigangzhang/dsh-cowork/tree/main/docs/plan/R.md'],
+      ['path inside repository raw URL', 'https://raw.githubusercontent.com/leigangzhang/dsh-cowork/main/docs/plan/R.md'],
+      ['path inside protocol-relative URL', '//manual.example/docs/plan/README.md'],
+      ['path inside backticks', '`docs/plan/README.md`'],
+      ['path inside malformed URL', 'https:/manual.example/docs/plan/README.md'],
+      ['path inside allowed URL plus bare path', 'https://manual.example/docs/plan/overview and docs/plan/README.md'],
       ['substring before frozen prefix', 'See mydocs/plan/x.'],
       ['encoded space before parent segment', '[p](../../../docs/old%20plans/../plan/README.md)'],
       ['encoded hash before parent segment', '[p](../../../docs/old%23plans/../plan/README.md)'],
