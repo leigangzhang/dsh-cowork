@@ -11,7 +11,7 @@ import {
   docSummary,
   main,
   parseCli,
-} from '../../scripts/orchestration/api-digest.mjs'
+} from '../../.agents/skills/dispatcher-sessions/scripts/api-digest.mjs'
 
 const TS_SOURCE = `/**
  * Plan storage. Second sentence is dropped.

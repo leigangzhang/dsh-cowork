@@ -20,9 +20,14 @@ const INHERITED_GIT_ENV = Object.freeze([
   'GIT_COMMON_DIR',
 ])
 
-/** Environment for `git -C`: drop inherited repository selection so `-C` decides. */
-function gitEnvironment() {
-  const env = { ...process.env }
+/**
+ * Environment for `git -C`: drop inherited repository selection so `-C` decides.
+ *
+ * @param {NodeJS.ProcessEnv} [source] Environment to copy; defaults to `process.env`.
+ * @returns {NodeJS.ProcessEnv} Copy without the repository-selection variables.
+ */
+export function gitEnvironment(source = process.env) {
+  const env = { ...source }
   for (const key of INHERITED_GIT_ENV) delete env[key]
   return env
 }

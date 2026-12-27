@@ -12,8 +12,8 @@ V1 把验证契约变成了可执行数据，V2 让默认环境真实并把场�
 - **没有负向控制。** 目录里 `negativeControl` 为 0 条；每条 `passing` 检查只证明"断言没失败"，没有证明"实现坏了这条断言会失败"。
 - **check 的 env 声明与场景不一致。** `route-new-e2e`、`review-needs-revision`、`review-reject`、`inbox-four-kinds` 四条写 `env: e2e-work`，但场景在 V2 已迁到 `default`；守卫不比对。
 - **状态靠手写。** `verify-invariants` 只做方向一致性，不根据证据重算；`reproductions` 不会被执行，`violated` 可以长期停留。
-- **证据只有一个 lane、一个版本文件。** 只有 `tests/e2e/evidence/0.2.1.json` 记录 keyless 场景；没有 negative control、reproduction 或 release 证据，发布流程也不读取证据。
-- **V2 遗留的守卫缺口。** `fixture` 锚点只校验 `#` 前的文件存在，错路径加合法锚点名可以通过 `npm run check`，运行时静默解析到 `tests/e2e/support/fixture.mjs`。
+- **证据只有一个 lane、一个版本文件。** 只有 tests/e2e/evidence/0.2.1.json 记录 keyless 场景；没有 negative control、reproduction 或 release 证据，发布流程也不读取证据。
+- **V2 遗留的守卫缺口。** `fixture` 锚点只校验 `#` 前的文件存在，错路径加合法锚点名可以通过 `npm run check`，运行时静默解析到 `scripts/lib/fixture.mjs`。
 
 ## Decision
 
@@ -21,7 +21,7 @@ V3 只做证据生命周期与失败证明，不改产品行为（`src/**` 不�
 
 ### 1. 命名 check 与精确引用
 
-`ctx.check('<name>', …)` 的名称是场景内唯一、稳定的证据 ID：context 拒绝重名，runner 记录名称、是否通过和失败细节。场景模块的 `ctx.check` 调用只允许字符串字面量；`tests/e2e/support/checks.mjs` 静态扫描每个场景的 ledger，`npm run check` 据此校验 `checks[].evidence` 与 `reproductions[].evidence` 的 `e2e:<scenario>#<check>` 引用：场景必须是 manifest 中的 keyless 场景，check 名必须在该 ledger 中恰好出现一次。`e2e:<scenario>` 旧形式直接红，`verify-invariants` 的 legacy 打印删除。
+`ctx.check('<name>', …)` 的名称是场景内唯一、稳定的证据 ID：context 拒绝重名，runner 记录名称、是否通过和失败细节。场景模块的 `ctx.check` 调用只允许字符串字面量；`scripts/lib/checks.mjs` 静态扫描每个场景的 ledger，`npm run check` 据此校验 `checks[].evidence` 与 `reproductions[].evidence` 的 `e2e:<scenario>#<check>` 引用：场景必须是 manifest 中的 keyless 场景，check 名必须在该 ledger 中恰好出现一次。`e2e:<scenario>` 旧形式直接红，`verify-invariants` 的 legacy 打印删除。
 
 `checks[].env` 与 reproduction 的 `env` 必须等于被引用场景在 manifest 中的 `env`。四条历史行迁到 `default`，`review-pass` 保持 `e2e-work`。
 
@@ -32,7 +32,7 @@ v2 的 5 条场景级引用迁移为精确 check：`master-chain#route created a
 每个 `passing` 检查必须声明 `negativeControl`，`state` 非 `passing` 的检查不得声明。按 lane 三种 kind：
 
 - `unit-mutation`：`tests/acceptance/negative/<check id>.test.mjs` 是绿色的元测试；它在临时副本里注入表内文档化的实现变异（`tests/acceptance/negative/support.mjs`），运行该 check 自己的 evidence 测试，要求每个目标测试都出现 `not ok` 且失败文本包含 `expectedFailure` 片段。临时副本通过 symlink 共享 `node_modules`，并去掉继承的 coverage/test 环境，所以 `npm test` 与 `test:coverage` 不会污染父进程。
-- `fault`：`tests/e2e/support/faults.mjs` 登记 fault（脚本模型、fixture 仓库、面板网络边界），场景模块在 `faults` 导出里声明支持，并在注入点用 `ctx.fault(id)` 分支；`scripts/evidence/e2e.mjs --fault <id>` 只跑该场景，要求失败信息点名 fault 的 check，并打印 `EXPECTED-FAILURE`。`scripts/evidence/negative-controls.mjs` 要求 e2e 命令非零退出且 marker 行包含 `expectedFailure`。
+- `fault`：`scripts/lib/faults.mjs` 登记 fault（脚本模型、fixture 仓库、面板网络边界），场景模块在 `faults` 导出里声明支持，并在注入点用 `ctx.fault(id)` 分支；`scripts/evidence/e2e.mjs --fault <id>` 只跑该场景，要求失败信息点名 fault 的 check，并打印 `EXPECTED-FAILURE`。`scripts/lanes/negative-controls.mjs` 要求 e2e 命令非零退出且 marker 行包含 `expectedFailure`。
 - `budget-fixture`：契约先落地；V8 之前没有 passing budget 检查，V8 实现 runner。
 
 13 条 passing 检查全部有控制：8 个 unit 变异元测试 + 5 条 e2e fault。`npm run verify:negative` 执行全部控制；无真实故障可注入时登记 `blocked`，不伪造 fault。
@@ -47,7 +47,7 @@ v2 的 5 条场景级引用迁移为精确 check：`master-chain#route created a
 
 `npm run verify:evidence` 用 `tools/invariant-evidence.mjs` 校验结构、精确引用、负向控制与 reproduction 结果，再绑定 HEAD/diff/catalog/tarball：录制 HEAD 必须是当前 HEAD 或其祖先，之后只允许 evidence-only 路径（`tests/acceptance/evidence/`、`docs/`、`.agents/notes/`、`README.md`）变化；`porcelain` 必须为空，diff/catalog/tarball 哈希必须一致。`npm run check` 只跑结构部分。`.github/workflows/release.yml` 用 `fetch-depth: 0` 检出历史，并在 `npm pack`/`npm publish` 前运行 `npm run verify:evidence`；证据缺失或过期让发布失败。
 
-旧的 `tests/e2e/evidence/*.json` 与 `tools/e2e-coverage.mjs` 的重复证据规则删除；`tests/e2e` 目录哈希继续作为 catalog 身份。`scripts/evidence/e2e.mjs` 的 `--record` 退休，`--out` 只写机器可读运行摘要。
+旧的 `tests/e2e/evidence/*.json` 与 `tools/e2e-coverage.mjs` 的重复证据规则删除；`tests/e2e` 目录哈希继续作为 catalog 身份。`scripts/lanes/e2e.mjs` 的 `--record` 退休，`--out` 只写机器可读运行摘要。
 
 ### 5. 状态重算
 
@@ -94,7 +94,7 @@ v2 的 5 条场景级引用迁移为精确 check：`master-chain#route created a
 
 ## Testing
 
-- [A1] `ctx.check` 名称成为场景内唯一、稳定的证据 ID；场景结果记录 `checks[]`，重名在 context 内失败 — `tests`：`tests/e2e/support/context.mjs`、`npm run test:e2e`、`npm test`
+- [A1] `ctx.check` 名称成为场景内唯一、稳定的证据 ID；场景结果记录 `checks[]`，重名在 context 内失败 — `tests`：`scripts/lib/context.mjs`、`npm run test:e2e`、`npm test`
 - [A2] `checks[].evidence` 的 `e2e:` 引用只接受 `e2e:<scenario>#<check>`；场景必须是 manifest 中的 keyless 场景，check 名必须在静态 ledger 中恰好出现一次；旧形式在守卫与 `check:self-test` 反例中变红 — `workflow`：`npm run check`、`npm run check:self-test`
 - [A3] `checks[].env` 与 manifest 场景 `env` 一致；四条历史行迁到 `default` — `tests`：`npm run check`
 - [A4] 13 条 `passing` 检查全部声明 `negativeControl`；8 个 unit 变异元测试与 5 条 e2e fault 由 `npm run verify:negative` 执行，故意破坏任一控制会让它红 — `workflow`：`npm run verify:negative`、`npm test`

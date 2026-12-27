@@ -28,8 +28,8 @@ Class: process
 3. **陈旧名称与模型文本。** 同一 runner 的 `STALE_NAME_RULES` 扫描当前事实面：已删工具/preset/模块、`src/router.ts`、旧工具数、旧 preset 数与旧路由数。`docs/plan/`、`.agents/notes/`、两份 plan 与测试负向断言不在扫描面；同一行显式标注“已删除/removed/retired”的迁移说明放行。
 4. **干净 worktree 门禁。** `npm run check:clean` 把 tracked 与未忽略的 untracked 文件复制到临时目录（或 `--ref` 解包 `git archive`），确认没有 `.dsh-cowork/`、`lib/`、`node_modules/` 后运行 `npm run check`。`no-ignored-evidence-links` 检查同时禁止 Markdown 链接指向 `.dsh-cowork/`。
 5. **预算门禁。** [tests/source-budget.test.mjs](../../../../tests/guards/source-budget.test.mjs) 覆盖全部 `src/**/*.ts(x)`：50 KiB 硬线、48 KiB 软目标（只报告）、`src/index.ts` ≤30 KiB、测试文件 ≤1,200 行、宿主 `index.ts` 入口唯一；预算 helper 用合成超限条目自证会红。
-6. **架构方向测试。** [tests/architecture.test.mjs](../../../../tests/guards/architecture.test.mjs) 解析 `src` 的相对 import：全部可解析、无环、`src/index.ts` 是汇点、只有入口 import `src/tools.ts`、client 只 import client 与三个 contract、contract 不 import 宿主运行时、22 个工具各由唯一领域模块注册且 `register*Tools` 各被调用一次。每条规则都有合成坏图负例。
-7. **测试发现负例。** `npm test` 用 `node --test "tests/**/*.test.mjs"`（引号让 Node 自己递归展开），`scripts/test-coverage.mjs` 的 `testFilesIn` 递归收集同一集合；[tests/coverage-policy.test.mjs](../../../../tests/guards/coverage-policy.test.mjs) 证明子目录测试会被发现、support 模块不会被当作测试。
+6. **架构方向测试。** [tests/architecture.test.mjs](../../../../tests/guards/architecture.test.mjs) 解析 `src` 的相对 import：全部可解析、无环、`src/index.ts` 是汇点、只有入口 import `src/app/tools.ts`、client 只 import client 与三个 contract、contract 不 import 宿主运行时、22 个工具各由唯一领域模块注册且 `register*Tools` 各被调用一次。每条规则都有合成坏图负例。
+7. **测试发现负例。** `npm test` 用 `node --test "tests/**/*.test.mjs"`（引号让 Node 自己递归展开），`scripts/lanes/test-coverage.mjs` 的 `testFilesIn` 递归收集同一集合；[tests/coverage-policy.test.mjs](../../../../tests/guards/coverage-policy.test.mjs) 证明子目录测试会被发现、support 模块不会被当作测试。
 8. **公共面快照。** [tests/public-surface.test.mjs](../../../../tests/guards/public-surface.test.mjs) 锁住 22 个业务工具、10 条面板路由、3 个 preset、3 个 `exports` 键与工具→领域唯一映射；[tests/support/public-surface.mjs](../../../../tests/support/public-surface.mjs) 仍是唯一列表来源。
 9. **gate artifact 与 scope 对账。** `npm run gate-artifact -- --base <verified-base>` 输出 HEAD、`base..HEAD` binary diff 的 SHA-256、porcelain 与 `change-scope` 四组路径；[docs/agent-teams.md](../../../../docs/agent-teams.md) 拥有复用与 `inScope` 并集对账规则，[pr-description](../../../../.agents/skills/pr-description/SKILL.md) 引用同一命令。
 10. **工具面预算。** [tests/tool-schema-budget.test.mjs](../../../../tests/guards/tool-schema-budget.test.mjs) 继续锁 22 个工具、16,523 B 序列化 schema；“第 23 个工具即超”是它的负例。
@@ -63,7 +63,7 @@ Class: process
 
 ## Consequences
 
-- 存量债务被显式记录而不是假装清零：142 条 test-only 基线条目、72 条 `overExported` 报告、`src/store.ts` 超 48 KiB 软目标 831 B。三者都只有收缩路径，没有自动放宽路径。
+- 存量债务被显式记录而不是假装清零：142 条 test-only 基线条目、72 条 `overExported` 报告、`src/store/project-store.ts` 超 48 KiB 软目标 831 B。三者都只有收缩路径，没有自动放宽路径。
 - 导出审计按标识符文本计数：注释命中会算引用，类型导出不在范围内。它能阻止新增死代码，不能证明存量全部干净；这由 review 与后续清理承接。
 - `check:clean` 在测试里多一次全量复制与 `npm run check`（约 1.8 s），换来干净环境可见性。
 - gate artifact 让验证/审查必须绑定一个可复核的 identity；base/head 变化后旧证据失效，需要重新记录。

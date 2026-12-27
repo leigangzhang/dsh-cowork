@@ -54,10 +54,12 @@ Class: process
 | `merging-stacked-prs` | 完全不复制；不保留 stack 技能。 | 本仓库没有真实 stack 需求，合并保持人工执行。 |
 | `find-simplifications` | 删除 dsh 专属历史模式、LLM/persistence 保护项、subagent 分工和 archived-notes 流程；保留 producer/consumer 追踪、能力损失、兼容/失败语义和提案骨架。 | 原技能历史案例属于 dsh 代码库；本项目的候选主要是 legacy M2/M3/M12、过期 `.dsh-cowork/e2e` 材料和重复 gate。 |
 
+其中 `pr-description` 的 AI Usage 决定已由 [2026-12-26 PR 描述增加精简版 AI 参与度一节](2026-12-26-concise-ai-usage-section.md) 取代；本记录其余决定不变。
+
 ## Testing
 
-- [A1] `npm run change-scope -- --base <ref>` 输出 base/head/merge-base 与四组路径；未知 base 非零退出 — `tests`：`tests/change-scope.test.mjs`
-- [A2] `code-review` 具备加载触发器、四段结构、finding 格式和独立 verdict 规则 — `agent-skills`：`npm run check`、`tests/workflow.test.mjs`
-- [A3] `pr-description` 自身声明 PR 四段结构，独立 `.github/pull_request_template.md` 不存在 — `publication`：`tests/workflow.test.mjs`、`npm run check`
-- [A4] 技能目录无 `dsh-` 前缀，`merging-stacked-prs` 不存在，docs/README 与技能索引可达 — `agent-skills`：`tests/workflow.test.mjs`、`npm run check`
+- [A1] `npm run change-scope -- --base <ref>` 输出 base/head/merge-base 与四组路径；未知 base 非零退出 — `tests`：`tests/guards/change-scope.test.mjs`
+- [A2] `code-review` 具备加载触发器、四段结构、finding 格式和独立 verdict 规则（四段式技能骨架部分已由 [2026-12-25 记录生命周期与技能规则](2026-12-25-record-lifecycle-and-skill-rules.md) 取代，其余决定不变） — `agent-skills`：`npm run check`、`tests/guards/workflow.test.mjs`
+- [A3] `pr-description` 自身声明 PR 四段结构，独立 `.github/pull_request_template.md` 不存在 — `publication`：`tests/guards/workflow.test.mjs`、`npm run check`
+- [A4] 技能目录无 `dsh-` 前缀，`merging-stacked-prs` 不存在，docs/README 与技能索引可达 — `agent-skills`：`tests/guards/workflow.test.mjs`、`npm run check`
 - [A5] 审查、PR、技能相关改动使用同一 `agent/project-skills` 分支；AGENTS 和 notes README 写明记录/分支粒度规则 — `workflow`：`npm run check`、`npm run check:self-test`

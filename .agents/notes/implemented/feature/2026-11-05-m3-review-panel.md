@@ -56,18 +56,18 @@ M2 交付了项目记忆、thread 隔离 clone 与结构化 handoff，但「谁�
 - reviewer 仍可用 bash 写文件；工具面已去 write/edit，但 bash 不是只读沙箱（KI/结果限制）。
 - 合并覆盖可绕过 review；理由进 git 提交信息，M3 不做用户二次确认（后续可收紧）。
 - `cowork` 会话仍能看到 profile 全局 dev_*/host 工具；M3 只把「禁止使用」写进 master persona，没有硬限制（KI-10）。
-- 同名包 client 缓存问题（KI-11）与失败 E2E 留下 Markdown 夹具（KI-13）是环境/工具限制；`src/tools.ts` 距 50 KiB 读上限仅 16 B（KI-14）。
+- 同名包 client 缓存问题（KI-11）与失败 E2E 留下 Markdown 夹具（KI-13）是环境/工具限制；`src/app/tools.ts` 距 50 KiB 读上限仅 16 B（KI-14）。
 - reviewer preset 与 master/thread 一样是运行时注册，重启消失属 M4（KI-3）。
 - 旧索引与字段兼容：缺 review 字段读为 null；面板对未知字段忽略。
 
 ## Testing
 
-- [M3A1] `cowork_review_request` 为 `awaiting_review` thread 建独立 review 会话；brief 含 handoff 路径、changedPaths、verification、checkoutPath/分支 — `source`、`tests`：`src/tools.ts` request 流程；`tests/review.test.mjs`；E2E `review-a-request` / `review-b-request`（master 自主请求 + adopt）。
-- [M3A2] verdict 只接受该 thread 的 `reviewerSessionId`、master/thread 自审被拒、review 文件先于索引 — `source`、`tests`：`src/review.ts` 调用者门；`src/tools.ts` 写序；`tests/review.test.mjs`；E2E review 文件。
-- [M3A3] pass/needs_revision/reject 路由与 findings 投递 — `source`、`tests`：`verdictTransition`；E2E thread A/B；`tests/review.test.mjs`。
-- [M3A4] 合并默认 pass、`allowUnreviewed+overrideReason` 可覆盖且理由进提交 — `source`、`tests`：`src/tools.ts` merge 门禁；`tests/review.test.mjs`；E2E 两次 pass 合并。
-- [M3A5] `cowork-reviewer` 可创建、无 `tool-fs`、真实运行验证命令 — `packaging`：`src/presets.ts`；E2E reviewer 运行 `test -f` 并写 verdict。
-- [M3A6] overview/handoff review 字段、旧索引兼容、面板徽章/详情/跳转 — `source`、`tests`：`tests/api-contract.test.mjs`、`tests/api.test.mjs`、`tests/panel-model.test.mjs`；真实宿主截图 `01-split-review-states.jpg` / `02-drill-list.jpg` / `03-drill-needs-revision.jpg`。
+- [M3A1] `cowork_review_request` 为 `awaiting_review` thread 建独立 review 会话；brief 含 handoff 路径、changedPaths、verification、checkoutPath/分支 — `source`、`tests`：`src/app/tools.ts` request 流程；`tests/domains/review/review-request-gate.test.mjs`；E2E `review-a-request` / `review-b-request`（master 自主请求 + adopt）。
+- [M3A2] verdict 只接受该 thread 的 `reviewerSessionId`、master/thread 自审被拒、review 文件先于索引 — `source`、`tests`：`src/review.ts` 调用者门；`src/app/tools.ts` 写序；`tests/tools/review-verdict.test.mjs`；E2E review 文件。
+- [M3A3] pass/needs_revision/reject 路由与 findings 投递 — `source`、`tests`：`verdictTransition`；E2E thread A/B；`tests/tools/review-verdict.test.mjs`。
+- [M3A4] 合并默认 pass、`allowUnreviewed+overrideReason` 可覆盖且理由进提交 — `source`、`tests`：`src/app/tools.ts` merge 门禁；`tests/domains/review/review-request-gate.test.mjs`；E2E 两次 pass 合并。
+- [M3A5] `cowork-reviewer` 可创建、无 `tool-fs`、真实运行验证命令 — `packaging`：`src/platform/presets.ts`；E2E reviewer 运行 `test -f` 并写 verdict。
+- [M3A6] overview/handoff review 字段、旧索引兼容、面板徽章/详情/跳转 — `source`、`tests`：`tests/panel/api-contract.test.mjs`、`tests/panel/api-read.test.mjs`、`tests/client/panel-model.test.mjs`；真实宿主截图 `01-split-review-states.jpg` / `02-drill-list.jpg` / `03-drill-needs-revision.jpg`。
 - [M3A7] 真实宿主 E2E 两轮 review 与合并 — `tests`：run `m3-d06cc6a6-3a97-4d3d-8cfc-92a2220ad1f7`，15/15，merge commits `2aa02856` / `6981bb94`。
 - [M3A8] 两档真实 Chrome 截图 — `source`：`.dsh-cowork/e2e/panel-m3/01-split-review-states.jpg`（分栏）与 `02-drill-list.jpg` / `03-drill-needs-revision.jpg`（900 宽、右栏 <480 钻取），显示 review 徽章、chips、findings 与 reviewer 验证。
 - [M3A9] 文档与发布 — `publication`：`docs/plan/v0.1/handoff/M3_RESULT.md`、`docs/plan/v0.1/handoff/M3_PROBE_RESULT.md`、PLAN/KNOWN_ISSUES/PANEL_RESULT/M3_HANDOFF 同步、`tools/publish.json` 分类、本记录迁入 implemented；`npm run check` 通过。

@@ -86,7 +86,7 @@ export function childEnvironment(environment = process.env) {
 
 /** The entries a mutation copy needs; a missing entry is skipped. */
 const COPY_ENTRIES = Object.freeze([
-  'src', 'tests', 'scripts', 'tools',
+  'src', 'tests', 'scripts', 'tools', '.agents/skills/dispatcher-sessions/scripts',
   'package.json', 'package-lock.json', 'tsconfig.json', 'tsconfig.client.json',
   'cordis.patch.yml',
 ])

@@ -63,7 +63,7 @@ function walk(rel) {
  */
 function noteRecords() {
   return ['proposed', 'implemented', 'rejected'].flatMap((lifecycle) => walk(`.agents/notes/${lifecycle}`)
-    .filter((path) => path.endsWith('.md') && !path.endsWith('/TEMPLATE.md'))
+    .filter((path) => path.endsWith('.md') && !path.endsWith('/TEMPLATE.md') && !path.endsWith('/AGENTS.md'))
     .map((path) => ({ path, text: read(path) })))
 }
 

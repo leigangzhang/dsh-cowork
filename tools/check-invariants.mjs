@@ -24,6 +24,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  MAX_FILE_BYTES,
   changedPaths,
   iterFiles,
   listChecks,
@@ -48,7 +49,14 @@ import {
   moduleViolations,
   styleGuardProblems,
 } from './check-ui-style.mjs'
-import { noteErrors } from './note-errors.mjs'
+import { decodeNoteMarkdown, implementedNotePathErrors, noteErrors, notePathErrors, noteTreeErrors, noteTreeRootErrors } from './note-errors.mjs'
+import {
+  archiveContentHash,
+  extendArchiveManifest,
+  parseArchiveManifest,
+  validateArchiveManifestExtension,
+  verifyArchivedNotes,
+} from './archived-notes.mjs'
 import { orchestrationLintProblems } from './orchestration-lint.mjs'
 import { STANDING_DOCS, standingLinkProblems } from './standing-links.mjs'
 import {
@@ -56,11 +64,13 @@ import {
   SOURCE_MAP_READMES,
   architectureMapProblems,
   indexCoverageProblems,
+  requiredSkillProblems,
+  skillCatalogProblems,
 } from './index-coverage.mjs'
 import { kiEvidenceProblems } from './ki-evidence.mjs'
-import { restatementProblems } from './restatement-check.mjs'
+import { CURRENT_STATE, restatementProblems } from './restatement-check.mjs'
 import { closeoutRecordProblems, localCloseoutProblems, permissionLogProblems } from './closeout-verify.mjs'
-import { applyProfile, parseYamlSubset } from '../scripts/orchestration/apply-profile.mjs'
+import { applyProfile, parseYamlSubset } from '../.agents/skills/dispatcher-sessions/scripts/apply-profile.mjs'
 import { baselineProblems as mutationBaselineProblems } from '../scripts/lanes/mutation/baseline.mjs'
 import { mutationSelfTestCases } from '../scripts/lanes/mutation/self-test.mjs'
 import { assignOrdinals, buildShardPlan, validateShardPlan } from '../scripts/lanes/mutation/shards.mjs'
@@ -395,6 +405,9 @@ function projectRuleErrors(config) {
   errors.push(...missingPointerErrors())
   errors.push(...skillDirectoryErrors())
   errors.push(...noteRecordErrors(config))
+  errors.push(...noteTreeRuleErrors())
+  errors.push(...notePathRuleErrors())
+  errors.push(...verifyArchivedNotes(root, process.env).errors)
   errors.push(...exportAuditErrors(root))
   errors.push(...unownedToolErrors(
     iterFiles(root, ['tools/*.mjs']),
@@ -458,15 +471,22 @@ function installedProfile() {
  * @returns {{problems: string[], notes: string[]}} Verdict and non-blocking notes.
  */
 function orchestrationLint() {
-  const assets = iterFiles(root, ['.agents/orchestration/**']).map(([path, text]) => ({ path, text }))
-  const profileAssets = assets.filter((asset) => asset.path.startsWith('.agents/orchestration/profiles/') && /\.ya?ml$/u.test(asset.path))
-  const stageTemplate = assets.find((asset) => asset.path === '.agents/orchestration/stages/TEMPLATE.md')?.text
+  const assets = iterFiles(root, ['.agents/skills/dispatcher-sessions/**'])
+    .filter(([path]) => path.startsWith('.agents/skills/dispatcher-sessions/assets/') || path.endsWith('.md'))
+    .map(([path, text]) => ({ path, text }))
+  const profileAssets = assets.filter((asset) => asset.path.startsWith('.agents/skills/dispatcher-sessions/assets/profiles/') && /\.ya?ml$/u.test(asset.path))
+  const stageTemplate = assets.find((asset) => asset.path === '.agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md')?.text
   const packageJson = JSON.parse(read('package.json'))
   const workflowNames = readdirSync(resolve(root, '.github/workflows'))
   const result = orchestrationLintProblems({
     assets,
     profileAssets,
     stageTemplate,
+    contextCaps: {
+      skillText: read('.agents/skills/dispatcher-sessions/SKILL.md'),
+      eventWatchText: read('.agents/skills/dispatcher-sessions/scripts/event-watch.mjs'),
+      profileText: profileAssets.map((asset) => asset.text).join('\n'),
+    },
     yaml: { parseYaml: parseYamlSubset },
     catalogues: {
       packageScripts: packageJson.scripts ?? {},
@@ -502,10 +522,10 @@ function architectureMap() {
   }
 }
 
-/** The `index-coverage` verdict over the seven maintained directory indexes. */
+/** The `index-coverage` verdict over the eight maintained directory indexes. */
 function indexCoverage() {
   const readmes = INDEX_READMES.map((path) => ({ path, text: read(path) }))
-  const indexSources = iterFiles(root, ['tools/**', 'scripts/**'])
+  const indexSources = iterFiles(root, ['tools/**', 'scripts/**', '.agents/skills/dispatcher-sessions/scripts/**'])
     .filter(([path]) => !path.endsWith('.md'))
     .map(([path, text]) => ({ path, text }))
   const guardTests = iterFiles(root, ['tests/guards/*.test.mjs']).map(([path]) => path)
@@ -558,7 +578,7 @@ function kiEvidence() {
 /** The restatement verdict over the live current-state tree. */
 function restatement() {
   const history = ['docs/plan/', '.agents/notes/', 'docs/postmortem/']
-  const files = iterFiles(root, ['AGENTS.md', 'README.md', 'docs/*.md', 'docs/subsystems/*.md', '.agents/orchestration/**'])
+  const files = iterFiles(root, CURRENT_STATE)
     .filter(([path]) => !history.some((prefix) => path.startsWith(prefix)))
     .map(([path, text]) => ({ path, text }))
   return { problems: restatementProblems(files), notes: [] }
@@ -614,7 +634,7 @@ function missingReadmePointers(readme) {
 
 function missingIndexPointers(index) {
   const errors = []
-  for (const token of ['docs/plan/README.md', 'docs/architecture.md', 'docs/subsystems/', 'docs/AGENTS.md', 'docs/testing.md', 'tools/publish.json', '.agents/skills/write-docs/SKILL.md', '.agents/skills/prose-standard/SKILL.md', '.agents/skills/trim-cot-leakage/SKILL.md', '.agents/skills/code-review/SKILL.md', '.agents/skills/pre-push-checks/SKILL.md', '.agents/skills/pr-description/SKILL.md', '.agents/skills/find-simplifications/SKILL.md']) {
+  for (const token of ['docs/plan/README.md', 'docs/architecture.md', 'docs/subsystems/', 'docs/AGENTS.md', 'docs/testing.md', 'tools/publish.json', '.agents/skills/README.md']) {
     if (!hasIndexPointer(index, token)) errors.push(`docs/README.md is missing pointer: ${token}`)
   }
   return errors
@@ -631,13 +651,26 @@ function hasIndexPointer(index, token) {
   }))
 }
 
-/** Skill directory presence and per-directory SKILL.md presence. */
+/** Skill directory presence, per-directory SKILL.md presence, and the catalog links. */
 function skillDirectoryErrors() {
   const skillsDir = resolve(root, '.agents/skills')
   if (!existsSync(skillsDir)) return ['.agents/skills is missing']
   const skillNames = readdirSync(skillsDir).filter((name) => statSync(join(skillsDir, name)).isDirectory())
   if (skillNames.length === 0) return ['.agents/skills contains no skill directory']
-  return skillFileErrors(skillNames)
+  const readme = '.agents/skills/README.md'
+  if (!exists(readme)) return [...skillFileErrors(skillNames), `${readme} is missing`]
+  const isDirectory = (rel) => {
+    try {
+      return statSync(resolve(root, rel)).isDirectory()
+    } catch {
+      return false
+    }
+  }
+  return [
+    ...requiredSkillProblems(skillNames),
+    ...skillFileErrors(skillNames),
+    ...skillCatalogProblems({ skillNames, readmeText: read(readme), exists: isDirectory }),
+  ]
 }
 
 /** A missing `SKILL.md` inside each skill directory. */
@@ -647,6 +680,18 @@ function skillFileErrors(skillNames) {
     if (!exists(`.agents/skills/${name}/SKILL.md`)) errors.push(`.agents/skills/${name}/SKILL.md is missing`)
   }
   return errors
+}
+
+/** Structural rules over the `.agents/notes/` tree, including the archive. */
+function noteTreeRuleErrors() {
+  return noteTreeRootErrors(root)
+}
+
+/** Implemented notes' backtick repo paths must exist or carry a registered exception. */
+function notePathRuleErrors() {
+  const catalog = readJsonCatalog('tools/note-path-exceptions.json')
+  if (catalog.error !== undefined) return [catalog.error]
+  return implementedNotePathErrors(root, catalog.value)
 }
 
 /** Decision-record templates and records validated against the declared surfaces. */
@@ -693,7 +738,9 @@ function noteTemplatePaths() {
 function noteRecordPaths() {
   return iterFiles(root, ['.agents/notes/*'])
     .map(([rel]) => rel)
-    .filter((rel) => /^\.agents\/notes\/(proposed|implemented|rejected)\//.test(rel) && !rel.endsWith('/TEMPLATE.md'))
+    .filter((rel) => /^\.agents\/notes\/(proposed|implemented|rejected)\//.test(rel)
+      && !rel.endsWith('/TEMPLATE.md')
+      && !rel.endsWith('/AGENTS.md'))
 }
 
 /**
@@ -1513,6 +1560,203 @@ function noteErrorsSelfTestCases() {
         new Set(['source']),
       ).length === 0,
     },
+    {
+      name: 'notes tree rejects INDEX.md',
+      fail: () => noteTreeErrors([{ path: '.agents/notes/INDEX.md', text: '# Index\n' }])
+        .some((error) => error.includes('INDEX.md')),
+    },
+    {
+      name: 'notes tree rejects INDEX.md from its path alone',
+      fail: () => noteTreeErrors([{ path: '.agents/notes/INDEX.md' }])
+        .some((error) => error.includes('INDEX.md')),
+    },
+    {
+      name: 'notes Markdown rejects NUL bytes and invalid UTF-8',
+      fail: () => 'error' in decodeNoteMarkdown('notes/a.md', Buffer.from([0x61, 0, 0x62]))
+        && 'error' in decodeNoteMarkdown('notes/a.md', Buffer.from([0xff, 0xfe])),
+    },
+    {
+      name: 'notes Markdown rejects files beyond the document scan limit',
+      fail: () => 'error' in decodeNoteMarkdown('notes/a.md', Buffer.alloc(MAX_FILE_BYTES + 1, 0x61)),
+    },
+    {
+      name: 'notes tree rejects an unknown lifecycle folder',
+      fail: () => noteTreeErrors([{ path: '.agents/notes/drafts/feature/2026-01-01-x.md', text: 'x\n' }])
+        .some((error) => error.includes('unknown lifecycle folder')),
+    },
+    {
+      name: 'notes tree rejects an unknown class folder',
+      fail: () => noteTreeErrors([{ path: '.agents/notes/implemented/misc/2026-01-01-x.md', text: 'x\n' }])
+        .some((error) => error.includes('unknown class folder')),
+    },
+    {
+      name: 'notes tree rejects a wrong depth',
+      fail: () => noteTreeErrors([{ path: '.agents/notes/implemented/architecture/sub/2026-01-01-x.md', text: 'x\n' }])
+        .some((error) => error.includes('expected {lifecycle}')),
+    },
+    {
+      name: 'notes tree rejects a bad filename',
+      fail: () => noteTreeErrors([{ path: '.agents/notes/implemented/architecture/notes.md', text: 'x\n' }])
+        .some((error) => error.includes('filename must be')),
+    },
+    {
+      name: 'notes tree rejects nested directories in the archive',
+      fail: () => noteTreeErrors([{ path: '.agents/notes/archived/architecture/sub/2026-01-01-x.md', text: 'x\n' }])
+        .some((error) => error.includes('archive') || error.includes('archived/{class}')),
+    },
+    {
+      name: 'notes tree rejects an archive date before the filename date',
+      fail: () => noteTreeErrors([{
+        path: '.agents/notes/archived/architecture/2026-01-02-x.md',
+        text: '# Decision: x\n\nStatus: implemented\nArchived: 2026-01-01\nDate: 2026-01-02\nClass: architecture\n\n## Problem\n\np\n',
+      }]).some((error) => error.includes('predates the note filename')),
+    },
+  ]
+}
+
+/** Negative controls for implemented-note backtick path checks and exceptions. */
+function notePathSelfTestCases() {
+  const notePath = '.agents/notes/implemented/feature/2026-01-01-x.md'
+  const catalog = { version: 1, why: 'self-test', exceptions: [] }
+  const entry = (text) => [{ path: notePath, text }]
+  const exception = (overrides) => ({
+    version: 1,
+    why: 'self-test',
+    exceptions: [{ note: notePath, path: 'src/gone.ts', reason: 'history', ...overrides }],
+  })
+  return [
+    {
+      name: 'note paths: an unregistered missing backtick path is red',
+      fail: () => notePathErrors({ entries: entry('See `src/gone.ts`.\n'), catalog, exists: () => false })
+        .some((error) => error.includes('backtick repository path does not exist')),
+    },
+    {
+      name: 'note paths: a registered missing path is accepted',
+      fail: () => notePathErrors({ entries: entry('See `src/gone.ts`.\n'), catalog: exception({}), exists: () => false }).length === 0,
+    },
+    {
+      name: 'note paths: a registered path that exists is red',
+      fail: () => notePathErrors({ entries: entry('See `src/gone.ts`.\n'), catalog: exception({}), exists: () => true })
+        .some((error) => error.includes('exception path already exists')),
+    },
+    {
+      name: 'note paths: an exception for a missing note or unmentioned path is red',
+      fail: () => {
+        const missingNote = notePathErrors({ entries: entry('See `src/gone.ts`.\n'), catalog: exception({ note: '.agents/notes/implemented/feature/2026-01-02-y.md' }), exists: () => false })
+        const unmentioned = notePathErrors({ entries: entry('No path here.\n'), catalog: exception({}), exists: () => false })
+        return missingNote.some((error) => error.includes('exception note does not exist'))
+          && unmentioned.some((error) => error.includes('exception note does not mention path'))
+      },
+    },
+    {
+      name: 'note paths: an empty reason and duplicate exception are red',
+      fail: () => {
+        const emptyReason = notePathErrors({ entries: entry('See `src/gone.ts`.\n'), catalog: exception({ reason: ' ' }), exists: () => false })
+        const duplicate = { ...catalog, exceptions: [exception({}).exceptions[0], exception({}).exceptions[0]] }
+        const dup = notePathErrors({ entries: entry('See `src/gone.ts`.\n'), catalog: duplicate, exists: () => false })
+        return emptyReason.some((error) => error.includes('reason must be a non-empty string'))
+          && dup.some((error) => error.includes('duplicate exception'))
+      },
+    },
+    {
+      name: 'note paths: a wrong catalog version or non-list exceptions is red',
+      fail: () => {
+        const badVersion = notePathErrors({
+          entries: entry('See `src/gone.ts`.\n'),
+          catalog: { version: 2, why: 'self-test', exceptions: [] },
+          exists: () => false,
+        })
+        const badExceptions = notePathErrors({
+          entries: entry('See `src/gone.ts`.\n'),
+          catalog: { version: 1, why: 'self-test', exceptions: {} },
+          exists: () => false,
+        })
+        return badVersion.some((error) => error.includes('unsupported version'))
+          && badExceptions.some((error) => error.includes('exceptions must be a list'))
+      },
+    },
+    {
+      name: 'note paths: a path inside a fenced code block is red',
+      fail: () => notePathErrors({
+        entries: entry('```md\n`src/gone.ts`\n```\n'),
+        catalog,
+        exists: () => false,
+      }).some((error) => error.includes('backtick repository path does not exist: src/gone.ts')),
+    },
+    {
+      name: 'note paths: a numeric extension suffix is checked unless it names an existing directory',
+      fail: () => {
+        const missing = notePathErrors({ entries: entry('See `docs/gone.1`.\n'), catalog, exists: () => false })
+        const directory = notePathErrors({ entries: entry('See `docs/plan/v0.2`.\n'), catalog, exists: () => 'not-file' })
+        return missing.some((error) => error.includes('backtick repository path does not exist: docs/gone.1'))
+          && directory.length === 0
+      },
+    },
+    {
+      name: 'note paths: CR line endings are split like LF',
+      fail: () => notePathErrors({
+        entries: entry('`src/unclosed\r`src/after-cr.ts`'),
+        catalog,
+        exists: () => false,
+      }).some((error) => error.includes('backtick repository path does not exist: src/after-cr.ts')),
+    },
+  ]
+}
+
+/** Negative controls for the frozen archive manifest and artifact seals. */
+function archivedNotesSelfTestCases() {
+  const oldHash = archiveContentHash(Buffer.from('old'))
+  const newHash = archiveContentHash(Buffer.from('new'))
+  return [
+    {
+      name: 'archived-notes: a missing sealed manifest entry is red',
+      fail: () => validateArchiveManifestExtension(
+        { version: 1, files: { 'feature/a.md': oldHash } },
+        { version: 1, files: {} },
+      ).some((error) => error.includes('sealed manifest entry is missing')),
+    },
+    {
+      name: 'archived-notes: a changed sealed manifest hash is red',
+      fail: () => validateArchiveManifestExtension(
+        { version: 1, files: { 'feature/a.md': oldHash } },
+        { version: 1, files: { 'feature/a.md': newHash } },
+      ).some((error) => error.includes('sealed manifest hash changed')),
+    },
+    {
+      name: 'archived-notes: a changed sealed artifact is red',
+      fail: () => extendArchiveManifest(
+        { version: 1, files: { 'feature/a.md': oldHash } },
+        new Map([['feature/a.md', Buffer.from('new')]]),
+      ).errors.some((error) => error.includes('sealed content hash changed')),
+    },
+    {
+      name: 'archived-notes: a missing sealed artifact is red',
+      fail: () => extendArchiveManifest(
+        { version: 1, files: { 'feature/a.md': oldHash } },
+        new Map(),
+      ).errors.some((error) => error.includes('sealed artifact is missing')),
+    },
+    {
+      name: 'archived-notes: a new artifact is appended without rewriting existing seals',
+      fail: () => {
+        const result = extendArchiveManifest(
+          { version: 1, files: { 'feature/a.md': oldHash } },
+          new Map([['feature/a.md', Buffer.from('old')], ['feature/b.md', Buffer.from('new')]]),
+        )
+        return result.errors.length === 0 && result.added.join(',') === 'feature/b.md' && result.files['feature/a.md'] === oldHash
+      },
+    },
+    {
+      name: 'archived-notes: manifest parsing rejects unknown fields',
+      fail: () => {
+        try {
+          parseArchiveManifest('{"version":1,"files":{},"extra":true}')
+        } catch {
+          return true
+        }
+        return false
+      },
+    },
   ]
 }
 
@@ -1586,6 +1830,33 @@ function toolOwnershipSelfTestCases() {
         )
         return errors.length === 1 && errors[0].includes('tools/orphan.mjs')
       },
+    },
+  ]
+}
+
+/** Negative controls for the skills catalog links. */
+function skillCatalogSelfTestCases() {
+  const exists = (rel) => rel === '.agents/skills/known'
+  return [
+    {
+      name: 'skill catalog: an unregistered skill directory is red',
+      fail: () => skillCatalogProblems({
+        skillNames: ['known', 'unregistered'],
+        readmeText: '[`known`](known/SKILL.md)\n',
+        exists,
+      }).some((problem) => problem.includes('unregistered')),
+    },
+    {
+      name: 'skill catalog: a README link to a missing skill directory is red',
+      fail: () => skillCatalogProblems({
+        skillNames: ['known'],
+        readmeText: '[`known`](known/SKILL.md) and [`ghost`](ghost/SKILL.md)\n',
+        exists,
+      }).some((problem) => problem.includes('ghost')),
+    },
+    {
+      name: 'required skill: removing a required skill directory with its README row is red',
+      fail: () => requiredSkillProblems(['known']).some((problem) => problem.includes('find-simplifications')),
     },
   ]
 }
@@ -1677,28 +1948,28 @@ function orchestrationLintSelfTestCases() {
     {
       name: 'orchestration-lint: an unknown package script is red',
       fail: () => orchestrationLintProblems({
-        assets: [{ path: '.agents/orchestration/stages/TEMPLATE.md', text: 'run `npm run no-such-script`' }],
+        assets: [{ path: '.agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md', text: 'run `npm run no-such-script`' }],
         catalogues: lintCatalogues(),
       }).problems.some((problem) => problem.includes('no-such-script')),
     },
     {
       name: 'orchestration-lint: a missing node target is red',
       fail: () => orchestrationLintProblems({
-        assets: [{ path: '.agents/orchestration/dispatcher.md', text: 'run `node scripts/orchestration/missing.mjs`' }],
+        assets: [{ path: '.agents/skills/dispatcher-sessions/assets/dispatcher.md', text: 'run `node .agents/skills/dispatcher-sessions/scripts/missing.mjs`' }],
         catalogues: lintCatalogues(),
       }).problems.some((problem) => problem.includes('missing.mjs')),
     },
     {
       name: 'orchestration-lint: an unknown workflow is red',
       fail: () => orchestrationLintProblems({
-        assets: [{ path: '.agents/orchestration/stages/TEMPLATE.md', text: 'see `.github/workflows/nope.yml`' }],
+        assets: [{ path: '.agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md', text: 'see `.github/workflows/nope.yml`' }],
         catalogues: lintCatalogues(),
       }).problems.some((problem) => problem.includes('nope.yml')),
     },
     {
       name: 'orchestration-lint: an unknown gate aggregate is red',
       fail: () => orchestrationLintProblems({
-        assets: [{ path: '.agents/orchestration/stages/TEMPLATE.md', text: 'run `npm run gates -- nowhere`' }],
+        assets: [{ path: '.agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md', text: 'run `npm run gates -- nowhere`' }],
         catalogues: lintCatalogues(),
       }).problems.some((problem) => problem.includes('nowhere')),
     },
@@ -1707,7 +1978,7 @@ function orchestrationLintSelfTestCases() {
       fail: () => {
         const secret = `sk-${'a'.repeat(24)}`
         const problems = orchestrationLintProblems({
-          assets: [{ path: '.agents/orchestration/profiles/x.yml', text: `token: ${secret}` }],
+          assets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text: `token: ${secret}` }],
           catalogues: lintCatalogues(),
         }).problems
         return problems.some((problem) => problem.includes('credential-shaped')) && !problems.some((problem) => problem.includes(secret))
@@ -1720,13 +1991,13 @@ function orchestrationLintSelfTestCases() {
         const longMember = `- id: agent-teams\n  config:\n    profiles:\n      p:\n        protocol: |\n          【队长】短\n          【成员】${'成'.repeat(401)}\n`
         const captainProblems = orchestrationLintProblems({
           assets: [],
-          profileAssets: [{ path: '.agents/orchestration/profiles/x.yml', text: longCaptain }],
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text: longCaptain }],
           yaml: { parseYaml: parseYamlSubset },
           catalogues: lintCatalogues(),
         }).problems
         const memberProblems = orchestrationLintProblems({
           assets: [],
-          profileAssets: [{ path: '.agents/orchestration/profiles/x.yml', text: longMember }],
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text: longMember }],
           yaml: { parseYaml: parseYamlSubset },
           catalogues: lintCatalogues(),
         }).problems
@@ -1749,6 +2020,115 @@ function orchestrationLintSelfTestCases() {
             ...input,
             catalogues: { ...lintCatalogues(), installedProfile: { status: 'missing-file', path: '/tmp/x.yml' } },
           }).notes.some((note) => note.includes('not-applicable'))
+      },
+    },
+    {
+      name: 'orchestration-lint: an event-watch or profile context cap mismatch is red',
+      fail: () => {
+        const consistent = {
+          skillText: 'The default pair is 300k/400k; a execution session runs 450k/500k.\n',
+          eventWatchText: 'export const CONTEXT_WARN = 450_000\nexport const CONTEXT_STOP = 500_000\n',
+          profileText: '30/40 万轮换同 role\n',
+        }
+        const eventMismatch = orchestrationLintProblems({
+          ...valid,
+          contextCaps: { ...consistent, eventWatchText: 'export const CONTEXT_WARN = 460_000\nexport const CONTEXT_STOP = 500_000\n' },
+        }).problems
+        const profileMismatch = orchestrationLintProblems({
+          ...valid,
+          contextCaps: { ...consistent, profileText: '35/45 万轮换同 role\n' },
+        }).problems
+        return eventMismatch.some((problem) => problem.includes('event-watch.mjs CONTEXT_WARN/CONTEXT_STOP'))
+          && profileMismatch.some((problem) => problem.includes('profile cap numbers'))
+          && orchestrationLintProblems({ ...valid, contextCaps: consistent }).problems.length === 0
+      },
+    },
+    {
+      name: 'orchestration-lint: a profile member missing provider, model, or reasoning_effort is red',
+      fail: () => {
+        const text = `- id: agent-teams\n  config:\n    profiles:\n      demo:\n        members:\n          - name: worker\n`
+        const problems = orchestrationLintProblems({
+          ...valid,
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text }],
+          yaml: { parseYaml: parseYamlSubset },
+        }).problems
+        return ['provider', 'model', 'reasoning_effort']
+          .every((field) => problems.some((problem) => problem.includes(`missing ${field}`)))
+      },
+    },
+    {
+      name: 'orchestration-lint: a profile member provider other than deepseek-account is red',
+      fail: () => {
+        const text = `- id: agent-teams\n  config:\n    profiles:\n      demo:\n        members:\n          - name: worker\n            provider: deepseek-official\n            model: deepseek-flash\n            reasoning_effort: high\n`
+        return orchestrationLintProblems({
+          ...valid,
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text }],
+          yaml: { parseYaml: parseYamlSubset },
+        }).problems.some((problem) => problem.includes('must be deepseek-account'))
+      },
+    },
+    {
+      name: 'orchestration-lint: a profile selection table mismatch is red',
+      fail: () => {
+        const text = `- id: agent-teams\n  config:\n    profiles:\n      demo:\n        members:\n          - name: worker\n            provider: deepseek-account\n            model: deepseek-flash\n            reasoning_effort: high\n`
+        const agentTeam = {
+          path: '.agents/skills/dispatcher-sessions/references/agent-team.md',
+          text: '# AgentTeam\n\n## Choose the profile\n\n| Work shape | Profile |\n|---|---|\n| routine | `other` |\n',
+        }
+        const problems = orchestrationLintProblems({
+          ...valid,
+          assets: [agentTeam],
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text }],
+          yaml: { parseYaml: parseYamlSubset },
+        }).problems
+        return problems.some((problem) => problem.includes('missing profile demo'))
+          && problems.some((problem) => problem.includes('names other'))
+      },
+    },
+    {
+      name: 'orchestration-lint: a top-level config fallback route is red',
+      fail: () => {
+        const text = `- id: agent-teams\n  config:\n    memberLlmProvider: deepseek-account\n    fallback:\n      provider: deepseek-account\n      model: deepseek-flash\n    profiles:\n      demo:\n        members:\n          - name: worker\n            provider: deepseek-account\n            model: deepseek-flash\n            reasoning_effort: high\n`
+        return orchestrationLintProblems({
+          ...valid,
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text }],
+          yaml: { parseYaml: parseYamlSubset },
+        }).problems.some((problem) => problem.includes('config.fallback is forbidden'))
+      },
+    },
+    {
+      name: 'orchestration-lint: quoted fallback keys are still red',
+      fail: () => {
+        const text = `- id: agent-teams\n  config:\n    memberLlmProvider: deepseek-account\n    "fallback":\n      provider: deepseek-account\n      model: deepseek-flash\n    profiles:\n      demo:\n        members:\n          - { "name": "worker", "provider": "deepseek-account", "model": "deepseek-flash", "reasoning_effort": "high", "fallback": { "provider": "deepseek-account", "model": "deepseek-flash" } }\n`
+        const problems = orchestrationLintProblems({
+          ...valid,
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text }],
+          yaml: { parseYaml: parseYamlSubset },
+        }).problems.join('\n')
+        return problems.includes('config.fallback is forbidden')
+          && problems.includes('profile demo member worker fallback is forbidden')
+      },
+    },
+    {
+      name: 'orchestration-lint: a profile-level fallback route is red',
+      fail: () => {
+        const text = `- id: agent-teams\n  config:\n    memberLlmProvider: deepseek-account\n    profiles:\n      demo:\n        fallback:\n          provider: deepseek-account\n          model: deepseek-flash\n        members:\n          - name: worker\n            provider: deepseek-account\n            model: deepseek-flash\n            reasoning_effort: high\n`
+        return orchestrationLintProblems({
+          ...valid,
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text }],
+          yaml: { parseYaml: parseYamlSubset },
+        }).problems.some((problem) => problem.includes('profile demo fallback is forbidden'))
+      },
+    },
+    {
+      name: 'orchestration-lint: a member-level fallback route is red',
+      fail: () => {
+        const text = `- id: agent-teams\n  config:\n    memberLlmProvider: deepseek-account\n    profiles:\n      demo:\n        members:\n          - name: worker\n            provider: deepseek-account\n            model: deepseek-flash\n            reasoning_effort: high\n            fallback:\n              provider: deepseek-account\n              model: deepseek-flash\n`
+        return orchestrationLintProblems({
+          ...valid,
+          profileAssets: [{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text }],
+          yaml: { parseYaml: parseYamlSubset },
+        }).problems.some((problem) => problem.includes('profile demo member worker fallback is forbidden'))
       },
     },
   ]
@@ -1806,6 +2186,12 @@ function indexCoverageSelfTestCases() {
         packageScripts: { check: 'node tools/needed.mjs' },
         indexSources: [{ path: 'tools/needed.mjs', text: '' }],
       })).some((problem) => problem.includes('tools/needed.mjs')),
+    },
+    {
+      name: 'index-coverage: an unregistered dispatcher-session script is red',
+      fail: () => indexCoverageProblems(indexCoverageFixture({
+        indexSources: [{ path: '.agents/skills/dispatcher-sessions/scripts/new.mjs', text: '' }],
+      })).some((problem) => problem.includes('.agents/skills/dispatcher-sessions/scripts/new.mjs')),
     },
     {
       name: 'index-coverage: a path entry that does not exist is red',
@@ -1890,8 +2276,43 @@ function restatementSelfTestCases() {
     },
     {
       name: 'restatement: secret handling copied into the orchestration layer is red',
-      fail: () => restatementProblems([{ path: '.agents/orchestration/profiles/x.yml', text: '不读取或回显 .env、secrets/、私钥\n' }])
+      fail: () => restatementProblems([{ path: '.agents/skills/dispatcher-sessions/assets/profiles/x.yml', text: '不读取或回显 .env、secrets/、私钥\n' }])
         .some((problem) => problem.includes('secret-handling')),
+    },
+    {
+      name: 'restatement: a copied context cap pair is red and a link is green',
+      fail: () => restatementProblems([{ path: 'docs/other.md', text: 'The default pair is 300k/400k and the execution pair is 450k/500k.\n' }])
+        .some((problem) => problem.includes('context-caps'))
+        && restatementProblems([{ path: '.agents/skills/dispatcher-sessions/SKILL.md', text: 'The default pair is 300k/400k.\n' }]).length === 0
+        && restatementProblems([{ path: 'docs/other.md', text: 'See [context caps](../.agents/skills/dispatcher-sessions/SKILL.md#context-caps).\n' }]).length === 0,
+    },
+    {
+      name: 'restatement: compact 30/40 万 and 45/50 万 copies are red and the profile is exempt only for context caps',
+      fail: () => restatementProblems([{ path: 'docs/other.md', text: '默认上限 30/40 万；执行会话用 45/50 万。\n' }])
+        .some((problem) => problem.includes('context-caps'))
+        && restatementProblems([{ path: '.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml', text: '默认上限 30/40 万。\n' }]).length === 0
+        && restatementProblems([{ path: '.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml', text: 'Super mode is `danger-full-access` with approval `never`.\n' }])
+          .some((problem) => problem.includes('super-mode')),
+    },
+    {
+      name: 'restatement: a copied super-mode definition is red and the owner is exempt',
+      fail: () => restatementProblems([{ path: '.agents/skills/other/SKILL.md', text: 'Super mode is `danger-full-access` with approval `never`.\n' }])
+        .some((problem) => problem.includes('super-mode'))
+        && restatementProblems([{ path: '.agents/skills/dispatcher-sessions/SKILL.md', text: 'Super mode is `danger-full-access` with approval `never`.\n' }]).length === 0
+        && restatementProblems([{ path: '.agents/skills/other/SKILL.md', text: 'See [permission modes](../dispatcher-sessions/SKILL.md#permission-modes).\n' }]).length === 0,
+    },
+    {
+      name: 'restatement: a copied baseline-sync rule is red and a link is green',
+      fail: () => restatementProblems([{ path: 'docs/other.md', text: 'A base advance is not a re-review; overlap needs `git merge origin/main`.\n' }])
+        .some((problem) => problem.includes('baseline-sync'))
+        && restatementProblems([{ path: 'docs/other.md', text: 'For a base advance, follow [Baseline sync](../.agents/skills/dispatcher-sessions/SKILL.md#baseline-sync-and-delta-review).\n' }]).length === 0,
+    },
+    {
+      name: 'restatement: a copied host-budget statement is red and the owner is exempt',
+      fail: () => restatementProblems([{ path: 'docs/other.md', text: 'At most two heavy execution sessions per host; the second host is 127.0.0.1:3081.\n' }])
+        .some((problem) => problem.includes('host-budget'))
+        && restatementProblems([{ path: '.agents/skills/dispatcher-sessions/SKILL.md', text: 'At most two heavy execution sessions per host.\n' }]).length === 0
+        && restatementProblems([{ path: 'docs/other.md', text: 'See [host budget](../.agents/skills/dispatcher-sessions/SKILL.md#host-budget).\n' }]).length === 0,
     },
   ]
 }
@@ -2017,9 +2438,12 @@ function projectSelfTest() {
     ...gatesDocSelfTestCases(),
     ...mutationSwitchSelfTestCases(),
     ...noteErrorsSelfTestCases(),
+    ...notePathSelfTestCases(),
+    ...archivedNotesSelfTestCases(),
     ...exportAuditSelfTestCases(),
     ...hostReExportSelfTestCases(),
     ...toolOwnershipSelfTestCases(),
+    ...skillCatalogSelfTestCases(),
     ...staleNameSelfTestCases(),
     ...uiStyleSelfTestCases(),
     ...pointerSelfTestCases(),
