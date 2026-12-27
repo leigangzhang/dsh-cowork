@@ -11,7 +11,7 @@ V0.3 的 `INV-PERF-1` 把 overview/inbox 的 p95 目标定在 1000/1500 ms，而
 ## Decision
 
 - `tools/invariant-rules.mjs` 导出 `BUDGET_RATCHET = 3`。`tools/invariant-checks.mjs` 对每个 latency 预算 key 拒绝 `targetMs[k] > baselineMs[k] × BUDGET_RATCHET`，消息点名 check id、key、baseline、target 和上限。`INV-PERF-1` 的 `targetMs` 收紧为 `{overview: 30, inbox: 15}`，`baselineMs` 保持 `{overview: 10, inbox: 5}`。
-- `scripts/evidence/budget.mjs` 的 `panel-api-latency-over-budget` fault 给每个 target key 注入 `BUDGET_RATCHET + 0.1 = 3.1×` 声明基线的固定延迟（overview≈31 ms、inbox≈15.5 ms）；运行时以非零退出并打印 `EXPECTED-FAILURE panel-api-latency:`，是 `INV-PERF-1` 的 `negativeControl`。
+- `scripts/lanes/budget.mjs` 的 `panel-api-latency-over-budget` fault 给每个 target key 注入 `BUDGET_RATCHET + 0.1 = 3.1×` 声明基线的固定延迟（overview≈31 ms、inbox≈15.5 ms）；运行时以非零退出并打印 `EXPECTED-FAILURE panel-api-latency:`，是 `INV-PERF-1` 的 `negativeControl`。
 - 新增 `tools/coverage-browser-floor-debt.json`（`formatVersion: 1`，`entries` 数组）与 `tools/coverage-floors.mjs`。`--check` 校验每个条目的 `file`/`key`/`floor`/`kind`/`scope`/`reason`/`exitWhen`：`kind` 只允许 `host-boundary` 或 `measurement-noise`，`floor` 必须等于当前 floors 值且低于 100，源文件必须存在，禁止重复与 stale 条目。`--diff --base <ref>` 比较 base 与 worktree 的 `tools/coverage-browser-floors.json`，输出 added/raised/lowered/removed：上调允许；下调既有 floor 或新增低于 100 的 floor 必须有同值 debt；删除仍存在的源文件的 floor 变红。
 - `tools/check-invariants.mjs` 在 project rules 中调用 `coverageFloorDebtProblems(root)`，debt 违规让 `npm run check` 变红；新工具由该 import 与 `tests/guards/coverage-floors.test.mjs` 认领。`tools/workflow.json` 的 `coverage-policy` surface 至今未登记 `tools/coverage-browser-floor-debt.json` 与 `tools/coverage-floors.mjs`（E5 没有补），静态检查只由 project rules 承载。
 - 既有低于 100 的 floor 不追溯补债；只有下一次修改该文件 floor 时才进入规则。
@@ -24,7 +24,7 @@ V0.3 的 `INV-PERF-1` 把 overview/inbox 的 p95 目标定在 1000/1500 ms，而
 
 **保留 100–300× 目标。** 否决：目标对基线没有机械约束，L12 的近 1 秒响应可以再次通过；V0.4 §4.7 要求 `targetMs ≤ baselineMs × 3`。
 
-**在 `scripts/evidence/budget.mjs` 里单独实现 3× 检查。** 否决：目录已经拥有 target 数字，evidence 行也按目录校验；第二个家会漂移。
+**在 `scripts/lanes/budget.mjs` 里单独实现 3× 检查。** 否决：目录已经拥有 target 数字，evidence 行也按目录校验；第二个家会漂移。
 
 **只靠 reviewer 判断 floor 下调。** 否决：PR #81/#86 证明文字规则没有执行成可审计事实；结构化 debt（kind、scope、reason、exitWhen）才能让下一个 agent 判断该补测试、删代码还是等待宿主能力。
 

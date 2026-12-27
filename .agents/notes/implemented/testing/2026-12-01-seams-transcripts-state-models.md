@@ -21,7 +21,7 @@ V4 只补接缝、transcript 与状态模型三个通道及其证据管道；不
 
 `tools/invariant-rules.mjs` 的 `LANES` 增加 `transcript`；`CONTROL_KINDS` 用 `mutation` 取代 V3 的 `unit-mutation`，并把 8 条既有检查一次迁完，不留两套 kind。负控 kind 与 lane 的对应是：`unit`、`seam` → `mutation`；`keyless-e2e`、`browser`、`live`、`transcript` → `fault`；`budget` → `budget-fixture`。
 
-`tools/invariant-checks.mjs` 校验：`seam` 的 passing 检查必须有 `mutation` 控制；`transcript:` 引用必须解析到 `tests/acceptance/transcripts/suites.mjs` 的静态注册表，suite/claim 恰好出现一次；`fault` 按 lane 使用自己的注册表（E2E 用 `tests/e2e/support/faults.mjs`，transcript 用 `tests/acceptance/transcripts/faults.mjs`），`expectedFailure` 必须与 fault 的 claim 键一致。
+`tools/invariant-checks.mjs` 校验：`seam` 的 passing 检查必须有 `mutation` 控制；`transcript:` 引用必须解析到 `tests/acceptance/transcripts/suites.mjs` 的静态注册表，suite/claim 恰好出现一次；`fault` 按 lane 使用自己的注册表（E2E 用 `scripts/lib/faults.mjs`，transcript 用 `tests/acceptance/transcripts/faults.mjs`），`expectedFailure` 必须与 fault 的 claim 键一致。
 
 ### 2. 接缝检查（H1/L3）
 
@@ -36,7 +36,7 @@ V4 只补接缝、transcript 与状态模型三个通道及其证据管道；不
 
 `tests/acceptance/transcripts/suites.mjs` 静态声明 suite 与 claim（`presets#role-tool-isolation`、`presets#master-no-unsolicited-followup`），供契约层校验引用。`tests/acceptance/transcripts/snapshot.mjs` 拥有快照格式、归一化、漂移比较与结构守卫，`npm run check` 通过它校验结构，不启动宿主。
 
-`scripts/evidence/transcripts.mjs` 复用 `scripts/evidence/dsh-host-session.mjs` 与 E2E 的脚本模型端点，为 `cowork-master`、`cowork-topic`、`cowork-reviewer` 各建一个真实会话，捕获 system prompt（归一化后哈希与长度）、可见工具名、每个工具 schema 的 SHA-256 和角色：
+`scripts/lanes/transcripts.mjs` 复用 `scripts/lib/dsh-host-session.mjs` 与 E2E 的脚本模型端点，为 `cowork-master`、`cowork-topic`、`cowork-reviewer` 各建一个真实会话，捕获 system prompt（归一化后哈希与长度）、可见工具名、每个工具 schema 的 SHA-256 和角色：
 
 - `--check` 与 `tests/acceptance/transcripts/snapshots.json` 比较，漂移即非零退出；
 - `--record --decision <path> --reason <text>` 只在显式接受漂移时更新快照，并写入决策路径、理由与时间；没有决策记录或理由时拒绝；

@@ -717,7 +717,7 @@
     "src/client/work-item/viewers/markdown-view.tsx:complexity",
     "src/panel/artifact-contract.ts:hidden coupling",
     "tests/guards/review-gate.test.mjs:hidden coupling",
-    "scripts/orchestration/apply-profile.mjs:high impact",
+    ".agents/skills/dispatcher-sessions/scripts/apply-profile.mjs:high impact",
     "src/client/work-item/styles.ts:hidden coupling",
     "src/client/work-item/comment-composer.tsx:complexity",
     "tests/guards/gates-cli.test.mjs:hidden coupling",

@@ -43,7 +43,7 @@ V0.6 计划 §1 的四问决定一项 R 工作是否在 V0.6 落地：修的是�
 
 ## Invariant impact
 
-只改 `owner` 的写法与写入。涉及的不变量：`INV-ROUTE-1`、`INV-ROUTE-2`、`INV-FLOW-1`、`INV-FLOW-2`、`INV-FLOW-3`、`INV-STATE-1`、`INV-UI-1`、`INV-UI-2`、`INV-COMM-1`、`INV-COMM-2`、`INV-COST-1`、`INV-PERF-1`、`INV-NOISE-1`、`INV-SAFE-1`。`tests/acceptance/invariants.json` 的 14 条不变量按计划 §4.2 的归属表改写 `owner`；22 条复现的 `owner` 改为使该复现消失的步骤，描述里的退出条件同步改写。`sources`、`checks`（含检查描述）不动；因提案移动而失效的 `decisions` 路径指向 `rejected/`。
+只改 `owner` 的写法与写入。涉及的不变量：`INV-ROUTE-1`、`INV-ROUTE-2`、`INV-FLOW-1`、`INV-FLOW-2`、`INV-FLOW-3`、`INV-STATE-1`、`INV-UI-1`、`INV-UI-2`、`INV-COMM-1`、`INV-COMM-2`、`INV-COST-1`、`INV-PERF-1`、`INV-NOISE-1`、`INV-SAFE-1`。`tests/acceptance/invariants.json` 的 14 条不变量按计划 §4.2 的归属表改写 `owner`；22 条复现的 `owner` 改为使该复现消失的步骤，描述里的退出条件同步改写。`sources`、`checks`（含检查描述）不动；因提案退役而失效的 `decisions` 路径改指本记录。
 
 状态不重算：`holds` 1、`violated` 11、`unverified` 2 保持不变，没有不变量因本记录转为 `holds`。`npm run invariant-delta -- --base origin/main` 只应出现 owner 与 decisions 的变化。
 
@@ -57,7 +57,7 @@ V0.6 计划 §1 的四问决定一项 R 工作是否在 V0.6 落地：修的是�
 
 **在 `invariants.json` 里保留 R 步骤的 `nextAction` 措辞。** 否决：`nextAction` 与复现描述一样是退出条件，留着 `R8 落地…` 会让读者以为 R8 还会执行；检查块里的历史措辞留给 T3–T6 各自改写，本步不动检查。
 
-**把 R2、R7、R10、R11 的提案留在 `proposed/` 并标「并入 V0.7」。** 否决：`proposed/` 表示可执行、待评审；并入 V0.7 的要求已经写进 L 步骤，保留提案会让它看起来仍待执行。按 notes README 移入 `rejected/`，`## Why rejected` 指向承接的 L 步骤。
+**把 R2、R7、R10、R11 的提案留在 `proposed/` 并标「并入 V0.7」。** 否决：`proposed/` 表示可执行、待评审；并入 V0.7 的要求已经写进 L 步骤，保留提案会让它看起来仍待执行。当时按旧规则移入 `rejected/`；这些记录随后按 [2026-12-25 记录生命周期与技能规则](2026-12-25-record-lifecycle-and-skill-rules.md) 在裁决记录写清去向后删除。
 
 ## Consequences
 
@@ -72,4 +72,4 @@ V0.6 计划 §1 的四问决定一项 R 工作是否在 V0.6 落地：修的是�
 - [T1] `npm run check` 在 14 条不变量与 22 条复现的 owner 全部改写后仍然通过，`decisions` 没有指向已移动的 `proposed/` 文件 — `tools/verify-invariants.mjs` — `decisions`
 - [T2] 合成反例证明 `R5` 被拒绝、`v0.6/T2` 被接受、`v0.7/L99` 因 PLAN.md 里没有该步骤而变红、`v0.9/T1` 因缺 PLAN.md 而变红 — `npm run check:self-test` — `tests`
 - [T3] `npm run invariant-delta -- --base origin/main` 没有 holds 回退或证据丢失，只有 owner 与 decisions 变化 — `tests`
-- [T4] `proposed/` 不再有 R1、R2、R3、R4、R7、R10、R11 的提案；`rejected/` 下新增 7 份且都带非空 `## Why rejected` — `npm run check` — `plan-docs`
+- [T4] `proposed/` 不再有 R1、R2、R3、R4、R7、R10、R11 的提案；它们去向记在本记录，原 `rejected/` 记录已按新规则删除 — `npm run check` — `plan-docs`

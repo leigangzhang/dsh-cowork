@@ -3,7 +3,7 @@
 - 日期：2026-12-09；2026-12-10 追加 M4、M5、M3c 的状态（§8）与派单卡；2026-12-11 加 §9（迁回会失效的变异投入），按它修订 M3c、M3b、X2 卡；2026-12-12 追加 M6、M7 的起点（§10）与派单卡
 - 读者：执行 V0.6 的调度会话；派单时把对应的派单卡复制进阶段任务
 - 计划：[PLAN-V0.6](../PLAN.md) 拥有范围、步骤、验收与决定点；本文件只给开工时的状态快照、派单顺序与每步的派单卡，不复述计划里的规则
-- 派单格式：[阶段模板](../../../../.agents/orchestration/stages/TEMPLATE.md)；回报格式：[调度会话提示词第八节](../../../../.agents/orchestration/dispatcher.md)
+- 派单格式：[阶段模板](../../../../.agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md)；回报格式：[调度会话提示词第八节](../../../../.agents/skills/dispatcher-sessions/assets/dispatcher.md)
 
 ## 1. 开工时的状态
 
