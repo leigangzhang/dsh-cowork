@@ -144,7 +144,9 @@ test('node version guard, text sanitization, and fold rules', () => {
     ' a\\u0000b\\u000a\\u0009c ',
   )
   assert.equal(foldPath('CAF\u00c9'), foldPath('cafe\u0301'))
-  assert.equal(foldPath('Stra\u00dfe'), foldPath('STRASSE'))
+  assert.equal(foldPath('CAF\u00c9'), 'caf\u00e9')
+  assert.equal(foldPath('Stra\u00dfe'), 'strasse')
+  assert.equal(foldPath('\u017f'), 's')
   assert.equal(FOLD_RULE_VERSION, 1)
   assert.equal(CONFLICT_RULE_VERSION, 1)
   assert.equal(CLOCK_ROLLBACK_TOLERANCE_MS, 60_000)
