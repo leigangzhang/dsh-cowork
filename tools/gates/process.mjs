@@ -225,6 +225,8 @@ export function startGate(ctx, gate, beforeSpawn = () => {}) {
   }
   entry.settled = new Promise((resolveExit) => { entry.resolveSettled = resolveExit })
   if (Number.isSafeInteger(child.pid) && child.pid > 0) {
+    // The tiny spawn-to-registration window is accepted: the holder only knows
+    // this group once the registration line arrives in the same tick.
     ctx.lock.registerTarget?.({ kind: 'group', id: child.pid })
     ctx.processTree?.registerGate(gate.id, child.pid)
   }
