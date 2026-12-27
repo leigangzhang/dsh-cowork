@@ -345,6 +345,7 @@ test('filesystem kinds, symlink prefixes, conflicts, and change coverage', (t) =
     { kind: 'file', pathKey: 'a' },
     { kind: 'file', pathKey: 'a', display: 1 },
     { kind: 'other', pathKey: 'a', display: 'a' },
+    { kind: 'file', pathKey: 'a', display: '/' },
     { kind: 'file', display: 'a' },
   ]) {
     assertCode(() => pathCoveredByLease(badLease, 'a'), 'invalid_path')
