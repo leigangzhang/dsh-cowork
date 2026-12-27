@@ -480,6 +480,8 @@ const GATE_DECLARATIONS = [
     base: 'none',
     timeoutMs: 90_000,
     needs: ['build'],
+    // Runs alone: in parallel with test-unit or test-e2e it competes for host resources.
+    exclusive: true,
     reach: ['ui'],
     inputs: [
       'src/client/**', 'tests/visual/**',
