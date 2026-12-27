@@ -20,6 +20,7 @@ Files in `tools/` called, imported, or read by repository checks, gates, evidenc
 | [e2e-coverage.mjs](e2e-coverage.mjs) | Versioned E2E catalog checker. | [check-invariants.mjs](check-invariants.mjs) |
 | [check-evidence-marker.mjs](check-evidence-marker.mjs) | Evidence-marker check for closeout records. | `tests/guards/marker-check.test.mjs` |
 | [m12-migration-drill.mjs](m12-migration-drill.mjs) | v1-to-v2 migration and rollback drill. | `node tools/m12-migration-drill.mjs`; its guard test |
+| [path-lease/paths.mjs](path-lease/paths.mjs) | Path helpers. | CLI |
 
 ## Invariant contract and verification
 
@@ -52,7 +53,7 @@ Files in `tools/` called, imported, or read by repository checks, gates, evidenc
 
 | File | Responsibility | Called by |
 |---|---|---|
-| [gates/cli.mjs](gates/cli.mjs) | `npm run gates` entry: parse, run, report. | `npm run gates`, `npm run evidence:record`; [scheduler.mjs](gates/scheduler.mjs) |
+| [gates/cli.mjs](gates/cli.mjs) | Gates entry. | CLI |
 | [gates/graph.mjs](gates/graph.mjs) | Gate declarations, host roles, resource caps. | gate, CI, and evidence scripts |
 | [gates/selection.mjs](gates/selection.mjs) | Affected-scope and gate selection. | scheduler, CLI, guards |
 | [gates/run-loop.mjs](gates/run-loop.mjs) | Scheduler state machine loop and completion. | scheduler, guards |
