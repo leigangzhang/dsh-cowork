@@ -9,22 +9,22 @@ export const FOLD_RULE_VERSION = 1
 export const CONFLICT_RULE_VERSION = 1
 
 /** Minimum lease TTL in minutes. */
-export const MIN_TTL_MINUTES = 5
+const MIN_TTL_MINUTES = 5
 
 /** Default lease TTL in minutes. */
-export const DEFAULT_TTL_MINUTES = 720
+const DEFAULT_TTL_MINUTES = 720
 
 /** Maximum lease TTL in minutes. */
-export const MAX_TTL_MINUTES = 10_080
+const MAX_TTL_MINUTES = 10_080
 
 /** Maximum tolerated clock rollback before writes are rejected. */
 export const CLOCK_ROLLBACK_TOLERANCE_MS = 60_000
 
 /** Pattern accepted for a plan key. */
-export const PLAN_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/u
+const PLAN_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/u
 
 /** Pattern accepted for an issue identifier. */
-export const ISSUE_PATTERN = /^DSHC-[1-9]\d*$/u
+const ISSUE_PATTERN = /^DSHC-[1-9]\d*$/u
 
 const CONTROL_CHARACTER = /\p{Cc}/u
 const GLOB_CHARACTER = /[*?[\]{}!]/u
@@ -96,10 +96,52 @@ function gitResult(cwd, args) {
 }
 
 function gitFailureDetail(result) {
-  const stderr = typeof result.stderr === 'string' ? result.stderr.trim() : ''
+  const stderr =
+    typeof result.stderr === 'string'
+      ? result.stderr.trim()
+      : Buffer.isBuffer(result.stderr)
+        ? result.stderr.toString('utf8').trim()
+        : ''
   const spawnMessage =
     result.error instanceof Error ? result.error.message : ''
   return sanitizeText(stderr || spawnMessage || '无输出')
+}
+
+function gitBytes(cwd, args) {
+  return spawnSync('git', ['-C', cwd, ...args], {
+    maxBuffer: GIT_MAX_BUFFER,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+}
+
+function decodeGitPathBytes(buffer, label, root) {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buffer)
+  } catch {
+    throw new PathLeaseError(
+      'invalid_path_encoding',
+      `${label}包含无法按 UTF-8 解码的路径；已拒绝继续`,
+      { cwd: sanitizeText(root) },
+      2,
+    )
+  }
+}
+
+function requireGitPathOutput(root, args, label) {
+  const result = gitBytes(root, args)
+  const failed =
+    result.error !== undefined ||
+    result.status !== 0 ||
+    !Buffer.isBuffer(result.stdout)
+  if (failed) {
+    throw new PathLeaseError(
+      'git_failed',
+      `${label}失败（${gitFailureDetail(result)}）；已拒绝继续`,
+      { cwd: sanitizeText(root) },
+      2,
+    )
+  }
+  return decodeGitPathBytes(result.stdout, `${label}输出`, root)
 }
 
 function gitOrRootError(cwd, args) {
@@ -289,7 +331,7 @@ function parseEntry(entry) {
     pathKey: foldPath(body),
     display: `${normalized}${directory ? '/' : ''}`,
     kind: directory ? 'dir' : 'file',
-    literalPath: normalized,
+    literalPath: body,
   }
 }
 
@@ -368,15 +410,25 @@ function walkForSymlink(root, directory, found) {
   }
 }
 
-function trackedSymlinksUnder(root, directory) {
-  const output = requireRepositoryOutput(
-    root,
-    ['--literal-pathspecs', 'ls-files', '-s', '-z', '--', directory],
-    `无法列出目录 ${sanitizeText(directory)} 的已跟踪文件`,
+function pathKeyWithinDirectory(pathKey, directoryKey) {
+  return (
+    pathKey === directoryKey || pathKey.startsWith(`${directoryKey}/`)
   )
+}
+
+function trackedSymlinksUnder(root, literalPath) {
+  const output = requireGitPathOutput(
+    root,
+    ['ls-files', '-s', '-z'],
+    '列出已跟踪文件',
+  )
+  const directoryKey = foldPath(literalPath)
   return splitNul(output)
     .filter((line) => line.startsWith('120000 '))
     .map((line) => line.slice(line.indexOf('\t') + 1))
+    .filter((path) =>
+      pathKeyWithinDirectory(foldPath(path), directoryKey),
+    )
 }
 
 function checkDirectorySymlinks(root, literalPath) {
@@ -489,23 +541,52 @@ export function pathsConflict(leftPaths, rightPaths) {
   return false
 }
 
+function coverageKey(leasePath) {
+  return String(leasePath.literalPath ?? leasePath.pathKey).normalize('NFC')
+}
+
 /** True when one lease path covers a changed path for one-way check coverage. */
-export function pathCoveredByLease(leasePath, changedKey) {
-  if (leasePath.kind === 'file') return leasePath.pathKey === changedKey
+export function pathCoveredByLease(leasePath, changedPath) {
+  const changedKey = posix.normalize(changedPath).normalize('NFC')
+  const leaseKey = coverageKey(leasePath)
+  if (leasePath.kind === 'file') return leaseKey === changedKey
   return (
-    changedKey === leasePath.pathKey ||
-    changedKey.startsWith(`${leasePath.pathKey}/`)
+    changedKey === leaseKey || changedKey.startsWith(`${leaseKey}/`)
   )
+}
+
+/** Return uncovered changes annotated with spelling mismatch or outside lease. */
+export function uncoveredChangeDetails(leasePaths, changedPaths) {
+  const details = []
+  for (const path of changedPaths) {
+    const normalized = posix.normalize(path).normalize('NFC')
+    if (
+      leasePaths.some((leasePath) =>
+        pathCoveredByLease(leasePath, normalized),
+      )
+    ) {
+      continue
+    }
+    const folded = foldPath(normalized)
+    const foldedCovered = leasePaths.some((leasePath) =>
+      pathCoveredByLease(
+        { kind: leasePath.kind, pathKey: leasePath.pathKey },
+        folded,
+      ),
+    )
+    details.push({
+      path,
+      reason: foldedCovered ? 'spelling_mismatch' : 'outside',
+    })
+  }
+  return details
 }
 
 /** Return changed paths not covered by any lease path. */
 export function uncoveredChanges(leasePaths, changedPaths) {
-  return changedPaths.filter((path) => {
-    const key = foldPath(posix.normalize(path))
-    return !leasePaths.some((leasePath) => {
-      return pathCoveredByLease(leasePath, key)
-    })
-  })
+  return uncoveredChangeDetails(leasePaths, changedPaths).map(
+    (entry) => entry.path,
+  )
 }
 
 function parseRawDiffModes(raw) {
@@ -520,7 +601,7 @@ function parseRawDiffModes(raw) {
       path !== undefined &&
       (fields[0] === '120000' || fields[1] === '120000')
     ) {
-      symlinks.push(path.normalize('NFC'))
+      symlinks.push(path)
     }
     if (path !== undefined) index += 1
   }
@@ -532,13 +613,13 @@ function parseTreeModes(text) {
   for (const entry of splitNul(text)) {
     const tab = entry.indexOf('\t')
     if (tab < 0) continue
-    modes.set(entry.slice(tab + 1).normalize('NFC'), entry.slice(0, 6))
+    modes.set(entry.slice(tab + 1), entry.slice(0, 6))
   }
   return modes
 }
 
-function readGitChanges(root, base) {
-  const diff = gitResult(root, [
+function readDiffNameOnly(root, base) {
+  const diff = gitBytes(root, [
     'diff',
     '--name-only',
     '-z',
@@ -548,7 +629,7 @@ function readGitChanges(root, base) {
   const diffFailed =
     diff.error !== undefined ||
     diff.status !== 0 ||
-    typeof diff.stdout !== 'string'
+    !Buffer.isBuffer(diff.stdout)
   if (diffFailed) {
     throw new PathLeaseError(
       'invalid_base',
@@ -557,18 +638,23 @@ function readGitChanges(root, base) {
       2,
     )
   }
-  const changed = splitNul(diff.stdout).map((entry) => entry.normalize('NFC'))
-  const raw = requireRepositoryOutput(
+  return decodeGitPathBytes(diff.stdout, '比较 base 的变更', root)
+}
+
+function readGitChanges(root, base) {
+  const diff = readDiffNameOnly(root, base)
+  const changed = splitNul(diff)
+  const raw = requireGitPathOutput(
     root,
     ['diff', '--raw', '-z', '--no-renames', `${base}...HEAD`],
     '读取 git 变更（diff --raw）',
   )
-  const tree = requireRepositoryOutput(
+  const tree = requireGitPathOutput(
     root,
     ['ls-tree', '-r', '-z', 'HEAD'],
     '读取 HEAD 目录树',
   )
-  const status = requireRepositoryOutput(
+  const status = requireGitPathOutput(
     root,
     [
       'status',
@@ -580,7 +666,7 @@ function readGitChanges(root, base) {
     '读取工作区状态',
   )
   const uncommittedChanges = splitNul(status)
-    .map((entry) => entry.slice(3).normalize('NFC'))
+    .map((entry) => entry.slice(3))
     .filter((entry) => entry !== '')
   return {
     changed,
@@ -595,36 +681,70 @@ export function readChangesForCheck(root, base) {
   return readGitChanges(root, base)
 }
 
+function leaseLiteralPath(leasePath) {
+  return leasePath.literalPath ?? leasePath.display.replace(/\/$/u, '')
+}
+
 function changedSymlinkFindings(root, changes) {
   const findings = new Set(changes.changedSymlinks)
   for (const path of changes.changed) {
-    if (changes.treeModes.get(path) === '120000') findings.add(path)
+    const key = foldPath(path)
+    for (const [treePath, mode] of changes.treeModes) {
+      if (mode === '120000' && foldPath(treePath) === key) {
+        findings.add(treePath)
+      }
+    }
     const prefix = detectSymlinkPrefix(root, path)
     if (prefix !== null) findings.add(prefix)
   }
   return findings
 }
 
-function leaseDirectorySymlinks(root, leasePath, changes) {
+function treeSymlinkFindings(leasePath, changes) {
+  const leaseKey =
+    leasePath.pathKey ?? foldPath(leaseLiteralPath(leasePath))
   const findings = []
-  const literalPath =
-    leasePath.literalPath ?? leasePath.display.replace(/\/$/u, '')
-  const prefix = `${literalPath}/`
   for (const [path, mode] of changes.treeModes) {
-    if (mode === '120000' && path.startsWith(prefix)) findings.push(path)
+    if (mode !== '120000') continue
+    const pathKey = foldPath(path)
+    const matches =
+      leasePath.kind === 'dir'
+        ? pathKeyWithinDirectory(pathKey, leaseKey)
+        : pathKey === leaseKey
+    if (matches) findings.push(path)
   }
-  const local = []
-  if (lstatOrNull(join(root, literalPath))?.isDirectory()) {
-    walkForSymlink(root, literalPath, local)
+  return findings
+}
+
+function leaseDirectorySymlinks(root, leasePath, changes) {
+  const findings = treeSymlinkFindings(leasePath, changes)
+  const literalPath = leaseLiteralPath(leasePath)
+  const symlinkPrefix = detectSymlinkPrefix(root, literalPath)
+  if (symlinkPrefix !== null) findings.push(symlinkPrefix)
+  if (symlinkPrefix === null) {
+    const local = []
+    if (lstatOrNull(join(root, literalPath))?.isDirectory()) {
+      walkForSymlink(root, literalPath, local)
+    }
+    findings.push(...local)
   }
-  findings.push(...local)
   return findings
 }
 
 function symlinkFindingsForChanges(root, leasePaths, changes) {
   const findings = changedSymlinkFindings(root, changes)
   for (const leasePath of leasePaths) {
-    if (leasePath.kind !== 'dir') continue
+    if (leasePath.kind !== 'dir') {
+      const prefix = detectSymlinkPrefix(
+        root,
+        leaseLiteralPath(leasePath),
+      )
+      if (prefix !== null) findings.add(prefix)
+      for (const path of treeSymlinkFindings(leasePath, changes)) {
+        findings.add(path)
+      }
+      continue
+    }
     for (const path of leaseDirectorySymlinks(
       root,
       leasePath,
