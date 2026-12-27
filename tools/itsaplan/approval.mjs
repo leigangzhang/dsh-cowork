@@ -2,9 +2,11 @@
  * Evaluate Task approval from an ItsaPlan issue activity feed.
  *
  * Only a configured approver account's comments count. The comment body's trimmed
- * first line is exactly 批准 or 撤回批准; an edited comment takes its editedAt as
- * the effective time. A change to the plan-task block, title, dependencies, or
- * sensitivity after approval invalidates the approval.
+ * first line is exactly 批准, 批准 <12 位指纹>, or 撤回批准; an edited comment takes
+ * its editedAt as the effective time. A change to the plan-task block, title,
+ * dependencies, or sensitivity after approval invalidates the approval. A
+ * fingerprinted approval verifies the current content instead of requiring the
+ * activity history to match.
  *
  * Not every issue edit is logged by ItsaPlan (attachment embed removal, git issue
  * sync description rewrites, cascading link deletes, comment deletion). The
@@ -13,12 +15,15 @@
  * approval returns "无法确认，需要重新批准" instead of treating the issue as
  * unchanged.
  */
-import { canonicalJson } from '../plan/snapshot.mjs'
+import { createHash } from 'node:crypto'
+import { canonicalJson, compareCodePoints } from '../plan/snapshot.mjs'
 import { parsePlanTaskBlock } from './plan-task.mjs'
 
 export const APPROVE_LINE = '批准'
 export const WITHDRAW_LINE = '撤回批准'
 export const UNCONFIRMED_REASON = '无法确认，需要重新批准'
+const FINGERPRINT_LENGTH = 12
+const FINGERPRINT_APPROVE = /^批准 ([0-9a-f]{12})$/u
 const UNKNOWN_BLOCK = Symbol('unknown block')
 const BLOCK_LABEL = 'plan-task 块'
 
@@ -85,9 +90,11 @@ function actionOfComment(item, approverId) {
   const trimmed = item.body.trim()
   if (trimmed === '') return null
   const firstLine = trimmed.split(/\r?\n|\r/u)[0]
-  if (firstLine === APPROVE_LINE) return 'approve'
-  if (firstLine === WITHDRAW_LINE) return 'withdraw'
-  return null
+  if (firstLine === APPROVE_LINE) return { action: 'approve', kind: 'plain', fingerprint: null }
+  if (firstLine === WITHDRAW_LINE) return { action: 'withdraw', kind: null, fingerprint: null }
+  const matched = FINGERPRINT_APPROVE.exec(firstLine)
+  if (matched === null) return null
+  return { action: 'approve', kind: 'fingerprint', fingerprint: matched[1] }
 }
 
 function textSideValue(side) {
@@ -188,14 +195,20 @@ function applyLink(state, item) {
   return null
 }
 
+function sensitivityValue(to) {
+  if (!isPlainObject(to) || !Object.hasOwn(to, 'id')) return { problem: '无法读取 sensitivity 改动记录' }
+  const value = idKey(to.id)
+  if (value === null) return { problem: '无法读取 sensitivity 改动记录' }
+  return { value }
+}
+
 function sensitivityEvent(item) {
   const payload = payloadOf(item)
   const subject = payload?.subject
   if (!isPlainObject(subject) || !Object.hasOwn(subject, 'id')) return { problem: '无法识别字段改动记录' }
   if (subject.id !== item.sensitivityFieldId) return { ignored: true }
-  const to = payload?.to
-  if (!isPlainObject(to) || !Object.hasOwn(to, 'id')) return { problem: '无法读取 sensitivity 改动记录' }
-  return { value: idKey(to.id) }
+  if (!Object.hasOwn(payload, 'to') || payload.to === undefined) return { value: null }
+  return sensitivityValue(payload.to)
 }
 
 function applyField(state, item, mapping) {
@@ -228,15 +241,18 @@ function applyActivity(state, item, mapping) {
 }
 
 function latestApproval(sorted, approverId) {
-  let approvalIndex = -1
-  let approvalAction = null
+  let latest = { approvalIndex: -1, approvalAction: null, approvalKind: null, approvalFingerprint: null }
   for (let index = 0; index < sorted.length; index += 1) {
-    const action = actionOfComment(sorted[index].item, approverId)
-    if (action === null) continue
-    approvalIndex = index
-    approvalAction = action
+    const parsed = actionOfComment(sorted[index].item, approverId)
+    if (parsed === null) continue
+    latest = {
+      approvalIndex: index,
+      approvalAction: parsed.action,
+      approvalKind: parsed.kind,
+      approvalFingerprint: parsed.fingerprint,
+    }
   }
-  return { approvalIndex, approvalAction }
+  return latest
 }
 
 function replayRecords(sorted, approvalIndex, mapping) {
@@ -289,6 +305,29 @@ function currentState(issue, mapping) {
   }
 }
 
+function stateFingerprint(state) {
+  const payload = {
+    block: state.block,
+    title: state.title,
+    dependencies: [...state.dependencies].sort(compareCodePoints),
+    sensitivity: state.sensitivity,
+  }
+  return createHash('sha256').update(canonicalJson(payload)).digest('hex').slice(0, FINGERPRINT_LENGTH)
+}
+
+/**
+ * Compute the 12-character approval fingerprint of an issue's current content.
+ *
+ * @param {object} issue Current issue detail.
+ * @param {object} mapping Validated ItsaPlan mapping.
+ * @returns {string | null} Fingerprint, or null when the current state is unreadable.
+ */
+export function approvalFingerprint(issue, mapping) {
+  const current = currentState(issue, mapping)
+  if (current.problem !== undefined) return null
+  return stateFingerprint(current)
+}
+
 function sameIds(left, right) {
   if (left.size !== right.size) return false
   for (const value of left) if (!right.has(value)) return false
@@ -304,14 +343,20 @@ function stateDifferences(state, current) {
   return differences
 }
 
-function approvalRecord(kind, entry, approverId) {
-  const note = `ItsaPlan 评论 #${String(entry.item.id ?? '?')}`
-  if (kind === 'approve') return { decision: 'approved', by: approverId, at: entry.at, note }
-  return { decision: 'rejected', by: approverId, at: entry.at, note: `${note}：${WITHDRAW_LINE}` }
+function approvalRecord(action, entry, approverId) {
+  const base = `ItsaPlan 评论 #${String(entry.item.id ?? '?')}`
+  if (action.action === 'withdraw') {
+    return { decision: 'rejected', by: approverId, at: entry.at, note: `${base}：${WITHDRAW_LINE}` }
+  }
+  if (action.kind === 'fingerprint') {
+    return { decision: 'approved', by: approverId, at: entry.at, note: `${base}：指纹批准 ${action.fingerprint}` }
+  }
+  return { decision: 'approved', by: approverId, at: entry.at, note: `${base}：普通批准` }
 }
 
-function unconfirmed(detail, issues = []) {
-  const message = `${UNCONFIRMED_REASON}：${detail}`
+function unconfirmed(detail, issues = [], fingerprint = null) {
+  const hint = fingerprint === null ? '' : `\n请用评论第一行重新批准：\n批准 ${fingerprint}`
+  const message = `${UNCONFIRMED_REASON}：${detail}${hint}`
   return {
     ok: true,
     status: 'unconfirmed',
@@ -333,20 +378,27 @@ function approvalInput(mapping, records, options) {
       },
     }
   }
+  const current = currentState(options.issue, mapping)
+  const fingerprint = current.problem === undefined ? stateFingerprint(current) : null
   if (options.complete === false) {
-    return { result: unconfirmed('活动记录不完整', [issue('incomplete_feed', '活动记录不完整')]) }
+    return { result: unconfirmed('活动记录不完整', [issue('incomplete_feed', '活动记录不完整')], fingerprint) }
   }
   const approverId = mapping.approverUserId
   if (typeof approverId !== 'string' || approverId.trim() === '') {
-    return { result: unconfirmed('mapping 未配置 approverUserId') }
+    return { result: unconfirmed('mapping 未配置 approverUserId', [], fingerprint) }
   }
   const ordered = orderedRecords(records)
   if (!ordered.ok) {
-    return { result: unconfirmed('活动记录缺少有效时间', [issue('invalid_record_time', '活动记录缺少有效时间')]) }
+    return {
+      result: unconfirmed(
+        '活动记录缺少有效时间',
+        [issue('invalid_record_time', '活动记录缺少有效时间')],
+        fingerprint,
+      ),
+    }
   }
-  const current = currentState(options.issue, mapping)
   if (current.problem !== undefined) return { result: unconfirmed(current.problem) }
-  return { approverId, sorted: ordered.records, current }
+  return { approverId, sorted: ordered.records, current, fingerprint }
 }
 
 function invalidatedApproval(state) {
@@ -360,26 +412,53 @@ function invalidatedApproval(state) {
   }
 }
 
-function settledResult(approvalIndex, approvalAction, winner, approverId) {
-  if (approvalIndex === -1) {
-    return {
-      ok: true,
-      status: 'none',
-      approval: null,
-      reason: '没有批准人发出的有效批准或撤回批准评论',
-      issues: [],
-    }
+function noneResult() {
+  return {
+    ok: true,
+    status: 'none',
+    approval: null,
+    reason: '没有批准人发出的有效批准或撤回批准评论',
+    issues: [],
   }
-  if (approvalAction === 'withdraw') {
-    return {
-      ok: true,
-      status: 'withdrawn',
-      approval: approvalRecord('withdraw', winner, approverId),
-      reason: '批准已撤回',
-      issues: [],
-    }
+}
+
+function withdrawnResult(winner, approverId) {
+  return {
+    ok: true,
+    status: 'withdrawn',
+    approval: approvalRecord({ action: 'withdraw', kind: null, fingerprint: null }, winner, approverId),
+    reason: '批准已撤回',
+    issues: [],
   }
-  return null
+}
+
+function hasCommentDeletedAfter(sorted, approvalIndex) {
+  if (approvalIndex === -1) return false
+  for (let index = approvalIndex + 1; index < sorted.length; index += 1) {
+    if (sorted[index].item.action === 'comment_deleted') return true
+  }
+  return false
+}
+
+function approvedResult(action, winner, approverId) {
+  return {
+    ok: true,
+    status: 'approved',
+    approval: approvalRecord(action, winner, approverId),
+    reason: null,
+    issues: [],
+  }
+}
+
+function fingerprintInvalidated(action, currentFingerprint) {
+  const reason = `批准指纹 ${action.fingerprint} 与当前内容指纹 ${currentFingerprint} 不一致，内容已变，需要重新批准`
+  return {
+    ok: true,
+    status: 'invalidated',
+    approval: null,
+    reason,
+    issues: [issue('approval_invalidated', reason)],
+  }
 }
 
 /**
@@ -390,27 +469,63 @@ function settledResult(approvalIndex, approvalAction, winner, approverId) {
  *   Mapping, the issue's current detail (description, title, links, fields), and
  *   whether the feed covers the whole history (false forces unconfirmed).
  * @returns {{ ok: boolean, status: string, approval: object | null, reason: string | null, issues: object[] }}
+ *   `status` is `approved`, `withdrawn`, `invalidated`, `none`, or `unconfirmed`;
+ *   a fingerprinted approval never matches history and instead compares the
+ *   current content fingerprint. Unconfirmed reasons include a copyable
+ *   `批准 <指纹>` line whenever the current state is readable.
  */
+function evaluatePlainApproval({
+  sorted,
+  approvalIndex,
+  current,
+  mapping,
+  fingerprint,
+  approverId,
+  action,
+}) {
+  const replay = replayRecords(sorted, approvalIndex, mapping)
+  if (replay.problem !== null) {
+    return unconfirmed(replay.problem, [issue('history_problem', replay.problem)], fingerprint)
+  }
+  const differences = stateDifferences(replay.state, current)
+  if (differences.length > 0) {
+    return unconfirmed(
+      `活动记录与当前 issue 不一致：${differences.join('、')}`,
+      [issue('state_mismatch', differences.join('、'))],
+      fingerprint,
+    )
+  }
+  if (approvalIndex === -1) return noneResult()
+  if (replay.state.changes.size > 0) return invalidatedApproval(replay.state)
+  return approvedResult(action, sorted[approvalIndex], approverId)
+}
+
 export function evaluateApproval(records, options = {}) {
   const input = approvalInput(options.mapping, records, options)
   if (input.result !== undefined) return input.result
-  const { approverId, sorted, current } = input
-  const { approvalIndex, approvalAction } = latestApproval(sorted, approverId)
-  const replay = replayRecords(sorted, approvalIndex, options.mapping)
-  if (replay.problem !== null) return unconfirmed(replay.problem)
-  const differences = stateDifferences(replay.state, current)
-  if (differences.length > 0) {
-    return unconfirmed(`活动记录与当前 issue 不一致：${differences.join('、')}`)
+  const { approverId, sorted, current, fingerprint } = input
+  const latest = latestApproval(sorted, approverId)
+  const { approvalIndex, approvalAction, approvalKind, approvalFingerprint: commentFingerprint } = latest
+  if (hasCommentDeletedAfter(sorted, approvalIndex)) {
+    return unconfirmed(
+      '批准后存在评论删除记录，无法确认审批历史',
+      [issue('comment_deleted_after_approval', '批准后存在评论删除记录')],
+      fingerprint,
+    )
   }
-  const winner = approvalIndex === -1 ? null : sorted[approvalIndex]
-  const settled = settledResult(approvalIndex, approvalAction, winner, approverId)
-  if (settled !== null) return settled
-  if (replay.state.changes.size > 0) return invalidatedApproval(replay.state)
-  return {
-    ok: true,
-    status: 'approved',
-    approval: approvalRecord('approve', winner, approverId),
-    reason: null,
-    issues: [],
+  if (approvalAction === 'withdraw') return withdrawnResult(sorted[approvalIndex], approverId)
+  const action = { action: approvalAction, kind: approvalKind, fingerprint: commentFingerprint }
+  if (approvalAction === 'approve' && approvalKind === 'fingerprint') {
+    if (commentFingerprint !== fingerprint) return fingerprintInvalidated(action, fingerprint)
+    return approvedResult(action, sorted[approvalIndex], approverId)
   }
+  return evaluatePlainApproval({
+    sorted,
+    approvalIndex,
+    current,
+    mapping: options.mapping,
+    fingerprint,
+    approverId,
+    action,
+  })
 }

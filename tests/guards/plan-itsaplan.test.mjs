@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { loadMapping, MAPPING_PATH, validateMapping } from '../../tools/itsaplan/mapping.mjs'
 import { parsePlanTaskBlock } from '../../tools/itsaplan/plan-task.mjs'
 import { issueToSnapshotTask } from '../../tools/itsaplan/task.mjs'
-import { evaluateApproval, UNCONFIRMED_REASON } from '../../tools/itsaplan/approval.mjs'
+import { approvalFingerprint, evaluateApproval, UNCONFIRMED_REASON } from '../../tools/itsaplan/approval.mjs'
 import { createFakeItsaPlan } from '../support/fake-itsaplan.mjs'
 const LOADED = loadMapping()
 assert.equal(LOADED.ok, true)
@@ -279,7 +279,7 @@ test('approval: only approver comments with exact first line count', () => {
     decision: 'approved',
     by: 'user-approver',
     at: T(2),
-    note: 'ItsaPlan 评论 #7',
+    note: 'ItsaPlan 评论 #7：普通批准',
   })
 })
 test('approval: editedAt controls effective time and ties sort by id', () => {
@@ -388,6 +388,15 @@ test('approval: changes after approval invalidate with reasons', () => {
   assert.equal(evaluate([created(), approve, changedCreated], {
     issue: approvalIssue({ description: changedBlock }),
   }).status, 'invalidated')
+  const changedCreatedTitle = activity(2, 'created', T(3), {
+    title: { value: 'b' },
+    description: { value: description() },
+  })
+  const titleAfterCreated = evaluate([created(), approve, changedCreatedTitle], {
+    issue: approvalIssue({ title: 'b' }),
+  })
+  assert.equal(titleAfterCreated.status, 'invalidated')
+  assert.ok(titleAfterCreated.reason.includes('标题'))
 })
 test('approval: string issue ids are comparable', () => {
   const records = [
@@ -465,6 +474,145 @@ test('approval: unlogged current-state changes need fresh approval', () => {
     comment(1, '批准', T(1)),
   ], { issue: approvalIssue({ links: [{ kind: 'blocks', direction: 'inward', issue: {} }] }) })
   assert.equal(malformedLink.status, 'unconfirmed')
+})
+test('approval: sensitivity cleared without a to field is null, unreadable to stays unconfirmed', () => {
+  const issueLow = approvalIssue({ fields: [{ fieldId: SENSITIVITY, optionIds: [1] }] })
+  const issueEmpty = approvalIssue({ fields: [{ fieldId: SENSITIVITY, optionIds: [] }] })
+  const cleared = activity(2, 'field', T(2), { subject: { id: SENSITIVITY } })
+  const setAgain = activity(3, 'field', T(3), { subject: { id: SENSITIVITY }, to: { id: 1, value: '低' } })
+  const base = [created(), sensitivityEventRecord(11, T(1), 1)]
+  assert.equal(evaluate([...base, cleared, setAgain, comment(4, '批准', T(4))], { issue: issueLow }).status, 'approved')
+  assert.equal(evaluate([...base, cleared, comment(4, '批准', T(4))], { issue: issueEmpty }).status, 'approved')
+  for (const to of [null, {}, { id: null }, { id: {} }]) {
+    const record = activity(2, 'field', T(2), { subject: { id: SENSITIVITY }, to })
+    const result = evaluate([created(), record, comment(3, '批准', T(3))])
+    assert.equal(result.status, 'unconfirmed', JSON.stringify(to))
+    assert.ok(result.reason.includes('sensitivity'), JSON.stringify(to))
+  }
+})
+test('approval: fingerprint normalizes content and changes with every covered field', () => {
+  const make = (overrides = {}) => approvalIssue({
+    links: [
+      { kind: 'blocks', direction: 'inward', issue: { id: 11 } },
+      { kind: 'blocks', direction: 'inward', issue: { id: 12 } },
+    ],
+    fields: [{ fieldId: SENSITIVITY, optionIds: [1] }],
+    ...overrides,
+  })
+  const fp = approvalFingerprint(make(), MAPPING)
+  assert.match(fp, /^[0-9a-f]{12}$/)
+  const reordered = make({
+    links: [
+      { kind: 'blocks', direction: 'inward', issue: { id: 12 } },
+      { kind: 'relates', direction: 'outward', issue: { id: 99 } },
+      { kind: 'blocks', direction: 'inward', issue: { id: 11 } },
+      { kind: 'blocks', direction: 'outward', issue: { id: 13 } },
+    ],
+    fields: [
+      { fieldId: MAPPING.fields.resources, optionIds: [3] },
+      { fieldId: SENSITIVITY, optionIds: [1] },
+    ],
+  })
+  assert.equal(approvalFingerprint(reordered, MAPPING), fp)
+  const different = [
+    make({ description: description(blockText({ brief: '另一件事' })) }),
+    make({ title: '另一个标题' }),
+    make({ links: [
+      { kind: 'blocks', direction: 'inward', issue: { id: 11 } },
+      { kind: 'blocks', direction: 'inward', issue: { id: 12 } },
+      { kind: 'blocks', direction: 'inward', issue: { id: 13 } },
+    ] }),
+    make({ fields: [{ fieldId: SENSITIVITY, optionIds: [2] }] }),
+  ]
+  for (const issue of different) assert.notEqual(approvalFingerprint(issue, MAPPING), fp)
+  assert.equal(approvalFingerprint(make({ description: undefined }), MAPPING), null)
+})
+test('approval: fingerprinted comment approves matching current content despite history gaps', () => {
+  const fp = approvalFingerprint(approvalIssue(), MAPPING)
+  const blocker = activity(2, 'link_add', T(1), { subject: { value: 'blocked_by' }, to: { value: 'DSHC-2', id: 11 } })
+  const records = [created(), blocker, comment(3, `批准 ${fp}`, T(2))]
+  const approved = evaluate(records)
+  assert.equal(approved.status, 'approved')
+  assert.equal(approved.approval.decision, 'approved')
+  assert.ok(approved.approval.note.includes('指纹批准'))
+  assert.ok(approved.approval.note.includes(fp))
+  const changed = evaluate(records, { issue: approvalIssue({ title: '改过' }) })
+  assert.equal(changed.status, 'invalidated')
+  assert.ok(changed.reason.includes('内容已变'))
+  const multiline = evaluate([created(), comment(4, `批准 ${fp}\n备注`, T(2))])
+  assert.equal(multiline.status, 'approved')
+})
+test('approval: last valid comment and withdrawal apply to both approval forms', () => {
+  const fp = approvalFingerprint(approvalIssue(), MAPPING)
+  const blocker = activity(2, 'link_add', T(1), { subject: { value: 'blocked_by' }, to: { value: 'DSHC-2', id: 11 } })
+  const fpLast = evaluate([
+    created(), blocker,
+    comment(3, '批准', T(1)),
+    comment(4, `批准 ${fp}`, T(2)),
+  ])
+  assert.equal(fpLast.status, 'approved')
+  assert.ok(fpLast.approval.note.includes('指纹批准'))
+  const plainLast = evaluate([
+    created(), blocker,
+    comment(3, `批准 ${fp}`, T(1)),
+    comment(4, '批准', T(2)),
+  ])
+  assert.equal(plainLast.status, 'unconfirmed')
+  assert.ok(plainLast.reason.includes(`批准 ${fp}`))
+  const withdrawn = evaluate([
+    created(),
+    comment(3, `批准 ${fp}`, T(1)),
+    comment(4, '撤回批准', T(2)),
+  ])
+  assert.equal(withdrawn.status, 'withdrawn')
+  const deletedAfter = evaluate([
+    created(),
+    comment(3, `批准 ${fp}`, T(1)),
+    activity(4, 'comment_deleted', T(2), {}),
+  ])
+  assert.equal(deletedAfter.status, 'unconfirmed')
+  assert.ok(deletedAfter.reason.includes(`批准 ${fp}`))
+  const deletedBefore = evaluate([
+    created(),
+    activity(4, 'comment_deleted', T(1), {}),
+    comment(5, `批准 ${fp}`, T(2)),
+  ])
+  assert.equal(deletedBefore.status, 'approved')
+})
+test('approval: malformed fingerprint lines are not approvals', () => {
+  const fp = approvalFingerprint(approvalIssue(), MAPPING)
+  const upper = fp === fp.toUpperCase() ? 'ABCDEF012345' : fp.toUpperCase()
+  for (const body of [
+    `批准 ${upper}`,
+    `批准 ${fp.slice(0, 11)}`,
+    `批准 ${fp}0`,
+    `批准 ${fp} 谢谢`,
+    `批准\u3000${fp}`,
+    `批准  ${fp}`,
+  ]) {
+    assert.equal(evaluate([created(), comment(1, body, T(1))]).status, 'none', body)
+  }
+})
+test('approval: unconfirmed includes copyable fingerprint only when current state is readable', () => {
+  const issue = approvalIssue({ title: '外部改写' })
+  const fp = approvalFingerprint(issue, MAPPING)
+  const mismatch = evaluate([created(), comment(1, '批准', T(1))], { issue })
+  assert.equal(mismatch.status, 'unconfirmed')
+  assert.ok(mismatch.reason.includes(`\n批准 ${fp}`))
+  const cascade = evaluate([
+    created(),
+    activity(2, 'link_add', T(1), { subject: { value: 'blocked_by' }, to: { value: 'DSHC-2', id: 11 } }),
+    comment(3, '批准', T(2)),
+  ])
+  assert.equal(cascade.status, 'unconfirmed')
+  assert.ok(cascade.reason.includes(`\n批准 ${approvalFingerprint(approvalIssue(), MAPPING)}`))
+  const incomplete = evaluate([created(), comment(1, '批准', T(1))], { complete: false })
+  assert.ok(incomplete.reason.includes(`\n批准 ${approvalFingerprint(approvalIssue(), MAPPING)}`))
+  const missing = evaluate([created(), comment(1, '批准', T(1))], {
+    issue: approvalIssue({ description: undefined }),
+  })
+  assert.equal(missing.status, 'unconfirmed')
+  assert.ok(!missing.reason.includes('重新批准：\n批准 '))
 })
 test('approval: incomplete records and missing current state need fresh approval', () => {
   const approve = comment(1, '批准', T(1))
