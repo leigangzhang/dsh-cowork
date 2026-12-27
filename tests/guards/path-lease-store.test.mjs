@@ -355,6 +355,11 @@ test('store schema triggers reject invalid mutations', (t) => {
     () => db.prepare('UPDATE path_leases SET generation = 0 WHERE lease_id = ?').run('P1:T1'),
     /generation/u,
   )
+  db.prepare('UPDATE path_leases SET generation = 2 WHERE lease_id = ?').run('P1:T1')
+  assert.throws(
+    () => db.prepare('UPDATE path_leases SET generation = 1 WHERE lease_id = ?').run('P1:T1'),
+    /cannot decrease/u,
+  )
   assert.throws(
     () => db.prepare('UPDATE path_leases SET holder_session = ? WHERE lease_id = ?')
       .run('other-session', 'P1:T1'),
