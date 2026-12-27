@@ -4,11 +4,11 @@ Each guard test proves it rejects an invalid fixture and accepts the live tree. 
 
 | Guard | What it proves |
 |---|---|
-| [architecture.test.mjs](architecture.test.mjs) | Source relative imports resolve and the layer/import directions hold. |
-| [base-recheck.test.mjs](base-recheck.test.mjs) | Every open non-draft PR has the recheck label removed and re-added after main advances. |
-| [budget-lane.test.mjs](budget-lane.test.mjs) | Budget-lane percentiles and failing summaries follow their contract. |
+| [architecture.test.mjs](architecture.test.mjs) | Source relative imports and layer directions hold. |
+| [base-recheck.test.mjs](base-recheck.test.mjs) | Open non-draft PRs remove and re-add recheck after main advances. |
+| [budget-lane.test.mjs](budget-lane.test.mjs) | Budget-lane percentiles and failing summaries follow contract. |
 | [browser-cleanup.test.mjs](browser-cleanup.test.mjs) | Browser-panel failures and signals close browser and host groups. |
-| [change-scope.test.mjs](change-scope.test.mjs) | Change-scope separates path states and fails closed for an unknown base. |
+| [change-scope.test.mjs](change-scope.test.mjs) | Change-scope separates path states and fails closed on unknown base. |
 | [checks-rules.test.mjs](checks-rules.test.mjs) | Check-system rules and pending-violation ratchets. |
 | [ci-workflow.test.mjs](ci-workflow.test.mjs) | CI workflow jobs, triggers, permissions, graph, pinned actions, removed workflows. |
 | [client-bundle-size.test.mjs](client-bundle-size.test.mjs) | First-screen bundle under 4 MiB; oversized fixtures rejected. |
@@ -70,6 +70,7 @@ Each guard test proves it rejects an invalid fixture and accepts the live tree. 
 | [nightly-issue.test.mjs](nightly-issue.test.mjs) | Nightly issue template and lifecycle. |
 | [orchestration-lint.test.mjs](orchestration-lint.test.mjs) | The stage template and profile lint reject drifted assets. |
 | [path-lease-paths.test.mjs](path-lease-paths.test.mjs) | Path folding, conflict, symlink, and git checks. |
+| [path-lease-store.test.mjs](path-lease-store.test.mjs) | SQLite schema, migration, and transaction checks. |
 | [pack-path-independence.test.mjs](pack-path-independence.test.mjs) | Packed files do not depend on their checkout path. |
 | [packaging.test.mjs](packaging.test.mjs) | Package identity, entry points, and declared platforms stay valid. |
 | [public-surface.test.mjs](public-surface.test.mjs) | The public tool, route, preset, and export surface keeps its size and ownership. |

@@ -1,0 +1,417 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+
+import { PathLeaseError } from '../../tools/path-lease/paths.mjs'
+import {
+  SUPPORTED_USER_VERSION,
+  closeStore,
+  insertLeaseRow,
+  openReadStore,
+  openStore,
+  readEvents,
+  readHeader,
+  readLeasePaths,
+  readLeasePathsMap,
+  readLeaseRow,
+  readLeaseRows,
+  replaceLeasePaths,
+  runReadTransaction,
+  runWriteTransaction,
+  setMaxSeenAt,
+  updateLeaseRow,
+  writeEvent,
+} from '../../tools/path-lease/store.mjs'
+
+const TMP_REAL = realpathSync(tmpdir())
+const T0 = '2026-01-01T00:00:00.000Z'
+const T1 = '2026-01-01T00:10:00.000Z'
+const T2 = '2026-01-02T00:00:00.000Z'
+
+/** Create a temporary directory under the real tmpdir and register cleanup. */
+function tmpDir(t, prefix) {
+  const path = realpathSync(mkdtempSync(join(tmpdir(), prefix)))
+  assert.ok(path.startsWith(TMP_REAL))
+  t.after(() => rmSync(path, { recursive: true, force: true }))
+  return path
+}
+
+/** Assert that an operation throws a PathLeaseError with code and exit code. */
+function assertCode(operation, code, exitCode = 2) {
+  assert.throws(operation, (error) => {
+    assert.ok(error instanceof PathLeaseError)
+    assert.equal(error.code, code)
+    assert.equal(error.exitCode, exitCode)
+    return true
+  })
+}
+
+/** Create a database whose schema is ready for lease row tests. */
+function storeDb(t, prefix = 'pl-store-') {
+  const root = tmpDir(t, prefix)
+  const dbPath = join(root, '.dsh-cowork', 'plan-shared', 'path-leases.db')
+  return { root, dbPath, db: openStore(dbPath) }
+}
+
+/** Return a lease row fixture with conservative timestamps. */
+function leaseRow(overrides = {}) {
+  return {
+    leaseId: 'P1:T1',
+    planKey: 'P1',
+    taskKey: 'T1',
+    issueIdentifier: null,
+    holderSession: 'session-1',
+    generation: 1,
+    acquiredAt: T0,
+    heartbeatAt: T0,
+    expiresAt: T1,
+    releasedAt: null,
+    releaseReason: null,
+    ...overrides,
+  }
+}
+
+/** Return the snake_case lease row shape read from SQLite. */
+function leaseDatabaseRow(overrides = {}) {
+  return {
+    lease_id: 'P1:T1',
+    plan_key: 'P1',
+    task_key: 'T1',
+    issue_identifier: null,
+    holder_session: 'session-1',
+    generation: 1,
+    acquired_at: T0,
+    heartbeat_at: T0,
+    expires_at: T1,
+    released_at: null,
+    release_reason: null,
+    ...overrides,
+  }
+}
+
+test('store schema, header, paths, events, meta, and read transactions', (t) => {
+  const root = tmpDir(t, 'pl-store-roundtrip-')
+  const dbPath = join(root, '.dsh-cowork', 'plan-shared', 'path-leases.db')
+  assert.equal(openReadStore(dbPath), null)
+  closeStore(null)
+
+  const db = openStore(dbPath)
+  t.after(() => closeStore(db))
+  assert.equal(SUPPORTED_USER_VERSION, 1)
+  const header = readHeader(db)
+  assert.deepEqual(header, {
+    userVersion: 1,
+    foldVersion: 1,
+    conflictVersion: 1,
+    maxSeenAt: null,
+    versionMismatch: false,
+    rulesMismatch: false,
+  })
+  assert.deepEqual(readEvents(db), [])
+  assert.deepEqual(readLeaseRows(db), [])
+  assert.equal(readLeasePathsMap(db).size, 0)
+
+  insertLeaseRow(db, leaseRow())
+  assert.deepEqual(readLeaseRow(db, 'P1:T1'), leaseDatabaseRow())
+  assert.equal(readLeaseRow(db, 'P1:missing'), null)
+  const paths = [
+    { pathKey: 'src/a.ts', display: 'src/a.ts', kind: 'file' },
+    { pathKey: 'src', display: 'src/', kind: 'dir' },
+  ]
+  replaceLeasePaths(db, 'P1:T1', paths)
+  assert.deepEqual(readLeasePaths(db, 'P1:T1'), [
+    { path_key: 'src', display: 'src/', kind: 'dir' },
+    { path_key: 'src/a.ts', display: 'src/a.ts', kind: 'file' },
+  ])
+  assert.deepEqual(readLeasePathsMap(db, ['P1:T1']).get('P1:T1'), [
+    { pathKey: 'src', display: 'src/', kind: 'dir' },
+    { pathKey: 'src/a.ts', display: 'src/a.ts', kind: 'file' },
+  ])
+  assert.equal(readLeasePathsMap(db, ['other']).size, 0)
+
+  writeEvent(db, {
+    at: T0,
+    kind: 'acquired',
+    leaseId: 'P1:T1',
+    planKey: 'P1',
+    taskKey: 'T1',
+    holderSession: 'session-1',
+    generation: 1,
+    paths: [{ display: 'src/', kind: 'dir' }],
+    reason: null,
+  })
+  const events = readEvents(db)
+  assert.equal(events.length, 1)
+  assert.equal(events[0].kind, 'acquired')
+  assert.deepEqual(events[0].paths, [{ path: 'src/', kind: 'dir' }])
+  assert.equal(events[0].reason, null)
+
+  updateLeaseRow(db, leaseRow({
+    holderSession: 'session-2',
+    generation: 2,
+    heartbeatAt: T0,
+    expiresAt: T1,
+  }))
+  assert.equal(readLeaseRow(db, 'P1:T1').generation, 2)
+  setMaxSeenAt(db, T0)
+  assert.equal(readHeader(db).maxSeenAt, T0)
+  assert.equal(readLeaseRows(db, { planKey: 'P1', unreleasedOnly: true }).length, 1)
+  updateLeaseRow(db, leaseRow({
+    holderSession: 'session-2',
+    generation: 2,
+    releasedAt: T1,
+    releaseReason: 'released',
+  }))
+  assert.equal(readLeaseRows(db, { unreleasedOnly: true }).length, 0)
+  assert.equal(readLeaseRows(db, { planKey: 'other' }).length, 0)
+
+  assert.equal(runReadTransaction(db, () => 42), 42)
+  assertCode(
+    () => runReadTransaction(db, () => {
+      throw new PathLeaseError('boom', 'boom')
+    }),
+    'boom',
+    1,
+  )
+  assert.equal(readHeader(db).userVersion, 1)
+
+  const readonly = openReadStore(dbPath)
+  t.after(() => closeStore(readonly))
+  assert.equal(readHeader(readonly).userVersion, 1)
+  assert.equal(readEvents(readonly).length, 1)
+})
+
+test('store migration options, version errors, and clock guard behavior', (t) => {
+  const root = tmpDir(t, 'pl-store-migrate-')
+  const freshPath = join(root, 'fresh.db')
+  let lockCalls = 0
+  const fresh = openStore(freshPath, {
+    beforeMigrateLock: () => {
+      lockCalls += 1
+    },
+  })
+  assert.equal(lockCalls, 1)
+  closeStore(fresh)
+  const reopened = openStore(freshPath, {
+    beforeMigrateLock: () => {
+      lockCalls += 1
+    },
+  })
+  assert.equal(lockCalls, 1)
+  closeStore(reopened)
+
+  const emptyPath = join(root, 'empty.db')
+  const empty = new DatabaseSync(emptyPath)
+  empty.close()
+  const migrated = openStore(emptyPath)
+  assert.equal(readHeader(migrated).userVersion, 1)
+  closeStore(migrated)
+
+  const versionPath = join(root, 'version.db')
+  const versioned = new DatabaseSync(versionPath)
+  versioned.exec('PRAGMA user_version = 2')
+  versioned.close()
+  assertCode(() => openStore(versionPath), 'store_version_unsupported')
+
+  const mismatchPath = join(root, 'mismatch.db')
+  const mismatch = openStore(mismatchPath)
+  closeStore(mismatch)
+  const rawMismatch = new DatabaseSync(mismatchPath)
+  rawMismatch.prepare('UPDATE meta SET value = ? WHERE key = ?').run('999', 'fold_rule_version')
+  rawMismatch.close()
+  assertCode(() => openStore(mismatchPath), 'rules_version_mismatch')
+  const readMismatch = openReadStore(mismatchPath)
+  assert.notEqual(readMismatch, null)
+  assert.equal(readHeader(readMismatch).rulesMismatch, true)
+  closeStore(readMismatch)
+
+  const { db } = storeDb(t, 'pl-store-clock-')
+  t.after(() => closeStore(db))
+  let effective = null
+  const first = runWriteTransaction(db, { clock: () => new Date(T0) }, ({ effectiveNow }) => {
+    effective = effectiveNow
+    return 1
+  })
+  assert.equal(first, 1)
+  assert.equal(effective, T0)
+  assert.equal(readHeader(db).maxSeenAt, T0)
+
+  const withinTolerance = runWriteTransaction(
+    db,
+    { clock: () => new Date(Date.parse(T0) - 30_000) },
+    ({ effectiveNow }) => effectiveNow,
+  )
+  assert.equal(withinTolerance, T0)
+  assert.equal(readHeader(db).maxSeenAt, T0)
+
+  const skipped = runWriteTransaction(
+    db,
+    { clock: () => new Date(T0), skipClockGuard: true },
+    ({ effectiveNow }) => effectiveNow,
+  )
+  assert.equal(skipped, T0)
+
+  assert.equal(runWriteTransaction(db, { clock: () => new Date(T2) }, () => 'ok'), 'ok')
+  assert.equal(readHeader(db).maxSeenAt, T2)
+  assertCode(
+    () => runWriteTransaction(
+      db,
+      { clock: () => new Date(T0) },
+      () => 'never',
+    ),
+    'clock_regressed',
+  )
+  assert.equal(readHeader(db).maxSeenAt, T2)
+})
+
+test('write transactions recheck versions and roll back every write', (t) => {
+  const { db, dbPath } = storeDb(t, 'pl-store-tx-')
+  t.after(() => closeStore(db))
+  runWriteTransaction(db, { clock: () => new Date(T0) }, ({ db: txDb }) => {
+    insertLeaseRow(txDb, leaseRow())
+    replaceLeasePaths(txDb, 'P1:T1', [
+      { pathKey: 'a', display: 'a', kind: 'file' },
+    ])
+  })
+  assert.notEqual(readLeaseRow(db, 'P1:T1'), null)
+  assert.equal(readEvents(db).length, 0)
+  assert.equal(readHeader(db).maxSeenAt, T0)
+
+  assert.throws(
+    () => runWriteTransaction(db, { clock: () => new Date(T1) }, () => {
+      throw new Error('rollback probe')
+    }),
+    /rollback probe/u,
+  )
+  assert.equal(readHeader(db).maxSeenAt, T0)
+
+  assert.throws(
+    () => runWriteTransaction(db, { clock: () => new Date(T1) }, ({ db: txDb }) => {
+      insertLeaseRow(txDb, leaseRow({
+        leaseId: 'P2:T2',
+        planKey: 'P2',
+        taskKey: 'T2',
+      }))
+      writeEvent(txDb, {
+        at: T1,
+        kind: 'acquired',
+        leaseId: 'P2:T2',
+        planKey: 'P2',
+        taskKey: 'T2',
+        holderSession: 'session-1',
+        generation: 1,
+        paths: [{ display: 'b', kind: 'file' }],
+        reason: null,
+      })
+      throw new Error('rollback all')
+    }),
+    /rollback all/u,
+  )
+  assert.equal(readLeaseRow(db, 'P2:T2'), null)
+  assert.equal(readEvents(db).length, 0)
+  assert.equal(readHeader(db).maxSeenAt, T0)
+
+  const raw = new DatabaseSync(dbPath)
+  raw.prepare('UPDATE meta SET value = ? WHERE key = ?').run('999', 'fold_rule_version')
+  raw.close()
+  assertCode(
+    () => runWriteTransaction(db, { clock: () => new Date(T1) }, () => 'never'),
+    'rules_version_mismatch',
+  )
+  assert.equal(readLeaseRow(db, 'P1:T1').generation, 1)
+  assert.equal(readHeader(db).maxSeenAt, T0)
+
+  const repair = new DatabaseSync(dbPath)
+  repair.prepare('UPDATE meta SET value = ? WHERE key = ?').run('1', 'fold_rule_version')
+  repair.exec('PRAGMA user_version = 2')
+  repair.close()
+  assertCode(
+    () => runWriteTransaction(db, { clock: () => new Date(T1) }, () => 'never'),
+    'store_version_unsupported',
+  )
+  assert.equal(readLeaseRow(db, 'P1:T1').generation, 1)
+
+  const restore = new DatabaseSync(dbPath)
+  restore.exec('PRAGMA user_version = 1')
+  restore.close()
+  assert.equal(
+    runWriteTransaction(db, { clock: () => new Date(T1) }, () => 'recovered'),
+    'recovered',
+  )
+})
+
+test('store schema triggers reject invalid mutations', (t) => {
+  const { db } = storeDb(t, 'pl-store-triggers-')
+  t.after(() => closeStore(db))
+  insertLeaseRow(db, leaseRow())
+  assert.throws(
+    () => db.prepare('DELETE FROM path_leases WHERE lease_id = ?').run('P1:T1'),
+    /delete/u,
+  )
+  assert.throws(
+    () => db.prepare('UPDATE path_leases SET generation = 0 WHERE lease_id = ?').run('P1:T1'),
+    /generation/u,
+  )
+  assert.throws(
+    () => db.prepare('UPDATE path_leases SET holder_session = ? WHERE lease_id = ?')
+      .run('other-session', 'P1:T1'),
+    /generation/u,
+  )
+  assert.throws(
+    () => insertLeaseRow(db, leaseRow({ planKey: 'P2', taskKey: 'T2' })),
+    /UNIQUE/u,
+  )
+  assert.throws(
+    () => insertLeaseRow(db, leaseRow({ leaseId: 'P1:other', taskKey: 'T1' })),
+    /UNIQUE/u,
+  )
+  assert.throws(
+    () => insertLeaseRow(db, leaseRow({
+      leaseId: 'P2:T1',
+      planKey: 'P2',
+      acquiredAt: T1,
+      heartbeatAt: T0,
+    })),
+    /CHECK/u,
+  )
+  assert.throws(
+    () => insertLeaseRow(db, leaseRow({
+      leaseId: 'P2:T1',
+      planKey: 'P2',
+      releasedAt: T1,
+      releaseReason: null,
+    })),
+    /CHECK/u,
+  )
+  const event = {
+    at: T0,
+    kind: 'acquired',
+    leaseId: 'P1:T1',
+    planKey: 'P1',
+    taskKey: 'T1',
+    holderSession: 'session-1',
+    generation: 1,
+    paths: [],
+    reason: null,
+  }
+  writeEvent(db, event)
+  assert.throws(
+    () => db.prepare('UPDATE lease_events SET reason = ?').run('changed'),
+    /append-only/u,
+  )
+  assert.throws(
+    () => db.prepare('DELETE FROM lease_events').run(),
+    /append-only/u,
+  )
+  assert.throws(
+    () => insertLeaseRow(db, leaseRow({
+      leaseId: 'P2:T1',
+      planKey: 'P2',
+      generation: 0,
+    })),
+    /CHECK/u,
+  )
+})
