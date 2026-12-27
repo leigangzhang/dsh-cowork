@@ -331,6 +331,20 @@ test('rule 32 warns on deleted unfinished Tasks, dependency/scope/sensitivity ch
   assert.match(warning.message, /共 12 条/u)
 })
 
+test('rule 32 also warns when the Plan top-level approval changes', () => {
+  const base = snapshotOf([task('PT1')])
+  const head = snapshotOf([task('PT1')], {
+    approval: { ...APPROVAL, note: 'plan changed' },
+    source: later(base.source),
+  })
+  const result = resultOf(base, head)
+  assert.deepEqual(errorRules(result), [])
+  const warning = result.warnings.find((item) => item.code === 'approval_changed')
+  assert.ok(warning)
+  assert.match(warning.message, /Plan 顶层批准/u)
+  assert.match(warning.message, /批准变化/u)
+})
+
 // --- rule 33 ---------------------------------------------------------------
 
 test('rule 33 prohibits Finish on unfinished or newly added Tasks', () => {

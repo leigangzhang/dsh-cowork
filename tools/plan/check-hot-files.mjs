@@ -37,8 +37,10 @@ function errorReason(error) {
   return error !== null && typeof error === 'object' && typeof error.reason === 'string' ? error.reason : '读取异常'
 }
 
-function runGit(root, args, { maxBuffer = DEFAULT_MAX_BUFFER } = {}) {
-  const result = spawnSync('git', ['-C', root, ...args], { encoding: 'buffer', maxBuffer })
+function runGit(root, args, { maxBuffer = DEFAULT_MAX_BUFFER, env = undefined } = {}) {
+  const result = spawnSync('git', ['-C', root, ...args], {
+    encoding: 'buffer', maxBuffer, ...(env === undefined ? {} : { env }),
+  })
   if (result.error !== undefined) {
     throw gitFailure(result.error.code === 'ENOBUFS' ? '输出过大' : '无法启动 git')
   }
@@ -46,8 +48,8 @@ function runGit(root, args, { maxBuffer = DEFAULT_MAX_BUFFER } = {}) {
   return result
 }
 
-function listOtherPlanRefs(root, currentKey, maxBuffer) {
-  const raw = runGit(root, ['for-each-ref', '--format=%(refname)', 'refs/remotes/origin/plan'], { maxBuffer }).stdout.toString('utf8')
+function listOtherPlanRefs(root, currentKey, maxBuffer, env = undefined) {
+  const raw = runGit(root, ['for-each-ref', '--format=%(refname)', 'refs/remotes/origin/plan'], { maxBuffer, env }).stdout.toString('utf8')
   const refs = []
   for (const line of raw.split('\n')) {
     const ref = line.trim()
@@ -58,48 +60,50 @@ function listOtherPlanRefs(root, currentKey, maxBuffer) {
   return refs
 }
 
-function readBranchSnapshotBytes(root, ref, key, maxBuffer) {
+function readBranchSnapshotBytes(root, ref, key, maxBuffer, env = undefined) {
   const path = `.plan/${key}.lock.json`
-  const result = runGit(root, ['show', `${ref}:${path}`], { maxBuffer })
+  const result = runGit(root, ['show', `${ref}:${path}`], { maxBuffer, env })
   return Buffer.from(result.stdout ?? [])
 }
 
-function readMainSnapshotBytes(root, key, maxBuffer) {
+function readMainSnapshotBytes(root, key, maxBuffer, env = undefined) {
   const path = `.plan/${key}.lock.json`
   try {
-    const result = runGit(root, ['show', `refs/remotes/origin/main:${path}`], { maxBuffer })
+    const result = runGit(root, ['show', `refs/remotes/origin/main:${path}`], { maxBuffer, env })
     return Buffer.from(result.stdout ?? [])
   } catch {
     return null
   }
 }
 
-function branchPathExists(root, ref) {
+function branchPathExists(root, ref, env = undefined) {
   const cache = new Map()
   return (path) => {
     if (!cache.has(path)) {
-      const result = spawnSync('git', ['-C', root, 'cat-file', '-e', `${ref}:${path}`], { stdio: 'ignore' })
+      const result = spawnSync('git', ['-C', root, 'cat-file', '-e', `${ref}:${path}`], {
+        stdio: 'ignore', ...(env === undefined ? {} : { env }),
+      })
       cache.set(path, result.status === 0)
     }
     return cache.get(path)
   }
 }
 
-function decodeAndValidate(root, ref, key, bytes) {
+function decodeAndValidate(root, ref, key, bytes, env = undefined) {
   const decoded = decodeSnapshotBytes(bytes)
   if (!decoded.ok) return { problem: `解码失败 [${decoded.issue.code}]` }
-  const validation = validateSnapshot(decoded.value, { expectedKey: key, pathExists: branchPathExists(root, ref) })
+  const validation = validateSnapshot(decoded.value, { expectedKey: key, pathExists: branchPathExists(root, ref, env) })
   const error = validation.issues.find((issue) => issue.severity === 'error')
   if (error !== undefined) return { problem: `校验失败 [${error.code}]` }
   return { snapshot: decoded.value }
 }
 
-function readOtherPlanFact(root, { ref, key }, maxBuffer) {
+function readOtherPlanFact(root, { ref, key }, maxBuffer, env = undefined) {
   try {
-    const bytes = readBranchSnapshotBytes(root, ref, key, maxBuffer)
-    const mainBytes = readMainSnapshotBytes(root, key, maxBuffer)
+    const bytes = readBranchSnapshotBytes(root, ref, key, maxBuffer, env)
+    const mainBytes = readMainSnapshotBytes(root, key, maxBuffer, env)
     if (mainBytes !== null && mainBytes.equals(bytes)) return { key, ref, mergedIntoMain: true }
-    const checked = decodeAndValidate(root, ref, key, bytes)
+    const checked = decodeAndValidate(root, ref, key, bytes, env)
     if (checked.problem !== undefined) return { key, ref, problem: checked.problem }
     return { key, ref, snapshot: checked.snapshot }
   } catch (error) {
@@ -113,14 +117,14 @@ function readOtherPlanFact(root, { ref, key }, maxBuffer) {
  * @param {{root: string, key: string, maxBuffer?: number}} input Repository root, current Plan KEY, and optional git read limit.
  * @returns {{otherPlans: Array<object>, listFailed?: boolean}} Facts consumed by rule 29.
  */
-export function readHotFileFacts({ root, key, maxBuffer = DEFAULT_MAX_BUFFER }) {
+export function readHotFileFacts({ root, key, maxBuffer = DEFAULT_MAX_BUFFER, env = undefined }) {
   let refs
   try {
-    refs = listOtherPlanRefs(root, key, maxBuffer)
+    refs = listOtherPlanRefs(root, key, maxBuffer, env)
   } catch {
     return { otherPlans: [], listFailed: true }
   }
-  const otherPlans = refs.map((plan) => readOtherPlanFact(root, plan, maxBuffer))
+  const otherPlans = refs.map((plan) => readOtherPlanFact(root, plan, maxBuffer, env))
   return { otherPlans }
 }
 

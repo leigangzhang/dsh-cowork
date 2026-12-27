@@ -242,6 +242,11 @@ function rule32FinishedErrors(baseSnapshot, headSnapshot) {
   return errors
 }
 
+function planApprovalChanges(base, head) {
+  if (canonicalJson(base?.approval) === canonicalJson(head?.approval)) return []
+  return [`Plan 顶层批准：之前 ${approvalText(base?.approval)}；之后 ${approvalText(head?.approval)}`]
+}
+
 function approvalChanges(baseTasks, headSnapshot) {
   const items = []
   for (const task of headSnapshot.tasks) {
@@ -409,10 +414,10 @@ export function evaluateSnapshotPrRules(facts, key) {
     ...rule33FinishErrors(base, head),
   )
   const baseTasks = taskMap(base)
-  const approvals = approvalChanges(baseTasks, head)
+  const approvals = [...planApprovalChanges(base, head), ...approvalChanges(baseTasks, head)]
   if (approvals.length > 0) warnings.push({
     rule: 32, code: 'approval_changed',
-    message: `规则 32 提示：Task 批准变化：${listSummary(approvals)}`,
+    message: `规则 32 提示：批准变化：${listSummary(approvals)}`,
   })
   warnings.push(...fieldChangeWarnings(base, head))
   const deleted = deletedUnfinishedWarning(base, head)

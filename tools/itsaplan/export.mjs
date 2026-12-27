@@ -62,7 +62,7 @@ function checkSnapshotPath(root, key) {
   }
   return target
 }
-function loadExistingSnapshot(root, key) {
+export function loadExistingSnapshot(root, key) {
   const target = checkSnapshotPath(root, key)
   const stats = lstatOrNull(target)
   if (stats === null) return { exists: false, snapshot: null, issues: [], originalBytes: null }
@@ -571,7 +571,11 @@ const DEFAULT_ATOMIC_OPS = {
   unlink: unlinkSync,
   fsyncDirectory,
 }
-const DIR_FSYNC_IGNORED = new Set(['EINVAL', 'ENOTSUP', 'EISDIR', 'EBADF', 'EPERM', 'ENOSYS', 'EACCES'])
+// Only platform/filesystem "directory fsync unsupported" codes are ignored:
+// EINVAL/ENOTSUP/EISDIR/EBADF are returned where directory fsync is not
+// implemented, and ENOSYS means the fsync syscall is absent. Permission errors
+// (EACCES, EPERM, ...) mean durability is unconfirmed and must be reported.
+const DIR_FSYNC_UNSUPPORTED = new Set(['EINVAL', 'ENOTSUP', 'EISDIR', 'EBADF', 'ENOSYS'])
 function writeAllBytes(fs, fd, bytes) {
   let offset = 0
   while (offset < bytes.length) {
@@ -596,7 +600,7 @@ function fsyncDirectory(fs, directory) {
     fd = fs.open(directory, 'r')
     fs.fsync(fd)
   } catch (error) {
-    if (!DIR_FSYNC_IGNORED.has(error?.code)) throw error
+    if (!DIR_FSYNC_UNSUPPORTED.has(error?.code)) throw error
   } finally {
     if (fd !== undefined) try { fs.close(fd) } catch {}
   }
@@ -626,6 +630,7 @@ export function writeSnapshotAtomicWith(path, text, ops = {}) {
   try {
     fs.fsyncDirectory(fs, directory)
   } catch (error) {
+    if (DIR_FSYNC_UNSUPPORTED.has(error?.code)) return null
     const detail = error instanceof Error ? error.message : String(error)
     return `已写入，但未确认落盘：${basename(path)} 已替换，目录 fsync 失败（${detail}）`
   }
@@ -704,7 +709,7 @@ function prepareSnapshotContext(root, parsed, io) {
   }
   return { mapping, plan, existing }
 }
-function assertSnapshotUnchanged(root, key, existing) {
+export function assertSnapshotUnchanged(root, key, existing) {
   let target
   try {
     target = checkSnapshotPath(root, key)
