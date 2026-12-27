@@ -334,19 +334,34 @@ function parseEntry(entry) {
   }
 }
 
-function leaseDisplayPath(leasePath) {
-  const valid =
-    leasePath !== null &&
-    typeof leasePath === 'object' &&
+function isLeaseKind(value) {
+  return value === 'file' || value === 'dir'
+}
+
+function isLeasePath(leasePath) {
+  if (leasePath === null || typeof leasePath !== 'object') return false
+  return (
     typeof leasePath.pathKey === 'string' &&
     leasePath.pathKey !== '' &&
     typeof leasePath.display === 'string' &&
-    (leasePath.kind === 'file' || leasePath.kind === 'dir')
-  const displayPath = valid ? leasePath.display.replace(/\/$/u, '') : ''
-  if (!valid || displayPath === '') {
+    isLeaseKind(leasePath.kind)
+  )
+}
+
+function leaseDisplayPath(leasePath) {
+  if (!isLeasePath(leasePath)) {
     throw new PathLeaseError(
       'invalid_path',
       '租约路径记录无效：需要 pathKey、display 和 kind',
+      null,
+      2,
+    )
+  }
+  const displayPath = leasePath.display.replace(/\/$/u, '')
+  if (displayPath === '') {
+    throw new PathLeaseError(
+      'invalid_path',
+      '租约路径记录无效：display 不能为空',
       null,
       2,
     )
