@@ -3,27 +3,47 @@
  * Serialize heavy commands through one machine-wide lock file.
  *
  * The default lock path is shared by local evidence runs and the self-hosted
- * heavy runner. The winner writes its pid and command, runs the child with
- * `DSH_HEAVY_LOCK_HELD=1`, forwards termination signals, and removes the lock
- * before exiting. A live holder makes the wrapper wait; a dead or expired
- * malformed holder is reclaimed. A process that already inherited
- * `DSH_HEAVY_LOCK_HELD=1` runs directly, so nested wrappers cannot deadlock.
+ * heavy runner. The winner writes its pid, process start identity, and command,
+ * runs the child with `DSH_HEAVY_LOCK_HELD=1`, forwards termination signals, and
+ * removes the lock before exiting. A live holder makes the wrapper wait; a dead
+ * holder or an unusable record is taken over through a per-record claim. A
+ * process that already inherited `DSH_HEAVY_LOCK_HELD=1` runs directly, so
+ * nested wrappers cannot deadlock.
  *
  * Usage:
  *   node scripts/dev/heavy-lock.mjs [--wait <seconds>] -- <command...>
  */
 
-import { spawn } from 'node:child_process'
-import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs'
-import { randomUUID } from 'node:crypto'
+import { spawn, spawnSync } from 'node:child_process'
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  linkSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+  unlinkSync,
+  writeSync,
+} from 'node:fs'
+import { dirname, join } from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
 import { runScript } from '../cli-entry.mjs'
 
 /** The default lock path shared with the self-hosted runner. */
 const DEFAULT_HEAVY_LOCK = '/tmp/dsh-cowork-heavy.lock'
 const DEFAULT_WAIT_SECONDS = 3600
-const LOCK_POLL_MS = 250
+/** Poll interval for lock waiters and the holder's target probes. */
+export const LOCK_POLL_MS = 250
 const LOCK_WRITE_GRACE_MS = 1_000
+/** Maximum lock record size accepted; larger files are unusable records. */
+export const LOCK_MAX_BYTES = 64 * 1024
+const MAX_TAKEOVER_DEPTH = 16
+const CLAIM_HASH_LENGTH = 32
+const PROCESS_START_TIMEOUT_MS = 2_000
 const SIGNAL_EXIT_CODES = { SIGHUP: 129, SIGINT: 130, SIGABRT: 134, SIGTERM: 143 }
+const NO_FOLLOW = constants.O_NOFOLLOW ?? 0
 
 /**
  * Parse `[--wait <seconds>] -- <command...>`.
@@ -61,37 +81,119 @@ function parseWait(value) {
   return parsed
 }
 
+/** Monotonic milliseconds for deadlines and malformed-record grace periods. */
+function monotonicMs() {
+  return Number(process.hrtime.bigint()) / 1_000_000
+}
+
+/**
+ * Start identity for one process, or null when the platform cannot report it.
+ *
+ * Linux combines the boot id with the process start tick; macOS uses a bounded
+ * `ps -o lstart=` call. A missing start identity never proves the process dead.
+ *
+ * @param {number} pid Process id.
+ * @returns {string|null} Stable start identity, or null when unavailable.
+ */
+export function readProcessStart(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null
+  try {
+    if (process.platform === 'linux') return readLinuxProcessStart(pid)
+    if (process.platform === 'darwin') {
+      const value = readPsProcessStart(pid)
+      return value === null ? null : `darwin:${value}`
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+function readLinuxProcessStart(pid) {
+  const bootId = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()
+  const stat = readFileSync(`/proc/${String(pid)}/stat`, 'utf8')
+  const closeParen = stat.lastIndexOf(')')
+  if (closeParen < 0 || bootId === '') return null
+  const fields = stat.slice(closeParen + 1).trim().split(/\s+/u)
+  const starttime = fields[19]
+  if (starttime === undefined || !/^\d+$/u.test(starttime)) return null
+  return `linux:${bootId}:${starttime}`
+}
+
+/**
+ * Read one process start identity through a bounded `ps` call.
+ *
+ * `ps -o lstart=` formats the timestamp using the caller's locale and time
+ * zone. Writers and readers can run under different environments (launchd,
+ * terminals, containers, DST changes), so the call fixes both to C and UTC to
+ * make the recorded identity stable across processes.
+ *
+ * @param {number} pid Process id.
+ * @returns {string|null} Stable start identity, or null when unavailable.
+ */
+export function readPsProcessStart(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null
+  try {
+    const result = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
+      encoding: 'utf8',
+      timeout: PROCESS_START_TIMEOUT_MS,
+      maxBuffer: 4096,
+      env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
+    })
+    if (result.error !== undefined && result.error !== null) return null
+    const value = typeof result.stdout === 'string' ? result.stdout.trim().replace(/\s+/gu, ' ') : ''
+    return result.status === 0 && value !== '' ? value : null
+  } catch {
+    return null
+  }
+}
+
 /**
  * Whether a lock holder still has a live process.
  *
+ * A missing pid is dead. When both the record and the current process expose a
+ * start identity, a different identity means pid reuse and is dead too. Every
+ * other case, including an unavailable start identity, counts as alive.
+ *
  * @param {unknown} holder Parsed lock holder.
  * @param {(pid: number, signal: 0) => boolean} [probe] Process probe (tests inject this).
- * @returns {boolean} True when the holder pid exists.
+ * @param {(pid: number) => string|null} [readStart] Start-identity probe.
+ * @returns {boolean} True when the holder is still alive.
  */
-export function holderIsAlive(holder, probe = process.kill) {
+export function holderIsAlive(holder, probe = process.kill, readStart = readProcessStart) {
   if (holder === null || typeof holder !== 'object') return false
   const pid = /** @type {{pid?: unknown}} */ (holder).pid
   if (!Number.isSafeInteger(pid) || pid <= 0) return false
   try {
     probe(pid, 0)
-    return true
   } catch (error) {
-    return /** @type {{code?: string}} */ (error).code === 'EPERM'
+    if (/** @type {{code?: string}} */ (error).code !== 'EPERM') return false
   }
+  const recorded = /** @type {{processStart?: unknown}} */ (holder).processStart
+  if (typeof recorded !== 'string' || recorded === '') return true
+  const current = readStart(pid)
+  if (current === null || current === '') return true
+  return current === recorded
 }
 
 /**
- * Read and parse a lock file. A malformed file is treated as a stale holder.
+ * Whether one registered holder target still exists. Groups treat EPERM as
+ * empty because a zombie-only group has no signalable member left.
  *
- * @param {string} path Lock path.
- * @returns {object|null} Holder record, or null when absent/malformed.
+ * @param {{kind: 'group'|'pid', id: number}} target Registered target.
+ * @param {(pid: number, signal: 0) => boolean} [probe] Process probe.
+ * @returns {boolean} True while the target is present.
  */
-function readHolder(path) {
+export function probeTargetAlive(target, probe = process.kill) {
+  if (!Number.isSafeInteger(target.id) || target.id <= 0) return false
+  const pid = target.kind === 'group' ? -target.id : target.id
   try {
-    const parsed = JSON.parse(readFileSync(path, 'utf8'))
-    return parsed !== null && typeof parsed === 'object' ? parsed : null
-  } catch {
-    return null
+    probe(pid, 0)
+    return true
+  } catch (error) {
+    const code = /** @type {{code?: string}} */ (error).code
+    if (target.kind === 'group') return code !== 'ESRCH' && code !== 'EPERM'
+    return code === 'EPERM'
   }
 }
 
@@ -100,40 +202,22 @@ function delay(ms) {
   return new Promise((resolveDelay) => setTimeout(resolveDelay, ms))
 }
 
-/** Age of a lock file in milliseconds; a vanished file is infinitely old. */
-function lockAgeMs(path) {
-  try {
-    return Date.now() - statSync(path).mtimeMs
-  } catch (error) {
-    if (/** @type {{code?: string}} */ (error).code === 'ENOENT') return Number.POSITIVE_INFINITY
-    throw error
+/** Reject a directory, symlink, or other non-regular lock path without following it. */
+function rejectSpecialLockPath(path, stats) {
+  if (stats.isSymbolicLink()) {
+    throw new Error(`heavy lock path ${path} is a symbolic link; refusing to follow or remove it`)
+  }
+  if (stats.isDirectory()) {
+    throw new Error(`heavy lock path ${path} is a directory; refusing to use or remove it`)
+  }
+  if (!stats.isFile()) {
+    throw new Error(`heavy lock path ${path} is not a regular file; refusing to use or remove it`)
   }
 }
 
-/**
- * Open the lock file exclusively, or report that another process holds it.
- *
- * @param {string} path Lock path.
- * @returns {number|null} Write descriptor, or null on `EEXIST`.
- */
-function tryOpenLock(path) {
+function lstatOrNull(path) {
   try {
-    return openSync(path, 'wx', 0o600)
-  } catch (error) {
-    if (/** @type {{code?: string}} */ (error).code === 'EEXIST') return null
-    throw error
-  }
-}
-
-/**
- * Read the raw lock text, or null when the file vanished.
- *
- * @param {string} path Lock path.
- * @returns {string|null} Raw file contents.
- */
-function readLockText(path) {
-  try {
-    return readFileSync(path, 'utf8')
+    return lstatSync(path)
   } catch (error) {
     if (/** @type {{code?: string}} */ (error).code === 'ENOENT') return null
     throw error
@@ -141,94 +225,331 @@ function readLockText(path) {
 }
 
 /**
- * Parse a holder record without throwing on malformed JSON.
+ * Inspect a lock or claim file without following links or reading past the cap.
  *
- * @param {string} raw Raw lock text.
- * @returns {{value: unknown, malformed: boolean}} Parsed holder and malformed flag.
+ * @param {string} path Lock or claim path.
+ * @returns {{path: string, identity: {dev: number, ino: number, size: number, mtimeMs: number}, raw: string|null, tooLarge: boolean}|null} Inspected file, or null when absent.
  */
-function parseHolder(raw) {
+function openInspectDescriptor(path) {
   try {
-    return { value: JSON.parse(raw), malformed: false }
-  } catch {
-    return { value: null, malformed: true }
+    return openSync(path, constants.O_RDONLY | NO_FOLLOW)
+  } catch (error) {
+    const code = /** @type {{code?: string}} */ (error).code
+    if (code === 'ENOENT') return null
+    if (code === 'ELOOP') {
+      throw new Error(`heavy lock path ${path} is a symbolic link; refusing to follow or remove it`)
+    }
+    throw error
   }
 }
 
+function inspectOpenedFile(path, descriptor) {
+  const opened = fstatSync(descriptor)
+  if (opened.isDirectory()) {
+    throw new Error(`heavy lock path ${path} is a directory; refusing to use or remove it`)
+  }
+  if (!opened.isFile()) {
+    throw new Error(`heavy lock path ${path} is not a regular file; refusing to use or remove it`)
+  }
+  const max = LOCK_MAX_BYTES + 1
+  const buffer = Buffer.allocUnsafe(max)
+  let total = 0
+  while (total < max) {
+    const count = readSync(descriptor, buffer, total, max - total, total)
+    if (count === 0) break
+    total += count
+  }
+  const identity = { dev: opened.dev, ino: opened.ino, size: opened.size, mtimeMs: opened.mtimeMs }
+  if (total > LOCK_MAX_BYTES) return { path, identity, raw: null, tooLarge: true }
+  return { path, identity, raw: buffer.subarray(0, total).toString('utf8'), tooLarge: false }
+}
+
+function inspectFile(path) {
+  const stat = lstatOrNull(path)
+  if (stat === null) return null
+  rejectSpecialLockPath(path, stat)
+  const descriptor = openInspectDescriptor(path)
+  if (descriptor === null) return null
+  try {
+    return inspectOpenedFile(path, descriptor)
+  } finally {
+    closeSync(descriptor)
+  }
+}
+
+function sameIdentity(left, right) {
+  return left.dev === right.dev && left.ino === right.ino
+    && left.size === right.size && left.mtimeMs === right.mtimeMs
+}
+
+function sameInspected(left, right) {
+  return left.tooLarge === right.tooLarge && left.raw === right.raw && sameIdentity(left.identity, right.identity)
+}
+
+/** Hash binding the target path, exact bytes, and file identity to one claim name. */
+function claimHash(inspected) {
+  const text = inspected.tooLarge ? `TOO_LARGE:${String(inspected.identity.size)}` : inspected.raw ?? ''
+  const identity = inspected.identity
+  return createHash('sha256')
+    .update(inspected.path)
+    .update('\0')
+    .update(text)
+    .update(`\0${String(identity.dev)}:${String(identity.ino)}:${String(identity.size)}:${String(identity.mtimeMs)}`)
+    .digest('hex')
+}
+
+/** One fixed-length claim path per stale record, all rooted at the lock path. */
+function claimPathFor(rootPath, inspected) {
+  return `${rootPath}.takeover-${claimHash(inspected).slice(0, CLAIM_HASH_LENGTH)}`
+}
+
+function recordKey(inspected) {
+  return `${claimHash(inspected)}:${inspected.tooLarge ? 'large' : 'text'}`
+}
+
 /**
- * Delay one lock poll, never past the wait deadline.
+ * Parse a record and reject JSON without a usable pid as a malformed record.
  *
- * @param {number} deadline Absolute deadline in milliseconds.
+ * @param {string|null} raw Raw record text.
+ * @returns {object|null} Valid record, or null when malformed.
+ */
+function parseRecord(raw) {
+  if (raw === null) return null
+  let parsed
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  const pid = /** @type {{pid?: unknown}} */ (parsed).pid
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null
+  return /** @type {object} */ (parsed)
+}
+
+/**
+ * Classify one inspected record as live, dead, or unusable.
+ *
+ * @param {ReturnType<typeof inspectFile>} inspected Inspected record.
+ * @returns {{kind: 'alive'|'dead'|'bad', holder: object|null}} Classification.
+ */
+function classifyRecord(inspected) {
+  if (inspected === null) return { kind: 'bad', holder: null }
+  if (inspected.tooLarge) return { kind: 'bad', holder: null }
+  const holder = parseRecord(inspected.raw)
+  if (holder === null) return { kind: 'bad', holder: null }
+  return holderIsAlive(holder) ? { kind: 'alive', holder } : { kind: 'dead', holder }
+}
+
+/**
+ * Monotonic deadline for an unusable record's write grace. The initial age is
+ * clamped so clock rollback can add at most one grace period, never forever.
+ */
+function badRecordDeadline(inspected, state) {
+  const key = recordKey(inspected)
+  const known = state.badDeadlines.get(key)
+  if (known !== undefined) return known
+  const wallAge = Date.now() - inspected.identity.mtimeMs
+  const remaining = Math.min(LOCK_WRITE_GRACE_MS, Math.max(0, LOCK_WRITE_GRACE_MS - Math.max(0, wallAge)))
+  const deadline = monotonicMs() + remaining
+  state.badDeadlines.set(key, deadline)
+  return deadline
+}
+
+/**
+ * Delay one lock poll, never past the absolute monotonic deadline.
+ *
+ * @param {number} deadline Absolute monotonic deadline.
  * @param {number} minimumMs Floor for the delay.
  * @returns {Promise<void>} Resolves after the delay.
  */
 function pollDelay(deadline, minimumMs) {
-  return delay(Math.min(LOCK_POLL_MS, Math.max(minimumMs, deadline - Date.now())))
+  return delay(Math.min(LOCK_POLL_MS, Math.max(minimumMs, deadline - monotonicMs())))
+}
+
+async function runCheckpoint(state, name, detail) {
+  if (typeof state.checkpoint === 'function') await state.checkpoint(name, detail)
+}
+
+function timeoutError(path, waitSeconds, pid) {
+  const holder = pid === undefined ? '' : ` held by pid ${String(pid)}`
+  return new Error(`timed out after ${String(waitSeconds)}s waiting for ${path}${holder}`)
 }
 
 /**
- * Remove the lock file only while it still holds the text that was read.
+ * Write one record through a same-directory temporary file and hard link.
  *
- * @param {string} path Lock path.
- * @param {string} raw Text read before the liveness check.
- * @returns {void}
+ * The lock or claim path never exposes a partially written record: the link
+ * either publishes complete JSON or leaves the existing entry untouched. The
+ * temporary file is removed on every return path.
+ *
+ * @param {string} path Destination lock or claim path.
+ * @param {object} record Holder record.
+ * @returns {boolean} True when this link created the path, false on EEXIST.
  */
-function reclaimLock(path, raw) {
+function tryCreateRecord(path, record) {
+  const tempPath = join(dirname(path), `.heavy-lock-${String(process.pid)}-${randomUUID().slice(0, 12)}.tmp`)
+  const payload = Buffer.from(`${JSON.stringify(record)}\n`)
+  let descriptor
+  let linked = false
   try {
-    if (readFileSync(path, 'utf8') === raw) unlinkSync(path)
-  } catch {
-    // Another waiter reclaimed it first; retry the exclusive create.
+    descriptor = openSync(tempPath, 'wx', 0o600)
+    let written = 0
+    while (written < payload.length) {
+      written += writeSync(descriptor, payload, written, payload.length - written)
+    }
+    closeSync(descriptor)
+    descriptor = undefined
+    try {
+      linkSync(tempPath, path)
+      linked = true
+      return true
+    } catch (error) {
+      if (/** @type {{code?: string}} */ (error).code === 'EEXIST') return false
+      throw error
+    }
+  } finally {
+    if (descriptor !== undefined) closeSync(descriptor)
+    try {
+      unlinkSync(tempPath)
+    } catch (error) {
+      if (!linked && /** @type {{code?: string}} */ (error).code !== 'ENOENT') throw error
+    }
   }
 }
 
 /**
- * Wait for a live holder, or reclaim a stale one.
+ * Remove one claim file only while it still carries this acquisition's token.
+ *
+ * A failed cleanup leaves a stale claim that the next waiter can take over; it
+ * must not mask the outcome of the target record operation.
+ */
+function releaseClaim(path, token) {
+  try {
+    const inspected = inspectFile(path)
+    if (inspected === null || inspected.tooLarge) return
+    const holder = parseRecord(inspected.raw)
+    if (holder?.token === token) unlinkSync(path)
+  } catch {
+    // Leave an unreadable or replaced claim for the normal takeover path.
+  }
+}
+
+/**
+ * Take over one stale record by first owning one fixed-length claim file.
+ *
+ * Every layer's claim lives beside the root lock as
+ * `<root>.takeover-<first 32 hash chars>`, where the hash covers the target
+ * path, its exact bytes, and its file identity. The name length therefore does
+ * not grow with takeover depth. Two contenders for the same record compute the
+ * same claim path, so only the one whose link succeeds may delete it; a
+ * concurrent replacement changes the identity and fails the recheck. A dead
+ * claim holder is recovered by the same rule recursively, bounded by
+ * MAX_TAKEOVER_DEPTH.
+ *
+ * @param {string} rootPath Root lock path used for every claim filename.
+ * @param {string} targetPath Lock or claim path to remove.
+ * @param {NonNullable<ReturnType<typeof inspectFile>>} expected Record observed as stale.
+ * @param {number} deadline Monotonic wait deadline.
+ * @param {{badDeadlines: Map<string, number>, waitSeconds: number, checkpoint?: (name: string, detail: object) => void|Promise<void>}} state Wait state.
+ * @param {number} depth Recursion depth for nested claims.
+ * @returns {Promise<boolean>} True when the stale target was removed.
+ */
+function takeoverRecord(targetPath, token) {
+  return {
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    token,
+    command: ['takeover', targetPath],
+    processStart: readProcessStart(process.pid),
+  }
+}
+
+async function waitForBadGrace(inspected, deadline, state, path) {
+  if (monotonicMs() >= badRecordDeadline(inspected, state)) return false
+  if (monotonicMs() >= deadline) throw timeoutError(path, state.waitSeconds)
+  await pollDelay(deadline, 1)
+  return true
+}
+
+async function acquireTakeoverClaim(rootPath, targetPath, claimPath, deadline, state, depth) {
+  const token = randomUUID()
+  const record = takeoverRecord(targetPath, token)
+  await runCheckpoint(state, 'before-claim', { targetPath, depth })
+  for (;;) {
+    if (tryCreateRecord(claimPath, record)) {
+      await runCheckpoint(state, 'claim-acquired', { targetPath, claimPath, depth })
+      return token
+    }
+    const claim = inspectFile(claimPath)
+    if (claim === null) continue
+    const status = classifyRecord(claim)
+    if (status.kind === 'alive') return null
+    if (status.kind === 'bad' && await waitForBadGrace(claim, deadline, state, targetPath)) continue
+    if (!await takeoverStale(rootPath, claimPath, claim, deadline, state, depth + 1)) return null
+  }
+}
+
+function removeVerifiedStale(targetPath, expected, state) {
+  const current = inspectFile(targetPath)
+  if (current === null || !sameInspected(current, expected)) return false
+  const status = classifyRecord(current)
+  if (status.kind === 'alive') return false
+  if (status.kind === 'bad' && monotonicMs() < badRecordDeadline(current, state)) return false
+  try {
+    unlinkSync(targetPath)
+    return true
+  } catch (error) {
+    if (/** @type {{code?: string}} */ (error).code === 'ENOENT') return false
+    throw error
+  }
+}
+
+async function takeoverStale(rootPath, targetPath, expected, deadline, state, depth) {
+  if (depth > MAX_TAKEOVER_DEPTH) {
+    throw new Error(`heavy lock takeover for ${rootPath} exceeded depth ${String(MAX_TAKEOVER_DEPTH)} at ${targetPath}; inspect and remove stale claim files matching ${rootPath}.takeover-*`)
+  }
+  const claimPath = claimPathFor(rootPath, expected)
+  const token = await acquireTakeoverClaim(rootPath, targetPath, claimPath, deadline, state, depth)
+  if (token === null) return false
+  try {
+    return removeVerifiedStale(targetPath, expected, state)
+  } finally {
+    releaseClaim(claimPath, token)
+  }
+}
+
+/**
+ * Wait for a live holder, or take over a stale record, then let the caller
+ * retry the ordinary link competition.
  *
  * @param {string} path Lock path.
- * @param {number} deadline Absolute deadline in milliseconds.
- * @param {number} waitSeconds Wait bound named by the timeout error.
- * @returns {Promise<void>} Resolves when the caller should retry the exclusive create.
+ * @param {number} deadline Absolute monotonic deadline.
+ * @param {{badDeadlines: Map<string, number>, waitSeconds: number, checkpoint?: (name: string, detail: object) => void|Promise<void>}} state Wait state.
+ * @returns {Promise<void>} Resolves when the caller should retry.
  */
-async function awaitLockRelease(path, deadline, waitSeconds) {
-  const raw = readLockText(path)
-  if (raw === null) return
-  const holder = parseHolder(raw)
-  if (holderIsAlive(holder.value)) {
-    if (Date.now() >= deadline) throw new Error(`timed out after ${String(waitSeconds)}s waiting for ${path}`)
+async function awaitLockRelease(path, deadline, state) {
+  const inspected = inspectFile(path)
+  if (inspected === null) return
+  const status = classifyRecord(inspected)
+  if (status.kind === 'alive') {
+    if (monotonicMs() >= deadline) throw timeoutError(path, state.waitSeconds, /** @type {{pid: number}} */ (status.holder).pid)
     await pollDelay(deadline, 0)
     return
   }
-  // Another process may have created the file a moment before writing its
-  // holder JSON. Treat a recent malformed file as in-flight, not stale, so two
-  // simultaneous starters cannot both acquire the lock.
-  if (holder.malformed && lockAgeMs(path) < LOCK_WRITE_GRACE_MS) {
-    await pollDelay(deadline, 1)
-    return
-  }
-  reclaimLock(path, raw)
-}
-
-/**
- * Write the holder record and close the descriptor. A failed write removes the
- * half-created lock so the next starter is not blocked by it.
- *
- * @param {string} path Lock path.
- * @param {number} descriptor Write descriptor from the exclusive create.
- * @param {{pid: number, startedAt: string, token: string, command: string[]}} record Holder record.
- * @returns {void}
- */
-function writeLockFile(path, descriptor, record) {
-  try {
-    writeSync(descriptor, `${JSON.stringify(record)}\n`)
-  } catch (error) {
-    closeSync(descriptor)
-    try {
-      unlinkSync(path)
-    } catch {
-      // The lock is already gone; preserve the original write error.
+  if (status.kind === 'bad') {
+    const graceDeadline = badRecordDeadline(inspected, state)
+    if (monotonicMs() < graceDeadline) {
+      if (monotonicMs() >= deadline) throw timeoutError(path, state.waitSeconds)
+      await pollDelay(deadline, 1)
+      return
     }
-    throw error
   }
-  closeSync(descriptor)
+  const took = await takeoverStale(path, path, inspected, deadline, state, 0)
+  if (!took) {
+    if (monotonicMs() >= deadline) throw timeoutError(path, state.waitSeconds)
+    await pollDelay(deadline, 1)
+  }
 }
 
 /**
@@ -240,7 +561,9 @@ function writeLockFile(path, descriptor, record) {
  */
 async function releaseLock(path, token) {
   try {
-    const current = readHolder(path)
+    const inspected = inspectFile(path)
+    if (inspected === null || inspected.tooLarge) return
+    const current = parseRecord(inspected.raw)
     if (current?.token === token) unlinkSync(path)
   } catch (error) {
     if (/** @type {{code?: string}} */ (error).code !== 'ENOENT') throw error
@@ -248,25 +571,23 @@ async function releaseLock(path, token) {
 }
 
 /**
- * Acquire the lock, reclaiming a stale holder when its pid is gone.
+ * Acquire the lock atomically, taking over a stale holder when necessary.
  *
  * @param {string} path Lock path.
  * @param {string[]} command Command recorded in the lock and then run.
- * @param {{waitSeconds?: number}} [options] Wait bound.
+ * @param {{waitSeconds?: number, checkpoint?: (name: string, detail: object) => void|Promise<void>}} [options] Wait bound and test checkpoint observer.
  * @returns {Promise<{token: string, release: () => Promise<void>}>} Held lock.
  */
-async function acquireLock(path, command, options = {}) {
+export async function acquireLock(path, command, options = {}) {
   const waitSeconds = options.waitSeconds ?? DEFAULT_WAIT_SECONDS
-  const deadline = Date.now() + waitSeconds * 1000
+  const state = { badDeadlines: new Map(), waitSeconds, checkpoint: options.checkpoint }
+  const deadline = monotonicMs() + waitSeconds * 1000
   const token = randomUUID()
+  const processStart = readProcessStart(process.pid)
   while (true) {
-    const descriptor = tryOpenLock(path)
-    if (descriptor === null) {
-      await awaitLockRelease(path, deadline, waitSeconds)
-      continue
-    }
-    writeLockFile(path, descriptor, { pid: process.pid, startedAt: new Date().toISOString(), token, command })
-    return { token, release: () => releaseLock(path, token) }
+    const record = { pid: process.pid, startedAt: new Date().toISOString(), token, command, processStart }
+    if (tryCreateRecord(path, record)) return { token, release: () => releaseLock(path, token) }
+    await awaitLockRelease(path, deadline, state)
   }
 }
 

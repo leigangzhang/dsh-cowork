@@ -224,7 +224,10 @@ export function startGate(ctx, gate, beforeSpawn = () => {}) {
     exitInfo: undefined, result: undefined, capture, logPath,
   }
   entry.settled = new Promise((resolveExit) => { entry.resolveSettled = resolveExit })
-  if (Number.isSafeInteger(child.pid) && child.pid > 0) ctx.processTree?.registerGate(gate.id, child.pid)
+  if (Number.isSafeInteger(child.pid) && child.pid > 0) {
+    ctx.lock.registerTarget?.({ kind: 'group', id: child.pid })
+    ctx.processTree?.registerGate(gate.id, child.pid)
+  }
   child.once('exit', (code, signal) => noteChildExit(ctx, entry, code, signal))
   child.once('close', (code, signal) => noteChildClose(ctx, entry, code, signal))
   child.once('error', (error) => noteChildError(ctx, entry, error))
@@ -560,7 +563,6 @@ async function waitGroupGraceForCleanup(ctx, entry, pid, deadline, state) {
       await signalDescendants(ctx, entry, 'SIGTERM')
     })
   } catch (error) {
-    state.groupWaitFailed = true
     warnSignalFailure(ctx, entry, error)
   }
 }
@@ -586,7 +588,6 @@ async function runCleanup(ctx, entry) {
   const pid = entry.child.pid
   const deadline = Date.now() + graceMsFor(ctx, entry.gate)
   const state = {
-    groupWaitFailed: false,
     descendantsTermSent: await startCleanupSignals(ctx, entry, pid),
   }
   await waitGroupGraceForCleanup(ctx, entry, pid, deadline, state)

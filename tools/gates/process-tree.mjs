@@ -93,6 +93,7 @@ function defaultKill(pid, signal) {
  * @param {(line: string) => void} [options.log] Warning sink.
  * @param {(target: number, signal: string) => void} [options.killProcess] Signal primitive.
  * @param {(rows: object[]) => void} [options.onSample] Observer called after each successful sample.
+ * @param {(target: {kind: 'group'|'pid', id: number}) => void} [options.onDetachedDescendant] Observer called for owned descendants outside the gate group.
  * @returns {object} Registry.
  */
 export function createProcessTree(options = {}) {
@@ -102,6 +103,7 @@ export function createProcessTree(options = {}) {
   const log = options.log ?? (() => {})
   const killProcess = options.killProcess ?? defaultKill
   const onSample = options.onSample ?? (() => {})
+  const onDetachedDescendant = options.onDetachedDescendant ?? (() => {})
   if (!Number.isSafeInteger(pollMs) || pollMs <= 0) throw new Error(`processTreePollMs must be a positive integer, got ${String(pollMs)}`)
   const gates = new Map()
   let lastRows = new Map()
@@ -123,6 +125,7 @@ export function createProcessTree(options = {}) {
       leaderExited: false,
       groupContinuous: false,
       groupMembers: new Map(),
+      reportedDescendants: new Map(),
       lastEnumerationFailed: false,
       warnedOwnership: false,
     })
@@ -195,12 +198,22 @@ export function createProcessTree(options = {}) {
       return false
     }
     const matched = liveRows.some((row) => gate.groupMembers.get(row.pid) === row.startTime)
-    if (matched || gate.groupContinuous) {
+    if (matched) {
+      gate.groupContinuous = false
+      noteGroupMembers(gate, liveRows)
+      return true
+    }
+    // The first sample after leader exit may establish member identity from
+    // the continuous non-empty group probe. Later samples must match a
+    // registered pid and start time, so a reused PGID cannot inherit ownership.
+    if (gate.groupContinuous) {
+      gate.groupContinuous = false
       noteGroupMembers(gate, liveRows)
       return true
     }
     warnOwnership(gateId, gate, 'fresh enumeration has no registered member identity')
     gate.groupRegistered = false
+    gate.groupContinuous = false
     return false
   }
 
@@ -288,23 +301,69 @@ export function createProcessTree(options = {}) {
     }
   }
 
+  function targetForDescendant(row) {
+    return row.pgid === row.pid && row.pgid !== runnerPgid && row.pgid !== parentPgid
+      ? { kind: 'group', id: row.pgid }
+      : { kind: 'pid', id: row.pid }
+  }
+
+  function currentDetachedRow(gate, row) {
+    if (isZombie(row) || row.pgid === gate.leaderPid) return null
+    if (row.pid === process.pid || row.pid === process.ppid) return null
+    const current = lastRows.get(row.pid)
+    if (current === undefined || current.startTime !== row.startTime || isZombie(current)) return null
+    return current
+  }
+
+  function detachedTargets() {
+    const targets = new Map()
+    for (const gate of gates.values()) {
+      for (const row of gate.descendants.values()) {
+        const current = currentDetachedRow(gate, row)
+        if (current === null) continue
+        const target = targetForDescendant(current)
+        targets.set(`${target.kind}:${String(target.id)}`, target)
+      }
+    }
+    return [...targets.values()]
+  }
+
+  function reportDetachedDescendants(gate, owned) {
+    for (const row of owned.values()) {
+      const current = currentDetachedRow(gate, row)
+      if (current === null) continue
+      const target = targetForDescendant(current)
+      const key = `${target.kind}:${String(target.id)}`
+      if (gate.reportedDescendants.get(key) === current.startTime) continue
+      gate.reportedDescendants.set(key, current.startTime)
+      try {
+        onDetachedDescendant(target)
+      } catch {
+        // An observer must not break process cleanup.
+      }
+    }
+  }
+
+  function collectGate(gateId, gate, index, owner) {
+    gate.lastEnumerationFailed = false
+    updateGroupOwnership(gateId, gate, index)
+    const owned = new Map()
+    collectFromRoots(gate, index, owner, owned)
+    collectCached(gate, index, owner, owned)
+    return { gateId, gate, owned }
+  }
+
   function merge(rows) {
     const index = ownedRows(rows)
     lastRows = index.byPid
     runnerPgid = index.byPid.get(process.pid)?.pgid ?? null
     parentPgid = index.byPid.get(process.ppid)?.pgid ?? null
     const owner = new Map()
-    const collected = [...gates].map(([gateId, gate]) => {
-      gate.lastEnumerationFailed = false
-      updateGroupOwnership(gateId, gate, index)
-      const owned = new Map()
-      collectFromRoots(gate, index, owner, owned)
-      collectCached(gate, index, owner, owned)
-      return { gateId, gate, owned }
-    })
+    const collected = [...gates].map(([gateId, gate]) => collectGate(gateId, gate, index, owner))
     for (const { gateId, gate, owned } of collected) {
       if (!gates.has(gateId)) continue
       gate.descendants = owned
+      reportDetachedDescendants(gate, owned)
       if (!gate.groupRegistered && owned.size === 0) gates.delete(gateId)
     }
   }
@@ -488,6 +547,7 @@ export function createProcessTree(options = {}) {
     hasRegisteredWork,
     clearRegistered,
     descendantsFor,
+    detachedTargets,
     liveDescendantRows,
     pruneDead,
     refresh,

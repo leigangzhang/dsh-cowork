@@ -74,6 +74,35 @@ test('a registered group is signalled while its leader has not exited', async ()
   assert.deepEqual(signals, [[-900_001, 'SIGTERM']])
 })
 
+test('only the first post-exit sample may establish group identity from a continuous group', async () => {
+  const signals = []
+  const warnings = []
+  let rows = [
+    runnerRow,
+    { pid: 900_001, ppid: process.pid, pgid: 900_001, stat: 'S', startTime: 'leader' },
+  ]
+  const tree = createProcessTree({
+    enumerate: async () => rows,
+    enumerateSync: () => rows,
+    log: (line) => warnings.push(line),
+    killProcess: (target, signal) => { signals.push([target, signal]) },
+    pollMs: 50,
+  })
+  tree.registerGate('g', 900_001)
+  await tree.refresh()
+  tree.markLeaderExited('g', true)
+  rows = [runnerRow, { pid: 900_003, ppid: 900_001, pgid: 900_001, stat: 'S', startTime: 'first-after-exit' }]
+  await tree.refresh()
+  assert.equal(tree.signalGateGroup('g', 'SIGTERM'), true)
+  assert.deepEqual(signals, [[-900_001, 'SIGTERM']])
+  signals.length = 0
+  rows = [runnerRow, { pid: 900_004, ppid: 900_001, pgid: 900_001, stat: 'S', startTime: 'second-only-member' }]
+  await tree.refresh()
+  assert.equal(tree.signalGateGroup('g', 'SIGKILL'), false)
+  assert.deepEqual(signals, [])
+  assert.match(warnings.join('\n'), /WARN g: .*process group 900001.*fresh enumeration has no registered member identity/u)
+})
+
 test('an exited leader still signals its group when a registered member identity matches', async () => {
   const signals = []
   let rows = [
@@ -228,4 +257,40 @@ test('real ps enumeration refreshes the process tree in the current environment'
   } finally {
     tree.stop()
   }
+})
+
+test('detached descendant notifications deduplicate by identity and detachedTargets lists live targets', async () => {
+  const notified = []
+  const leader = { pid: 900_001, ppid: process.pid, pgid: 900_001, stat: 'S', startTime: 'leader' }
+  const inside = { pid: 900_003, ppid: 900_001, pgid: 900_001, stat: 'S', startTime: 'inside' }
+  let rows = [
+    runnerRow,
+    leader,
+    inside,
+    { pid: 900_002, ppid: 900_001, pgid: 900_002, stat: 'S', startTime: 'detached-a' },
+  ]
+  const tree = createProcessTree({
+    enumerate: async () => rows,
+    enumerateSync: () => rows,
+    onDetachedDescendant: (target) => { notified.push(target) },
+    killProcess: () => {},
+    pollMs: 50,
+  })
+  tree.registerGate('g', 900_001)
+  await tree.refresh()
+  await tree.refresh()
+  assert.deepEqual(notified, [{ kind: 'group', id: 900_002 }])
+  assert.deepEqual(tree.detachedTargets(), [{ kind: 'group', id: 900_002 }])
+  rows = [
+    runnerRow,
+    leader,
+    inside,
+    { pid: 900_004, ppid: 900_001, pgid: 900_004, stat: 'S', startTime: 'detached-b' },
+  ]
+  await tree.refresh()
+  assert.deepEqual(notified, [{ kind: 'group', id: 900_002 }, { kind: 'group', id: 900_004 }])
+  assert.deepEqual(tree.detachedTargets(), [{ kind: 'group', id: 900_004 }])
+  rows = [runnerRow]
+  await tree.refresh()
+  assert.deepEqual(tree.detachedTargets(), [])
 })
