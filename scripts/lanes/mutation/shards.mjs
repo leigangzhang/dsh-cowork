@@ -308,30 +308,35 @@ function shardLedgerIndexProblems({ index, expected, indices }) {
   return []
 }
 
+/** Count missing mutants by file. */
+function missingMutantCounts(missing) {
+  const counts = new Map()
+  for (const mutant of missing) {
+    const file = String(mutant.file ?? '(unknown file)')
+    counts.set(file, (counts.get(file) ?? 0) + 1)
+  }
+  return counts
+}
+
+/** The bounded problem lines for planned mutants missing from the merged rows. */
+function missingMutantProblems(missing) {
+  if (missing.length === 0) return []
+  const perFile = [...missingMutantCounts(missing).entries()].map(([file, count]) => `${file}: ${String(count)}`).join(', ')
+  const problems = [`${String(missing.length)} planned mutant(s) are missing from the merged shards (${perFile})`]
+  for (const mutant of missing.slice(0, MISSING_MUTANT_DETAIL_LIMIT)) {
+    problems.push(`${mutant.file}: planned mutant ${identityKey(mutant)} is missing from the merged shards`)
+  }
+  const omitted = missing.length - MISSING_MUTANT_DETAIL_LIMIT
+  if (omitted > 0) problems.push(`${String(omitted)} more missing planned mutant(s) omitted`)
+  return problems
+}
+
 /** The coverage problems between the plan and the merged rows. */
 function mergedCoverageProblems({ plan, rows }) {
-  const problems = []
   const planKeys = new Set((plan.mutants ?? []).map(identityKey))
-  const missing = []
-  const missingByFile = new Map()
-  for (const mutant of plan.mutants ?? []) {
-    if (rows.has(identityKey(mutant))) continue
-    missing.push(mutant)
-    const file = String(mutant.file ?? '(unknown file)')
-    missingByFile.set(file, (missingByFile.get(file) ?? 0) + 1)
-  }
-  if (missing.length > 0) {
-    const perFile = [...missingByFile.entries()].map(([file, count]) => `${file}: ${String(count)}`).join(', ')
-    problems.push(`${String(missing.length)} planned mutant(s) are missing from the merged shards (${perFile})`)
-    for (const mutant of missing.slice(0, MISSING_MUTANT_DETAIL_LIMIT)) {
-      problems.push(`${mutant.file}: planned mutant ${identityKey(mutant)} is missing from the merged shards`)
-    }
-    if (missing.length > MISSING_MUTANT_DETAIL_LIMIT) {
-      problems.push(`${String(missing.length - MISSING_MUTANT_DETAIL_LIMIT)} more missing planned mutant(s) omitted`)
-    }
-  }
-  for (const key of rows.keys()) if (!planKeys.has(key)) problems.push(`${key}: a shard ledger has a mutant outside the plan`)
-  return problems
+  const missing = (plan.mutants ?? []).filter((mutant) => !rows.has(identityKey(mutant)))
+  const extra = [...rows.keys()].filter((key) => !planKeys.has(key)).map((key) => `${key}: a shard ledger has a mutant outside the plan`)
+  return [...missingMutantProblems(missing), ...extra]
 }
 
 /** The merged rows in plan order. */
