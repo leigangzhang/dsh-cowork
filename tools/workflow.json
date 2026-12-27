@@ -44,14 +44,15 @@
         "npm run check:rules-self-test",
         "read the skill description as the loader: does it name when the skill applies, not what it contains?"
       ],
-      "why": "A skill is loaded by its description and carries the writing procedure. Without its four sections, trigger-shaped description, and resolvable links, the procedure is an article nobody can reach or trust."
+      "why": "A skill is loaded by its description and carries the writing procedure. Its description must open with a load trigger, its links must resolve, and it must not reference frozen plan paths."
     },
     {
       "name": "source",
       "patterns": [
         "src/**/*.ts",
         "presets/**/*",
-        "scripts/**/*"
+        "scripts/**/*",
+        ".agents/skills/dispatcher-sessions/scripts/**"
       ],
       "evidence": [
         "gates:pr"
@@ -473,13 +474,66 @@
       "why": "One page answers who executes a change and how it is dispatched: the three run modes, the rules shared by all of them, and the failure path. Without a mode section its rules have no home, and readers cannot compare the modes."
     },
     {
+      "id": "dispatcher-sessions-structure",
+      "kind": "required-sections",
+      "patterns": [
+        ".agents/skills/dispatcher-sessions/SKILL.md"
+      ],
+      "sections": [
+        "## Choose the mode",
+        "## Rules that hold in every mode",
+        "## Context caps",
+        "## Permission modes",
+        "## Baseline sync and delta review",
+        "## Host budget"
+      ],
+      "minBodyLines": 1,
+      "why": "The dispatcher-sessions skill is the single rule body for all three run modes; the mode choice, shared rules, context caps, permission modes, baseline sync, and host budget must stay as stated sections so rules cannot drift into a pointer-only page."
+    },
+    {
+      "id": "dispatcher-sessions-skill-budget",
+      "kind": "budget",
+      "patterns": [
+        ".agents/skills/dispatcher-sessions/SKILL.md"
+      ],
+      "maxWords": 2417,
+      "why": "The skill body is loaded by every dispatcher-sessions reader, so it carries a word ceiling with about 5% headroom over its measured 2,301 words; relocate mode detail to references rather than raise it silently."
+    },
+    {
+      "id": "dispatcher-dispatch-budget",
+      "kind": "budget",
+      "patterns": [
+        ".agents/skills/dispatcher-sessions/references/dispatch.md"
+      ],
+      "maxWords": 2653,
+      "why": "Dispatcher and single-session details are read together, so the reference carries a word ceiling with about 5% headroom over its measured 2,526 words after the approval and dispatch clarifications."
+    },
+    {
+      "id": "dispatcher-review-budget",
+      "kind": "budget",
+      "patterns": [
+        ".agents/skills/dispatcher-sessions/references/review-and-merge.md"
+      ],
+      "maxWords": 776,
+      "why": "Review routing and merge steps are a focused reference; 776 words gives about 5% headroom over its measured 739 words."
+    },
+    {
+      "id": "dispatcher-agent-team-budget",
+      "kind": "budget",
+      "patterns": [
+        ".agents/skills/dispatcher-sessions/references/agent-team.md"
+      ],
+      "maxWords": 1305,
+      "why": "AgentTeam rules are a focused reference; 1,305 words gives about 5% headroom over its measured 1,242 words."
+    },
+    {
       "id": "agent-teams-budget",
       "kind": "budget",
       "patterns": [
         "docs/agent-teams.md"
       ],
-      "maxWords": 2000,
-      "why": "Every session and every member reads the page before dispatch, so it is a budget. Relocate a rule to its owning skill or reference, condense, then raise the number and say why."
+      "maxWords": 167,
+      "why": "docs/agent-teams.md is now a pointer page that keeps the six headings frozen links target; 167 words gives about 5% headroom over its measured 159 words and keeps the page unable to grow rules."
     },
     {
       "id": "notes-readme",
@@ -488,12 +542,14 @@
         ".agents/notes/README.md"
       ],
       "sections": [
+        "## Layout and naming",
+        "## Classification",
+        "## Archiving and deletion",
         "## When to write one",
-        "## Classes",
-        "## Flow"
+        "## The file format"
       ],
       "minBodyLines": 1,
-      "why": "A record home without when-to-write, the class set, and the lifecycle flow cannot route a new decision."
+      "why": "A record home without layout, classes, archive/deletion rules, when-to-write, and the in-file format cannot route a new decision."
     },
     {
       "id": "notes-readme-budget",
@@ -553,27 +609,26 @@
       "why": "A term heading is an identifier; a translated heading would break anchor-based links into the entry."
     },
     {
-      "id": "skill-record",
-      "kind": "required-sections",
-      "patterns": [
-        ".agents/skills/*/SKILL.md"
-      ],
-      "sections": [
-        "## When to use",
-        "## How",
-        "## Verification",
-        "## Anti-patterns"
-      ],
-      "minBodyLines": 1,
-      "why": "A skill with no trigger, rule, verification step, or named failure mode is an article nobody opens."
-    },
-    {
       "id": "skill-trigger",
       "kind": "skill-trigger",
       "patterns": [
         ".agents/skills/*/SKILL.md"
       ],
       "why": "A skill is loaded by its description, so the description must open with a load trigger rather than a summary of the skill's contents."
+    },
+    {
+      "id": "skills-no-plan-references",
+      "kind": "forbidden-regex",
+      "patterns": [
+        ".agents/skills/**"
+      ],
+      "regex": [
+        "docs/plan/"
+      ],
+      "linkPathPrefixes": [
+        "docs/plan/"
+      ],
+      "why": "A skill states process, facts, and rules; referencing a frozen plan file makes the skill stale when a version closes. Every line is scanned regardless of Markdown syntax or fences: literal text plus each split, decoded, normalized path fragment is checked."
     },
     {
       "id": "contract-sections",
@@ -593,6 +648,9 @@
       "patterns": [
         "*.md"
       ],
+      "exclude": [
+        ".agents/notes/archived/**"
+      ],
       "manifest": "tools/publish.json",
       "why": "Every document is deliberately public or internal; an unclassified file is a silent omission, and a public entry with no file behind it is a broken promise."
     },
@@ -601,6 +659,9 @@
       "kind": "link-target",
       "patterns": [
         "*.md"
+      ],
+      "exclude": [
+        ".agents/notes/archived/**"
       ],
       "why": "Every tracked Markdown file must not cite a missing local file; external URLs are not fetched, but every relative link is resolvable."
     },
@@ -644,6 +705,9 @@
       "patterns": [
         "*.md"
       ],
+      "exclude": [
+        ".agents/notes/archived/**"
+      ],
       "regex": [
         "^\\s*(?:setTimeout|sleep|waitForTimeout)\\s*\\("
       ],
@@ -659,6 +723,9 @@
         ".agents/notes/*.md",
         ".agents/skills/*.md",
         "tools/*.md"
+      ],
+      "exclude": [
+        ".agents/notes/archived/**"
       ],
       "regex": [
         "散文"
@@ -731,6 +798,9 @@
       "patterns": [
         "*.md"
       ],
+      "exclude": [
+        ".agents/notes/archived/**"
+      ],
       "manifest": "tools/kinds.json",
       "declaredIn": "tools/workflow.json",
       "why": "Each Markdown file gets exactly one declared kind, and every assignment that claims a fixed skeleton points at a declared required-sections check."
@@ -742,7 +812,8 @@
         "*.md"
       ],
       "exclude": [
-        "docs/KNOWN_ISSUES.md"
+        "docs/KNOWN_ISSUES.md",
+        ".agents/notes/archived/**"
       ],
       "maxBytes": 53248,
       "why": "Markdown files are read whole; the ceiling keeps one page readable. It moved from 51,200 to 53,248 bytes in V0.5 K7 because every closed known-issue row now carries a committed evidence link and deleting history to fit the old ceiling would defeat the record. The known-issue list has its own measured ceiling below: its rows accumulate evidence over time, so it is not held to a single-page limit."
@@ -761,6 +832,9 @@
       "kind": "forbidden-regex",
       "patterns": [
         "*.md"
+      ],
+      "exclude": [
+        ".agents/notes/archived/**"
       ],
       "regex": [
         "\\]\\([^)]*\\.dsh-cowork/"

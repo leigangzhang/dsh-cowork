@@ -13,8 +13,8 @@ Class: testing
 ## Decision
 
 - `tools/gates/graph.mjs` 新增 `code-health` gate，加入 `pr` 与 `record`：命令是 `npm run fallow:report -- --base {base}`，`allowFailure: true`，`reuse: 'never'`（结果依赖 base ref，复用键不带它）。
-- `scripts/ci/fallow-report.mjs` 是本地的一半：读 `--audit` 报告或对 `--base` 运行 `fallow audit --format json`，打印 `complexity_introduced` 与 `complexity_worsened`，计数非零仍 exit 0；报告不可读才 exit 1，由图上的 `allowFailure` 保持聚合绿色并在 ledger 里留下失败 lane。
-- CI 不变：`.github/workflows/ci.yml` 的 `code-health` 仍是 `pr-gate` 的必需 lane，`scripts/ci/fallow-gate.mjs` 仍断言两个计数为 0。两个脚本共享 `scripts/ci/fallow-script-support.mjs` 的读报告与入口调用。
+- `tools/code-health/fallow-report.mjs` 是本地的一半：读 `--audit` 报告或对 `--base` 运行 `fallow audit --format json`，打印 `complexity_introduced` 与 `complexity_worsened`，计数非零仍 exit 0；报告不可读才 exit 1，由图上的 `allowFailure` 保持聚合绿色并在 ledger 里留下失败 lane。
+- CI 不变：`.github/workflows/ci.yml` 的 `code-health` 仍是 `pr-gate` 的必需 lane，`tools/code-health/fallow-gate.mjs` 仍断言两个计数为 0。两个脚本共享 `tools/code-health/fallow-script-support.mjs` 的读报告与入口调用。
 - `tools/workflow.json` 增加 `code-health` surface，evidence 为 `gates:pr/code-health` 与 `npm run fallow:health`；`src/AGENTS.md` 写明阈值与命令；`code-review` 技能把「新增复杂度问题为 0」写成可执行检查。
 - 落地 PR：<https://github.com/leigangzhang/dsh-cowork/pull/153>
 
@@ -45,6 +45,6 @@ Class: testing
 ## Testing
 
 - [A1] `tests/guards/code-health-gate.test.mjs` 断言 gate 在 `pr`/`record`、`allowFailure`、`reuse: 'never'`，且 npm script 存在 — `code-health`、`tests`
-- [A2] 同一 guard 用 `complexity_introduced: 2` / `complexity_worsened: 1` 的 fixture 证明本地报告脚本 exit 0 并打印两个计数，而 `scripts/ci/fallow-gate.mjs` exit 1 并逐条命名计数 — `tests`、`code-health`
+- [A2] 同一 guard 用 `complexity_introduced: 2` / `complexity_worsened: 1` 的 fixture 证明本地报告脚本 exit 0 并打印两个计数，而 `tools/code-health/fallow-gate.mjs` exit 1 并逐条命名计数 — `tests`、`code-health`
 - [A3] `npm run gates -- pr --base 942106b3265c199c28eed392796c22cb4dc7bd5a` 运行 `code-health` lane 并打印 `0 introduced, 0 worsened` — `code-health`
 - [A4] `npm run check`、`npm run check:self-test`、`npm run typecheck`、`npm test` 全部通过；workflow 标记与预算检查覆盖本记录引用的 surface — `workflow`

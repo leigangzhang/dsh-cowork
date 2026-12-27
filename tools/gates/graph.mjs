@@ -332,7 +332,7 @@ const GATE_DECLARATIONS = [
     args: ['run', 'check:typescript'],
     base: 'none',
     timeoutMs: 90_000,
-    inputs: ['src/**', 'scripts/**', 'tools/**', 'tsconfig.json', 'tsconfig.client.json', 'package.json', 'package-lock.json'],
+    inputs: ['src/**', 'scripts/**', '.agents/skills/dispatcher-sessions/scripts/**', 'tools/**', 'tsconfig.json', 'tsconfig.client.json', 'package.json', 'package-lock.json'],
     reuse: 'inputs',
   }),
   // The local `check-code-health` gate runs `tools/code-health/cli.mjs`, the
@@ -374,7 +374,7 @@ const GATE_DECLARATIONS = [
     needs: ['build'],
     after: ['check-repo-rules', 'check-rules-self-test', 'check-typescript', 'check-invariant-delta'],
     reach: ['state'],
-    inputs: ['src/**', 'tests/**', 'scripts/**', 'tools/**', 'tsconfig.json', 'tsconfig.client.json', 'package.json', 'package-lock.json'],
+    inputs: ['src/**', 'tests/**', 'scripts/**', '.agents/skills/dispatcher-sessions/scripts/**', 'tools/**', 'tsconfig.json', 'tsconfig.client.json', 'package.json', 'package-lock.json'],
     reuse: 'inputs',
     testGate: true,
     releaseLane: 'unit',

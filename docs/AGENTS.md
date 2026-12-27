@@ -2,7 +2,7 @@
 
 The documentation rules for this repository. Every command named here runs.
 
-A **skill** is the one kind whose reader is a model: its `description` is a load condition (`Use when …`), not a summary, and its body carries the decision logic. A skill carries no validation logic: the host owns the loader, and `npm run check:repo-rules` proves the description reads as a trigger, never that it loaded. Writing procedures live in [write-docs](../.agents/skills/write-docs/SKILL.md), [prose-standard](../.agents/skills/prose-standard/SKILL.md), and [trim-cot-leakage](../.agents/skills/trim-cot-leakage/SKILL.md).
+A **skill** is the one kind whose reader is a model: its `description` is a load condition (`Use when …`), not a summary, and its body carries the decision logic. A skill carries no validation logic: the host owns the loader, and `npm run check:repo-rules` proves the description reads as a trigger, never that it loaded. Skills: [write-docs](../.agents/skills/write-docs/SKILL.md) structure/placement/publication; [prose-standard](../.agents/skills/prose-standard/SKILL.md) text content/removal; [trim-cot-leakage](../.agents/skills/trim-cot-leakage/SKILL.md) traces.
 
 ## Document kinds
 
@@ -102,4 +102,4 @@ What a machine can decide is pinned as a check; the rest stays in review:
 
 - `publish-manifest` guarantees only an exactly-once classification and stated reasons; a site build's selection is its own `docs` command. Checks live in [tools/workflow.json](../tools/workflow.json) and run via [tools/doc-gate-engine.mjs](../tools/doc-gate-engine.mjs); each kind has an invalid/valid self-test, and checks are path- and shape-shaped, so semantic quality stays in review.
 - There is no generated-page freshness check while there is no generated page; the first one arrives with its `--check` command and a workflow surface.
-- `npm run check:repo-rules` proves a skill's front matter, trigger-shaped description, and four sections; it cannot prove the host loaded the skill.
+- `npm run check:repo-rules` proves a skill's front matter, trigger-shaped description, and no frozen plan path in Markdown; it cannot prove the host loaded the skill.

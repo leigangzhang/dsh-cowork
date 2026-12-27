@@ -1,0 +1,246 @@
+{
+  "version": 1,
+  "why": "Implemented Agent Notes may mention a repository file that was later deleted; each entry pins one recorded path that must stay readable as historical fact, with the reason it is named.",
+  "exceptions": [
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-07-m8-lifecycle-activity-inbox-plan.md",
+      "path": "src/m2-e2e.ts",
+      "reason": "记录 M8 结束时 src/**/*.ts 单文件最大 49,923 B 的预算快照；src/m2-e2e.ts 在 c148c99c（2026-11-13）随失效的 M2/M3 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-07-store-v2-migration-plan.md",
+      "path": "src/m2-e2e-support.ts",
+      "reason": "记录 M7 时 M2 E2E 的 parseIndex 已用 normalizeProjectIndexV2 与 legacyViewOf 兼容 v2 索引解析；该支持文件在 c148c99c（2026-11-13）随 v1 E2E 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-07-store-v2-migration-plan.md",
+      "path": "src/m2-e2e.ts",
+      "reason": "记录 M7 验收时 src/**/*.ts 单文件最大 49,923 B 的预算测量；该驱动在 c148c99c（2026-11-13）随 v1 E2E 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-07-store-v2-migration-plan.md",
+      "path": "src/m3-e2e-support.ts",
+      "reason": "记录 M7 时 M3 E2E 的 parseIndex 已通过 normalizeProjectIndexV2 与 legacyViewOf 兼容 v2 索引；该支持文件在 c148c99c（2026-11-13）随 v1 E2E 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-08-m10-review-request-workitems-plan.md",
+      "path": "src/m2-e2e.ts",
+      "reason": "记录 M10 明确不迁移旧 thread/review 文本、把 M2 驱动保留到 M12 的边界（KI-29）；该驱动在 c148c99c（2026-11-13）随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-08-m10-review-request-workitems-plan.md",
+      "path": "src/m3-e2e.ts",
+      "reason": "记录 M10 明确不迁移旧 thread/review 文本、把 M3 驱动保留到 M12 的边界（KI-29）；该驱动在 c148c99c（2026-11-13）随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-08-m10-review-request-workitems-plan.md",
+      "path": "src/review.ts",
+      "reason": "记录 M10.3 原子删除的 legacy 评审模块及其旧 verdict 模型；该文件在 77a5edaf 随请求式 review-tools 删除，不得改指新请求模型"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-08-m11-http-api-panel.md",
+      "path": "src/m2-e2e.ts",
+      "reason": "记录 M11 验收时 src/**/*.ts 最大文件 49,923 B 的预算对照；该驱动在 c148c99c（2026-11-13）随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-08-m11-http-api-panel.md",
+      "path": "tools/panel-fixture.mjs",
+      "reason": "记录 M11 面板 fixture 的 apply/restore 与备份行为（备份 index/activity/inbox/reviews 到 .dsh-cowork/e2e/m11/panel-fixture/backup）；工具在 388354f1 因无调用方且 import 指向已不存在的路径删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-08-m12-docs-e2e-release-plan.md",
+      "path": "src/m12-e2e-support.ts",
+      "reason": "记录 M12.3 新增的 M12 E2E 支持文件（<51,200 B）及其 run/status 路由与交付清单；该文件先在 0b8aced8 移到 src/dev/，后在 c9e06fcc 随 M12 dev 面退役删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-08-m12-docs-e2e-release-plan.md",
+      "path": "src/m12-e2e.ts",
+      "reason": "记录 M12.3 新增的 M12 E2E 驱动（<51,200 B、run/status 路由与 17 步链）；该文件先在 0b8aced8 移到 src/dev/，后在 c9e06fcc 随 M12 dev 面退役删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-08-m12-docs-e2e-release-plan.md",
+      "path": "src/m2-e2e.ts",
+      "reason": "记录 M12 时 M2 驱动因编码 v1 thread 语义而按 KI-29 不作验收；该驱动在 c148c99c（2026-11-13）随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-08-m12-docs-e2e-release-plan.md",
+      "path": "src/m3-e2e.ts",
+      "reason": "记录 M12 时 M3 驱动在 v2 store 上首步超时失败、按 KI-29 不作验收；该驱动在 c148c99c（2026-11-13）随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-08-m12-docs-e2e-release-plan.md",
+      "path": "tests/m12-e2e.test.mjs",
+      "reason": "记录 M12 新增的驱动测试钉住步骤清单、证据形状与 persist-before-delete 不变量；该测试先在 0b8aced8 移到 tests/dev/，后在 c9e06fcc 随 M12 dev 面退役删除"
+    },
+    {
+      "note": ".agents/notes/implemented/architecture/2026-11-08-m9-routing-tools-presets-plan.md",
+      "path": "src/router.ts",
+      "reason": "记录 M9.2 要替换并删除的旧关键词路由（M9.3b 与调用点切换一起删除）；它是历史删除对象和 STALE_NAME_RULES 扫描对象，在 627f4263 删除，不得改指现行 routing.ts"
+    },
+    {
+      "note": ".agents/notes/implemented/bug-fix/2026-11-05-m2-follow-up-fixes.md",
+      "path": "src/m2-e2e-support.ts",
+      "reason": "记录 M2 遵循文件预算把 E2E 驱动拆成 src/m2-e2e.ts 与支持文件的决定；该支持文件在 c148c99c（2026-11-13）随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/bug-fix/2026-11-05-m2-follow-up-fixes.md",
+      "path": "src/m2-e2e.ts",
+      "reason": "记录 M2 把 E2E 驱动拆成两个 ≤50 KB 文件的决定；该驱动在 c148c99c（2026-11-13）随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/bug-fix/2026-11-05-m2-follow-up-fixes.md",
+      "path": "tests/m2-e2e.test.mjs",
+      "reason": "记录 M2 F6 由测试锁定 11 步顺序、文件预算与 prompt 不含答案；该测试在 c148c99c（2026-11-13）随 M2 驱动一并删除"
+    },
+    {
+      "note": ".agents/notes/implemented/bug-fix/2026-11-05-m3-closeout-fixes.md",
+      "path": "src/m3-e2e-support.ts",
+      "reason": "记录 M3 失败 E2E 清理的纯函数 shouldRemoveFixture 与删除 fixture 顺序；该文件在 c148c99c（2026-11-13）随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/bug-fix/2026-11-05-m3-closeout-fixes.md",
+      "path": "src/m3-e2e.ts",
+      "reason": "记录 M3 失败 E2E 的 archive→persist→removeFixture→release 清理顺序与 delete fixture 失败记录；该驱动在 c148c99c（2026-11-13）随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/bug-fix/2026-11-05-m3-closeout-fixes.md",
+      "path": "tools/panel-fixture.mjs",
+      "reason": "记录 M3 可复现 fixture 的 apply/restore 行为——备份并改写真实 .dsh-cowork 的 index/handoffs/reviews，退出码 0/1/2；工具在 388354f1 因无调用方且 import 指向不存在的路径删除"
+    },
+    {
+      "note": ".agents/notes/implemented/feature/2026-11-05-m3-review-panel.md",
+      "path": "src/m3-e2e-support.ts",
+      "reason": "记录 M3 真实宿主 15 步驱动及其支持文件（pass→合并、needs_revision→修复→复审）；该支持文件在 c148c99c（2026-11-13）随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/feature/2026-11-05-m3-review-panel.md",
+      "path": "src/m3-e2e.ts",
+      "reason": "记录 M3 真实宿主 15 步 E2E 驱动与证据 .dsh-cowork/e2e/M3_E2E.json；该驱动在 c148c99c（2026-11-13）随 v1 开发面删除"
+    },
+    {
+      "note": ".agents/notes/implemented/feature/2026-11-05-m3-review-panel.md",
+      "path": "src/review.ts",
+      "reason": "记录 M3A2 verdict 只接受该 thread 的 reviewer 的调用者门；旧评审模块在 77a5edaf 随请求式 review-tools 删除，不得改指新请求模型"
+    },
+    {
+      "note": ".agents/notes/implemented/feature/2026-11-10-topic-page-frontend.md",
+      "path": "src/client/chips.tsx",
+      "reason": "记录主题页 v2 移除 v1 面时删除的 chips 组件；该文件在 5ee66334 随四组两行卡片改版删除"
+    },
+    {
+      "note": ".agents/notes/implemented/feature/2026-11-10-topic-page-frontend.md",
+      "path": "src/client/detail.tsx",
+      "reason": "记录主题页 v2 移除 v1 面时删除的 detail 组件；该文件在 5ee66334 随四组两行卡片改版删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-06-browser-panel-verification-optimization.md",
+      "path": "tools/panel-fixture.mjs",
+      "reason": "记录面板 fixture 脚本当时备份并改写真实 .dsh-cowork 的 index/handoffs/reviews、再 restore 的验收事实（P3）；工具在 388354f1 因无调用方且 import 指向不存在的路径删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-13-code-health-guardrails.md",
+      "path": "src/router.ts",
+      "reason": "记录 STALE_NAME_RULES 把 src/router.ts 列为陈旧名称扫描对象；旧关键词路由已在 627f4263 删除，不得改指现行 routing.ts"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-17-pre-merge-derived-gate.md",
+      "path": "scripts/ci/publish-gate.mjs",
+      "reason": "记录 Policy V2 单一必需门禁发布脚本的职责（report/block 模式与 v2 verdict marker）；脚本在 9e80e44a 随 policy/CI 发布器清理删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-17-pre-merge-derived-gate.md",
+      "path": "tests/guards/pre-merge-workflow.test.mjs",
+      "reason": "记录 pre-merge workflow 临时合并当前 main 与 PR head 且不更新分支的验收；该守卫测试在 7a8de653 合并 PR workflow 到 ci.yml 时删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-17-pre-merge-derived-gate.md",
+      "path": "tests/guards/publish-gate.test.mjs",
+      "reason": "记录旧 Policy V2 publish-gate 的 report/block 模式验收；该守卫测试在 9e80e44a 随旧发布门禁脚本删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-19-gate-artifact-commit-status.md",
+      "path": "scripts/ci/publish-gate.mjs",
+      "reason": "记录 gate-artifact commit status 的写入流程（pending→最终状态、失败写 error 并 exit 1）；脚本在 9e80e44a 随 policy/CI 发布器清理删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-19-gate-artifact-commit-status.md",
+      "path": "tests/guards/policy-v2-workflow.test.mjs",
+      "reason": "记录 Policy V2 workflow 的 statuses:write、固定 App 与可信 main checkout 断言；该测试在 7a8de653 合并 PR workflow 到 ci.yml 时删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-19-gate-artifact-commit-status.md",
+      "path": "tests/guards/publish-gate.test.mjs",
+      "reason": "记录 publisher 主路径写 pending→最终 status、失败写 error 并 exit 1 的验收；该测试在 9e80e44a 随旧发布门禁脚本删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-20-independent-review-heavy-orchestration.md",
+      "path": "scripts/ci/publish-heavy-comment.mjs",
+      "reason": "记录 heavy 在两个 PR 评论中发布受限 summary/gap 文本的脚本职责；脚本在 9e80e44a 随 policy/CI 发布器清理删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-20-independent-review-heavy-orchestration.md",
+      "path": "tests/guards/heavy-comment-workflow.test.mjs",
+      "reason": "记录 heavy-comment workflow 从可信 main 运行、仅持 pull-requests/actions 写权限的验收；该测试在 7a8de653 合并 PR workflow 到 ci.yml 时删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-20-independent-review-heavy-orchestration.md",
+      "path": "tests/guards/heavy-comment.test.mjs",
+      "reason": "记录 heavy 评论发布器的去重、上限与工作流契约验收；该测试在 9e80e44a 随旧发布脚本删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-20-independent-review-heavy-orchestration.md",
+      "path": "tests/guards/publish-gate.test.mjs",
+      "reason": "记录 gate-artifact 为唯一必需上下文、review/heavy 独立输入的验收；该测试在 9e80e44a 随旧发布门禁脚本删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-30-risk-tiered-gates.md",
+      "path": "scripts/ci/publish-gate.mjs",
+      "reason": "记录 publish-gate 接受 coreOnly/coreOnlyError、core-only 不要求 heavy-gate 的分类规则；脚本在 9e80e44a 随 policy/CI 发布器清理删除"
+    },
+    {
+      "note": ".agents/notes/implemented/process/2026-11-30-risk-tiered-gates.md",
+      "path": "tests/guards/publish-gate.test.mjs",
+      "reason": "记录 decideGate 在 block 模式对 core-only 与分类错误的验收；该测试在 9e80e44a 随旧发布门禁脚本删除"
+    },
+    {
+      "note": ".agents/notes/implemented/simplification/2026-11-13-stale-code-retirement.md",
+      "path": "src/m2-e2e-support.ts",
+      "reason": "记录本轮退役的 M2 v1 E2E 支持模块及其对应测试；该支持文件在 c148c99c 随本轮清理删除"
+    },
+    {
+      "note": ".agents/notes/implemented/simplification/2026-11-13-stale-code-retirement.md",
+      "path": "src/m2-e2e.ts",
+      "reason": "记录本轮退役的 M2 v1 真宿主 E2E 驱动及 M2/M3/S0 删除面；该驱动在 c148c99c 随本轮清理删除"
+    },
+    {
+      "note": ".agents/notes/implemented/simplification/2026-11-13-stale-code-retirement.md",
+      "path": "src/m3-e2e-support.ts",
+      "reason": "记录本轮退役的 M3 v1 E2E 支持模块及其对应测试；该支持文件在 c148c99c 随本轮清理删除"
+    },
+    {
+      "note": ".agents/notes/implemented/simplification/2026-11-13-stale-code-retirement.md",
+      "path": "src/m3-e2e.ts",
+      "reason": "记录本轮退役的 M3 v1 真宿主 E2E 驱动；该驱动在 c148c99c 随本轮清理删除"
+    },
+    {
+      "note": ".agents/notes/implemented/simplification/2026-11-13-stale-code-retirement.md",
+      "path": "src/probe-engine.ts",
+      "reason": "记录 A1 的更正事实：M0 探针引擎在该轮结束时仍保留，不在 c148c99c 的删除面内，后由 7cd91abf 删除"
+    },
+    {
+      "note": ".agents/notes/implemented/simplification/2026-11-13-stale-code-retirement.md",
+      "path": "src/probe-store.ts",
+      "reason": "记录 A1 的更正事实：M0 探针存储在该轮结束时仍保留，不在 c148c99c 的删除面内，后由 7cd91abf 删除"
+    },
+    {
+      "note": ".agents/notes/implemented/simplification/2026-11-13-stale-code-retirement.md",
+      "path": "src/s0-probe.ts",
+      "reason": "记录本轮退役的 M1 临时 S0 探针；该文件在 c148c99c 随本轮清理删除"
+    },
+    {
+      "note": ".agents/notes/implemented/testing/2026-11-13-versioned-e2e-harness.md",
+      "path": "tests/dev/m12-e2e.test.mjs",
+      "reason": "记录 M12 dev 面退役时 tests/dev/m12-e2e.test.mjs 与 src/dev/m12-e2e* 一起删除；该测试由 0b8aced8 移入 tests/dev/ 后在 c9e06fcc 删除"
+    }
+  ]
+}

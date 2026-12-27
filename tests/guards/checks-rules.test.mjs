@@ -550,7 +550,7 @@ function pointerAndChecklistProblems({ reviewSkill, agents, githubAgents }) {
   const problems = []
   if (!agents.includes('docs/checks.md')) problems.push('AGENTS.md: missing the docs/checks.md pointer')
   if (!githubAgents.includes('docs/checks.md')) problems.push('.github/AGENTS.md: missing the docs/checks.md pointer')
-  for (const token of ['Check-system rules', 'docs/checks.md', 'one dimension', 'release.json', 'docs/plan/**', 'same PR']) {
+  for (const token of ['Check-system rules', 'docs/checks.md', 'one dimension', 'release.json', 'frozen version record', 'same PR']) {
     if (!reviewSkill.includes(token)) problems.push(`.agents/skills/code-review/SKILL.md: review checklist is missing "${token}"`)
   }
   return problems
@@ -601,7 +601,7 @@ function liveInputs() {
     browserSource: read('scripts/lanes/browser-panel.mjs'),
     timeoutTestSource: read('tests/guards/gate-timeout.test.mjs'),
     heavyRunDoc: read('docs/heavy-run.md'),
-    runtimeFiles: [...walk('src', ['.ts', '.tsx']), ...walk('scripts', ['.mjs'])].map((path) => ({ path, text: read(path) })),
+    runtimeFiles: [...walk('src', ['.ts', '.tsx']), ...walk('scripts', ['.mjs']), ...walk('.agents/skills/dispatcher-sessions/scripts', ['.mjs'])].map((path) => ({ path, text: read(path) })),
     evidenceFiles: walk('scripts/evidence', ['.mjs']).map((path) => ({ path, text: read(path) })),
     scriptsCiFiles: ciFiles,
     schedulingFiles: walk('tools/gates', ['.mjs']).map((path) => ({ path, text: read(path) })),
@@ -818,6 +818,7 @@ test('rule 7: processes and the machine lock belong to the runner (known pending
 
 test('rule 8: runtime code, CI helpers, scheduling, and bootstrap keep their boundaries (known pending: R4)', () => {
   const input = liveInputs()
+  assert.ok(input.runtimeFiles.some((file) => file.path.startsWith('.agents/skills/dispatcher-sessions/scripts/')), 'rule 8 must scan dispatcher-session scripts')
   assert.deepEqual(rule8Problems(input), KNOWN_R8_VIOLATIONS)
   assert.ok(runtimeTestImportProblems([{ path: 'scripts/x.mjs', text: "import { x } from '../tests/x.mjs'\n" }])
     .some((problem) => problem.includes('imports tests/x.mjs')))
