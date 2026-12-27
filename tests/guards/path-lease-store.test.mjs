@@ -1,6 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -419,4 +431,279 @@ test('store schema triggers reject invalid mutations', (t) => {
     })),
     /CHECK/u,
   )
+})
+
+
+test('store file permissions, unsupported versions, and corruption', (t) => {
+  const root = tmpDir(t, 'pl-store-edges-')
+  const dbPath = join(root, '.dsh-cowork', 'plan-shared', 'path-leases.db')
+  const db = openStore(dbPath)
+  closeStore(db)
+  assert.equal(statSync(dbPath).isFile(), true)
+  assert.equal(statSync(dbPath).mode & 0o600, 0o600)
+  assert.equal(statSync(join(root, '.dsh-cowork', 'plan-shared')).isDirectory(), true)
+
+  const v2Path = join(root, 'v2.db')
+  const seeded = openStore(v2Path)
+  closeStore(seeded)
+  const v2 = new DatabaseSync(v2Path)
+  v2.exec('PRAGMA journal_mode = DELETE')
+  v2.exec('PRAGMA user_version = 2')
+  v2.close()
+  const before = readFileSync(v2Path)
+  assertCode(() => openStore(v2Path), 'store_version_unsupported')
+  assert.deepEqual(readFileSync(v2Path), before)
+  const journal = new DatabaseSync(v2Path, { readOnly: true })
+  assert.equal(journal.prepare('PRAGMA journal_mode').get().journal_mode, 'delete')
+  journal.close()
+
+  const readOnly = openReadStore(v2Path)
+  assert.notEqual(readOnly, null)
+  const header = readHeader(readOnly)
+  assert.equal(header.userVersion, 2)
+  assert.equal(header.versionMismatch, true)
+  assert.equal(header.rulesMismatch, false)
+  closeStore(readOnly)
+
+  const corruptPath = join(root, 'corrupt.db')
+  writeFileSync(corruptPath, 'not a sqlite database at all')
+  assert.throws(() => openStore(corruptPath), (error) => {
+    assert.equal(error instanceof PathLeaseError && error.code === 'store_busy', false)
+    assert.match(String(error.message), /not a database/iu)
+    return true
+  })
+  assert.throws(() => {
+    const corrupt = openReadStore(corruptPath)
+    assert.notEqual(corrupt, null)
+    try {
+      readHeader(corrupt)
+    } finally {
+      closeStore(corrupt)
+    }
+  }, /file is not a database/iu)
+})
+
+test('store symlink, directory, and inaccessible path failures stay loud', (t) => {
+  const root = tmpDir(t, 'pl-store-paths-')
+  const targetDb = join(root, 'target', 'real.db')
+  const real = openStore(targetDb)
+  closeStore(real)
+  const dbLink = join(root, 'link.db')
+  symlinkSync(targetDb, dbLink)
+  const viaLink = openReadStore(dbLink)
+  assert.notEqual(viaLink, null)
+  assert.equal(readHeader(viaLink).userVersion, 1)
+  closeStore(viaLink)
+  const writableViaLink = openStore(dbLink)
+  assert.equal(readHeader(writableViaLink).userVersion, 1)
+  closeStore(writableViaLink)
+
+  const missingTarget = join(root, 'missing-target.db')
+  const brokenLink = join(root, 'broken.db')
+  symlinkSync(missingTarget, brokenLink)
+  assert.throws(() => openStore(brokenLink), /ENOENT|no such file|unable to open/iu)
+  assert.equal(existsSync(missingTarget), false)
+  assert.throws(() => openReadStore(brokenLink), /ENOENT|no such file|unable to open/iu)
+
+  const realParent = join(root, 'real-parent')
+  const parentDb = join(realParent, 'p.db')
+  mkdirSync(realParent)
+  const parentLink = join(root, 'parent-link')
+  symlinkSync(realParent, parentLink)
+  const viaParent = openStore(join(parentLink, 'p.db'))
+  closeStore(viaParent)
+  assert.equal(statSync(parentDb).isFile(), true)
+  const viaParentRead = openReadStore(join(parentLink, 'p.db'))
+  assert.notEqual(viaParentRead, null)
+  assert.equal(readHeader(viaParentRead).userVersion, 1)
+  closeStore(viaParentRead)
+  const brokenParentLink = join(root, 'broken-parent')
+  symlinkSync(join(root, 'no-parent'), brokenParentLink)
+  assert.throws(() => openStore(join(brokenParentLink, 'p.db')), /ENOENT|no such file|unable to open/iu)
+  assert.throws(() => openReadStore(join(brokenParentLink, 'p.db')), /ENOENT|no such file|unable to open/iu)
+
+  const dirDb = join(root, 'dir.db')
+  mkdirSync(dirDb)
+  assert.throws(() => openStore(dirDb), /unable to open database file|disk I\/O/iu)
+  assert.throws(() => openReadStore(dirDb), /unable to open database file|disk I\/O/iu)
+
+  const fileParent = join(root, 'file-parent')
+  writeFileSync(fileParent, 'x')
+  assert.throws(() => openStore(join(fileParent, 'x.db')), /EEXIST|ENOTDIR|not a directory/iu)
+  assert.throws(() => openReadStore(join(fileParent, 'x.db')), /ENOTDIR|not a directory/iu)
+
+  const lockedDir = join(root, 'locked')
+  mkdirSync(lockedDir)
+  const lockedDb = join(lockedDir, 'x.db')
+  const locked = openStore(lockedDb)
+  closeStore(locked)
+  chmodSync(lockedDir, 0o000)
+  try {
+    assert.throws(() => openReadStore(lockedDb), /EACCES|permission denied/iu)
+    assert.throws(() => openStore(lockedDb), /EACCES|permission denied|unable to open/iu)
+  } finally {
+    chmodSync(lockedDir, 0o700)
+  }
+
+  const readonlyDir = join(root, 'readonly-dir')
+  mkdirSync(readonlyDir)
+  chmodSync(readonlyDir, 0o500)
+  try {
+    assert.throws(() => openStore(join(readonlyDir, 'new.db')), /readonly|unable to open|permission denied/iu)
+    assert.equal(existsSync(join(readonlyDir, 'new.db')), false)
+  } finally {
+    chmodSync(readonlyDir, 0o700)
+  }
+
+  const readonlyExistingDir = join(root, 'readonly-existing-dir')
+  mkdirSync(readonlyExistingDir)
+  const readonlyExistingPath = join(readonlyExistingDir, 'x.db')
+  const readonlyExisting = openStore(readonlyExistingPath)
+  closeStore(readonlyExisting)
+  chmodSync(readonlyExistingDir, 0o500)
+  try {
+    assert.throws(() => openStore(readonlyExistingPath), (error) => {
+      assert.equal(error instanceof PathLeaseError && error.code === 'store_busy', false)
+      assert.match(String(error.message), /readonly|unable to open|permission denied/iu)
+      return true
+    })
+  } finally {
+    chmodSync(readonlyExistingDir, 0o700)
+  }
+
+  const readonlyFileDir = join(root, 'readonly-file')
+  mkdirSync(readonlyFileDir)
+  const readonlyFilePath = join(readonlyFileDir, 'x.db')
+  const ro = openStore(readonlyFilePath)
+  closeStore(ro)
+  chmodSync(readonlyFilePath, 0o400)
+  try {
+    assert.throws(() => {
+      const handle = openStore(readonlyFilePath)
+      try {
+        runWriteTransaction(handle, { clock: () => new Date(T0) }, ({ db: tx }) => {
+          insertLeaseRow(tx, leaseRow())
+        })
+      } finally {
+        closeStore(handle)
+      }
+    }, /readonly|unable to open/iu)
+  } finally {
+    chmodSync(readonlyFilePath, 0o600)
+  }
+})
+
+test('write transactions stop with store_busy when a lock outlasts the deadline', { timeout: 20000 }, (t) => {
+  const { db, dbPath } = storeDb(t, 'pl-store-busy-')
+  t.after(() => closeStore(db))
+  const lock = new DatabaseSync(dbPath)
+  try {
+    lock.exec('BEGIN IMMEDIATE')
+    const started = Date.now()
+    assertCode(
+      () => runWriteTransaction(db, { clock: () => new Date(T0) }, ({ db: tx }) => {
+        insertLeaseRow(tx, leaseRow())
+      }),
+      'store_busy',
+    )
+    const elapsed = Date.now() - started
+    assert.ok(elapsed >= 3000, `busy wait too short: ${elapsed}ms`)
+    assert.ok(elapsed < 15000, `busy wait too long: ${elapsed}ms`)
+  } finally {
+    try {
+      lock.exec('ROLLBACK')
+    } catch {
+      // The lock may already be released after the failed write.
+    }
+    lock.close()
+  }
+  assert.equal(readLeaseRow(db, 'P1:T1'), null)
+  assert.equal(readHeader(db).maxSeenAt, null)
+  assert.equal(runWriteTransaction(db, { clock: () => new Date(T0) }, ({ db: tx }) => {
+    insertLeaseRow(tx, leaseRow())
+    return 'ok'
+  }), 'ok')
+  assert.notEqual(readLeaseRow(db, 'P1:T1'), null)
+})
+
+test('SIGKILL inside a write transaction rolls back and leaves a reopenable store', { timeout: 30000 }, async (t) => {
+  const root = tmpDir(t, 'pl-store-kill-')
+  const dbPath = join(root, 'kill.db')
+  const scriptPath = join(root, 'writer.mjs')
+  const storeUrl = new URL('../../tools/path-lease/store.mjs', import.meta.url).href
+  writeFileSync(scriptPath, `
+import { writeSync } from 'node:fs'
+import { insertLeaseRow, openStore, replaceLeasePaths, runWriteTransaction, writeEvent } from ${JSON.stringify(storeUrl)}
+
+const db = openStore(process.argv[2])
+runWriteTransaction(db, { clock: () => new Date(${JSON.stringify(T0)}) }, ({ db: tx }) => {
+  insertLeaseRow(tx, ${JSON.stringify(leaseRow())})
+  replaceLeasePaths(tx, 'P1:T1', [{ pathKey: 'a', display: 'a', kind: 'file' }])
+  writeEvent(tx, {
+    at: ${JSON.stringify(T0)},
+    kind: 'acquired',
+    leaseId: 'P1:T1',
+    planKey: 'P1',
+    taskKey: 'T1',
+    holderSession: 'session-1',
+    generation: 1,
+    paths: [{ display: 'a', kind: 'file' }],
+    reason: null,
+  })
+  writeSync(1, 'ready\\n')
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000)
+})
+`)
+  const child = spawn(process.execPath, [scriptPath, dbPath], { stdio: ['ignore', 'pipe', 'pipe'] })
+  const exited = new Promise((resolve) => {
+    child.once('exit', (code, signal) => resolve({ code, signal }))
+  })
+  try {
+    await new Promise((resolve, reject) => {
+      let stdout = ''
+      let stderr = ''
+      child.stdout.setEncoding('utf8')
+      child.stderr.setEncoding('utf8')
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk
+        if (stdout.includes('ready')) resolve()
+      })
+      child.stderr.on('data', (chunk) => {
+        stderr += chunk
+      })
+      child.once('exit', (code, signal) => {
+        reject(new Error(`writer exited before ready (${code}/${signal}): ${stderr}`))
+      })
+    })
+    child.kill('SIGKILL')
+    const result = await exited
+    assert.equal(result.signal, 'SIGKILL')
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+  }
+
+  assert.equal(existsSync(`${dbPath}-journal`), false)
+  const reopened = openStore(dbPath)
+  t.after(() => closeStore(reopened))
+  assert.equal(readHeader(reopened).maxSeenAt, null)
+  assert.deepEqual(readLeaseRows(reopened), [])
+  assert.deepEqual(readEvents(reopened), [])
+  assert.equal(reopened.prepare('PRAGMA integrity_check').get().integrity_check, 'ok')
+  assert.equal(runWriteTransaction(reopened, { clock: () => new Date(T1) }, ({ db: tx }) => {
+    insertLeaseRow(tx, leaseRow())
+    writeEvent(tx, {
+      at: T1,
+      kind: 'acquired',
+      leaseId: 'P1:T1',
+      planKey: 'P1',
+      taskKey: 'T1',
+      holderSession: 'session-1',
+      generation: 1,
+      paths: [{ display: 'a', kind: 'file' }],
+      reason: null,
+    })
+    return 'committed'
+  }), 'committed')
+  assert.notEqual(readLeaseRow(reopened, 'P1:T1'), null)
+  assert.equal(readEvents(reopened).length, 1)
 })
