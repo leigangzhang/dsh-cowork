@@ -73,19 +73,35 @@ function issueSummary(issue) {
     typeId: issue.typeId ?? null,
     assigneeUserId: issue.assigneeUserId ?? null,
     archived: issue.archived === true,
+    updatedAt: issue.updatedAt ?? null,
+    initiativeId: issue.initiativeId ?? null,
   }
 }
 function findIssue(state, rawId) {
   const id = Number(rawId)
   return state.issues.find((issue) => issue.id === id) ?? null
 }
+function filterValueMatches(value, expected) {
+  if (expected === undefined || expected === '') return true
+  return String(value ?? '') === String(expected)
+}
+function matchesFilter(issue, query) {
+  if (!filterValueMatches(issue.initiativeId, query.initiativeId)) return false
+  if (!filterValueMatches(issue.typeId, query.typeId)) return false
+  if (query.includeArchived !== 'true' && issue.archived === true) return false
+  return true
+}
 function listPage(state, query) {
   const limit = parseLimit(query.limit, DEFAULT_LIMIT, MAX_LIMIT)
-  const after = Number(query.startingAfter)
-  const hasAfter = Number.isFinite(after)
+  const after = query.startingAfter === undefined || query.startingAfter === ''
+    ? null
+    : Number(query.startingAfter)
+  const hasAfter = after !== null && Number.isFinite(after)
   const sorted = [...state.issues].sort((left, right) => left.id - right.id)
-  const filtered = hasAfter ? sorted.filter((issue) => issue.id > after) : sorted
-  return filtered.slice(0, limit).map(issueSummary)
+  const filtered = sorted.filter((issue) => matchesFilter(issue, query))
+  const paged = hasAfter ? filtered.filter((issue) => issue.id > after) : filtered
+  const page = paged.slice(0, limit).map(issueSummary)
+  return query.dir === 'desc' ? page.reverse() : page
 }
 function feedTime(item) {
   return typeof item.createdAt === 'string' ? Date.parse(item.createdAt) : 0
@@ -194,13 +210,34 @@ function routeFeed(state, rawId, query) {
   if (issue === null) return { status: 404, body: { error: 'Issue not found' } }
   return { status: 200, body: feedPage(state, issue.id, query) }
 }
-function routeDocument(state, rawId) {
+function findDocument(state, rawId) {
   const id = Number(rawId)
-  const document = state.documents instanceof Map
+  return state.documents instanceof Map
     ? state.documents.get(id)
     : state.documents[id]
+}
+function routeDocument(state, rawId) {
+  const document = findDocument(state, rawId)
   if (document === undefined) return { status: 404, body: { error: 'Document not found' } }
   return { status: 200, body: clone(document) }
+}
+function routeDocumentComments(state, rawId) {
+  if (findDocument(state, rawId) === undefined) {
+    return { status: 404, body: { error: 'Document not found' } }
+  }
+  const id = Number(rawId)
+  const comments = state.documentComments instanceof Map
+    ? state.documentComments.get(id)
+    : state.documentComments[id]
+  return { status: 200, body: clone(comments ?? []) }
+}
+function routeInitiative(state, rawId) {
+  const id = Number(rawId)
+  const initiative = state.initiatives instanceof Map
+    ? state.initiatives.get(id)
+    : state.initiatives[id]
+  if (initiative === undefined) return { status: 404, body: { error: 'Initiative not found' } }
+  return { status: 200, body: clone(initiative) }
 }
 function routeFieldWrite(state, issueId, fieldId, body) {
   const issue = findIssue(state, issueId)
@@ -245,6 +282,16 @@ const ROUTES = [
     pattern: /^\/documents\/([^/]+)$/u,
     handle: (state, query, body, match) => routeDocument(state, match[1]),
   },
+  {
+    method: 'GET',
+    pattern: /^\/documents\/([^/]+)\/comments$/u,
+    handle: (state, query, body, match) => routeDocumentComments(state, match[1]),
+  },
+  {
+    method: 'GET',
+    pattern: /^\/initiatives\/([^/]+)$/u,
+    handle: (state, query, body, match) => routeInitiative(state, match[1]),
+  },
 ]
 function routeRequest(state, method, pathname, query, body) {
   for (const route of ROUTES) {
@@ -257,7 +304,9 @@ function routeRequest(state, method, pathname, query, body) {
 function buildState(options) {
   return {
     issues: clone(options.issues ?? []),
+    initiatives: clone(options.initiatives ?? {}),
     documents: clone(options.documents ?? {}),
+    documentComments: clone(options.documentComments ?? {}),
     activity: clone(options.activity ?? []),
   }
 }
@@ -303,7 +352,9 @@ async function handleRequest(context, req, res) {
  *
  * @param {{
  *   issues?: object[],
+ *   initiatives?: object | Map<number, object>,
  *   documents?: object | Map<number, object>,
+ *   documentComments?: object | Map<number, object[]>,
  *   activity?: object[],
  *   requireAuth?: boolean,
  *   faults?: object[],
@@ -311,7 +362,7 @@ async function handleRequest(context, req, res) {
  * @returns {Promise<{
  *   url: string, port: number,
  *   requests: object[], requestCount: number,
- *   state: { issues: object[], documents: object, activity: object[] },
+ *   state: { issues: object[], initiatives: object, documents: object, documentComments: object, activity: object[] },
  *   queueFault: (fault: object) => void,
  *   setAfterListPage: (hook: ((server: object) => void) | null) => void,
  *   close: () => Promise<void>,
@@ -352,6 +403,7 @@ export async function createFakeItsaPlan(options = {}) {
     async close() {
       if (!server.listening) return
       server.close()
+      server.closeAllConnections?.()
       await once(server, 'close')
     },
   }

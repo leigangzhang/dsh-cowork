@@ -139,11 +139,42 @@ function planEntries(planTasks) {
   return planTasks.map(planEntry).filter((entry) => entry !== null)
 }
 
-function buildPlanLookup(planTasks, ownIssue, ownKey) {
-  const lookup = new Map()
+/**
+ * Report plan task entries whose normalized issue id maps to different keys.
+ *
+ * @param {Array<{ issueId?: unknown, key?: string }> | Map} planTasks Plan entries.
+ * @returns {object[]} Error issues for each conflicting issue id.
+ */
+export function planTaskConflicts(planTasks) {
+  const issues = []
+  const seen = new Map()
   for (const entry of planEntries(planTasks)) {
     const id = issueIdKey(entry.issueId)
-    if (id !== null && typeof entry.key === 'string') lookup.set(id, entry.key)
+    if (id === null || typeof entry.key !== 'string') continue
+    const previous = seen.get(id)
+    if (previous === undefined) {
+      seen.set(id, entry.key)
+      continue
+    }
+    if (previous !== entry.key) {
+      pushIssue(
+        issues,
+        'error',
+        'duplicate_plan_issue',
+        '$',
+        `planTasks 中 issue ${boundedQuote(id)} 同时对应 KEY ${boundedQuote(previous)} 和 ${boundedQuote(entry.key)}`,
+      )
+    }
+  }
+  return issues
+}
+
+function buildPlanLookup(planTasks, ownIssue, ownKey, issues) {
+  const lookup = new Map()
+  issues.push(...planTaskConflicts(planTasks))
+  for (const entry of planEntries(planTasks)) {
+    const id = issueIdKey(entry.issueId)
+    if (id !== null && typeof entry.key === 'string' && !lookup.has(id)) lookup.set(id, entry.key)
   }
   const ownId = issueIdKey(ownIssue.id)
   if (ownId !== null && !lookup.has(ownId)) lookup.set(ownId, ownKey)
@@ -305,7 +336,7 @@ export function issueToSnapshotTask(issue, options = {}) {
   checkDuplicateFields(issue, issues)
   const sensitivity = sensitivityOf(issue, mapping, issues)
   const resources = resourcesOf(issue, mapping, issues)
-  const lookup = buildPlanLookup(options.planTasks ?? [], issue, block.key)
+  const lookup = buildPlanLookup(options.planTasks ?? [], issue, block.key, issues)
   const dependencies = collectDependencies(issue, block.key, lookup, issues)
   const graph = graphFrom(options.planTasks ?? [], block.key, dependencies)
   const cycle = findCycle(block.key, graph)

@@ -16,4 +16,5 @@ export const PLAN_COMMANDS = Object.freeze([
   'dispatch',
   'done',
   'review',
+  'snapshot',
 ])
