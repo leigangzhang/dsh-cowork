@@ -450,6 +450,13 @@ test('implemented note paths must exist or carry a registered exception', () => 
       'a numeric extension suffix is still a path candidate')
     assert.ok(!numeric.some((error) => error.includes('docs/plan/v0.2')),
       'an all-digit suffix is accepted when the path is an existing repository directory')
+    const nonFileDirectory = notePathErrors({
+      entries: [{ path: '.agents/notes/implemented/feature/2026-01-02-y.md', text: 'See `docs/plan/v0.2`.\n' }],
+      catalog: { version: 1, why: 'test', exceptions: [] },
+      exists: () => 'not-file',
+    })
+    assert.ok(nonFileDirectory.some((error) => error.includes('backtick repository path is not a file: docs/plan/v0.2')),
+      'a numeric suffix does not exempt a non-directory special file')
 
     writeNote('History: `src/gone.ts`.')
     const missing = implementedNotePathErrors(dir, catalog())
@@ -637,6 +644,12 @@ test('skills do not require four sections and reject frozen plan references', ()
   assert.equal(skillAssignment.skeletonCheck, undefined, 'skill kind must not name a skeleton check')
   const planCheck = workflow.checks.find((check) => check.id === 'skills-no-plan-references')
   assert.ok(planCheck, 'workflow must declare the skill plan-reference check')
+  assert.equal(planCheck.allowExternalUrls, true, 'the plan-reference check must opt into the external URL exemption')
+  assert.deepEqual(
+    workflow.checks.filter((check) => check.allowExternalUrls === true).map((check) => check.id),
+    ['skills-no-plan-references'],
+    'no other forbidden-regex check may opt into the external URL exemption',
+  )
   const dir = mkdtempSync(join(tmpdir(), 'skill-rules-'))
   try {
     const skill = join(dir, '.agents/skills/example/SKILL.md')
@@ -656,6 +669,8 @@ test('skills do not require four sections and reject frozen plan references', ()
       '[data-x]:has(.y) { display: none }',
       'See [planning](../../../docs/planning.md).',
       'a docs / plan b',
+      'See https://manual.example/docs/%70lan/overview.', 'See https://manual.example/docs/plan/overview.',
+      'See https://manual.example/docs/plan/overview and docs/checks.md.', 'See https://manual.example/docs/%70lan/overview',
     ]) {
       writeFileSync(skill, `${front}${body}\n`)
       assert.deepEqual(checkForbiddenRegex(dir, planCheck), [], `unrelated text was rejected: ${body}`)
@@ -682,6 +697,24 @@ test('skills do not require four sections and reject frozen plan references', ()
       ['bold-wrapped path', '**docs/%70lan/R.md**'],
       ['comma-prefixed path', 'see a,docs/%70lan/R.md'],
       ['path inside external URL', 'https://github.com/x/y/blob/main/docs/%70lan/R.md'],
+      ['path inside repository tree URL', 'https://github.com/leigangzhang/dsh-cowork/tree/main/docs/plan/R.md'],
+      ['path inside repository raw URL', 'https://raw.githubusercontent.com/leigangzhang/dsh-cowork/main/docs/plan/R.md'],
+      ['path inside trailing-dot host URL', 'https://manual.example./docs/plan/README.md'], ['path inside GitHub trailing-dot host URL', 'https://github.com./leigangzhang/dsh-cowork/blob/main/docs/plan/README.md'],
+      ['path inside encoded-dot host URL', 'https://manual%2eexample/docs/plan/README.md'], ['path inside encoded GitHub trailing-dot URL', 'https://github.com%2e/leigangzhang/dsh-cowork/blob/main/docs/plan/README.md'],
+      ['path inside nested repository query', 'https://manual.example/?next=https://github.com/leigangzhang/dsh-cowork/blob/main/docs/plan/README.md'],
+      ['path inside nested repository path', 'https://manual.example/proxy/https://github.com/leigangzhang/dsh-cowork/tree/main/docs/plan/README.md'],
+      ['path inside comma-glued URL', 'https://manual.example/docs/plan/README.md,https://other.example/x'], ['path after comma-glued URL', 'https://x.example/,docs/plan/v0.7/PLAN.md'],
+      ['path inside GitHub Pages mirror', 'https://leigangzhang.github.io/dsh-cowork/docs/plan/README.md'], ['path inside github.dev mirror', 'https://github.dev/leigangzhang/dsh-cowork/docs/plan/README.md'],
+      ['path inside jsDelivr mirror', 'https://cdn.jsdelivr.net/gh/leigangzhang/dsh-cowork/docs/plan/README.md'], ['path inside localhost URL', 'http://localhost/docs/plan/README.md'],
+      ['path inside IP URL', 'http://127.0.0.1/docs/plan/README.md'], ['path inside dotless host URL', 'https://intranet/docs/plan/README.md'],
+      ['path inside port URL', 'http://manual.example:8080/docs/plan/README.md'], ['path inside userinfo URL', 'https://user@manual.example/docs/plan/README.md'],
+      ['path inside credentials URL', 'https://user:pass@manual.example/docs/plan/README.md'],
+      ['path inside trailing-dot ordinary host', 'https://manual.example./docs/%70lan/overview'],
+      ['path inside punycode host', 'https://xn--bcher-kva.example/docs/%70lan/overview'], ['path inside IDN host', 'https://bücher.example/docs/%70lan/overview'],
+      ['path inside protocol-relative URL', '//manual.example/docs/plan/README.md'],
+      ['path inside backticks', '`docs/plan/README.md`'],
+      ['path inside malformed URL', 'https:/manual.example/docs/plan/README.md'],
+      ['path inside allowed URL plus bare path', 'https://manual.example/docs/plan/overview and docs/plan/README.md'],
       ['substring before frozen prefix', 'See mydocs/plan/x.'],
       ['encoded space before parent segment', '[p](../../../docs/old%20plans/../plan/README.md)'],
       ['encoded hash before parent segment', '[p](../../../docs/old%23plans/../plan/README.md)'],
@@ -693,6 +726,8 @@ test('skills do not require four sections and reject frozen plan references', ()
     writeFileSync(skill, `${front}See [p](../../../docs/%70lan/README.md).\n`)
     assert.equal(checkForbiddenRegex(dir, planCheck).filter((error) => error.includes('resolves to forbidden path')).length, 1,
       'inline-link and full-text checks must not report the same resolved path twice')
+    assert.throws(() => checkForbiddenRegex(dir, { ...planCheck, allowExternalUrls: 'yes' }),
+      /allowExternalUrls must be a boolean/u, 'the exemption declaration must be an explicit boolean')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -1136,6 +1171,9 @@ test('Markdown doc checks skip archived notes while hygiene checks keep scanning
     assert.deepEqual(checkForbiddenRegex(dir, byId.get('banned-spellings')), [])
     assert.ok(checkForbiddenRegex(dir, byId.get('no-conflict-markers')).some((error) => error.includes('archived')))
     assert.ok(checkForbiddenRegex(dir, byId.get('no-secrets')).some((error) => error.includes('archived')))
+    writeFileSync(archivedPath, `See https://manual.example/?token=${fakeSecret}\n`)
+    assert.ok(checkForbiddenRegex(dir, byId.get('no-secrets')).some((error) => error.includes('archived')),
+      'a fake secret joined into an external URL must still fail no-secrets')
     rmSync(archivedPath)
     assert.ok(checkLinkTarget(dir, byId.get('markdown-links')).some((error) => error.includes('does not exist')))
   } finally {

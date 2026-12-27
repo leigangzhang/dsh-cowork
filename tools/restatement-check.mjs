@@ -12,7 +12,7 @@
  *
  * The first three checks are phrase-based: a co-located pre-push command list,
  * a retry count, and a secret-handling instruction. The four orchestration
- * rules match concept combinations per paragraph: normalized numbers and
+ * rules match concept combinations per sentence: normalized numbers and
  * synonymous wording grouped by concept, with Markdown links, reference links,
  * images, link definitions, and code fences removed first. A pointer such as
  * "follow the root hard rule" or a Markdown link does not match.
@@ -249,10 +249,13 @@ function isCapToken(value, unit) {
   return unit !== undefined || value >= 10_000
 }
 
-export function scanCapTokens(text) {
+const CAP_TOKEN_PATTERN = /(?<![\w-])(\d[\d,_]*)\s*(k|K|万|w|W)?(?:\s*\/\s*(\d[\d,_]*)\s*(k|K|万|w|W)?)?/gu
+
+/** Cap-like tokens in one text, optionally dropping each token followed by its own unrelated unit. */
+function capTokens(text, skipUnrelatedUnit = false) {
   const tokens = []
-  const pattern = /(?<![\w-])(\d[\d,_]*)\s*(k|K|万|w|W)?(?:\s*\/\s*(\d[\d,_]*)\s*(k|K|万|w|W)?)?/gu
-  for (const match of text.matchAll(pattern)) {
+  for (const match of text.matchAll(CAP_TOKEN_PATTERN)) {
+    if (skipUnrelatedUnit && OTHER_UNIT_AFTER_CAP.test(text.slice(match.index))) continue
     const firstUnit = match[2] ?? match[4]
     const first = capNumberValue(match[1], firstUnit)
     if (isCapToken(first, firstUnit)) tokens.push(first)
@@ -264,19 +267,22 @@ export function scanCapTokens(text) {
   return tokens
 }
 
+export function scanCapTokens(text) {
+  return capTokens(text)
+}
+
 /** Whether one sentence states a default or execution cap pair in domain context. */
 function hasContextCapPair(text) {
-  if (OTHER_UNIT_AFTER_CAP.test(text)) return false
   if (!CAP_DOMAIN_CONTEXT.test(text)) return false
-  const numbers = new Set(scanCapTokens(text))
+  const numbers = new Set(capTokens(text, true))
   return (numbers.has(300_000) && numbers.has(400_000)) || (numbers.has(450_000) && numbers.has(500_000))
 }
 
 const CONTEXT_CAP_WORDS = /\bhand(?:s|ed|ing)?\s*(?:over|off)\b|\bhandoff\b|\bstop(?:s|ped|ping)?\b|\bcaps?\b|\bcapped\b|\blimit(?:s|ed)?\b|\bceiling\b|\bdefault\b|\bexecution\b|\bmarker\b|交接|停止|上限|封顶|默认|执行/u
 /** Domain context that ties a cap pair to a session or handoff, not batch sizes. */
 const CAP_DOMAIN_CONTEXT = /\b(?:tokens?|contexts?|sessions?|conversations?|handoffs?|hand[- ]over|caps?|limits?|thresholds?|ceilings?|(?:default|execution)\s+pairs?)\b|会话|上下文|交接|上限|阈值|token/iu
-/** A token followed by an unrelated unit such as rows, items, lines, or bytes. */
-const OTHER_UNIT_AFTER_CAP = /(?<![\w-])\d[\d,_]*\s*(?:k|K|万|w|W)?(?:\s*\/\s*\d[\d,_]*\s*(?:k|K|万|w|W)?)?(?:\s*(?:,|and|和|与|、|至|到)\s*\d[\d,_]*\s*(?:k|K|万|w|W)?)?\s*(?:rows?|items?|entries|lines?|bytes?|characters?|records?|cells?|users?|requests?|runs?|times?)\b|(?<![\w-])\d[\d,_]*\s*(?:k|K|万|w|W)?\s*(?:行|条|字节|项|次|个)/iu
+/** The current token followed by its own unrelated unit such as rows, items, lines, or bytes. */
+const OTHER_UNIT_AFTER_CAP = /^(?<![\w-])\d[\d,_]*\s*(?:k|K|万|w|W)?(?:\s*\/\s*\d[\d,_]*\s*(?:k|K|万|w|W)?)?(?:\s*(?:,|and|和|与|、|至|到)\s*\d[\d,_]*\s*(?:k|K|万|w|W)?)?\s*(?:rows?|items?|entries|lines?|bytes?|characters?|records?|cells?|users?|requests?|runs?|times?)\b|^(?<![\w-])\d[\d,_]*\s*(?:k|K|万|w|W)?\s*(?:行|条|字节|项|次|个)/iu
 
 /**
  * Remove Markdown links, reference links, images, link definitions, and
@@ -413,13 +419,22 @@ function removalNearProtection(removal, targets) {
   })
 }
 
+/** A `never` or `no` that introduces a following removal verb is a negator, not a removal. */
+function negatesFollowingRemoval(sentence, removal, removals) {
+  if (!/^(?:never|no)$/iu.test(sentence.slice(removal.start, removal.end))) return false
+  return removals.some((other) => other.start >= removal.end && other.start - removal.end <= 20)
+}
+
 /** Whether one sentence says the sandbox or host approval is removed or skipped. */
 function removesProtection(sentence) {
   if (/无需\s*(?:宿主)?审批|不需要\s*(?:宿主)?审批/u.test(sentence)) return true
   const targets = matchRanges(sentence, PROTECTION_PATTERN)
   if (targets.length === 0) return false
-  return matchRanges(sentence, REMOVAL_PATTERN).some((removal) =>
-    !negatedRemoval(sentence, removal) && removalNearProtection(removal, targets))
+  const removals = matchRanges(sentence, REMOVAL_PATTERN)
+  return removals.some((removal) =>
+    !negatesFollowingRemoval(sentence, removal, removals)
+    && !negatedRemoval(sentence, removal)
+    && removalNearProtection(removal, targets))
 }
 
 /**
@@ -435,8 +450,8 @@ function superModeProblems(text) {
   ], 'super mode or preset plus sandbox or approval removal')
 }
 
-/** The target branch advancing. */
-const BASELINE_BRANCH_MOVED = /\b(?:base|target|main|primary|default|plan)(?:\s+branch)?\s+(?:advance(?:s|d)?|move(?:s|d)?|update(?:s|d)?|change(?:s|d)?)\b|\borigin\/main\s+(?:advance(?:s|d)?|move(?:s|d)?|update(?:s|d)?|change(?:s|d)?)\b|(?:base|基线|主分支|目标分支|主干|main|Plan\s*分支|默认分支)\s*(?:前进|更新|移动|变化|推进)/iu
+/** The target branch advancing, including a changed Plan that carries review or commit meaning. */
+const BASELINE_BRANCH_MOVED = /\b(?:base|target|main|primary|default|plan)(?:\s+branch)?\s+(?:advance(?:s|d)?|move(?:s|d)?|update(?:s|d)?|change(?:s|d)?)\b|\borigin\/main\s+(?:advance(?:s|d)?|move(?:s|d)?|update(?:s|d)?|change(?:s|d)?)\b|(?:base|基线|主分支|目标分支|主干|main|默认分支|Plan(?:\s*分支)?)\s*(?:前进|更新|移动|变化|变更|推进|有新提交|有新改动|有新变化|有新变更|有新的提交|有更新|到新提交|到新的提交|至新提交|至新的提交)/iu
 /** Reviewed content, paths, or the diff. */
 const BASELINE_REVIEWED_MATERIAL = /\breviewed\b|\balready\s+reviewed\b|\bdiff\b|\boverlap(?:s|ping)?\b|已审|审查过的|审过的|重叠/iu
 /** How the review is kept, reused, or reviewed again. */
@@ -462,7 +477,7 @@ const HOST_SCOPE = /\b(?:per|each|every|one|a|single)\s+(?:host|machine)\b|每�
 const HOST_CAP_WORD = /\b(?:at\s+most|no\s+more\s+than|up\s+to|max(?:imum)?|limit(?:ed)?|cap(?:ped)?)\b|最多|至多|不超过|上限/iu
 const HOST_CAP_COUNT = /(?:\btwo\b|\b2\b)|两|二/u
 /** Heavy execution sessions. */
-const HEAVY_SESSION = /\bheavy\s+(?:execution\s+)?sessions?\b|\bheavy\s+execution\b|重(?:执行|负载)?会话|重会话|高负载(?:执行)?会话/iu
+const HEAVY_SESSION = /\bheavy\s+(?:execution\s+)?sessions?\b|\bheavy\s+execution\b|\bresource[- ]intensive\s+(?:execution\s+)?sessions?\b|重(?:执行|负载)?会话|重会话|高负载(?:执行)?会话/iu
 
 /**
  * The two-host heavy-session budget stated outside the owning skill.

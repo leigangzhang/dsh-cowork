@@ -528,17 +528,20 @@ function realPathOrNull(fullPath) {
   }
 }
 
-/** Whether an existing real path is a regular file. */
+/** Whether an existing real path is a regular file or a directory. */
 function existingPathState(fullPath) {
   try {
-    return statSync(fullPath).isFile() ? 'file' : 'not-file'
+    const stat = statSync(fullPath)
+    if (stat.isFile()) return 'file'
+    if (stat.isDirectory()) return 'directory'
+    return 'not-file'
   } catch (error) {
     if (isMissingError(error)) return 'missing'
     throw error
   }
 }
 
-/** Repository path state: file inside the repo, missing, not a file, or escaping. */
+/** Repository path state: file or directory inside the repo, missing, not a file, or escaping. */
 function notePathState(rootDir, rel) {
   const resolved = resolve(rootDir, rel)
   if (!isInsideRepo(rootDir, resolved)) return 'outside'
@@ -592,7 +595,7 @@ function notePathExceptionProblems(exceptions, records, exists) {
 /** The diagnostic for one candidate path, or null when it is valid or exempt. */
 function notePathProblem(entryPath, path, state, allowed) {
   if (state === 'file') return null
-  if (state === 'not-file' && hasNumericSuffix(path)) return null
+  if (state === 'directory' && hasNumericSuffix(path)) return null
   if (state === 'missing' && allowed.has(`${entryPath}\0${path}`)) return null
   if (state === 'missing') return `${entryPath}: backtick repository path does not exist: ${path}`
   if (state === 'outside') return `${entryPath}: backtick repository path escapes the repository: ${path}`
