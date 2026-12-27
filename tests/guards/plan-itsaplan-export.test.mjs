@@ -254,7 +254,6 @@ test('client: retries GET only, honors bounded Retry-After, timeouts, redirects 
       env,
       sleep: async (ms) => { sleeps.push(ms) },
       now: () => new Date(T(0)),
-      timeoutMs: 20,
       maxResponseBytes: 32,
     })
     server.queueFault({ status: 429, retryAfter: '120' })
@@ -298,12 +297,23 @@ test('client: retries GET only, honors bounded Retry-After, timeouts, redirects 
     server.queueFault({ badJson: true })
     await rejectsCode(client.getInitiative(2), 'bad_json')
     assert.equal(server.requestCount - badBefore, 1)
-    for (let index = 0; index < 3; index += 1) server.queueFault({ delayMs: 60 })
-    await rejectsCode(client.getInitiative(2), 'timeout')
     await rejectsCode(client.getDocument(9), 'too_large')
   } finally {
     await server.close()
   }
+  let timeoutCalls = 0
+  const timeoutClient = createItsaPlanClient({
+    env: { ITSAPLAN_URL: 'http://localhost:3010/', ITSAPLAN_API_KEY: key },
+    timeoutMs: 1,
+    fetchImpl: (url, init) => {
+      timeoutCalls += 1
+      return new Promise((resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      })
+    },
+  })
+  await rejectsCode(timeoutClient.getInitiative(2), 'timeout')
+  assert.equal(timeoutCalls, 3)
   const target = await createFakeItsaPlan({ initiatives: { 2: { id: 2, title: 'should not receive' } } })
   const redirector = createServer((request, response) => {
     response.writeHead(302, { location: `${target.url}/initiatives/2` })
@@ -1025,6 +1035,40 @@ test('snapshot: directory fsync failure after rename warns but keeps the write a
   assert.ok(JSON.parse(readFileSync(snapshotPath(root, 'PT'), 'utf8')).tasks.length === 1)
 })
 
+test('snapshot: directory fsync ignores only unsupported codes and warns on permission errors', async (t) => {
+  const permission = await world(t, boardState([taskIssue(1, 'PT-1')]))
+  const permissionOut = STREAM()
+  const denied = new Error('permission denied')
+  denied.code = 'EACCES'
+  const permissionCode = await runSnapshot(permission.root, parseSnapshotArgs(['PT', '--write', '--json']), {
+    env: permission.env,
+    clock: FIXED_CLOCK,
+    stdout: permissionOut,
+    stderr: STREAM(),
+    atomicOps: { fsyncDirectory() { throw denied } },
+  })
+  assert.equal(permissionCode, 0)
+  const permissionPayload = JSON.parse(permissionOut.text)
+  assert.ok(permissionPayload.issues.some((item) => item.code === 'write_unconfirmed'))
+  const unsupported = await world(t, boardState([taskIssue(1, 'PT-1')]))
+  const unsupportedOut = STREAM()
+  const unsupportedCode = await runSnapshot(unsupported.root, parseSnapshotArgs(['PT', '--write', '--json']), {
+    env: unsupported.env,
+    clock: FIXED_CLOCK,
+    stdout: unsupportedOut,
+    stderr: STREAM(),
+    atomicOps: {
+      fsyncDirectory() {
+        const error = new Error('not supported')
+        error.code = 'EINVAL'
+        throw error
+      },
+    },
+  })
+  assert.equal(unsupportedCode, 0)
+  assert.equal(JSON.parse(unsupportedOut.text).issues.some((item) => item.code === 'write_unconfirmed'), false)
+})
+
 test('snapshot: comment and activity page order changes do not trigger a board change', async (t) => {
   const { root, run, server } = await world(t, boardState([taskIssue(1, 'PT-1')], {
     comments: [
@@ -1037,6 +1081,11 @@ test('snapshot: comment and activity page order changes do not trigger a board c
   const before = readFileSync(snapshotPath(root, 'PT'), 'utf8')
   server.state.documentComments[MAPPING.plans.PT.documentId].reverse()
   server.state.activity.reverse()
+  server.setAfterRoute((_, pathname) => {
+    if (pathname === `/documents/${String(MAPPING.plans.PT.documentId)}/comments`) {
+      server.state.documentComments[MAPPING.plans.PT.documentId].reverse()
+    }
+  })
   const preview = await run(['snapshot', 'PT', '--json'])
   assert.equal(preview.code, 0, preview.stderr + preview.stdout)
   const payload = JSON.parse(preview.stdout)

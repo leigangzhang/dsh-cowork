@@ -380,11 +380,17 @@ function baseSnapshotCheck(key, input) {
   return { ok: issues.length === 0, issues }
 }
 
+export function matchTargetTask(tasks, key, branch) {
+  const list = Array.isArray(tasks) ? tasks : []
+  const number = parseBranch(branch)?.number ?? ''
+  const candidates = [`${key}${number}`, `${key}-${number}`]
+  const matches = list.filter((task) => isPlainObject(task) && candidates.includes(task.key))
+  return { candidates, matches }
+}
+
 function selectTargetTask(result, key, input) {
   const tasks = Array.isArray(input.headSnapshot?.tasks) ? input.headSnapshot.tasks : []
-  const number = parseBranch(input.headBranch)?.number ?? ''
-  const candidates = [`${key}${number}`, `${key}-${number}`]
-  const matches = tasks.filter((task) => isPlainObject(task) && candidates.includes(task.key))
+  const { candidates, matches } = matchTargetTask(tasks, key, input.headBranch)
   if (matches.length === 1) return matches[0]
   if (matches.length === 0) {
     const existing = tasks.map((task) => boundedQuote(task?.key)).join('、') || '无'

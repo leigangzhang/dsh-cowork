@@ -31,7 +31,7 @@ import { parseGateArgs, parseMergeArgs, runGateCli, runMergeCli } from './cli-ga
 import { PLAN_COMMANDS } from './commands.mjs'
 import { parseSnapshotArgs } from './snapshot-args.mjs'
 
-const USAGE = '用法: npm run dev:plan -- <validate [KEY|文件] | show <KEY|文件> [--json] | index <KEY|文件> [--db 文件] [--json] | snapshot <KEY> [--write] [--json] | lease <acquire|renew|release|revoke|show> ... | dispatch|done|review <KEY> ... | gate <open|answer|list> ... | merge <KEY> ... | merge abandon <KEY> ... | reopen <KEY> ...>'
+const USAGE = '用法: npm run dev:plan -- <validate [KEY|文件] | show <KEY|文件> [--json] | index <KEY|文件> [--db 文件] [--json] | snapshot <KEY> [--finish <TASK> --by <名称>] [--write] [--json] | lease <acquire|renew|release|revoke|show> ... | dispatch|done|review <KEY> ... | gate <open|answer|list> ... | merge <KEY> ... | merge abandon <KEY> ... | reopen <KEY> ...>'
 
 function isFilePathArgument(target) {
   return target.includes('/') || target.includes('\\') || target.endsWith('.json')
@@ -483,11 +483,16 @@ const COMMAND_RUNNERS = new Map([
   ['dispatch', runWorkflowCli],
   ['done', runWorkflowCli],
   ['review', runWorkflowCli],
-  ['snapshot', async (root, parsed, io) => {
-    const { runSnapshot } = await import('../itsaplan/export.mjs')
-    return await runSnapshot(root, parsed, io)
-  }],
+  ['snapshot', runSnapshotCommand],
 ])
+async function runSnapshotCommand(root, parsed, io) {
+  if (parsed.finish !== undefined) {
+    const { runSnapshotFinish } = await import('../itsaplan/finish.mjs')
+    return await runSnapshotFinish(root, parsed, io)
+  }
+  const { runSnapshot } = await import('../itsaplan/export.mjs')
+  return await runSnapshot(root, parsed, io)
+}
 async function executeCommand(root, parsed, io) {
   return await COMMAND_RUNNERS.get(parsed.command)(root, parsed, io)
 }
