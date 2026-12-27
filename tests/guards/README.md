@@ -1,6 +1,6 @@
 # Guard tests index
 
-Each guard rejects an invalid fixture and accepts the live tree. Add a row per new guard; `index-coverage` checks each path; run with `node --test`.
+Guards reject invalid fixtures and accept the live tree. Register each new guard; `index-coverage` checks every guard is registered; run with `node --test`.
 
 | Guard | What it proves |
 |---|---|
@@ -75,7 +75,7 @@ Each guard rejects an invalid fixture and accepts the live tree. Add a row per n
 | [plan-check-refs.test.mjs](plan-check-refs.test.mjs) | Task PR rules 17–21: acceptance and skill refs, dimension, naming, UTF-8 paths. |
 | [plan-check-integration.test.mjs](plan-check-integration.test.mjs) | Plan integration rules 22–25, sync rules 26–27, merge hints. |
 | [plan-check-hot-files.test.mjs](plan-check-hot-files.test.mjs) | Hot-file rules 28–29 and warnings. |
-| [plan-itsaplan.test.mjs](plan-itsaplan.test.mjs) | ItsaPlan mapping, block parser, issue mapping, approval, fake server. |
+| [plan-itsaplan.test.mjs](plan-itsaplan.test.mjs), [plan-itsaplan-export.test.mjs](plan-itsaplan-export.test.mjs) | ItsaPlan mapping, block parser, issue mapping, approval, fake server; HTTP client/export. |
 | [plan-lease.test.mjs](plan-lease.test.mjs) | Lease lifecycle, fencing, snapshots. |
 | [plan-merge.test.mjs](plan-merge.test.mjs) | Gates, merge, reopen. |
 | [plan-merge-intent.test.mjs](plan-merge-intent.test.mjs) | Intents, abandon, idempotency. |

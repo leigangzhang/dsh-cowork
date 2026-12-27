@@ -9,10 +9,10 @@
  *   index <KEY|file> [--db file] [--json]  compare events, state tables and snapshot
  *
  * Write commands (`lease`, `dispatch`, `done`, `review`, `gate`, `merge`, `reopen`) are parsed and run by
- * `cli-write.mjs` and `cli-gate.mjs`. A bare KEY always resolves to `.plan/<KEY>.lock.json`; an
+ * `cli-write.mjs` and `cli-gate.mjs`; `snapshot --write` is the only command that writes a snapshot. A bare KEY always resolves to `.plan/<KEY>.lock.json`; an
  * argument is a file path only when it contains `/` or `\`, or ends with `.json`.
  * Exit codes: 0 pass, 1 validation or consistency failure, 2 usage or IO error.
- * None of the commands writes a snapshot; `index` and `show` never create,
+ * Other commands never write a snapshot; `index` and `show` never create,
  * migrate, or modify the database main file or any table, but SQLite may create
  * `-wal` and `-shm` sidecars when opening a WAL-mode store read-only.
  */
@@ -29,8 +29,9 @@ import { PLAN_KEY_PATTERN, planKeyProblem } from './format.mjs'
 import { boundedQuote } from './format.mjs'
 import { parseGateArgs, parseMergeArgs, runGateCli, runMergeCli } from './cli-gate.mjs'
 import { PLAN_COMMANDS } from './commands.mjs'
+import { parseSnapshotArgs } from './snapshot-args.mjs'
 
-const USAGE = '用法: npm run dev:plan -- <validate [KEY|文件] | show <KEY|文件> [--json] | index <KEY|文件> [--db 文件] [--json] | lease <acquire|renew|release|revoke|show> ... | dispatch|done|review <KEY> ... | gate <open|answer|list> ... | merge <KEY> ... | merge abandon <KEY> ... | reopen <KEY> ...>'
+const USAGE = '用法: npm run dev:plan -- <validate [KEY|文件] | show <KEY|文件> [--json] | index <KEY|文件> [--db 文件] [--json] | snapshot <KEY> [--write] [--json] | lease <acquire|renew|release|revoke|show> ... | dispatch|done|review <KEY> ... | gate <open|answer|list> ... | merge <KEY> ... | merge abandon <KEY> ... | reopen <KEY> ...>'
 
 function isFilePathArgument(target) {
   return target.includes('/') || target.includes('\\') || target.endsWith('.json')
@@ -150,8 +151,12 @@ function review(rest) {
   return parseWorkflowArgs('review', rest)
 }
 
+function snapshot(rest) {
+  return parseSnapshotArgs(rest)
+}
+
 const COMMAND_PARSER_FUNCTIONS = Object.freeze([
-  validate, show, index, lease, gate, merge, reopen, dispatch, done, review,
+  validate, show, index, lease, gate, merge, reopen, dispatch, done, review, snapshot,
 ])
 
 function buildCommandParsers() {
@@ -478,6 +483,10 @@ const COMMAND_RUNNERS = new Map([
   ['dispatch', runWorkflowCli],
   ['done', runWorkflowCli],
   ['review', runWorkflowCli],
+  ['snapshot', async (root, parsed, io) => {
+    const { runSnapshot } = await import('../itsaplan/export.mjs')
+    return await runSnapshot(root, parsed, io)
+  }],
 ])
 async function executeCommand(root, parsed, io) {
   return await COMMAND_RUNNERS.get(parsed.command)(root, parsed, io)
@@ -503,6 +512,7 @@ export async function runCli(argv, options = {}) {
     stderr: options.stderr ?? process.stderr,
     resolveCheckoutRoot: options.resolveCheckoutRoot ?? mainCheckoutRoot,
     clock: options.clock ?? (() => new Date()),
+    env: options.env ?? process.env,
     gh: options.gh,
   }
   let parsed

@@ -305,7 +305,7 @@
         "tests/support/fake-itsaplan.mjs"
       ],
       "evidence": [
-        "node --test tests/guards/plan-check.test.mjs tests/guards/plan-check-task.test.mjs tests/guards/plan-check-refs.test.mjs tests/guards/plan-check-integration.test.mjs tests/guards/plan-check-hot-files.test.mjs tests/guards/plan-snapshot-cli.test.mjs tests/guards/plan-store.test.mjs tests/guards/plan-store-write.test.mjs tests/guards/plan-lease.test.mjs tests/guards/plan-workflow.test.mjs tests/guards/plan-merge.test.mjs tests/guards/plan-merge-intent.test.mjs tests/guards/plan-itsaplan.test.mjs",
+        "node --test tests/guards/plan-check.test.mjs tests/guards/plan-check-task.test.mjs tests/guards/plan-check-refs.test.mjs tests/guards/plan-check-integration.test.mjs tests/guards/plan-check-hot-files.test.mjs tests/guards/plan-snapshot-cli.test.mjs tests/guards/plan-store.test.mjs tests/guards/plan-store-write.test.mjs tests/guards/plan-lease.test.mjs tests/guards/plan-workflow.test.mjs tests/guards/plan-merge.test.mjs tests/guards/plan-merge-intent.test.mjs tests/guards/plan-itsaplan.test.mjs tests/guards/plan-itsaplan-export.test.mjs",
         "gates:static/check-plan-check",
         "npm run dev:plan -- validate"
       ],
