@@ -217,7 +217,7 @@ npm run gates -- record
 - 看 heavy 结果：`gh run download <database-id> -n heavy-result`，读取 `heavy-result.json`、命令 JSONL、`coverage-gaps.txt`；先核对 head/base/currentMain/diff/porcelain 和 reasons，再看失败命令日志。
 - 本地复跑同一 mode：`npm run gates -- heavy --base <base-sha>`；需要覆盖率时先跑 `npm run test:unit`，或带 `DSH_COVERAGE_MERGE_ONLY=1` 合并已有 lane 报告。单独跑一个 gate 用 `npm run gates -- run <gate> --base <base-sha>`，由 runner 负责机器锁、超时与 ledger。直接运行 `npm run test:browser`、`npm run test:e2e` 等重型 npm 脚本不会再获取机器锁；本地跑这些重型检查请用 `npm run gates -- run <gate>`。`base` 等于 HEAD 时，`base: 'required'` 的 gate（`check-code-health`、`check-invariant-delta`、`coverage-gaps`、`test-mutation`）在 ledger 与 summary 里记为 `skipped (no change scope (base equals HEAD))`，不会执行也不会算作通过；nightly 把 `origin/main` 指向被测提交时因此不再空跑这些 gate。
 - `Set up job` 阶段超时或失败：先确认 action 归档在缓存里（`heavy-runner-action-cache.mjs --check`），再看 runner `_diag/Worker_*.log` 的 `Found action archive` / `use cache True` 与 `_work/_actions`；必要时重启 launchd runner（先确认没有运行中的 job）。
-- 只有分片失败：`gh run rerun <run-id> --failed` 不重跑 plan；同一 SHA、同一范围在原机器有未完成进度可续跑；无当晚 stage 会失败，需重新 dispatch。
+- 分片失败：`gh run rerun <run-id> --failed` 不重跑 plan，沿用原截止时间；过期即使有进度或无 stage 需重新 dispatch；未过期、同 SHA/范围且原机有进度可续跑。
 - `plan` 在 mac-mini 失败通常是 `ssh macbook true` 不通、Node 版本不对，或 `repo_path` 里没有当晚 sha。
 - macbook 首次 `npm ci` 慢时，从 mac-mini 预热：heavy `rsync -a ~/.cache/dsh-cowork/npm/ macbook:.cache/dsh-cowork/npm/`，mutation `rsync -a ~/.cache/dsh-cowork/mutation-npm/ macbook:.cache/dsh-cowork/mutation-npm/`。
 
