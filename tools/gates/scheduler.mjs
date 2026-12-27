@@ -195,7 +195,7 @@ function summaryDirFor(run) {
 
 /** Build the mutable scheduler context for one prepared run. */
 function buildRunContext({ options, graph, mode, modeGateIds, run, selection, identity, startedMs, reuseContext }) {
-  return {
+  const ctx = {
     ...run,
     graph, mode, modeGateIds, selection, identity, startedMs,
     summaryDir: summaryDirFor(run),
@@ -213,13 +213,13 @@ function buildRunContext({ options, graph, mode, modeGateIds, run, selection, id
     terminations: new Set(),
     // An inherited lock means an outer heavy command already owns the machine;
     // taking it again would deadlock, so gates run directly and inherit the flag.
-    lock: { held: run.env.DSH_HEAVY_LOCK_HELD === '1', acquiring: null, abort: null, release: null, error: null, queueMs: 0, waiterSpawn: null },
+    lock: { held: run.env.DSH_HEAVY_LOCK_HELD === '1', acquiring: null, abort: null, release: null, registerTarget: null, error: null, queueMs: 0, waiterSpawn: null },
     stopReason: null,
     commandResults: new Map(),
     commandSignals: new Map(),
     commandsPath: options.commandsFile == null ? null : resolve(run.cwd, options.commandsFile),
     errorLog: options.errorLog ?? ((line) => process.stderr.write(`${line}\n`)),
-    processTree: options.processTree ?? createProcessTree({ log: run.log, ...(options.processTreeOptions ?? {}) }),
+    processTree: null,
     killProcess: options.killProcess,
     signalReceived: null,
     onReady: options.onReady ?? null,
@@ -228,6 +228,12 @@ function buildRunContext({ options, graph, mode, modeGateIds, run, selection, id
     abortReason: null,
     abortWake: null,
   }
+  ctx.processTree = options.processTree ?? createProcessTree({
+    log: run.log,
+    ...(options.processTreeOptions ?? {}),
+    onDetachedDescendant: (target) => ctx.lock.registerTarget?.(target),
+  })
+  return ctx
 }
 
 /** Attach the scheduler's fatal-error callback to one context. */

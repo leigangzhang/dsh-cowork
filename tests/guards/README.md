@@ -1,6 +1,6 @@
 # Guard tests index
 
-Each guard test proves that its guard rejects an invalid fixture and accepts the live tree. A new guard adds one row here; `index-coverage` checks that every guard test is listed and that every path here exists. Run a guard with `node --test` and its file.
+Each guard proves it rejects an invalid fixture and accepts the live tree. Add one row per guard; `index-coverage` checks each guard is listed and each path exists. Run a guard with `node --test`.
 
 | Guard | What it proves |
 |---|---|
@@ -10,7 +10,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [browser-cleanup.test.mjs](browser-cleanup.test.mjs) | Browser-panel failures and signals close browser and host groups. |
 | [change-scope.test.mjs](change-scope.test.mjs) | Change-scope separates path states and fails closed for an unknown base. |
 | [checks-rules.test.mjs](checks-rules.test.mjs) | Check-system rules and pending-violation ratchets. |
-| [ci-workflow.test.mjs](ci-workflow.test.mjs) | CI workflow jobs, triggers, permissions, graph, pinned actions, removed workflows. |
+| [ci-workflow.test.mjs](ci-workflow.test.mjs) | CI workflow jobs, triggers, permissions, graph, pinned actions. |
 | [client-bundle-size.test.mjs](client-bundle-size.test.mjs) | First-screen bundle stays under 4 MiB; oversized fixtures fail. |
 | [client-chunk-loader.test.mjs](client-chunk-loader.test.mjs) | Built client chunks register, materialize, and reload; mismatches fail. |
 | [classify-change.test.mjs](classify-change.test.mjs) | Docs-only and core-only path classification stays narrow. |
@@ -37,6 +37,8 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [gates-runner.test.mjs](gates-runner.test.mjs) | Gates run in declaration order and write the documented ledger. |
 | [heavy-gate.test.mjs](heavy-gate.test.mjs) | Heavy decisions require a clean matching artifact and blocking exits. |
 | [heavy-lock.test.mjs](heavy-lock.test.mjs) | Heavy-lock parsing and holder liveness hold. |
+| [heavy-lock-hardening.test.mjs](heavy-lock-hardening.test.mjs) | Atomic claims, paths, records hold. |
+| [heavy-lock-release.test.mjs](heavy-lock-release.test.mjs) | Release paths, holder ownership hold. |
 | [heavy-nightly.test.mjs](heavy-nightly.test.mjs) | Nightly runs on main and reports one issue. |
 | [heavy-nightly-script.test.mjs](heavy-nightly-script.test.mjs) | Nightly variables and verdict fail on bad inputs. |
 | [heavy-runner-action-cache.test.mjs](heavy-runner-action-cache.test.mjs) | Action archive scan and check modes hold. |
@@ -55,7 +57,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [lane-environment.test.mjs](lane-environment.test.mjs) | Lane env isolation guard. |
 | [lane-result.test.mjs](lane-result.test.mjs) | Run ids come from the gate run or a fresh safe id; results land under lanes. |
 | [live-assertions.test.mjs](live-assertions.test.mjs) | Live route and capability assertions follow their declared rules. |
-| [live-budget.test.mjs](live-budget.test.mjs) | Live budget proxy counts requests/tokens, stops on limits, names balance failures. |
+| [live-budget.test.mjs](live-budget.test.mjs) | Live budget counts requests/tokens, stops on limits, names balance failures. |
 | [live-preflight.test.mjs](live-preflight.test.mjs) | Live lane fails without a provider key or model identity. |
 | [live-workflow.test.mjs](live-workflow.test.mjs) | The live workflow runs only on trusted events and requires its secrets. |
 | [m12-migration-drill.test.mjs](m12-migration-drill.test.mjs) | The v1-to-v2 migration drill prints and writes machine-readable evidence. |
@@ -63,7 +65,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [mutation-baseline.test.mjs](mutation-baseline.test.mjs) | Mutation baseline publishing advances its orphan branch. |
 | [mutation-cache.test.mjs](mutation-cache.test.mjs) | Mutation cache paths, keys, and result format stay stable. |
 | [mutation-nightly-workflow.test.mjs](mutation-nightly-workflow.test.mjs) | The mutation nightly is manual/scheduled and pins its machines. |
-| [mutation-nightly-script.test.mjs](mutation-nightly-script.test.mjs) | Mutation-nightly staging, shards, merge, publish, and issues. |
+| [mutation-nightly-script.test.mjs](mutation-nightly-script.test.mjs) | Mutation-nightly staging, shards, merge, publish, issues. |
 | [mutation.test.mjs](mutation.test.mjs) | Mutation operators and mutant collection follow the decision record. |
 | [negative-controls.test.mjs](negative-controls.test.mjs) | Negative-control shards parse and partition the control set completely. |
 | [nightly-common.test.mjs](nightly-common.test.mjs) | Shared nightly helpers fail on bad inputs. |
@@ -71,7 +73,7 @@ Each guard test proves that its guard rejects an invalid fixture and accepts the
 | [orchestration-lint.test.mjs](orchestration-lint.test.mjs) | The stage template and profile lint reject drifted assets. |
 | [pack-path-independence.test.mjs](pack-path-independence.test.mjs) | Packed files do not depend on their checkout path. |
 | [packaging.test.mjs](packaging.test.mjs) | Package identity, entry points, and declared platforms stay valid. |
-| [process-tree.test.mjs](process-tree.test.mjs) | Process-tree ownership, identity, enumeration, warning, and refresh rules. |
+| [process-tree.test.mjs](process-tree.test.mjs) | Process-tree ownership, identity, enumeration, warning, refresh rules. |
 | [public-surface.test.mjs](public-surface.test.mjs) | The public tool, route, preset, and export surface keeps size and ownership. |
 | [recon-guard.test.mjs](recon-guard.test.mjs) | Every recon finding has one home and only parsed table rows count. |
 | [release-gate.test.mjs](release-gate.test.mjs) | The release gate self-test covers every rule and reports blocking evidence. |
