@@ -19,7 +19,8 @@ import { runCoverageCheck } from '../../scripts/lib/coverage-check.mjs'
 import { laneIdentityProblems, mergeCoverage } from '../../scripts/lib/coverage-merge.mjs'
 import { CLIENT_BROWSER_BLOCKED } from '../../scripts/lib/client-coverage.mjs'
 import { isTypeOnly, sourceFilesIn, validateOwnershipMap } from '../../scripts/lib/coverage-owners.mjs'
-import { writeJobSummary } from '../../scripts/lib/job-summary.mjs'
+import { readJobFragments, renderModeSummary, reportBudgetWarnings, writeJobSummary } from '../../scripts/lib/job-summary.mjs'
+import { runChecks, validateConfig } from '../../tools/doc-gate-engine.mjs'
 import { formatModuleCoverageTable, renderUnitSummary } from '../../scripts/lib/gate-summary-fragments.mjs'
 import {
   childTestEnvironment,
@@ -29,6 +30,7 @@ import {
   resolveJobs,
   runUnitCoverage,
   srcModuleOf,
+  testFileBudgetWarnings,
   testFilesIn,
   testModuleOf,
   unitCoverageArgs,
@@ -955,6 +957,65 @@ test('coverage module rows compute per-module percentages and handle empty data'
   assert.deepEqual(coverageModuleRows(new Map()), [])
   assert.match(formatCoverageModuleTable([]), /^coverage by src module:\n  module  files/u)
   assert.doesNotMatch(formatCoverageModuleTable([]), /src\//u)
+})
+
+test('the static job reports budget warnings alongside blocking checks', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-doc-budget-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const checks = JSON.parse(read('tools/workflow.json')).checks
+  const index = checks.find(({ id }) => id === 'tools-index-budget')
+  const markdown = checks.find(({ id }) => id === 'markdown-size')
+  mkdirSync(join(dir, 'tools'))
+  writeFileSync(join(dir, 'tools/README.md'), 'word '.repeat(index.maxWords + 1))
+  const [[, errors, warnings]] = runChecks(dir, [index])
+  assert.deepEqual(errors, [])
+  assert.deepEqual(warnings, ['tools/README.md: 901 words, budget is 900'])
+  writeFileSync(join(dir, 'tools/README.md'), 'word '.repeat(markdown.maxBytes))
+  const [, [, hardErrors]] = runChecks(dir, [index, markdown])
+  assert.match(hardErrors[0], /tools\/README.md: .* bytes, budget is 53248/u)
+  const config = { version: 1, surfaces: [{ name: 'docs', patterns: ['*.md'], evidence: ['test'], why: 'fixture' }] }
+  for (const invalid of [{ ...index, warnOn: 'maxLines' }, { ...markdown, warnOn: 'maxBytes' }]) {
+    assert.match(validateConfig({ ...config, checks: [invalid] })[0], /invalid warnOn/u)
+  }
+  const environment = { DSH_SUMMARY_DIR: dir }
+  const logs = []
+  reportBudgetWarnings('static', warnings, { environment, log: (line) => logs.push(line) })
+  assert.deepEqual(logs, [`WARN ${warnings[0]}`])
+  const fragments = readJobFragments('static', { environment })
+  for (const verdict of ['passed', 'failed']) {
+    const ledger = { mode: 'static', summary: { verdict }, gates: [{ id: 'check-repo-rules', state: verdict }] }
+    const summary = renderModeSummary({ mode: 'static', ledger, fragments })
+    assert.match(summary, /\| budget \| warning \| - \| tools\/README.md: 901 words, budget is 900 \|/u)
+    assert.ok(summary.includes(`static aggregate ${verdict}`))
+  }
+})
+
+test('unit reports test line overruns once and preserves the job verdict', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-test-budget-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const nested = join(dir, 'tests', 'nested')
+  mkdirSync(nested, { recursive: true })
+  assert.throws(() => testFileBudgetWarnings(dir), /no test files/u)
+  const atLimit = '//\n'.repeat(1200)
+  writeFileSync(join(nested, 'fits.test.mjs'), atLimit)
+  writeFileSync(join(nested, 'support.mjs'), atLimit + '//')
+  assert.deepEqual(testFileBudgetWarnings(dir), [])
+  writeFileSync(join(nested, 'over.test.mjs'), atLimit + '//')
+  const warnings = testFileBudgetWarnings(dir)
+  assert.deepEqual(warnings, ['tests/nested/over.test.mjs: 1201 lines, budget is 1200'])
+  const environment = { DSH_SUMMARY_DIR: dir }
+  const logs = []
+  reportBudgetWarnings('unit', warnings, { environment, log: (line) => logs.push(line) })
+  assert.deepEqual(logs, [`WARN ${warnings[0]}`])
+  const fragments = readJobFragments('unit', { environment })
+  for (const ok of [true, false]) {
+    const unit = { ok, owner: { ok, covered: 1, total: 1, failures: [] }, modules: [] }
+    const summary = renderModeSummary({ mode: 'unit', fragments: [...fragments, { job: 'unit', unit }] })
+    assert.equal(summary.split(warnings[0]).length, 2)
+    assert.ok(summary.includes(`| test-unit | ${ok ? 'passed' : 'failed'} |`))
+  }
+  reportBudgetWarnings('unit', [], { environment })
+  assert.deepEqual(readJobFragments('unit', { environment })[0].budgetWarnings, [])
 })
 
 test('the unit summary keeps the module table in a details block and skips when unset', () => {

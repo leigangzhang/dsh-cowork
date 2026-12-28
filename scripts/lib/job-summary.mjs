@@ -8,8 +8,9 @@
  */
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { readJobFragments, writeJobSummary } from './summary-format.mjs'
+import { readJobFragments, renderTable, singleLine, writeJobSummary, writeSummaryFragment } from './summary-format.mjs'
 import {
+  budgetWarningRows,
   invariantDeltaRows,
   ledgerGateRows,
   renderLedgerSummaryDocument,
@@ -40,6 +41,16 @@ const MODE_TITLES = Object.freeze({
   release: 'Publish plugin',
 })
 
+/** Gate children write fragments. Standalone commands can write directly to a step summary. */
+export function reportBudgetWarnings(job, warnings, { environment = process.env, log = console.warn } = {}) {
+  const budgetWarnings = warnings.map(singleLine)
+  for (const warning of budgetWarnings) log(`WARN ${warning}`)
+  if (writeSummaryFragment(`${job}-budget-warnings`, { job, budgetWarnings }, { environment })) return
+  if (budgetWarnings.length === 0) return
+  const table = renderTable(['Budget warning'], budgetWarnings.map((warning) => [warning]))
+  writeJobSummary(table, { environment })
+}
+
 /** Whether a mode's gate declarations include a gate with this summary kind. */
 function modeHasSummaryKind(graph, mode, kind) {
   if (graph === null || graph === undefined) return true
@@ -68,7 +79,7 @@ export function renderModeSummary({
   if (mode === 'unit' && modeHasSummaryKind(graph, 'unit', 'unit')) {
     return renderUnitFragments(fragments, { environment })
   }
-  const results = ledgerGateRows(ledger)
+  const results = [...ledgerGateRows(ledger), ...budgetWarningRows(fragments)]
   if (invariantDelta !== null && typeof invariantDelta === 'object' && modeHasSummaryKind(graph, mode, 'invariant-delta')) {
     results.push(...invariantDeltaRows(invariantDelta))
   }
