@@ -6,12 +6,11 @@
  * recorded HEAD, diff, or porcelain set no longer matches the live tree, so a
  * stale report cannot be presented as current evidence.
  *
- * Three diff-identity calculations moved here unchanged from their original
- * callers: the shared worktree diff against HEAD (`gitDiffSha256`), the E2E
- * lane's worktree diff (`e2eWorktreeDiffSha256`), and the review artifact's
- * base..head binary diff (`binaryDiffSha`). Unifying their flags on
- * `--full-index` is a separate change because it can change published diff
- * digests.
+ * Three diff-identity calculations share one fixed flag set: the shared
+ * worktree diff against HEAD (`gitDiffSha256`), the E2E lane's worktree diff
+ * (`e2eWorktreeDiffSha256`), and the review artifact's base..head binary diff
+ * (`binaryDiffSha`). The fixed algorithm and full blob ids keep every clone on
+ * the same bytes.
  */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -67,19 +66,24 @@ export function binaryDiffSha(cwd, base, head) {
 }
 
 /**
- * The E2E lane's worktree diff against HEAD, kept byte-for-byte unchanged from
- * its original implementation; unifying it with `gitDiffSha256` is follow-up.
+ * SHA-256 of the binary worktree diff against HEAD with the fixed identity
+ * flags.
+ *
+ * @param {string} cwd Repository root.
+ * @returns {string} SHA-256 of the binary worktree diff.
+ */
+function worktreeDiffSha256(cwd) {
+  return sha256(gitBytes(cwd, [...ARTIFACT_DIFF_FLAGS, 'HEAD']))
+}
+
+/**
+ * The E2E lane's worktree diff against HEAD with the fixed identity flags.
  *
  * @param {string} cwd Repository root.
  * @returns {string} SHA-256 of the binary worktree diff.
  */
 export function e2eWorktreeDiffSha256(cwd) {
-  const diff = spawnSync('git', ['-C', cwd, 'diff', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD'], {
-    maxBuffer: MAX_GIT_BUFFER,
-  })
-  if (diff.error !== undefined) throw diff.error
-  if (diff.status !== 0) throw new Error(`git diff HEAD: ${String(diff.status)}`)
-  return sha256(diff.stdout)
+  return worktreeDiffSha256(cwd)
 }
 
 /**
@@ -97,19 +101,18 @@ export function sha256(bytes) {
  *
  * @param {string} cwd Repository working directory.
  * @param {string[]} args Git arguments.
- * @param {boolean} [binary] Keep stdout as bytes instead of UTF-8.
- * @returns {Buffer|string} Trimmed text, or raw bytes when `binary`.
+ * @returns {string} Trimmed text.
  */
-function git(cwd, args, binary = false) {
+function git(cwd, args) {
   const result = spawnSync('git', ['-C', cwd, ...args], {
-    encoding: binary ? null : 'utf8',
+    encoding: 'utf8',
     maxBuffer: MAX_GIT_BUFFER,
   })
   if (result.error !== undefined) throw result.error
   if (result.status !== 0) {
     throw new Error(`git ${args.join(' ')} failed: ${String(result.stderr).trim() || `exit ${String(result.status)}`}`)
   }
-  return binary ? result.stdout : result.stdout.trim()
+  return result.stdout.trim()
 }
 
 /**
@@ -148,17 +151,17 @@ export function gitBaseSha(cwd) {
 }
 
 /**
- * SHA-256 of the binary worktree diff against HEAD.
+ * SHA-256 of the binary worktree diff against HEAD with the fixed identity
+ * flags.
  *
- * `--no-ext-diff`/`--no-textconv` keep the digest local to the repository
- * configuration; the lane results and the recorded evidence use this one
- * command so their identities compare byte for byte.
+ * The lane results and the recorded evidence use the same command as the E2E
+ * lane and the review artifact so their identities compare byte for byte.
  *
  * @param {string} cwd Repository working directory.
  * @returns {string} Hex digest.
  */
 export function gitDiffSha256(cwd) {
-  return sha256(git(cwd, ['diff', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD'], true))
+  return worktreeDiffSha256(cwd)
 }
 
 /**

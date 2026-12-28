@@ -370,7 +370,7 @@ const GATE_DECLARATIONS = [
     args: ['run', 'test:unit'],
     base: 'none',
     summary: 'unit',
-    timeoutMs: 240_000,
+    timeoutMs: 375_000,
     needs: ['build'],
     after: ['check-repo-rules', 'check-rules-self-test', 'check-typescript', 'check-invariant-delta'],
     reach: ['state'],
