@@ -186,12 +186,7 @@ export function secretProblems(assets) {
  */
 export function protocolProblems(profileAssets, tools) {
   const problems = []
-  for (const asset of profileAssets) {
-    const profiles = profileMapOf(asset, tools.parseYaml)
-    if (profiles instanceof Error) {
-      problems.push(`${asset.path}: cannot parse profiles: ${profiles.message}`)
-      continue
-    }
+  for (const { asset, value: profiles } of profileAssetsWithProblems(profileAssets, tools.parseYaml, profileMapOf, problems)) {
     for (const [name, profile] of Object.entries(profiles)) {
       const protocol = profile?.protocol
       if (typeof protocol !== 'string' || protocol.trim() === '') continue
@@ -199,6 +194,25 @@ export function protocolProblems(profileAssets, tools) {
     }
   }
   return problems
+}
+
+/** One parse failure diagnostic shared by every profile check. */
+function profileParseProblem(asset, error) {
+  return `${asset.path}: cannot parse profiles: ${error.message}`
+}
+
+/** Read every profile asset through one parser, collecting parse failures once. */
+function profileAssetsWithProblems(profileAssets, parseYaml, read, problems) {
+  const results = []
+  for (const asset of profileAssets) {
+    const value = read(asset, parseYaml)
+    if (value instanceof Error) {
+      problems.push(profileParseProblem(asset, value))
+      continue
+    }
+    results.push({ asset, value })
+  }
+  return results
 }
 
 /** The named profile map of one YAML asset, or a parse error. */
@@ -252,9 +266,7 @@ function oneProtocolProblems(path, name, protocol) {
  */
 export function profileMemberProblems(profileAssets, tools) {
   const problems = []
-  for (const asset of profileAssets) {
-    const entry = profileEntryOf(asset, tools.parseYaml)
-    if (entry instanceof Error) continue
+  for (const { asset, value: entry } of profileAssetsWithProblems(profileAssets, tools.parseYaml, profileEntryOf, problems)) {
     problems.push(...defaultProviderProblems(asset.path, entry?.config))
     for (const [name, profile] of Object.entries(profilesOfEntry(entry))) {
       const members = Array.isArray(profile?.members) ? profile.members : []
@@ -294,9 +306,7 @@ function oneMemberProblems(path, profileName, member, index) {
  */
 export function fallbackRouteProblems(profileAssets, tools) {
   const problems = []
-  for (const asset of profileAssets) {
-    const entry = profileEntryOf(asset, tools.parseYaml)
-    if (entry instanceof Error) continue
+  for (const { asset, value: entry } of profileAssetsWithProblems(profileAssets, tools.parseYaml, profileEntryOf, problems)) {
     problems.push(...configFallbackProblems(asset.path, entry?.config))
     for (const [name, profile] of Object.entries(profilesOfEntry(entry))) {
       problems.push(...profileFallbackProblems(asset.path, name, profile))
@@ -364,27 +374,25 @@ function memberProviderProblems(path, profileName, label, member) {
  * @returns {string[]} One problem per profile present on only one side.
  */
 export function profileTableProblems(profileAssets, agentTeamText, tools) {
-  const declared = declaredProfileNames(profileAssets, tools)
+  const { names: declared, problems } = declaredProfileNames(profileAssets, tools)
   const listed = new Set(tableProfileNames(agentTeamText))
-  const problems = []
   for (const name of [...declared].sort()) {
     if (!listed.has(name)) problems.push(`${AGENT_TEAM_REFERENCE}: profile table is missing profile ${name}`)
   }
   for (const name of [...listed].sort()) {
     if (!declared.has(name)) problems.push(`${AGENT_TEAM_REFERENCE}: profile table names ${name}, which is not declared in the profile asset`)
   }
-  return problems
+  return [...new Set(problems)]
 }
 
-/** Profile names declared by every profile asset. */
+/** Profile names declared by every profile asset, plus parse failures. */
 function declaredProfileNames(profileAssets, tools) {
   const names = new Set()
-  for (const asset of profileAssets) {
-    const profiles = profileMapOf(asset, tools.parseYaml)
-    if (profiles instanceof Error) continue
+  const problems = []
+  for (const { value: profiles } of profileAssetsWithProblems(profileAssets, tools.parseYaml, profileMapOf, problems)) {
     for (const name of Object.keys(profiles)) names.add(name)
   }
-  return names
+  return { names, problems }
 }
 
 /** Profile names listed in the reference's `## Choose the profile` table. */
@@ -452,14 +460,10 @@ function parsedProfileProtocols(profileAssets, yaml) {
   return protocols
 }
 
-/** Ordered distinct cap tokens in one captain protocol text. */
+/** Ordered cap tokens in one captain protocol text, preserving repetitions. */
 function orderedProtocolCaps(protocol) {
   const captain = protocol.split('【成员】')[0]
-  const ordered = []
-  for (const value of scanCapTokens(captain)) {
-    if (!ordered.includes(value)) ordered.push(value)
-  }
-  return ordered
+  return scanCapTokens(captain)
 }
 
 /** Display one normalized cap token as 万 when whole. */
@@ -485,7 +489,8 @@ function orderedProfileCapProblems(defaultPair, profileProtocols) {
       return [`context caps: AgentTeams profile ${entry.name} must state ordered handoff and stop cap numbers`]
     }
     const conflicting = entry.tokens.some((token) => !expectedValues.has(token))
-    const ordered = entry.tokens[0] === defaultPair.first && entry.tokens[1] === defaultPair.second
+    const ascending = entry.tokens.every((token, index) => index === 0 || token >= entry.tokens[index - 1])
+    const ordered = ascending && entry.tokens[0] === defaultPair.first && entry.tokens.includes(defaultPair.second)
     if (!conflicting && ordered) return []
     const actual = `${entry.tokens.map(formatCapToken).join('/')} 万`
     return [`context caps: AgentTeams profile ${entry.name} cap numbers (${actual}) do not match .agents/skills/dispatcher-sessions/SKILL.md (${expected})`]
@@ -576,7 +581,7 @@ function profileLintProblems(input) {
   ]
   const agentTeam = agentTeamAsset(input.assets)
   if (agentTeam !== undefined) problems.push(...profileTableProblems(input.profileAssets, agentTeam.text, input.yaml))
-  return problems
+  return [...new Set(problems)]
 }
 
 /** The agent-team reference asset from the supplied assets, if present. */

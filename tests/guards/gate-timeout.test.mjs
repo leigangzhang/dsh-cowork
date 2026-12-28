@@ -930,15 +930,22 @@ import { existsSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 const publishPid = (path, value) => { const tmp = path + '.tmp-' + String(process.pid); writeFileSync(tmp, String(value)); renameSync(tmp, path) }
 const child = spawn(process.execPath, ['-e', "const { spawn } = require('node:child_process'); const { renameSync, writeFileSync } = require('node:fs'); const g = spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(0), 15000)'], { stdio: 'ignore' }); const tmp = process.env.GRANDCHILD_PID + '.tmp-' + String(process.pid); writeFileSync(tmp, String(g.pid)); renameSync(tmp, process.env.GRANDCHILD_PID); setTimeout(() => process.exit(0), 15000)"], { stdio: 'ignore', env: process.env })
 publishPid(process.env.CHILD_PID, child.pid)
-if (process.env.DELETE_INPUT !== undefined) {
+const whenGrandchildPublished = (run) => {
+  if (process.env.GRANDCHILD_PID === undefined) return
   const timer = setInterval(() => {
     if (!existsSync(process.env.GRANDCHILD_PID)) return
     clearInterval(timer)
-    rmSync(process.env.DELETE_INPUT, { force: true })
-    if (process.env.DELETED_MARKER !== undefined) writeFileSync(process.env.DELETED_MARKER, 'deleted')
+    run()
   }, 10)
 }
-if (process.env.SAY_AFTER_MS !== undefined) setTimeout(() => console.log('live-output'), Number(process.env.SAY_AFTER_MS))
+// Abort triggers wait until both leaf PIDs are published, so a trigger cannot kill the parent before its grandchild is observable.
+if (process.env.DELETE_INPUT !== undefined) whenGrandchildPublished(() => {
+  rmSync(process.env.DELETE_INPUT, { force: true })
+  if (process.env.DELETED_MARKER !== undefined) writeFileSync(process.env.DELETED_MARKER, 'deleted')
+})
+if (process.env.SAY_AFTER_MS !== undefined) {
+  whenGrandchildPublished(() => setTimeout(() => console.log('live-output'), Number(process.env.SAY_AFTER_MS)))
+}
 setTimeout(() => process.exit(0), 15000)
 `
 

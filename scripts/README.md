@@ -72,6 +72,10 @@ Scripts invoked by `package.json`, workflows, or other scripts. Register with pu
 | [lanes/mutation/self-test.mjs](lanes/mutation/self-test.mjs) | Negative controls for the mutation gate. | [check-invariants.mjs](../tools/check-invariants.mjs) |
 | [lanes/mutation/shards.mjs](lanes/mutation/shards.mjs) | Shard planning and merging for mutation runs. | mutation CLI, engine, self-test, check-invariants |
 | [lanes/negative-controls.mjs](lanes/negative-controls.mjs) | Negative-control runner. | `npm run test:negative-controls` |
+| [lanes/preflight.mjs](lanes/preflight.mjs) | Local CI preflight. | `npm run dev:preflight` |
+| [lanes/preflight/gates.mjs](lanes/preflight/gates.mjs) | Gate results and coverage snapshots. | preflight |
+| [lanes/preflight/process.mjs](lanes/preflight/process.mjs) | Child process cleanup. | gates |
+| [lanes/preflight/complexity.mjs](lanes/preflight/complexity.mjs) | Focused coverage and complexity diagnostics. | preflight |
 | [lanes/test-coverage.mjs](lanes/test-coverage.mjs) | Unit coverage lane; isolates lane environment. | `npm run test:unit` |
 | [lanes/transcripts.mjs](lanes/transcripts.mjs) | Transcript lane capturing prompts and mounted tools. | `npm run check:transcripts`, `evidence:transcripts-record` |
 | [lanes/ui-capture.mjs](lanes/ui-capture.mjs) | Replayable UI screenshot matrix. | `npm run evidence:ui-capture` |

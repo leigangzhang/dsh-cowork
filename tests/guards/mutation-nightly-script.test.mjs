@@ -855,6 +855,43 @@ test('writeShardSummary records the preparation stage when a shard leaves no met
   }
 })
 
+test('a copy-step failure with no shard meta is recorded as stage copy and classified as infrastructure', () => {
+  const dir = tempDir()
+  try {
+    const home = join(dir, 'home')
+    const output = join(dir, 'github-output')
+    const summary = join(dir, 'summary.md')
+    writeFileSync(output, '')
+    writeFileSync(summary, '')
+    writeShardSummary({
+      environment: {
+        HOME: home,
+        GITHUB_RUN_ID: '23',
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: summary,
+        GITHUB_SHA: 'a'.repeat(40),
+        SHARD: '1',
+        SHARDS: '1',
+        DEADLINE: '2026-01-02T05:45:00.000Z',
+        STEP_OUTCOMES: JSON.stringify({ copy: { outcome: 'failure' }, node: { outcome: 'skipped' } }),
+      },
+      home,
+    })
+    const runDir = join(home, '.cache/dsh-cowork/mutation/nightly/23')
+    const meta = JSON.parse(readFileSync(join(runDir, 'meta-1.json'), 'utf8'))
+    assert.equal(meta.stage, 'copy')
+    assert.match(meta.reason, /copy step failed \(failure\)/u)
+    writeFileSync(join(runDir, 'merged.json'), '{"perFile":{}}\n')
+    const { log } = fakeGh(dir)
+    issueCommand({ environment: issueEnv(dir, runDir) })
+    const calls = readFileSync(log, 'utf8')
+    assert.match(calls, /\*\*Failure class:\*\* infrastructure/u)
+    assert.doesNotMatch(calls, /\*\*Failure class:\*\* gate fault/u)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('the mutation issue keeps the fixed title and classifies a normal exit 1 shard as product', () => {
   const dir = tempDir()
   try {
