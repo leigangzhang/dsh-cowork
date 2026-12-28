@@ -62,7 +62,7 @@
 
 ## 五、评审与合并
 
-评审路由（模型与档位）、评审轮次、合并前核对和合并命令见 [references/review-and-merge.md](../references/review-and-merge.md)。什么情况允许会话合并、执行会话和团队成员不能合并，见 [Review and merge](../SKILL.md#review-and-merge)；不要在提示词里复述这些规则。
+评审路由（模型与档位）、评审轮次、合并前核对和合并命令见 [references/review-and-merge.md](../references/review-and-merge.md)。合并授权见 [Review and merge](../SKILL.md#review-and-merge)。Task PR 合入 Plan 分支时，由调度会话核对条件并决定是否合并，指示该 Task 原执行会话执行合并命令；评审者和团队成员不执行合并，集成 PR 合入 `main` 仍须用户授权。
 
 ## 六、观察
 
