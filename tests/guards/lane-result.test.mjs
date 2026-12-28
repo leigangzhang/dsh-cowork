@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname, resolve } from 'node:path'
@@ -18,7 +19,7 @@ import {
   serializableTests,
   writeLaneResult,
 } from '../../scripts/lib/lane-result.mjs'
-import { gitDiffSha256, gitHeadSha } from '../../scripts/lib/identity.mjs'
+import { binaryDiffSha, e2eWorktreeDiffSha256, gitDiffSha256, gitHeadSha } from '../../scripts/lib/identity.mjs'
 
 /**
  * The lane result contract.
@@ -109,6 +110,58 @@ test('the identity binds HEAD, the binary diff, and the built artifact', () => {
     rmSync(join(repo.dir, 'lib'), { recursive: true, force: true })
     assert.equal(laneIdentity(repo.dir).artifactSha256, null, 'no build means no artifact digest')
   } finally {
+    repo.cleanup()
+  }
+})
+
+test('worktree and artifact diff identities ignore clone abbreviation and user diff algorithm', () => {
+  // Histogram and Myers align these repeated blocks differently, so a clone
+  // configured with diff.algorithm=histogram emits different bytes without the
+  // fixed myers flag.
+  const original = [
+    'alpha', 'alpha', 'delta', 'delta', 'zeta', 'alpha', 'zeta', 'gamma',
+    'delta', 'delta', 'alpha', 'alpha', 'beta', 'epsilon', 'gamma', 'epsilon',
+    'zeta', 'beta', 'epsilon', 'delta', 'delta', 'zeta', 'gamma', 'beta',
+    'zeta', 'alpha', 'zeta', 'alpha', 'zeta', 'alpha',
+  ].join('\n') + '\n'
+  const modified = [
+    'alpha', 'delta', 'delta', 'zeta', 'alpha', 'zeta', 'gamma', 'delta',
+    'delta', 'alpha', 'alpha', 'beta', 'epsilon', 'gamma', 'epsilon', 'zeta',
+    'beta', 'epsilon', 'delta', 'delta', 'zeta', 'gamma', 'zeta', 'alpha',
+    'delta', 'alpha', 'zeta', 'alpha',
+  ].join('\n') + '\n'
+  const repo = tempRepo()
+  const abbrevClone = mkdtempSync(join(tmpdir(), 'cowork-lane-result-abbrev-'))
+  const algorithmClone = mkdtempSync(join(tmpdir(), 'cowork-lane-result-algorithm-'))
+  try {
+    const base = git(repo.dir, ['rev-parse', 'HEAD'])
+    writeFileSync(join(repo.dir, 'src.ts'), original)
+    git(repo.dir, ['add', 'src.ts'])
+    git(repo.dir, ['commit', '-qm', 'algorithm fixture'])
+    const head = git(repo.dir, ['rev-parse', 'HEAD'])
+    for (const clone of [abbrevClone, algorithmClone]) {
+      execFileSync('git', ['clone', '-q', '--no-hardlinks', repo.dir, clone], { stdio: ['ignore', 'pipe', 'pipe'] })
+    }
+    for (const dir of [repo.dir, abbrevClone, algorithmClone]) writeFileSync(join(dir, 'src.ts'), modified)
+    git(repo.dir, ['config', 'core.abbrev', '7'])
+    git(abbrevClone, ['config', 'core.abbrev', '12'])
+    git(algorithmClone, ['config', 'core.abbrev', '7'])
+    git(algorithmClone, ['config', 'diff.algorithm', 'histogram'])
+    assert.equal(gitDiffSha256(abbrevClone), gitDiffSha256(repo.dir), 'worktree diff ignores clone abbreviation')
+    assert.equal(e2eWorktreeDiffSha256(abbrevClone), e2eWorktreeDiffSha256(repo.dir), 'E2E worktree diff ignores clone abbreviation')
+    assert.equal(gitDiffSha256(algorithmClone), gitDiffSha256(repo.dir), 'worktree diff ignores user diff.algorithm')
+    assert.equal(e2eWorktreeDiffSha256(algorithmClone), e2eWorktreeDiffSha256(repo.dir), 'E2E worktree diff ignores user diff.algorithm')
+    const expected = execFileSync('git', ['-c', 'diff.algorithm=myers', 'diff', '--no-ext-diff', '--no-textconv', '--binary', '--full-index', `${base}..${head}`], {
+      cwd: repo.dir,
+      maxBuffer: 64 * 1024 * 1024,
+    })
+    const expectedSha = createHash('sha256').update(expected).digest('hex')
+    assert.equal(binaryDiffSha(repo.dir, base, head), expectedSha, 'artifact diff bytes stay the fixed full-index myers diff')
+    assert.equal(binaryDiffSha(abbrevClone, base, head), expectedSha, 'artifact diff ignores clone abbreviation')
+    assert.equal(binaryDiffSha(algorithmClone, base, head), expectedSha, 'artifact diff ignores user diff.algorithm')
+  } finally {
+    rmSync(abbrevClone, { recursive: true, force: true })
+    rmSync(algorithmClone, { recursive: true, force: true })
     repo.cleanup()
   }
 })

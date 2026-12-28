@@ -563,3 +563,218 @@ test('fallow-health writes a failure fragment when fallow prints invalid JSON or
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('preflight maps fresh ledger states without accepting reuse or a missing unit gate', async () => {
+  const { ledgerRows } = await import('../../scripts/lanes/preflight/gates.mjs')
+  const cases = [
+    ['passed', 'PASS'], ['failed', 'FAIL'], ['cancelled', 'FAIL'],
+    ['skipped', '未验证'], ['not-selected', '未验证'], ['reused', '未验证'],
+  ]
+  for (const [state, expected] of cases) {
+    const ledger = { gates: [{ id: 'test-unit', state, skipReason: 'example' }] }
+    assert.equal(ledgerRows('unit', ledger)[0].status, expected, state)
+  }
+  for (const ledger of [null, { gates: [] }, { gates: [{ id: 'other', state: 'passed' }] }]) {
+    assert.ok(ledgerRows('unit', ledger).some((row) => row.status === '未验证'))
+  }
+})
+
+test('preflight only accepts coverage bound to its unit gate or a valid historical time window', async () => {
+  const { coverageOwner } = await import('../../scripts/lanes/preflight/gates.mjs')
+  const startedAt = '2026-01-01T00:00:00.000Z'
+  const finishedAt = '2026-01-01T00:01:00.000Z'
+  const unit = { startedAt, finishedAt }
+  const historical = { startedAt, durationMs: 1000, artifact: { head }, istanbul: { files: 1 } }
+  const bound = { ...historical, gateRun: 'ours', istanbul: { files: 1, sha256: 'digest' } }
+  const cases = [
+    [bound, 'run'], [historical, 'historical'],
+    [{ ...bound, gateRun: 'other' }, null],
+    [{ ...bound, istanbul: { files: 1 } }, null],
+    [{ ...bound, istanbul: { files: 2, sha256: 'digest' } }, null],
+    [{ ...bound, istanbul: { files: 1, sha256: 'other' } }, null],
+    [{ ...bound, artifact: { head: base } }, null],
+    [{ ...bound, durationMs: 61000 }, null],
+    [{ ...historical, startedAt: '2026-01-01T00:00:31.000Z' }, null],
+  ]
+  for (const [meta, expected] of cases) {
+    assert.equal(coverageOwner(meta, unit, { head, runId: 'ours', files: 1, digest: 'digest' }), expected)
+  }
+})
+
+test('unit binds Istanbul bytes to the gate run and isolates raw coverage', async () => {
+  const { createHash } = await import('node:crypto')
+  const { existsSync, mkdirSync } = await import('node:fs')
+  const { runUnitCoverage } = await import('../../scripts/lanes/test-coverage.mjs')
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-preflight-unit-'))
+  try {
+    const outputDir = join(dir, 'coverage')
+    const otherRun = join(outputDir, 'unit-raw', 'other')
+    const file = join(dir, 'sample.test.mjs')
+    mkdirSync(otherRun, { recursive: true })
+    writeFileSync(file, "import test from 'node:test'\ntest('passes', () => {})\n")
+    const { meta } = await runUnitCoverage({
+      testFiles: [file], outputDir, environment: { ...process.env, DSH_GATE_RUN: 'example-run' }, log: () => {},
+    })
+    const coverage = readFileSync(join(outputDir, 'istanbul', 'coverage-final.json'))
+    assert.equal(meta.gateRun, 'example-run')
+    assert.equal(meta.istanbul.sha256, createHash('sha256').update(coverage).digest('hex'))
+    assert.equal(existsSync(otherRun), true)
+    assert.equal(existsSync(join(outputDir, 'unit-raw', 'example-run')), false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('preflight selects the task Plan only when it has one matching remote branch', async () => {
+  const { parseOptions, targetRef } = await import('../../scripts/lanes/preflight.mjs')
+  for (const [branch, refs, expected] of [
+    ['task/HN-8-preflight-codex', ['origin/plan/HN-nightly'], 'origin/plan/HN-nightly'],
+    ['plan/HN-nightly', [], 'origin/main'], ['sync/latest', [], 'origin/main'], ['', [], 'origin/main'],
+  ]) {
+    assert.equal(targetRef(branch, refs), expected)
+  }
+  for (const refs of [[], ['origin/plan/HN-one', 'origin/plan/HN-two']]) {
+    assert.throws(() => targetRef('task/HN-8-preflight-codex', refs), /--base/)
+  }
+  assert.equal(parseOptions(['--base', 'HEAD^']).base, 'HEAD^')
+  assert.throws(() => parseOptions(['--unknown']))
+})
+
+test('complexity selects changed tests and applies missing-test failure only to unit owners', async () => {
+  const { missingTests, selectTests } = await import('../../scripts/lanes/preflight/complexity.mjs')
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-preflight-selection-'))
+  try {
+    const source = join(dir, 'source.mjs')
+    const importer = join(dir, 'importer.test.mjs')
+    const standalone = join(dir, 'standalone.test.mjs')
+    writeFileSync(source, 'export const number = 1\n')
+    writeFileSync(importer, "import './source.mjs'\n")
+    writeFileSync(standalone, '\n')
+    const selection = selectTests(dir, ['source.mjs', 'standalone.test.mjs', 'absent.mjs', 'dev.mjs'], [importer, standalone])
+    assert.deepEqual(selection['source.mjs'], [importer])
+    assert.deepEqual(selection['standalone.test.mjs'], [standalone])
+    const owners = new Map([['absent.mjs', { lane: 'unit' }], ['dev.mjs', { lane: 'dev' }]])
+    assert.deepEqual(missingTests(selection, owners).map(({ id, status }) => [id, status]), [
+      ['absent.mjs', 'FAIL'], ['dev.mjs', '提示'],
+    ])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('complexity annotates CRAP-only findings using measured function execution', async () => {
+  const { findingTip } = await import('../../scripts/lanes/preflight/complexity.mjs')
+  const finding = { path: 'src/a.ts', line: 4, exceeded: 'crap' }
+  const ran = { 'src/a.ts': { fnMap: { 0: { decl: { start: { line: 4 } } } }, f: { 0: 1 } } }
+  for (const [exceeded, coverage, expected] of [
+    ['crap', {}, /覆盖不足/], ['crap', ran, /补覆盖/], ['cyclomatic', {}, /拆小函数/],
+  ]) {
+    assert.match(findingTip({ ...finding, exceeded }, coverage), expected)
+  }
+})
+
+async function signalFixture(dir) {
+  const { mkdirSync } = await import('node:fs')
+  const commands = [
+    ['init', '-q', '-b', 'main'],
+    ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '--allow-empty', '-m', 'fixture'],
+  ]
+  for (const args of commands) {
+    const result = spawnSync('git', args, { cwd: dir, encoding: 'utf8' })
+    assert.equal(result.status, 0, result.stderr)
+  }
+  const gate = join(dir, 'gate.mjs')
+  const ready = join(dir, 'ready.json')
+  writeFileSync(gate, `
+import { spawn } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+const child = spawn(process.execPath, ['-e', "setInterval(() => {}, 1000)"])
+writeFileSync(${JSON.stringify(ready)}, JSON.stringify({
+  pid: child.pid, group: process.pid, temp: process.env.DSH_HOME,
+}))
+setInterval(() => {}, 1000)
+`)
+  const gatesDir = join(dir, 'tools', 'gates')
+  mkdirSync(gatesDir, { recursive: true })
+  const scheduler = new URL('../../tools/gates/scheduler.mjs', import.meta.url).href
+  writeFileSync(join(gatesDir, 'cli.mjs'), `
+import { runGates } from ${JSON.stringify(scheduler)}
+const gate = {
+  id: 'signal-probe', label: 'signal probe', command: process.execPath,
+  args: [${JSON.stringify(gate)}], env: {}, needs: [], after: [],
+  resource: null, exclusive: false, reach: [], inputs: [], reuse: 'never',
+  requiresBuild: false, shards: 0, allowFailure: false, testGate: false,
+  retries: 0, retryReason: null, releaseLane: null, base: 'none', cleanupBudgetMs: 15000,
+  summary: 'gate', prepare: null, timeoutMs: null,
+}
+const graph = { gates: [gate], modes: { static: [gate.id] }, resources: { host: 1, live: 1 }, releaseLanes: ['unit'] }
+const result = await runGates({ graph, mode: 'static', cwd: process.cwd(), base: 'HEAD' })
+process.exitCode = result.exitCode
+`)
+  return ready
+}
+
+async function waitForFixture(ready) {
+  const { existsSync } = await import('node:fs')
+  const { setTimeout: pause } = await import('node:timers/promises')
+  const deadline = Date.now() + 4000
+  while (!existsSync(ready) && Date.now() < deadline) await pause(20)
+  return JSON.parse(readFileSync(ready, 'utf8'))
+}
+
+for (const [action, expected] of [['SIGINT', 130], ['SIGTERM', 143], ['timeout', 1]]) {
+  test(`preflight cleans up the real gates runner after ${action}`, { timeout: 35_000 }, async () => {
+    const { once } = await import('node:events')
+    const { spawn } = await import('node:child_process')
+    const { existsSync } = await import('node:fs')
+    const { processGroupAlive, killGroup } = await import('../../tools/gates/process.mjs')
+    const dir = mkdtempSync(join(tmpdir(), 'cowork-preflight-signal-'))
+    try {
+      const ready = await signalFixture(dir)
+      const child = spawn(process.execPath, [
+        join(root, 'scripts', 'lanes', 'preflight.mjs'), '--base', 'HEAD', '--timeout', '5000',
+      ], { cwd: dir, stdio: 'pipe' })
+      const closed = once(child, 'close')
+      let output = ''
+      for (const stream of [child.stdout, child.stderr]) {
+        stream.on('data', (chunk) => { output += chunk })
+      }
+      let fixture
+      try {
+        fixture = await waitForFixture(ready).catch((error) => {
+          throw new Error(`${error.message}\n${output}`, { cause: error })
+        })
+        if (action !== 'timeout') child.kill(action)
+        const [code] = await closed
+        assert.equal(code, expected, output)
+        assert.equal(processGroupAlive(fixture.group), false, output)
+        assert.throws(() => process.kill(fixture.pid, 0), { code: 'ESRCH' })
+        assert.equal(existsSync(dirname(fixture.temp)), false)
+      } finally {
+        if (fixture && processGroupAlive(fixture.group)) killGroup(fixture.group, 'SIGKILL')
+        if (child.exitCode === null) child.kill('SIGTERM')
+        await closed
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+}
+
+test('preflight uses the CI code-health entry with base and coverage', async () => {
+  const { mkdirSync } = await import('node:fs')
+  const { codeHealth } = await import('../../scripts/lanes/preflight/gates.mjs')
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-preflight-health-'))
+  const toolDir = join(dir, 'tools', 'code-health')
+  try {
+    mkdirSync(toolDir, { recursive: true })
+    writeFileSync(join(toolDir, 'cli.mjs'), 'console.log(JSON.stringify(process.argv.slice(2)))\n')
+    const coverage = join(dir, 'coverage.json')
+    const ctx = { cwd: dir, logs: dir, rows: [], base, env: process.env, signal: new AbortController().signal }
+    const { log, code } = await codeHealth(ctx, coverage, ['--audit', 'display-only.json'])
+    assert.equal(code, 0)
+    assert.deepEqual(JSON.parse(readFileSync(log, 'utf8')), ['--base', base, '--coverage', coverage])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

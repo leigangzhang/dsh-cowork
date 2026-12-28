@@ -32,7 +32,9 @@
 
 每条检查写成「命令 → 期望结果」，或写成可由只读命令核对的事实。命令必须是仓库里现在就能跑的命令，例如 `npm run check:repo-rules`、`npm run gates -- pr --base origin/main`、`node scripts/dev/heavy-lock.mjs -- <命令>`、`npm run dev:review-marker -- --base origin/main --verdict <pass|needs_revision|reject> --model <模型>`。门禁 id 和工作流名从 `tools/gates/graph.mjs` 与 `.github/workflows/` 取；计划中的检查不写成已存在。
 
-- 首次推送前本地跑 `npm run dev:fallow-audit -- --base <base>`（先跑定向覆盖率），complexity introduced 和 worsened 都为 0。
+复杂度预算。单个函数的圈复杂度控制在 10 以内，测试用表驱动，解析、校验和执行拆开。
+
+写完一个函数或测试就运行一次 `npm run dev:preflight -- --complexity`。推送前运行 `npm run dev:preflight`。
 - 本地检查、PR 状态、CI 的 `pr-gate`、独立评审 marker 各自一条。
 - 没跑成的检查写明哪条、为什么，不能写成通过。
 - 需要用户决定的事单独列出，不混进完成检查。
