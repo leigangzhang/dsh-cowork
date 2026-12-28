@@ -8,11 +8,11 @@ Use one session for one PR that fits within one context window and ends within a
 
 ## Dispatcher responsibilities
 
-The dispatcher owns the plan, the owner conversation, the authorization, and which stage runs next. It writes no code, changes no repository files, runs no state-changing git/gh commands or heavy commands, and creates no AgentTeam, except a merge authorized for this run under [Review and merge](../SKILL.md#review-and-merge).
+The dispatcher owns the plan, the owner conversation, the authorization, and which stage runs next. It writes no code, changes no repository files, runs no state-changing git/gh commands or heavy commands, and creates no AgentTeam, except where [Review and merge](../SKILL.md#review-and-merge) authorizes it to run a merge.
 
 - It makes no decisions for an execution session mid-stage. A stage report is evidence, not fact.
 - It verifies only at the stage boundary and reads no full transcript. State reads are bounded summaries: event types and times, context usage, pending approvals, and running background jobs.
-- It runs one stage at a time unless the owner explicitly asks for parallel work. [Parallel waves](#parallel-waves) keeps review and merge serial.
+- It schedules Tasks under [Parallel waves](#parallel-waves).
 - Before dispatching, read the target session's context: below its handoff line, keep using it; close to the line, send only small tasks; at or above the stop line, open a fresh session. A fresh session's task body carries the worktree, branch, completed commits, and this task.
 
 ## Create an execution session
@@ -31,17 +31,15 @@ The dispatcher owns the plan, the owner conversation, the authorization, and whi
 4. Pre-authorized actions are only those in the owner's current authorization; the template only writes them down and never creates authorization. Actions outside the list go back to the owner first.
 5. Reference only commands, gate ids, and workflows that exist in the repository. When unsure, state the check target (for example "PR is merged") instead of inventing a command, and never present a planned check as existing.
 6. For the input digest, the dispatcher runs `api-digest.mjs` at the base commit when the stage calls code merged by an earlier stage. One session gets one digest; the total digest budget is about 40,000 characters (`--budget 40000` exits 3 with the actual count; narrow the scope or add `--max-lines 6`). Scope it to the directories or files this stage will call; outside parts are named as paths with "search the digest with `rg -n`". A continuation task carries only its continuation digest and handoff, not the base digest again. Target step-20 context of the execution session is about 70,000 tokens or less. The 输入 field names the digest path and the required files and line ranges, never "read the exports as needed" or a whole layer; put the template's seven reading-discipline items at the end of 输入 verbatim.
-7. Small changes batch into one delivery: local commits, one final review, one push, and one CI run.
+7. Batch small changes into one delivery. On push, open the PR if needed and route it for independent review immediately, in parallel with CI. Apply the [review exceptions](review-and-merge.md#review-rounds-and-fixes).
 8. Each task names a gitignored progress file. The execution session appends one line per step (`<UTC> <step> <START|OK|FAIL> <note>`) and writes `DONE` or `STOPPED` as the last line; the dispatcher observes that file instead of guessing.
 
 ## Parallel waves
 
-When one wave runs stages in parallel, keep review and merge serial in the plan's merge order:
-
-- Each later stage stops when its PR is open and `pr-gate` is green — **before code review**, not after. It waits for the earlier PRs to merge, so a review never lands on a head that a conflict resolution or a base sync will replace.
-- Review and merge one PR at a time in the documented order. A verdict binds one head; resolving conflicts or syncing the branch after a merge creates a new head and needs its own verdict.
-- A later round on the same PR is an **incremental** review: name the previous reviewed head on the first line and scope the review to `previousHead..head`.
-- When `main` moves, follow [Baseline sync and delta review](../SKILL.md#baseline-sync-and-delta-review).
+- Queue a Task only if it needs another Task’s output (record that dependency as `blocks`) or the changed file paths overlap. Run all other Tasks in parallel within and across Plans.
+- List `paths` at file granularity. Before starting work, the dispatcher manually compares the Task’s `paths` with every Inflight Task’s `paths`. Use path leases for that comparison once tooling exists.
+- For locks, processes, signals, or concurrent storage, write the design first. Cover states and transitions, concurrency windows, extreme inputs, and a stress-test plan. Have Codex review the design before implementation. After approval, implement, run the planned stress tests, and have Codex check the implementation against the design.
+- When a target branch moves, follow [Baseline sync and delta review](../SKILL.md#baseline-sync-and-delta-review).
 
 ## Observe and steer
 
@@ -52,6 +50,10 @@ When one wave runs stages in parallel, keep review and merge serial in the plan'
 - The watch script, its state fields, `--status`, `--ack`, and exit codes are documented in [assets/README.md](../assets/README.md).
 
 ## Approval boundary
+
+- Keep PRs that edit existing files to about 1,500 lines and modules made entirely of new files to about 2,500 lines. Keep statements on separate lines.
+- Standing approval covers only one timeout ceiling per small PR on the current Plan branch, raised by at most 25% of its previous value. Measure that the machine slowed and the code did not. Notify the owner after the change. Ask first for other budget changes, including coverage, score floors, and baselines.
+- Task PRs omit heavy after RT8 (DSHC-81) merges. README word count, KNOWN_ISSUES byte count, and the 1,200-line test-file limit become warnings after HN9 (DSHC-82) merges.
 
 The dispatcher is the first approver for routine actions; the owner receives only exceptions. This keeps routine work moving without turning every tool call into a human decision.
 
