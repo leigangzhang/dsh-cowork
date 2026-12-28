@@ -547,7 +547,7 @@ const PREFLIGHT_CI_JOBS = {
     "        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
     "        with:",
     "          ref: ${{ env.MERGE_REF }}",
-    "          fetch-depth: 2",
+    "          fetch-depth: ${{ (startsWith(github.event.pull_request.head.ref, 'sync/') || startsWith(github.event.pull_request.head.ref, 'plan/')) && '0' || 2 }}",
     "          persist-credentials: false",
     "      - name: Set up Node",
     "        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0",
@@ -557,6 +557,9 @@ const PREFLIGHT_CI_JOBS = {
     "      - name: Install dependencies",
     "        run: npm ci",
     "      - name: Run static mode",
+    "        env:",
+    "          PLAN_CHECK_HEAD_REF: ${{ github.event.pull_request.head.ref }}",
+    "          PLAN_CHECK_BASE_REF: ${{ github.event.pull_request.base.ref }}",
     "        run: npm run gates -- static --base \"$(git rev-parse HEAD^1)\"",
   ],
   unit: [
@@ -643,6 +646,9 @@ test('preflight maps complete static and unit jobs including hosted setup and ev
   for (const [original, replacement] of [
     ['          npm run dev:fallow-health', '          npm run dev:fallow-health\n          npm run additional-check'],
     ['      - name: Run static mode', '      - name: Additional action\n        uses: example/check@v1\n      - name: Run static mode'],
+    ["          fetch-depth: ${{ (startsWith(github.event.pull_request.head.ref, 'sync/') || startsWith(github.event.pull_request.head.ref, 'plan/')) && '0' || 2 }}", '          fetch-depth: 2'],
+    ['          PLAN_CHECK_HEAD_REF: ${{ github.event.pull_request.head.ref }}', ''],
+    ['          PLAN_CHECK_BASE_REF: ${{ github.event.pull_request.base.ref }}', ''],
   ]) {
     const changed = workflow.replace(original, replacement)
     assert.notEqual(changed, workflow)
