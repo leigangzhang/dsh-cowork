@@ -8,14 +8,52 @@
  * instead of letting the visual lane fail later as a missing snapshot.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, statSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 function assertBaselinesDirectory(source, localRepo) {
   if (!existsSync(source) || !statSync(source).isDirectory()) {
     throw new Error(`visual baselines are missing; run npm run dev:visual-update in ${localRepo}`)
   }
+}
+
+/** Recursively list files; symlinks are followed as files when readable. */
+function listFiles(directory, prefix = '') {
+  const files = []
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const name = prefix === '' ? entry.name : `${prefix}/${entry.name}`
+    const path = join(directory, entry.name)
+    if (entry.isDirectory()) files.push(...listFiles(path, name))
+    else files.push({ name, path })
+  }
+  return files
+}
+
+/**
+ * Hash every baseline file name with its content hash and summarize the set.
+ *
+ * Entries are sorted by `name` then content hash, and the total hash covers
+ * those sorted pairs so two machines can compare copies deterministically.
+ *
+ * @param {string} directory Baseline directory.
+ * @returns {{count: number, hash: string}} File count and total SHA-256.
+ */
+export function summarizeVisualBaselines(directory) {
+  if (!existsSync(directory) || !statSync(directory).isDirectory()) {
+    throw new Error(`visual baselines are missing at ${directory}`)
+  }
+  const entries = listFiles(directory)
+    .map((file) => {
+      const name = relative(directory, file.path).split(sep).join('/')
+      const hash = createHash('sha256').update(readFileSync(file.path)).digest('hex')
+      return { name, hash, key: `${name}\u0000${hash}` }
+    })
+    .sort((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0))
+  const lines = entries.map((entry) => `${entry.name}\t${entry.hash}`).join('\n')
+  const hash = createHash('sha256').update(lines).digest('hex')
+  return { count: entries.length, hash }
 }
 
 function rsyncFailure(result) {
