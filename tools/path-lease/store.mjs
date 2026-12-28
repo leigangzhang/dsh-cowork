@@ -81,6 +81,11 @@ CREATE TABLE lease_events (
   paths_json TEXT NOT NULL,
   reason TEXT
 ) STRICT;
+CREATE TRIGGER lease_events_no_replace BEFORE INSERT ON lease_events
+WHEN EXISTS (SELECT 1 FROM lease_events WHERE seq = NEW.seq)
+BEGIN
+  SELECT RAISE(ABORT, 'lease_events is append-only');
+END;
 CREATE TRIGGER lease_events_no_update BEFORE UPDATE ON lease_events
 BEGIN
   SELECT RAISE(ABORT, 'lease_events is append-only');
@@ -123,6 +128,8 @@ function attachCleanupError(original, cleanupError) {
 function configureConnection(db) {
   db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
   db.exec('PRAGMA foreign_keys = ON')
+  // Existing v1 stores rely on the DELETE trigger for implicit deletes by REPLACE.
+  db.exec('PRAGMA recursive_triggers = ON')
 }
 
 function ensureWal(db) {
@@ -328,9 +335,8 @@ function ensureSchema(db, options) {
 }
 
 function validateExistingHeaderBeforeWrite(db) {
-  const version = userVersion(db)
+  const { version, tables } = readStoreState(db)
   if (version === 0) {
-    const tables = tableNames(db)
     if (tables.length > 0) throw foreignSchemaError(tables)
     return
   }
