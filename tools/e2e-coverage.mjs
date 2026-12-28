@@ -18,6 +18,7 @@
  */
 
 import { BUSINESS_TOOLS, PANEL_ROUTES } from '../tests/support/public-surface.mjs'
+import { hostSupport, parseHostVersion } from '../scripts/lib/versions.mjs'
 
 const SCENARIO_MODES = new Set(['keyless', 'live-model', 'host-bash'])
 const HOST_LINE = /^\d+\.\d+$/
@@ -89,6 +90,113 @@ function scenarioEnvProblems(where, scenario, knownEnvs) {
   return [`${where}.env ${scenario.env} is not registered in tests/acceptance/environments.json`]
 }
 
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isNonEmptyStringList(values) {
+  return Array.isArray(values) && values.length > 0 && values.every(isNonEmptyString)
+}
+
+function isVersionText(value) {
+  return parseHostVersion(value)?.text === value
+}
+
+function validExactVersions(versions) {
+  return isNonEmptyStringList(versions) && new Set(versions).size === versions.length && versions.every(isVersionText)
+}
+
+function testedVersionProblems(tested) {
+  if (!isNonEmptyStringList(tested)) return ['manifest.host.tested must be a non-empty string array']
+  if (new Set(tested).size !== tested.length) return ['manifest.host.tested must not repeat a version']
+  return []
+}
+
+function hostShapeProblems(host) {
+  const problems = testedVersionProblems(host.tested)
+  if (!isNonEmptyString(host.compatibleMajorMinor) || !HOST_LINE.test(host.compatibleMajorMinor)) {
+    problems.push('manifest.host.compatibleMajorMinor must be "major.minor"')
+  }
+  if (host.compatibleVersions !== undefined && !validExactVersions(host.compatibleVersions)) {
+    problems.push('manifest.host.compatibleVersions must be a non-empty list of distinct DSH versions')
+  }
+  return problems
+}
+
+function hostProblems(host) {
+  if (!isRecord(host)) return ['manifest.host must be an object']
+  const problems = hostShapeProblems(host)
+  if (problems.length > 0) return problems
+  const supported = host.tested.every((version) => isVersionText(version) && hostSupport(host, version).supported)
+  if (!supported) {
+    problems.push('manifest.host.tested must contain only supported DSH versions without surrounding whitespace')
+  }
+  return problems
+}
+
+function uniqueNameProblems(where, value, seen) {
+  if (!isNonEmptyString(value)) return [`${where} must be a non-empty string`]
+  if (seen.has(value)) return [`${where} repeats ${value}`]
+  seen.add(value)
+  return []
+}
+
+function debtEntryProblems(where, entry, debtKeys, known, keylessCovered) {
+  if (!isRecord(entry)) return [`${where} must be an object`]
+  const problems = uniqueNameProblems(`${where}.key`, entry.key, debtKeys)
+  if (!isNonEmptyString(entry.reason)) problems.push(`${where}.reason must be a non-empty string`)
+  if (!isNonEmptyString(entry.exitCondition)) problems.push(`${where}.exitCondition must be a non-empty string`)
+  if (!known.has(entry.key)) problems.push(`${where}.key names no live public surface: ${String(entry.key)}`)
+  else if (keylessCovered.has(entry.key)) problems.push(`${where}.key is already covered by a keyless scenario; delete the stale entry`)
+  return problems
+}
+
+function coverageProblems(debt, surfaceKeys, known, keylessCovered) {
+  const problems = []
+  const debtKeys = new Set()
+  if (!Array.isArray(debt?.entries)) {
+    problems.push('tests/e2e/coverage-debt.json must declare an entries array')
+  } else {
+    for (const [index, entry] of debt.entries.entries()) {
+      problems.push(...debtEntryProblems(`coverage-debt.entries[${index}]`, entry, debtKeys, known, keylessCovered))
+    }
+  }
+  for (const key of surfaceKeys) {
+    if (!keylessCovered.has(key) && !debtKeys.has(key)) {
+      problems.push(`public key has no keyless scenario and no reviewed debt entry: ${key}`)
+    }
+  }
+  return problems
+}
+
+function scenarioProblems(where, scenario, ids, knownEnvs) {
+  const problems = uniqueNameProblems(`${where}.id`, scenario.id, ids)
+  if (!SCENARIO_MODES.has(scenario.mode)) problems.push(`${where}.mode must be keyless or live-model`)
+  problems.push(...scenarioEnvProblems(where, scenario, knownEnvs))
+  if (!isNonEmptyString(scenario.summary)) problems.push(`${where}.summary must be a non-empty string`)
+  return problems
+}
+
+function scenarioCoverageProblems(where, scenario, known, keylessCovered) {
+  const problems = []
+  for (const key of scenario.covers) {
+    if (!known.has(key)) problems.push(`${where}.covers names unknown public key: ${String(key)}`)
+    else if (scenario.mode === 'keyless') keylessCovered.add(key)
+  }
+  return problems
+}
+
+function manifestHeaderProblems(manifest, packageVersion) {
+  const problems = []
+  if (manifest.formatVersion !== 1) problems.push(`manifest.formatVersion must be 1, got ${JSON.stringify(manifest.formatVersion)}`)
+  if (!isNonEmptyString(manifest.pluginVersion)) problems.push('manifest.pluginVersion must be a non-empty string')
+  else if (manifest.pluginVersion !== packageVersion) {
+    problems.push(`manifest.pluginVersion ${manifest.pluginVersion} does not match package.json ${packageVersion}`)
+  }
+  problems.push(...hostProblems(manifest.host))
+  return problems
+}
+
 /**
  * Check one manifest + debt pair against the live public surface.
  *
@@ -107,80 +215,31 @@ export function e2eManifestProblems({
   surfaceKeys,
   environments,
 }) {
-  const problems = []
-  if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)) return ['tests/e2e/manifest.json must be a JSON object']
-  if (manifest.formatVersion !== 1) problems.push(`manifest.formatVersion must be 1, got ${JSON.stringify(manifest.formatVersion)}`)
-  if (!isNonEmptyString(manifest.pluginVersion)) problems.push('manifest.pluginVersion must be a non-empty string')
-  else if (manifest.pluginVersion !== packageVersion) {
-    problems.push(`manifest.pluginVersion ${manifest.pluginVersion} does not match package.json ${packageVersion}`)
-  }
-
-  const host = manifest.host
-  if (host === null || typeof host !== 'object' || Array.isArray(host)) problems.push('manifest.host must be an object')
-  else {
-    if (!Array.isArray(host.tested) || host.tested.length === 0 || host.tested.some((value) => !isNonEmptyString(value))) {
-      problems.push('manifest.host.tested must be a non-empty string array')
-    } else if (new Set(host.tested).size !== host.tested.length) {
-      problems.push('manifest.host.tested must not repeat a version')
-    }
-    if (!isNonEmptyString(host.compatibleMajorMinor) || !HOST_LINE.test(host.compatibleMajorMinor)) {
-      problems.push('manifest.host.compatibleMajorMinor must be "major.minor"')
-    }
-  }
-
+  if (!isRecord(manifest)) return ['tests/e2e/manifest.json must be a JSON object']
+  const problems = manifestHeaderProblems(manifest, packageVersion)
   const known = new Set(surfaceKeys)
   const knownEnvs = registeredEnvironmentIds(environments)
-  const scenarios = Array.isArray(manifest.scenarios) ? manifest.scenarios : null
-  if (scenarios === null || scenarios.length === 0) problems.push('manifest.scenarios must be a non-empty array')
+  const scenarios = Array.isArray(manifest.scenarios) ? manifest.scenarios : []
+  if (scenarios.length === 0) problems.push('manifest.scenarios must be a non-empty array')
   const ids = new Set()
   const keylessCovered = new Set()
   let hasKeyless = false
-  for (const [index, scenario] of (scenarios ?? []).entries()) {
+  for (const [index, scenario] of scenarios.entries()) {
     const where = `manifest.scenarios[${index}]`
-    if (scenario === null || typeof scenario !== 'object' || Array.isArray(scenario)) {
+    if (!isRecord(scenario)) {
       problems.push(`${where} must be an object`)
       continue
     }
-    if (!isNonEmptyString(scenario.id)) problems.push(`${where}.id must be a non-empty string`)
-    else if (ids.has(scenario.id)) problems.push(`${where}.id repeats ${scenario.id}`)
-    else ids.add(scenario.id)
-    if (!SCENARIO_MODES.has(scenario.mode)) problems.push(`${where}.mode must be keyless or live-model`)
-    problems.push(...scenarioEnvProblems(where, scenario, knownEnvs))
-    if (!isNonEmptyString(scenario.summary)) problems.push(`${where}.summary must be a non-empty string`)
+    problems.push(...scenarioProblems(where, scenario, ids, knownEnvs))
     if (!Array.isArray(scenario.covers) || scenario.covers.length === 0) {
       problems.push(`${where}.covers must be a non-empty array`)
       continue
     }
-    for (const key of scenario.covers) {
-      if (!known.has(key)) problems.push(`${where}.covers names unknown public key: ${String(key)}`)
-      else if (scenario.mode === 'keyless') keylessCovered.add(key)
-    }
+    problems.push(...scenarioCoverageProblems(where, scenario, known, keylessCovered))
     if (scenario.mode === 'keyless') hasKeyless = true
   }
   if (!hasKeyless) problems.push('manifest must declare at least one keyless scenario')
 
-  const entries = Array.isArray(debt?.entries) ? debt.entries : null
-  if (entries === null) problems.push('tests/e2e/coverage-debt.json must declare an entries array')
-  const debtKeys = new Set()
-  for (const [index, entry] of (entries ?? []).entries()) {
-    const where = `coverage-debt.entries[${index}]`
-    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
-      problems.push(`${where} must be an object`)
-      continue
-    }
-    if (!isNonEmptyString(entry.key)) problems.push(`${where}.key must be a non-empty string`)
-    else if (debtKeys.has(entry.key)) problems.push(`${where}.key repeats ${entry.key}`)
-    else debtKeys.add(entry.key)
-    if (!isNonEmptyString(entry.reason)) problems.push(`${where}.reason must be a non-empty string`)
-    if (!isNonEmptyString(entry.exitCondition)) problems.push(`${where}.exitCondition must be a non-empty string`)
-    if (!known.has(entry.key)) problems.push(`${where}.key names no live public surface: ${String(entry.key)}`)
-    else if (keylessCovered.has(entry.key)) problems.push(`${where}.key is already covered by a keyless scenario; delete the stale entry`)
-  }
-
-  for (const key of surfaceKeys) {
-    if (!keylessCovered.has(key) && !debtKeys.has(key)) {
-      problems.push(`public key has no keyless scenario and no reviewed debt entry: ${key}`)
-    }
-  }
+  problems.push(...coverageProblems(debt, surfaceKeys, known, keylessCovered))
   return problems
 }
