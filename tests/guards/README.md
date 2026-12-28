@@ -1,6 +1,6 @@
 # Guard tests index
 
-Each guard rejects an invalid fixture and accepts the live tree. New guards add a row here; `index-coverage` checks every guard test is listed and every path exists. Run with `node --test` and its file.
+Each guard rejects invalid fixtures and accepts the live tree. Add one row per guard. `index-coverage` checks listings and paths. Run `node --test` with the file.
 
 | Guard | What it proves |
 |---|---|
@@ -70,6 +70,7 @@ Each guard rejects an invalid fixture and accepts the live tree. New guards add 
 | [nightly-issue.test.mjs](nightly-issue.test.mjs) | Nightly issue template and lifecycle. |
 | [orchestration-lint.test.mjs](orchestration-lint.test.mjs) | The stage template and profile lint reject drifted assets. |
 | [path-lease-paths.test.mjs](path-lease-paths.test.mjs) | Lease paths, overlap, and symlinks. |
+| [path-lease-store.test.mjs](path-lease-store.test.mjs) | SQLite schema, migration, and transaction checks. |
 | [pack-path-independence.test.mjs](pack-path-independence.test.mjs) | Packed files do not depend on their checkout path. |
 | [packaging.test.mjs](packaging.test.mjs) | Package identity, entry points, and declared platforms stay valid. |
 | [public-surface.test.mjs](public-surface.test.mjs) | The public tool, route, preset, and export surface keeps size and ownership. |

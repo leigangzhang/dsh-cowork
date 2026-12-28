@@ -11,9 +11,9 @@ Files in `tools/` called, imported, or read by repository checks, gates, evidenc
 | [standing-links.mjs](standing-links.mjs) | Standing-document gate for frozen-plan links and plan-era words. | [check-invariants.mjs](check-invariants.mjs) |
 | [restatement-check.mjs](restatement-check.mjs) | Restatement gate: one rule, one home. | [check-invariants.mjs](check-invariants.mjs) |
 | [ki-evidence.mjs](ki-evidence.mjs) | Closed known issues must cite committed evidence. | [check-invariants.mjs](check-invariants.mjs) |
-| [note-errors.mjs](note-errors.mjs) | Decision-record lifecycle and tree rules for `.agents/notes/`; [note-path-exceptions.json](note-path-exceptions.json) pins deleted-file paths. | [check-invariants.mjs](check-invariants.mjs) |
-| [archived-notes.mjs](archived-notes.mjs) | Frozen archive verifier and append-only manifest sealer. | [check-invariants.mjs](check-invariants.mjs); `node tools/archived-notes.mjs --write` |
-| [orchestration-lint.mjs](orchestration-lint.mjs) | Orchestration-asset protocol and profile lint. | [check-invariants.mjs](check-invariants.mjs) |
+| [note-errors.mjs](note-errors.mjs) | Decision-record lifecycle and tree rules; [note-path-exceptions.json](note-path-exceptions.json) pins paths. | [check-invariants.mjs](check-invariants.mjs) |
+| [archived-notes.mjs](archived-notes.mjs) | Archive verifier and manifest sealer. | [check-invariants.mjs](check-invariants.mjs); `node tools/archived-notes.mjs --write` |
+| [orchestration-lint.mjs](orchestration-lint.mjs) | Orchestration asset and profile lint. | [check-invariants.mjs](check-invariants.mjs) |
 | [closeout-verify.mjs](closeout-verify.mjs) | Closeout numbers reproduce from their sources. | [check-invariants.mjs](check-invariants.mjs), [closeout-record.mjs](../scripts/dev/closeout-record.mjs) |
 | [check-ui-style.mjs](check-ui-style.mjs) | UI style guard over modules and baseline. | [check-invariants.mjs](check-invariants.mjs); [ui-style-baseline.json](ui-style-baseline.json) |
 | [index-coverage.mjs](index-coverage.mjs) | Architecture map, index coverage, and skill catalog. | [check-invariants.mjs](check-invariants.mjs) |
@@ -21,6 +21,7 @@ Files in `tools/` called, imported, or read by repository checks, gates, evidenc
 | [check-evidence-marker.mjs](check-evidence-marker.mjs) | Evidence-marker check for closeout records. | `tests/guards/marker-check.test.mjs` |
 | [m12-migration-drill.mjs](m12-migration-drill.mjs) | v1-to-v2 migration and rollback drill. | `node tools/m12-migration-drill.mjs`; its guard test |
 | [path-lease/paths.mjs](path-lease/paths.mjs) | Path helpers. | CLI |
+| [path-lease/store.mjs](path-lease/store.mjs) | Lease SQLite schema and transactions. | `tests/guards/path-lease-store.test.mjs`; path-lease CLI |
 
 ## Invariant contract and verification
 
@@ -64,9 +65,9 @@ Files in `tools/` called, imported, or read by repository checks, gates, evidenc
 | [gates/finalize.mjs](gates/finalize.mjs) | Run verdict, ledger write, summary sink. | [scheduler.mjs](gates/scheduler.mjs) |
 | [gates/summary.mjs](gates/summary.mjs) | Runner summary assembly and GITHUB_STEP_SUMMARY writer. | [finalize.mjs](gates/finalize.mjs), guards |
 | [gates/scheduler.mjs](gates/scheduler.mjs) | Schedules a mode, records its ledger, reports the verdict. | [cli.mjs](gates/cli.mjs), [self-test.mjs](gates/self-test.mjs) |
-| [gates/process.mjs](gates/process.mjs) | Lock, process groups, spawn, capture, timeouts, termination. | [scheduler.mjs](gates/scheduler.mjs) |
-| [gates/host-floor.mjs](gates/host-floor.mjs) | Same-version floor-host reuse and lane copy. | [scheduler.mjs](gates/scheduler.mjs) |
-| [gates/record-lanes.mjs](gates/record-lanes.mjs) | Derives record-mode lanes without scripts. | [scheduler.mjs](gates/scheduler.mjs) |
+| [gates/process.mjs](gates/process.mjs) | Locks, process groups, spawn, timeouts. | [scheduler.mjs](gates/scheduler.mjs) |
+| [gates/host-floor.mjs](gates/host-floor.mjs) | Floor-host reuse and lane copy. | [scheduler.mjs](gates/scheduler.mjs) |
+| [gates/record-lanes.mjs](gates/record-lanes.mjs) | Derives record-mode lanes. | [scheduler.mjs](gates/scheduler.mjs) |
 | [gates/rerun.mjs](gates/rerun.mjs) | Counted entry point for rerunning a heavy run. | [cli.mjs](gates/cli.mjs) |
 | [mutation-baseline.json](mutation-baseline.json) | Mutation score floors, equivalent entries, exceptions. | mutation tools, [check-invariants.mjs](check-invariants.mjs), [graph.mjs](gates/graph.mjs) |
 | [mutation-inputs.json](mutation-inputs.json) | Mutation input scope declarations. | mutation cache/project scripts |
@@ -79,7 +80,7 @@ Files in `tools/` called, imported, or read by repository checks, gates, evidenc
 | [coverage-browser-floors.json](coverage-browser-floors.json) | Reviewed per-file browser coverage floors. | [coverage-check.mjs](../scripts/lib/coverage-check.mjs), [coverage-floors.mjs](coverage-floors.mjs), [coverage-gaps.mjs](coverage-gaps.mjs) |
 | [coverage-browser-floor-debt.json](coverage-browser-floor-debt.json) | Browser coverage floor debt list. | [coverage-floors.mjs](coverage-floors.mjs) |
 | [coverage-gaps.mjs](coverage-gaps.mjs) | Coverage contract and changed-file gap report. | `npm run coverage:gaps`; gates, check-invariants |
-| [coverage-floors.mjs](coverage-floors.mjs) | Browser coverage floor ratchet and merge-base diff. | [check-invariants.mjs](check-invariants.mjs) |
+| [coverage-floors.mjs](coverage-floors.mjs) | Browser coverage floors and merge-base diff. | [check-invariants.mjs](check-invariants.mjs) |
 | [workflow.json](workflow.json) | Surfaces, checks, budgets, and evidence switches. | [check-invariants.mjs](check-invariants.mjs), [doc-gate-engine.mjs](doc-gate-engine.mjs) |
 | [kinds.json](kinds.json) | Markdown file kind assignments. | [doc-gate-engine.mjs](doc-gate-engine.mjs) |
 | [publish.json](publish.json) | Public/internal classification of every Markdown file. | [doc-gate-engine.mjs](doc-gate-engine.mjs), [check-invariants.mjs](check-invariants.mjs) |
