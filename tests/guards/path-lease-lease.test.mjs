@@ -115,7 +115,8 @@ function workerCode() {
 process.stdout.write('READY\\n');
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
-const { fn, input } = JSON.parse(Buffer.concat(chunks).toString());
+const { fn, input, now } = JSON.parse(Buffer.concat(chunks).toString());
+input.clock = () => new Date(now);
 try {
   const result = await mod[fn](input);
   process.stdout.write(JSON.stringify({ ok: true, result }) + '\\n');
@@ -141,7 +142,7 @@ function startWorker(fn, input) {
     child.on('close', (code, signal) => resolve({ code, signal }))
   })
   const send = () => {
-    child.stdin.end(JSON.stringify({ fn, input }))
+    child.stdin.end(JSON.stringify({ fn, input, now: input.clock().toISOString() }))
   }
 
   return { child, exited, send, getOut: () => out, getErr: () => err }
@@ -161,12 +162,26 @@ async function waitReady(worker) {
   assert.equal(line.trim(), 'READY')
 }
 
+const WORKER_EXIT_TIMEOUT_MS = 15_000
+
+async function waitForExit(workers) {
+  let timer
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('lease workers did not exit')), WORKER_EXIT_TIMEOUT_MS)
+  })
+  try {
+    await Promise.race([Promise.all(workers.map((worker) => worker.exited)), timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function race(fnInputs) {
   const workers = fnInputs.map(([fn, input]) => startWorker(fn, input))
   try {
     await Promise.all(workers.map(waitReady))
     for (const worker of workers) worker.send()
-    await Promise.all(workers.map((worker) => worker.exited))
+    await waitForExit(workers)
     return workers.map((worker) => {
       const lines = worker.getOut().trim().split('\n')
       assert.equal(lines[0].trim(), 'READY', worker.getErr())
@@ -174,7 +189,10 @@ async function race(fnInputs) {
       return JSON.parse(lines[1])
     })
   } finally {
-    for (const worker of workers) if (worker.child.exitCode === null) worker.child.kill('SIGKILL')
+    for (const { child } of workers) {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    }
+    await waitForExit(workers)
   }
 }
 
@@ -349,6 +367,7 @@ test('lease lifecycle: acquire, conflict, renew, update, release, list, who', ()
     assert.equal(repeated.lease.heartbeatAt, T0)
     assertCode(() => acquireLease({ ...leaseInput(root, { dbPath, session: 'S2' }), clock: clk(T0) }), 'lease_held')
     assertCode(() => acquireLease({ ...leaseInput(root, { dbPath }), paths: ['src/b.ts'], clock: clk(T0), }), 'path_set_changed')
+    assertCode(() => acquireLease({ ...leaseInput(root, { dbPath }), paths: ['src/A.ts'] }), 'path_set_changed')
     assertCode(() => acquireLease({ ...leaseInput(root, { dbPath, taskKey: 'T2', session: 'S2' }), paths: ['src/a.ts'], clock: clk(T0), }), 'lease_conflict')
     const disjoint = acquireLease({ ...leaseInput(root, { dbPath, taskKey: 'T2', session: 'S2' }), paths: ['src/b.ts'], clock: clk(T0), })
     assert.equal(disjoint.acquired, true)
@@ -545,6 +564,24 @@ test('conflict failure leaves zero writes and the events ledger unchanged', () =
     rmSync(root, { recursive: true, force: true })
   }
 })
+test('clock-reset rechecks the upper bound after acquiring the write lock', (t) => {
+  const root = makeRepo(t)
+  const dbPath = dbFor(root)
+  acquireLease(leaseInput(root))
+  const times = [T2, T0]
+  assertCode(() => clockResetLeases({
+    dbPath, to: T1, yes: true, clock: () => new Date(times.shift()),
+  }), 'invalid_request', 2)
+  const db = openReadStore(dbPath)
+  try {
+    assert.equal(readHeader(db).maxSeenAt, T0)
+    assert.equal(readLeaseRow(db, 'RT:T1').released_at, null)
+    assert.deepEqual(readEvents(db).map((event) => event.kind), ['acquired'])
+  } finally {
+    closeStore(db)
+  }
+})
+
 test('clock guard, warnings, clock-reset, rules and schema versions', () => {
   const root = mkdtempSync(join(tmpdir(), 'pl-clock-'))
   try {
@@ -917,10 +954,15 @@ test('concurrent update vs acquire never allows overlapping held paths', async (
   ])
   const db = openReadStore(dbPath)
   try {
-    const rows = readLeaseRows(db, { unreleasedOnly: true })
-    const activePaths = rows.map((row) => [row.lease_id, readLeasePaths(db, row.lease_id).map((p) => p.path_key)])
-    assert.equal(new Set(activePaths.flatMap(([, keys]) => keys)).size, activePaths.flatMap(([, keys]) => keys).length)
-    assert.ok(results[0].ok || results[1].ok)
+    const [update, acquire] = results
+    assert.equal(update.ok, !acquire.ok)
+    assert.equal((update.ok ? acquire : update).code, 'lease_conflict')
+    const paths = readLeaseRows(db, { unreleasedOnly: true }).map((row) =>
+      [row.lease_id, readLeasePaths(db, row.lease_id).map((path) => path.path_key)]).sort()
+    assert.deepEqual(paths, update.ok ? [['RT:T1', ['new.ts']]] :
+      [['RT:T1', ['old.ts']], ['RT:T2', ['new.ts']]])
+    assert.deepEqual(readEvents(db).map((event) => event.kind),
+      ['acquired', update.ok ? 'updated' : 'acquired'])
   } finally {
     closeStore(db)
   }
@@ -941,6 +983,16 @@ test('concurrent release vs acquire of an expired lease leaves the new holder in
     }],
   ])
   assert.equal(results[1].ok, true)
+  const release = results[0]
+  if (release.ok) assert.equal(release.result.released, true)
+  else assert.equal(release.code, 'lease_not_held')
+  const db = openReadStore(dbPath)
+  try {
+    assert.deepEqual(readEvents(db).map((event) => event.kind),
+      ['acquired', release.ok ? 'released' : 'reclaimed', 'acquired'])
+  } finally {
+    closeStore(db)
+  }
   assert.equal(listLeases({ dbPath, clock: clk(future) }).leases[0].leaseId, 'RT:T2')
 })
 test('check refuses expired lease with stop guidance and non-git roots create no database', async (t) => {

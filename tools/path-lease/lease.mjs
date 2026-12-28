@@ -13,6 +13,7 @@ import {
 } from './store.mjs'
 
 const MAX_KEY_LENGTH = 200
+const UTC_TIMESTAMP = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,3}))?(?:Z|\+00:00)$/u
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f]/u
 
 function invalidRequest(message, details = null) {
@@ -127,7 +128,7 @@ function expiryFor(at, ttl, existing, explicit) {
 }
 
 function pathSignature(paths) {
-  return paths.map((path) => `${path.kind}\u0000${path.pathKey}`).sort().join('\u0001')
+  return paths.map((path) => `${path.kind}\u0000${path.display.normalize('NFC')}`).sort().join('\u0001')
 }
 
 function loadUnreleasedEntries(db) {
@@ -717,22 +718,34 @@ export function checkLease(input) {
   }
 }
 
+function resetTimestamp(to) {
+  const match = typeof to === 'string' ? UTC_TIMESTAMP.exec(to) : null
+  if (!match) throw invalidRequest('--to 需要有效的 UTC ISO 时间')
+  const canonical = `${match[1]}.${(match[2] ?? '').padEnd(3, '0')}Z`
+  const date = new Date(canonical)
+  // Date.parse can roll an invalid calendar date into the next month.
+  if (!Number.isFinite(date.getTime()) || date.toISOString() !== canonical) {
+    throw invalidRequest('--to 需要有效的 UTC ISO 时间')
+  }
+  return canonical
+}
+
+function assertResetTime(to, now) {
+  if (Date.parse(to) > Date.parse(now)) throw invalidRequest('--to 不能晚于当前时间')
+}
+
 /** Release all unreleased leases and reset the shared clock watermark. */
 export function clockResetLeases(input) {
   const { dbPath, to, yes = false } = input
   const clock = input.clock ?? (() => new Date())
   if (yes !== true) throw invalidRequest('clock-reset 需要 --yes 明确确认')
-  const now = nowIso(clock)
-  const toMs = typeof to === 'string' && to.trim() !== '' ? Date.parse(to) : Number.NaN
-  if (!Number.isFinite(toMs)) {
-    throw invalidRequest(`--to 需要有效的 ISO 时间：${sanitizeText(String(to))}`)
-  }
-  if (toMs > Date.parse(now)) throw invalidRequest('--to 不能晚于当前时间')
-  const toIso = new Date(toMs).toISOString()
+  const toIso = resetTimestamp(to)
+  assertResetTime(toIso, nowIso(clock))
   const db = openStore(dbPath)
   try {
     return runWriteTransaction(db, { clock, skipClockGuard: true },
       ({ db: txDb, now: txNow }) => {
+        assertResetTime(toIso, txNow)
         const affected = []
         for (const entry of loadUnreleasedEntries(txDb)) {
           const released = { ...entry.row, releasedAt: txNow, releaseReason: 'clock_reset' }

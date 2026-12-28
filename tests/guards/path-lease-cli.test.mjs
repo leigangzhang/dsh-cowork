@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
-import { closeStore, openReadStore, readLeaseRows } from '../../tools/path-lease/store.mjs'
+import { closeStore, openReadStore, readEvents, readHeader, readLeaseRows } from '../../tools/path-lease/store.mjs'
 import { runCli } from '../../tools/path-lease/cli.mjs'
 
 const TMP_REAL = realpathSync(tmpdir())
@@ -69,6 +69,37 @@ async function cli(argv, options = {}) {
   })
   return { exitCode, out, err }
 }
+
+test('clock-reset rejects invalid UTC timestamps without creating or mutating a store', async (t) => {
+  const cwd = makeRepo(t)
+  const dbPath = dbFor(cwd)
+  const clock = clk('2026-12-28T12:00:00Z')
+  const reset = (to) => cli(['clock-reset', '--to', to, '--yes', '--json'], { cwd, clock })
+  const snapshot = () => {
+    const db = openReadStore(dbPath)
+    try {
+      return { rows: readLeaseRows(db), events: readEvents(db), watermark: readHeader(db).maxSeenAt }
+    } finally {
+      closeStore(db)
+    }
+  }
+  assert.equal((await reset('0')).exitCode, 2)
+  assert.equal(existsSync(dbPath), false)
+  const lease = await cli(['acquire', '--plan', 'RT', '--task', 'T1', '--session', 'S1',
+    '--paths', 'src/a.ts'], { cwd, clock })
+  assert.equal(lease.exitCode, 0, lease.err)
+  const before = snapshot()
+  for (const to of ['0', '2026-02-30T00:00:00.000Z', '2026-01-01T00:00:00',
+    '2026-01-01T00:00:00+01:00', '2026-01-01T24:00:00Z', '2026-12-28T12:00:01Z']) {
+    const result = await reset(to)
+    assert.equal(result.exitCode, 2, to)
+    assert.equal(JSON.parse(result.out).code, 'invalid_request', to)
+    assert.deepEqual(snapshot(), before, to)
+  }
+  const valid = await reset('2024-02-29T00:00:00Z')
+  assert.equal(valid.exitCode, 0, valid.err)
+  assert.equal(snapshot().watermark, '2024-02-29T00:00:00.000Z')
+})
 
 test('CLI emits JSON only on stdout and Chinese errors on stderr', async (t) => {
   const root = makeRepo(t)

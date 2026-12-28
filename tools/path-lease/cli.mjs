@@ -9,8 +9,8 @@ import {
 
 const USAGE = `用法：node tools/path-lease/cli.mjs <command> [options]
 命令：
-  acquire --plan KEY --task TaskKey --session SID --paths PATH... [--ttl-minutes N] [--issue DSHC-n] [--json]
-  update --plan KEY --task TaskKey --session SID --generation G --paths PATH... [--ttl-minutes N] [--json]
+  acquire --plan KEY --task TaskKey --session SID --paths PATH [--paths PATH ...] [--ttl-minutes N] [--issue DSHC-n] [--json]
+  update --plan KEY --task TaskKey --session SID --generation G --paths PATH [--paths PATH ...] [--ttl-minutes N] [--json]
   renew --plan KEY --task TaskKey --session SID --generation G [--ttl-minutes N] [--json]
   release --plan KEY --task TaskKey --session SID --generation G [--json]
   list [--plan KEY] [--all] [--json]
