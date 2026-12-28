@@ -255,6 +255,7 @@ function waitForRetry(error, sleep) {
 }
 
 async function getJson(path, query, context) {
+  context.beforeRead?.()
   const url = requestUrl(context.baseUrl, path, query)
   let attempt = 0
   for (;;) {
@@ -441,7 +442,7 @@ async function listFeed(issueId, context) {
 export { assertRequestUrl }
 export function prepareSyncClient(options) {
   const board = loadMapping()
-  return { mapping: structuredClone(board), connect: () => createClient({ ...options, singleAttempt: true }, board) }
+  return { mapping: structuredClone(board), connect: (beforeRead) => createClient({ ...options, beforeRead, singleAttempt: true }, board) }
 }
 
 export function createItsaPlanClient(options = {}) {
@@ -452,6 +453,7 @@ function createClient(options, board) {
   const env = options.env ?? process.env
   const mapping = () => board ??= loadMapping()
   const context = {
+    beforeRead: options.beforeRead,
     singleAttempt: options.singleAttempt,
     baseUrl: baseUrlFromEnv(env),
     apiKey: apiKeyFromEnv(env),

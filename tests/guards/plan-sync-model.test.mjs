@@ -150,7 +150,7 @@ function send(model, item, field, prior, next) {
   write(model, item, field)
   if (fault === 'drop' || fault === 'none') item.board[field] = item.target[field]
   if (fault === 'late') model.late = { index: model.tasks.indexOf(item), id: item.id, field, value: item.target[field] }
-  if (fault === 'refused') item.history[field] = { ...prior, updated: model.now }
+  if (fault === 'refused') item.history[field] = { ...prior, c: next.c, updated: model.now }
   if (errors[fault]) {
     item.history[field].error = errors[fault]
     return fault

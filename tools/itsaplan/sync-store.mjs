@@ -80,11 +80,11 @@ function guard(ctx, sending = false) {
   if (sending && Math.min(run.expires_at, Date.parse(lease.expires_at)) - at < REQUEST_MS) {
     throw new SyncError('short_lease', '剩余租期不足一次请求')
   }
-  return at
+  return { at, expiresAt: run.expires_at }
 }
 
 export function locked(ctx, work, sending = false) {
-  return runWriteTransaction(ctx.db, () => work(guard(ctx, sending)))
+  return runWriteTransaction(ctx.db, () => work(guard(ctx, sending).at))
 }
 
 export function currentTargets(ctx) {
@@ -102,6 +102,13 @@ export function save(ctx, row, state, at) {
 export function renew(ctx, at) {
   ctx.point('renew')
   ctx.db.prepare('UPDATE sync_run SET expires_at = ?, updated_at = ? WHERE token = ?').run(at + TTL, at, ctx.token)
+}
+
+export function beforeRead(ctx) {
+  runWriteTransaction(ctx.db, () => {
+    const { at, expiresAt } = guard(ctx)
+    if (expiresAt - at <= TTL / 2) renew(ctx, at)
+  })
 }
 
 export function beforeSend(ctx) {

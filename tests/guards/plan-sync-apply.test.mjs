@@ -365,3 +365,44 @@ test('local validation runs before API setup without a request key', async (t) =
   }
   assert.equal(ctx.server.requestCount, 0)
 })
+
+test('refused replacement preserves observed W as C and protects an edit back to old C', async (t) => {
+  const ctx = await fixture(t)
+  first(ctx).columnId = 7
+  withStore(ctx.path, (db) => {
+    db.exec("UPDATE task_state SET status = 'running'")
+    db.prepare("INSERT INTO sync_state VALUES ('PT-1','column','1','6','7',?,'5',1,NULL,0)").run(now - 20_000)
+  })
+  const attempts = []
+  const fetchImpl = (url, init) => {
+    if (init.method === 'GET') return fetch(url, init)
+    attempts.push(JSON.parse(init.body))
+    throw new Error('refused', { cause: { code: 'ECONNREFUSED' } })
+  }
+  assert.equal((await applySync(ctx, {}, { fetchImpl })).exitCode, 2)
+  assert.deepEqual(attempts, [{ columnId: 8 }])
+  const row = state(ctx)
+  assert.deepEqual([row.confirmed_value, row.pending_value, row.sent_at], ['7', '7', now - 20_000])
+  assert.deepEqual([row.superseded_value, row.superseded_sent_at], ['5', 1])
+  first(ctx).columnId = 6
+  assert.equal((await applySync(ctx)).exitCode, 1)
+  assert.equal(writes(ctx).length, 0)
+})
+
+test('long preflight and confirmed prefixes renew the active run before its deadline', async (t) => {
+  for (const interval of [2500, 10000]) {
+    const tasks = Array.from({ length: 9 }, (_, i) => ({ ...task, key: 'PT-' + (i + 1), scope: ['src/' + i] }))
+    const ctx = await fixture(t, tasks)
+    withStore(ctx.path, (db) => db.exec("UPDATE task_state SET status = 'ready' WHERE task_id = 'PT-9'"))
+    let time = now
+    const fetchImpl = (url, init) => {
+      if (init.method === 'GET') time += interval
+      return fetch(url, init)
+    }
+    for (let run = 0; run < 2; run++) {
+      const result = await applySync(ctx, { force: true }, { clock: () => new Date(time), fetchImpl })
+      assert.equal(result.exitCode, 0, result.error?.code)
+      assert.deepEqual(writes(ctx).map(({ path, body }) => [path, body]), [['/issues/9', { columnId: 7 }]])
+    }
+  }
+})

@@ -3,7 +3,7 @@ import { ItsaPlanError } from './client.mjs'
 import { failField, prepare, remaining, sendField } from './sync-field.mjs'
 import { parsePlanTaskBlock } from './plan-task.mjs'
 import { canArchive, SyncError } from './sync-rules.mjs'
-import { locked } from './sync-store.mjs'
+import { beforeRead } from './sync-store.mjs'
 import { isArchivedIssue, validateIssueIdentity, validateProjectSetup } from './sync-validation.mjs'
 
 function sameIssue(ctx, row, issue, readback) {
@@ -17,7 +17,6 @@ function sameIssue(ctx, row, issue, readback) {
 
 async function reread(ctx, row, readback = false) {
   const { client, mapping, plan } = ctx
-  locked(ctx, () => {})
   try {
     validateProjectSetup(await client.getProject(mapping.project.key), mapping)
   } catch (error) {
@@ -63,6 +62,7 @@ async function decide(ctx, row) {
     if (row.sentAt > now) throw new SyncError('clock_regressed', '旧请求发送时间在未来，时钟异常')
     const delay = remaining(row, now)
     if (delay <= 0) return fields
+    beforeRead(ctx)
     await (ctx.io.sleep ?? wait)(delay)
     Object.assign(row, original)
   }

@@ -1,6 +1,6 @@
 // Validate the complete local and remote task sets before any field changes.
 import { applyChanges } from './sync-apply.mjs'
-import { checkoutRoot, withRun } from './sync-store.mjs'
+import { beforeRead, checkoutRoot, withRun } from './sync-store.mjs'
 import { runtimeDbPath } from '../plan/cli-write.mjs'
 import { prepareSyncClient, ItsaPlanError } from './client.mjs'
 import { loadExistingSnapshot } from './export.mjs'
@@ -128,7 +128,7 @@ async function sync(ctx) {
   ctx.point?.('before_local')
   Object.assign(ctx, readLocalTargets(ctx))
   ctx.point?.('after_local')
-  ctx.client = ctx.connect()
+  ctx.client = ctx.connect(options.apply ? () => beforeRead(ctx) : undefined)
   ctx.point?.('before_issues')
   ctx.issues = await readIssues(ctx.client, ctx)
   ctx.point?.('after_issues')

@@ -61,7 +61,7 @@ function recordError(ctx, row, state, error) {
   ctx.point(error.notSent ? 'restore' : 'last_error')
   try {
     locked(ctx, (at) => {
-      const previous = error.notSent ? row : state
+      const previous = error.notSent ? { ...row, confirmed: state.confirmed } : state
       save(ctx, row, { ...previous, lastError: error.code }, at)
     })
   } catch (failure) {

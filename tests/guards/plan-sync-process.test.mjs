@@ -189,3 +189,36 @@ test('a lost Plan generation or insufficient lifetime prevents sending and confi
   assert.equal((await applySync(ctx, { force: true })).error?.code, 'short_lease')
   assert.equal(read(ctx).writes, 0)
 })
+
+test('a read cannot renew an expired run, a replaced token or a revoked Plan generation', async (t) => {
+  for (const kind of ['expired', 'token', 'generation']) {
+    const ctx = await world(t)
+    let offset = 0
+    const fetchImpl = (url, init) => {
+      offset = kind === 'expired' ? 60_000 : 35_000
+      if (kind === 'token') withStore(ctx.path, (db) => db.exec("UPDATE sync_run SET token = 'successor'"))
+      if (kind === 'generation') withStore(ctx.path, (db) => db.exec('UPDATE leases SET generation = generation + 1'))
+      return fetch(url, init)
+    }
+    const result = await applySync(ctx, {}, { clock: () => new Date(epoch + offset), fetchImpl })
+    assert.equal(result.exitCode, 1)
+    assert.equal(ctx.server.requestCount, 1)
+    const { run, writes } = read(ctx)
+    assert.equal(run.expires_at, epoch + 60_000)
+    if (kind === 'token') assert.equal(run.token, 'successor')
+    assert.equal(writes, 0)
+  }
+})
+
+test('renew before waiting when a slow reread leaves less time than the pending window', async (t) => {
+  const ctx = await world(t)
+  withStore(ctx.path, (db) => db.prepare("INSERT INTO sync_state VALUES ('PT-1','column','1','6','7',?,NULL,NULL,NULL,0)").run(epoch + 43_000))
+  let time = epoch
+  const fetchImpl = (url, init) => {
+    if (init.method === 'GET') time += ctx.server.requestCount === 4 ? 14_000 : 7250
+    return fetch(url, init)
+  }
+  const result = await applySync(ctx, {}, { clock: () => new Date(time), fetchImpl, sleep: (ms) => { time += ms } })
+  assert.equal(result.exitCode, 0)
+  assert.equal(read(ctx).writes, 1)
+})
