@@ -73,6 +73,7 @@
     "dev:clean-check": "node scripts/lanes/clean-check.mjs",
     "gates": "node tools/gates/cli.mjs",
     "dev:fallow-audit": "node tools/code-health/fallow-audit.mjs",
+    "dev:preflight": "node scripts/lanes/preflight.mjs",
     "dev:fallow-health": "node tools/code-health/fallow-health.mjs --baseline tools/fallow-health-baseline.json",
     "dev:fallow-report": "node tools/code-health/fallow-report.mjs",
     "dev:change-scope": "node scripts/review/change-scope.mjs",

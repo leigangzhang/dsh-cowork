@@ -114,6 +114,20 @@ test('the matrix preflight accepts a floor within the range and hashes the binar
   }
 })
 
+test('the minimum host and the 0.4 release candidate form a distinct matrix', () => {
+  const fixture = hostFixture()
+  try {
+    const latest = fakeHost(fixture.directory, 'candidate.sh', '0.4.0-rc.1')
+    const environment = { DSH_BIN_FLOOR: fixture.floor, DSH_BIN_LATEST: latest }
+    const matrix = hostMatrixPreflight({ environment, packageJson })
+    assert.equal(matrix.floor.version, '0.2.1-rc.2')
+    assert.equal(matrix.latest.version, '0.4.0-rc.1')
+    assert.notEqual(matrix.floor.binarySha256, matrix.latest.binarySha256)
+  } finally {
+    fixture.cleanup()
+  }
+})
+
 test('a floor below engines.dsh fails and names the expected range', () => {
   const fixture = hostFixture()
   try {
