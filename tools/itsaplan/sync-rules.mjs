@@ -157,7 +157,9 @@ function boardFieldValue(field, issue, mapping) {
   const rows = issue.fields
   if (!Array.isArray(rows)) throw new SyncError('invalid_board_value', 'issue 缺少字段列表')
   const matches = rows.filter((item) => String(item?.fieldId) === String(fieldId))
-  if (matches.length === 0) return null
+  if (matches.length === 0) {
+    throw new SyncError('field_definition_mismatch', `issue ${issue.id} 缺少字段 ${field}`)
+  }
   const [row] = matches
   if (matches.length !== 1 || row.fieldId !== fieldId) {
     throw new SyncError('invalid_board_value', `${field} 字段重复或 id 无效`)

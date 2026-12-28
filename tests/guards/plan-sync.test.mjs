@@ -31,8 +31,9 @@ function snapshot(root, tasks) {
 function issue(id = 1, key = task.key) {
   const { brief, dimension, scope, outOfScope, acceptance } = task
   const block = JSON.stringify({ schemaVersion: 1, key, brief, dimension, scope, outOfScope, acceptance })
+  const fields = setup().customFields.map(({ id: fieldId, name, fieldType }) => ({ fieldId, name, fieldType, value: null }))
   return { id, projectId: 2, typeId: 4, columnId: 6, initiativeId: 2, archivedAt: null,
-    description: '```plan-task\n' + block + '\n```', fields: [], startDate: null, dueDate: null }
+    description: '```plan-task\n' + block + '\n```', fields, startDate: null, dueDate: null }
 }
 
 function setup() {
@@ -154,6 +155,26 @@ test('sync checks the complete task set before reporting any actions', async (t)
   assert.equal((await preview(ctx, ['--json'], 1)).error.code, 'task_set_mismatch')
 })
 
+test('sync distinguishes a missing field definition from an explicit empty PR', async (t) => {
+  const ctx = await fixture(t)
+  withStore(ctx.path, (db) => db.prepare("INSERT INTO merge_intents VALUES ('PT-1','i',4,?,'m',?,'s',?,NULL)").run(head, at, at))
+  const current = ctx.server.state.issues[0]
+  const pr = { fieldId: 5, name: 'pr', fieldType: 'url', value: null }
+  current.fields = current.fields.filter((row) => row.name !== 'pr')
+  const missing = await preview(ctx, ['--json'], 1)
+  assert.equal(missing.error.code, 'field_definition_mismatch')
+  assert.equal(missing.fields, undefined)
+  current.fields.push(pr)
+  for (const value of [null, '']) {
+    pr.value = value
+    const result = await preview(ctx)
+    assert.equal(result.fields.find((row) => row.field === 'pr').reason, 'first_write')
+  }
+  pr.value = 'https://github.com/test/project/pull/5'
+  const drift = await preview(ctx, ['--json'], 1)
+  assert.equal(drift.fields.find((row) => row.field === 'pr').action, 'drift')
+})
+
 test('sync rejects identity changes, duplicate fields, and unsupported board values', async (t) => {
   const ctx = await fixture(t)
   const current = ctx.server.state.issues[0]
@@ -166,10 +187,10 @@ test('sync rejects identity changes, duplicate fields, and unsupported board val
   current.description += current.description
   assert.equal((await preview(ctx, ['--json'], 1)).error.code, 'invalid_block')
   current.description = issue().description
-  const row = { fieldId: 5, name: 'pr', fieldType: 'url', value: null }
-  current.fields = [row, row]
+  const row = current.fields.find((item) => item.name === 'pr')
+  current.fields.push(row)
   assert.equal((await preview(ctx, ['--json'], 1)).error.code, 'invalid_board_value')
-  current.fields = [row]
+  current.fields.pop()
   row.value = 123
   assert.equal((await preview(ctx, ['--json'], 1)).error.code, 'invalid_value')
   row.value = ''
@@ -196,13 +217,14 @@ test('sync hides the request key in errors, board values and text output', async
     for (let i = 0; i < (code === 2 ? 3 : 1); i += 1) ctx.server.queueFault({ ...fault, body: { error: fakeKey } })
     assert.ok((await preview(ctx, ['--json'], code)).error)
   }
-  ctx.server.state.issues[0].fields = [{ fieldId: 6, name: 'exec_session', fieldType: 'text', value: fakeKey }]
+  const session = ctx.server.state.issues[0].fields.find((row) => row.name === 'exec_session')
+  session.value = fakeKey
   await preview(ctx)
   await preview(ctx, [])
-  ctx.server.state.issues[0].fields[0].value = 'https://example.org/preview?token=synthetic-query'
+  session.value = 'https://example.org/preview?token=synthetic-query'
   const result = await preview(ctx)
   assert.ok(!JSON.stringify(result).includes('synthetic-query'))
-  ctx.server.state.issues[0].fields[0].fieldType = fakeKey
+  session.fieldType = fakeKey
   await preview(ctx, ['--json'], 1)
 })
 
@@ -254,7 +276,7 @@ test('sync delays an Archived target until non-column values match', async (t) =
   assert.equal((await preview(ctx)).fields[0].action, 'write')
   withStore(ctx.path, (db) => db.prepare("INSERT INTO merge_intents VALUES ('PT-1','i',4,?,'m',?,'s',?,NULL)").run(head, at, at))
   assert.equal((await preview(ctx)).fields[0].reason, 'archive_unconfirmed')
-  current.fields = [{ fieldId: 5, name: 'pr', fieldType: 'url', value: 'https://github.com/test/project/pull/4' }]
+  current.fields.find((row) => row.name === 'pr').value = 'https://github.com/test/project/pull/4'
   assert.equal((await preview(ctx)).fields[0].action, 'write')
 })
 
