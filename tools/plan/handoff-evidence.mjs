@@ -59,22 +59,28 @@ function checkCheckout(root, value, identity) {
   return current
 }
 
-function checkGateResult(ledger, gate, state) {
+function checkGateStatus(gate, state) {
   const record = gate.command
   requireEvidence(record && gate.state === state && Number.isSafeInteger(gate.exitCode) &&
     gate.signal === null && record.signal === null && record.exitCode === gate.exitCode,
     '检查结果不完整或已中断')
+}
+
+function checkGateTiming(gate) {
+  const record = gate.command
   requireEvidence(isUtcTimestamp(gate.startedAt) && isUtcTimestamp(gate.finishedAt) &&
-    record.startedAt === gate.startedAt && record.finishedAt === gate.finishedAt &&
-    Array.isArray(ledger.summary[state]) && ledger.summary[state].includes(gate.id),
-    '检查时间或账本摘要不符')
+    record.startedAt === gate.startedAt && record.finishedAt === gate.finishedAt,
+    '检查时间不符')
 }
 
 function gateProof(ledger, gate, path, target, current, digest) {
   const spec = GATES.find((item) => item.id === gate.id)
   const record = gate.command
   const state = gate.exitCode === 0 ? 'passed' : 'failed'
-  checkGateResult(ledger, gate, state)
+  checkGateStatus(gate, state)
+  checkGateTiming(gate)
+  const completed = ledger.summary[state]
+  requireEvidence(Array.isArray(completed) && completed.includes(gate.id), '账本摘要不符')
   const args = spec.args.map((arg) => arg === '{base}' ? current.baseSha : arg)
   const command = [spec.command, ...args].join(' ')
   const env = Object.entries(spec.env).map(([key, value]) => key + '=' + value)

@@ -18,7 +18,7 @@ const command = 'npm run check:repo-rules'
 const id = 'check-repo-rules'
 const timestamp = '2026-12-28T00:00:00Z'
 
-function fixture() {
+function fixture(exitCode = 0) {
   const root = mkdtempSync(join(tmpdir(), 'pt4-preview-'))
   const env = {
     ...gitEnvironment(), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
@@ -38,9 +38,9 @@ function fixture() {
   const identity = collectIdentity(root, base)
   const records = initialRecords([id])
   const gate = GATES.find((item) => item.id === id)
-  const record = { exitCode: 0, signal: null, startedAt: timestamp, finishedAt: timestamp }
+  const record = { exitCode, signal: null, startedAt: timestamp, finishedAt: timestamp }
   Object.assign(records.get(id), record, {
-    state: 'passed', durationMs: 0, attempts: 1, command: { ...record, command },
+    state: exitCode === 0 ? 'passed' : 'failed', durationMs: 0, attempts: 1, command: { ...record, command },
   })
   const { ledger, ledgerPath } = writeRunLedger({
     modeGateIds: [id], records, runId, identity, mode: 'static', argv: [], failFast: false,
@@ -53,7 +53,7 @@ function fixture() {
     subject: '交接', summary: '检查完成', from: { role: 'executor', sessionId: 'sample' },
     to: null, head: identity.headSha, base, changedPaths: ['report.md'], artifacts: ['report.md'],
     done: [], undone: [], createdAt: timestamp, evidencePaths: [evidence],
-    verification: [{ command, exitCode: 0, evidence }],
+    verification: [{ command, exitCode, evidence }],
   }
   return { root, ledger, ledgerPath, draft, digest: sha256(readFileSync(ledgerPath)) }
 }
@@ -80,6 +80,39 @@ test('交接预览从临时 Git 仓库核对账本，输出同一份 JSON 和 Ma
   assert.equal(markdown.code, 0, markdown.stderr)
   assert.ok(markdown.stdout.includes(command))
   assert.ok(markdown.stdout.includes(sample.draft.head))
+})
+
+test('保留已完成但失败的检查及其退出码', async () => {
+  const sample = fixture(1)
+  const result = await preview(sample, '--json')
+  assert.equal(result.code, 0, result.stderr)
+  assert.deepEqual(JSON.parse(result.stdout).verification, sample.draft.verification)
+})
+
+test('账本摘要匹配时仍须核对检查结果、时间和汇总归属', async () => {
+  const sample = fixture()
+  for (const [change, message] of [
+    [(gate) => { gate.command = null }, /检查结果/],
+    [(gate) => { gate.state = 'failed' }, /检查结果/],
+    [(gate) => { gate.exitCode = 0.5 }, /检查结果/],
+    [(gate) => { gate.command.signal = 'SIGTERM' }, /中断/],
+    [(gate) => { gate.command.exitCode = 1 }, /检查结果/],
+    [(gate) => { gate.startedAt = gate.command.startedAt = 'invalid' }, /检查时间/],
+    [(gate) => { gate.finishedAt = gate.command.finishedAt = 'invalid' }, /检查时间/],
+    [(gate) => { gate.command.startedAt = '2026-12-28T00:00:01Z' }, /检查时间/],
+    [(gate) => { gate.command.finishedAt = '2026-12-28T00:00:01Z' }, /检查时间/],
+    [(_, summary) => { summary.passed = id }, /账本摘要/],
+    [(_, summary) => { summary.passed = [] }, /账本摘要/],
+  ]) {
+    const ledger = structuredClone(sample.ledger)
+    change(ledger.gates[0], ledger.summary)
+    const bytes = JSON.stringify(ledger)
+    writeFileSync(sample.ledgerPath, bytes)
+    const result = await preview({ ...sample, digest: sha256(bytes) })
+    assert.equal(result.code, 1)
+    assert.equal(result.stdout, '')
+    assert.match(result.stderr, message)
+  }
 })
 
 test('拒绝错配目标、伪造退出码和穿越符号链接的产物', async () => {
