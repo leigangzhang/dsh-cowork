@@ -948,6 +948,25 @@ test('finish: rejects the target Task already being finished on Plan tip', async
   })
 })
 
+test('finish: rejects an unreadable snapshot on Plan tip instead of skipping the tip check', async (t) => {
+  await withGitRepo(t, makeSnapshot([makeTask('PT-1')]), async ({ repo, baseSha }) => {
+    startTask(repo, 'task/PT-1-work')
+    git(['checkout', '-q', '-b', 'plan-tip', baseSha], repo)
+    writeRepoFile(repo, SNAPSHOT_PATH, '{bad')
+    commitAll(repo, 'invalid snapshot at tip')
+    const tip = git(['rev-parse', 'HEAD'], repo).stdout.trim()
+    git(['update-ref', 'refs/remotes/origin/plan/PT-tooling', tip], repo)
+    git(['checkout', '-q', 'task/PT-1-work'], repo)
+    const before = readFileSync(join(repo, SNAPSHOT_PATH), 'utf8')
+    const result = await invoke(repo, ['--finish', 'PT-1', '--by', 'session', '--write', '--json'])
+    assert.equal(result.code, 1, result.stderr + result.stdout)
+    const issue = parse(result).errors.find((item) => item.code === 'finish_tip_snapshot_invalid')
+    assert.ok(issue)
+    assert.match(issue.message, /Plan 引用 tip 快照无法解析/u)
+    assert.equal(readFileSync(join(repo, SNAPSHOT_PATH), 'utf8'), before)
+  })
+})
+
 test('finish: ignores a nonexistent GIT_DIR for shared reference and hot-file reads', async (t) => {
   await withGitRepo(t, makeSnapshot([makeTask('PT-1', { scope: ['src/', 'docs/KNOWN_ISSUES.md'] })]), async ({ repo, root }) => {
     startTask(repo, 'task/PT-1-work')

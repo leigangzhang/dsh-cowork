@@ -415,6 +415,9 @@ export function createItsaPlanClient(options = {}) {
     feedPageSize: options.feedPageSize,
   }
   return {
+    getProject(projectKey) {
+      return getJson(`/projects/${checkProjectKey(projectKey)}`, {}, context)
+    },
     listIssues(projectKey, filters = {}) {
       return listIssues(projectKey, filters, context)
     },

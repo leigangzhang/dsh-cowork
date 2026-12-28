@@ -13,6 +13,7 @@ import { boundedQuote, cappedList } from '../plan/format.mjs'
 import { EXIT_INVALID, EXIT_OK, EXIT_USAGE, formatIssue, issueView } from '../plan/cli-write.mjs'
 import {
   attachReferenceFacts,
+  cleanedGitEnv as gitEnv,
   evaluatePlanCheck,
   matchTargetTask,
   packageJsonVersionChanged,
@@ -52,17 +53,6 @@ function errorMessage(result, fallback) {
 
 function gitArgs(root, args) {
   return ['-C', root, ...args]
-}
-
-const GIT_LOCATION_ENV = [
-  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
-  'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_COMMON_DIR', 'GIT_NAMESPACE', 'GIT_PREFIX',
-]
-
-function gitEnv(env) {
-  const sanitized = { ...env }
-  for (const key of GIT_LOCATION_ENV) delete sanitized[key]
-  return sanitized
 }
 
 function gitText(root, args, env) {
@@ -465,7 +455,12 @@ function checkEffectiveChanges(root, key, base, headSha, env, issues) {
 }
 
 function checkTipTargetFinish(tipState, taskKey, issues) {
-  if (!tipState.exists || tipState.decodeIssue !== null || tipState.snapshot === null) return
+  if (!tipState.exists) return
+  if (tipState.decodeIssue !== null || tipState.snapshot === null) {
+    const detail = tipState.decodeIssue?.message ?? '快照内容无效'
+    fail(issues, 'finish_tip_snapshot_invalid', `Plan 引用 tip 快照无法解析：${boundedQuote(detail)}；无法确认 tip 快照里是否已有 Finish，拒绝写入`)
+    return
+  }
   const tasks = Array.isArray(tipState.snapshot.tasks) ? tipState.snapshot.tasks : []
   const tipTask = tasks.find((task) => task.key === taskKey)
   if (tipTask === undefined || tipTask.finish === null) return
@@ -620,7 +615,7 @@ function buildTaskPrInput(root, branchContext, gitContext, headSnapshot, state, 
     pathExists: treePathProbe(root, gitContext.headSha, env),
     headSnapshotExists: true,
     headSnapshot,
-    gitContext: { root, baseSha: gitContext.mergeBase, headSha: gitContext.headSha },
+    gitContext: { root, baseSha: gitContext.mergeBase, headSha: gitContext.headSha, env },
   }
   attachBaseRuleFacts(input, state)
   attachPackageJsonFacts(root, input, entries, gitContext, env)

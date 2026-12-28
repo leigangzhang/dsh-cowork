@@ -8,16 +8,20 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve, win32 } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { canonicalJson, finishChecksum, snapshotChecksum } from '../../tools/plan/snapshot.mjs'
+import { readLocalTargets } from '../../tools/itsaplan/sync-targets.mjs'
+import { loadMapping } from '../../tools/itsaplan/mapping.mjs'
 import { isOutsideRepo, repoRelativeSegments } from '../../tools/plan/paths.mjs'
 import {
   STORE_SCHEMA_VERSION,
   appendEvents,
   backupStore,
+  openCurrentReadOnlyStore,
   openReadOnlyStore,
   openStore,
   readPersistedEvents,
   readStateRows,
   readTaskStatuses,
+  readTaskShowStates,
   recordSnapshot,
   verifyStore,
 } from '../../tools/plan/store.mjs'
@@ -339,7 +343,7 @@ async function cleanupChildren(handles) {
 
 // --- schema, migrations, pragmas --------------------------------------------
 
-test('openStore sets WAL, busy_timeout, foreign_keys and migrates user_version to 4', () => {
+test('openStore sets WAL, busy_timeout, foreign_keys and migrates user_version to 5', () => {
   withTempDir((directory) => {
     const dbPath = join(directory, 'schema.db')
     const db = openStore(dbPath)
@@ -349,9 +353,9 @@ test('openStore sets WAL, busy_timeout, foreign_keys and migrates user_version t
       assert.equal(db.pragma('foreign_keys', { simple: true }), 1)
       assert.equal(db.pragma('user_version', { simple: true }), STORE_SCHEMA_VERSION)
       const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map((row) => row.name)
-      assert.deepEqual(tables, ['assignment_state', 'command_log', 'events', 'gates', 'leases', 'merge_intents', 'merges', 'meta', 'plan_state', 'reviews', 'submissions', 'task_state'])
+      assert.deepEqual(tables, ['assignment_state', 'command_log', 'events', 'gates', 'leases', 'merge_intents', 'merges', 'meta', 'plan_state', 'reviews', 'submissions', 'sync_run', 'sync_state', 'task_state'])
       const tableSql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all()
-      assert.equal(tableSql.length, 12)
+      assert.equal(tableSql.length, 14)
       assert.ok(tableSql.every((row) => row.sql.trimEnd().endsWith('STRICT')))
       assert.throws(
         () => db.prepare(`
@@ -377,9 +381,62 @@ test('openStore refuses a database whose user_version is newer than supported', 
   withTempDir((directory) => {
     const { dbPath } = createClosedStore(directory)
     withWritable(dbPath, (db) => {
-      db.pragma('user_version = 5')
+      db.pragma('user_version = 6')
     })
-    assert.throws(() => openStore(dbPath), /版本不支持: unsupported database schema version: 5/u)
+    assert.throws(() => openStore(dbPath), /版本不支持: unsupported database schema version: 6/u)
+  })
+})
+
+test('v4 stores remain readable through read-only entries and openStore migrates them to v5 without data loss', () => {
+  withTempDir((directory) => {
+    const { dbPath, snapshot } = createClosedStore(directory, { events: [createdEvent(1)] })
+    withWritable(dbPath, (db) => {
+      db.exec('DROP TABLE sync_state; DROP TABLE sync_run;')
+      db.pragma('user_version = 4')
+    })
+    const beforeDb = openReadOnlyStore(dbPath)
+    const eventsBefore = readPersistedEvents(beforeDb)
+    beforeDb.close()
+    const readOnly = openCurrentReadOnlyStore(dbPath)
+    try {
+      assert.equal(readOnly.pragma('user_version', { simple: true }), 4)
+    } finally {
+      readOnly.close()
+    }
+    assert.ok(readTaskStatuses(dbPath) instanceof Map)
+    assert.ok(readTaskShowStates(dbPath).tasks instanceof Map)
+    assertOk(verifyStore(snapshot, dbPath))
+    const migrated = openStore(dbPath)
+    try {
+      assert.equal(migrated.pragma('user_version', { simple: true }), STORE_SCHEMA_VERSION)
+      const tables = migrated.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('sync_run', 'sync_state') ORDER BY name").all()
+      assert.deepEqual(tables.map((row) => row.name), ['sync_run', 'sync_state'])
+      assert.deepEqual(readPersistedEvents(migrated), eventsBefore)
+      assertOk(verifyStore(snapshot, dbPath))
+    } finally {
+      migrated.close()
+    }
+  })
+})
+
+test('sync reads the first Inflight and last done event ahead of assignment and Finish fallbacks', () => {
+  withTempDir((root) => {
+    const events = fullSequenceEvents()
+    events[2].at = '2026-12-06T07:59:00.000Z'
+    events.at(-1).at = '2026-12-06T08:00:00.000Z'
+    const { dbPath, snapshot } = createClosedStore(root, {
+      events, snapshot: snapshotWith([snapshotTask('T1', { finish: finish() })]),
+    })
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ repository: 'https://github.com/test/project' }))
+    withWritable(dbPath, (db) => {
+      db.prepare("INSERT INTO merge_intents VALUES ('T1','i',2,?,'m',?,'s',?,NULL)").run(HEAD_SHA, at(1), at(1))
+      db.prepare("UPDATE assignment_state SET started_at = '2026-12-06T09:00:00.000Z'").run()
+    })
+    const { targetsByTask } = readLocalTargets({ root, dbPath, snapshot, mapping: loadMapping().value })
+    const targets = targetsByTask.get('T1')
+    assert.equal(targets.get('startDate'), '2026-12-05')
+    assert.equal(targets.get('dueDate'), '2026-12-06')
+    assert.equal(targets.get('pr'), 'https://github.com/test/project/pull/1')
   })
 })
 

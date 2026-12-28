@@ -31,7 +31,7 @@ import { parseGateArgs, parseMergeArgs, runGateCli, runMergeCli } from './cli-ga
 import { PLAN_COMMANDS } from './commands.mjs'
 import { parseSnapshotArgs } from './snapshot-args.mjs'
 
-const USAGE = '用法: npm run dev:plan -- <validate [KEY|文件] | show <KEY|文件> [--json] | index <KEY|文件> [--db 文件] [--json] | snapshot <KEY> [--finish <TASK> --by <名称>] [--write] [--json] | lease <acquire|renew|release|revoke|show> ... | dispatch|done|review <KEY> ... | gate <open|answer|list> ... | merge <KEY> ... | merge abandon <KEY> ... | reopen <KEY> ...>'
+const USAGE = '用法: npm run dev:plan -- <validate [KEY|文件] | show <KEY|文件> [--json] | index <KEY|文件> [--db 文件] [--json] | sync <KEY> [--json] | snapshot <KEY> [--finish <TASK> --by <名称>] [--write] [--json] | lease <acquire|renew|release|revoke|show> ... | dispatch|done|review <KEY> ... | gate <open|answer|list> ... | merge <KEY> ... | merge abandon <KEY> ... | reopen <KEY> ...>'
 
 function isFilePathArgument(target) {
   return target.includes('/') || target.includes('\\') || target.endsWith('.json')
@@ -155,8 +155,17 @@ function snapshot(rest) {
   return parseSnapshotArgs(rest)
 }
 
+function sync(rest) {
+  if (rest.includes('--apply') || rest.includes('--force')) throw new Error('sync --apply 和 --force 还没实现')
+  const keys = rest.filter((arg) => arg !== '--json')
+  if (keys.length !== 1 || !PLAN_KEY_PATTERN.test(keys[0]) || rest.length > 2) {
+    throw new Error('sync 只接受一个 KEY 和可选的 --json')
+  }
+  return { command: 'sync', key: keys[0], json: rest.includes('--json') }
+}
+
 const COMMAND_PARSER_FUNCTIONS = Object.freeze([
-  validate, show, index, lease, gate, merge, reopen, dispatch, done, review, snapshot,
+  validate, show, index, lease, gate, merge, reopen, dispatch, done, review, snapshot, sync,
 ])
 
 function buildCommandParsers() {
@@ -484,6 +493,10 @@ const COMMAND_RUNNERS = new Map([
   ['done', runWorkflowCli],
   ['review', runWorkflowCli],
   ['snapshot', runSnapshotCommand],
+  ['sync', async (root, parsed, io) => {
+    const { runSync } = await import('../itsaplan/sync.mjs')
+    return runSync(root, parsed, io)
+  }],
 ])
 async function runSnapshotCommand(root, parsed, io) {
   if (parsed.finish !== undefined) {
