@@ -62,7 +62,7 @@
 
 ## 五、评审与合并
 
-评审路由（模型与档位）、评审轮次、合并前核对和合并命令见 [references/review-and-merge.md](../references/review-and-merge.md)。合并授权见 [Review and merge](../SKILL.md#review-and-merge)。Task PR 合入 Plan 分支时，由调度会话核对条件并决定是否合并，指示该 Task 原执行会话执行合并命令；评审者和团队成员不执行合并，集成 PR 合入 `main` 仍须用户授权。
+评审路由（模型与档位）、评审轮次、合并前核对和合并命令见 [references/review-and-merge.md](../references/review-and-merge.md)。合并授权见 [Review and merge](../SKILL.md#review-and-merge)。Task PR 合入 Plan 分支前由调度会话核对条件并发出指令。DSH Task 由所属 Plan 唯一的专用合并会话执行，同一 Plan 的合并复用该会话，该会话不使用「【执行】」标记。Codex Task 可由原执行线程按指令合并。评审者和团队成员不执行合并，集成 PR 合入 `main` 仍须用户授权。
 
 ## 六、观察
 
