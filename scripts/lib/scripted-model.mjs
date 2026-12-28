@@ -46,6 +46,11 @@ function flattenContent(content) {
 /** The host's fixed opening line of a materialized runtime-context snapshot. */
 const RUNTIME_CONTEXT_PREFIX = 'Current runtime context. This snapshot supersedes earlier runtime-context snapshots.'
 
+/** DSH 0.4 wraps the runtime-context snapshot in its own system-reminder block. */
+const RUNTIME_CONTEXT_REMINDER_PREFIX = '<system-reminder>\nThe following information describes your current session'
+const EMPTY_RUNTIME_CONTEXT_REMINDER_PREFIX = '<system-reminder>\nCurrent runtime context: none.'
+const SYSTEM_REMINDER_CLOSE = '</system-reminder>'
+
 /**
  * One text block without the host's runtime-context snapshot.
  *
@@ -58,8 +63,64 @@ const RUNTIME_CONTEXT_PREFIX = 'Current runtime context. This snapshot supersede
  * @returns {string} The block before the snapshot, unchanged when it carries none.
  */
 function withoutRuntimeContext(text) {
-  const start = text.indexOf(RUNTIME_CONTEXT_PREFIX)
-  return start < 0 ? text : text.slice(0, start)
+  let result = text
+  const legacyStart = result.indexOf(RUNTIME_CONTEXT_PREFIX)
+  if (legacyStart >= 0) result = result.slice(0, legacyStart)
+  for (const opening of [RUNTIME_CONTEXT_REMINDER_PREFIX, EMPTY_RUNTIME_CONTEXT_REMINDER_PREFIX]) {
+    const start = result.indexOf(opening)
+    if (start < 0) continue
+    const close = result.indexOf(SYSTEM_REMINDER_CLOSE, start + opening.length)
+    result = close < 0
+      ? result.slice(0, start)
+      : result.slice(0, start) + result.slice(close + SYSTEM_REMINDER_CLOSE.length)
+  }
+  return result
+}
+
+/**
+ * Parse the JSON object an instruction embeds after its `(JSON):` marker.
+ *
+ * DSH 0.4 appends host reminders after the instruction on the same user turn,
+ * so the object ends before the end of `prompt`; scan to its matching brace
+ * instead of parsing the whole suffix.
+ *
+ * @param {string} prompt The instruction the scenario prompted.
+ * @returns {Record<string, unknown> | null} Parsed arguments, or null when no complete object exists.
+ */
+export function instructionJson(prompt) {
+  const markerIndex = prompt.lastIndexOf('arguments (JSON):')
+  const start = markerIndex >= 0
+    ? prompt.indexOf('{', markerIndex + 'arguments (JSON):'.length)
+    : prompt.lastIndexOf('{"')
+  if (start < 0) return null
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let index = start; index < prompt.length; index += 1) {
+    const char = prompt[index]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (char === '\\') escaped = true
+      else if (char === '"') inString = false
+      continue
+    }
+    if (char === '"') {
+      inString = true
+    } else if (char === '{') {
+      depth += 1
+    } else if (char === '}') {
+      depth -= 1
+      if (depth === 0) {
+        try {
+          const parsed = JSON.parse(prompt.slice(start, index + 1))
+          return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
+        } catch {
+          return null
+        }
+      }
+    }
+  }
+  return null
 }
 
 /** The latest user message's instruction text, ignoring tool_result and runtime-context blocks. */
