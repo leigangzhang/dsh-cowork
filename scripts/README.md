@@ -100,6 +100,7 @@ Scripts invoked by `package.json`, workflows, or other scripts. Register with pu
 | [lib/identity.mjs](lib/identity.mjs) | Worktree and artifact diff identities. | coverage, evidence, reviews, gates |
 | [lib/gate-summary-fragments.mjs](lib/gate-summary-fragments.mjs) | Gate summary fragments and unit/code-health renderers. | gates, code-health, test coverage |
 | [lib/heavy-contract.mjs](lib/heavy-contract.mjs) | Heavy commands and test-unit reuse table. | publish-heavy, heavy-unit-coverage, guard tests |
+| [lib/heavy-environment.mjs](lib/heavy-environment.mjs) | Heavy summary runner, tool, and visual baseline metadata. | [heavy-summary.mjs](ci/heavy-summary.mjs), [heavy-nightly-summary.mjs](ci/heavy-nightly-summary.mjs) |
 | [lib/heavy-visual-baselines.mjs](lib/heavy-visual-baselines.mjs) | Mirrors machine-local visual baselines. | `ci.yml` job `heavy`, `heavy-nightly.yml` |
 | [lib/job-summary.mjs](lib/job-summary.mjs) | Mode summary assembly and fragment CLI. | CI scripts, gates, code-health |
 | [lib/summary-format.mjs](lib/summary-format.mjs) | Job-summary format and 1 MiB writer. | summary modules |
@@ -109,6 +110,8 @@ Scripts invoked by `package.json`, workflows, or other scripts. Register with pu
 | [lib/lane-result.mjs](lib/lane-result.mjs) | Machine-readable lane result record. | lanes, evidence, gate tooling |
 | [lib/lane-timeouts.mjs](lib/lane-timeouts.mjs) | Timing model for versioned E2E scenarios. | e2e lane, live scenarios |
 | [lib/live-budget.mjs](lib/live-budget.mjs) | Loopback proxy enforcing live request and token budgets. | e2e lane |
+| [lib/playwright-version.mjs](lib/playwright-version.mjs) | Reads the installed Playwright version with Node built-ins only. | [ui-capture.mjs](lanes/ui-capture.mjs), [heavy-environment.mjs](lib/heavy-environment.mjs) |
+| [lib/runner-paths.mjs](lib/runner-paths.mjs) | Runner-local path override resolution and validation. | [heavy-prepare.mjs](ci/heavy-prepare.mjs), [heavy-nightly.mjs](ci/heavy-nightly.mjs), [heavy-environment.mjs](lib/heavy-environment.mjs) |
 | [lib/scripted-model.mjs](lib/scripted-model.mjs) | Deterministic Anthropic Messages endpoint. | lanes, scenarios |
 | [lib/turns.mjs](lib/turns.mjs) | Per-turn ledger for live scenarios. | E2E context, tests |
 | [lib/ui-capture-support.mjs](lib/ui-capture-support.mjs) | Shared plumbing for browser evidence lanes. | browser-panel, ui-capture |
