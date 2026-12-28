@@ -494,3 +494,126 @@ test('every CI job summary producer renders through the shared job-summary modul
     assert.match(read(rel), /from '.*(?:job-summary|summary-format)\.mjs'/u, `${rel} must use the shared summary module`)
   }
 })
+
+test('preflight documentation gives the execution order and complexity budget', () => {
+  const development = read('docs/development.md')
+  const template = read('.agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md')
+  assert.match(development, /dev:preflight -- --complexity[^\n]*\n[^\n]*find-simplifications[^\n]*\n[^\n]*npm run dev:preflight/u)
+  assert.match(template, /圈复杂度.*10.*表驱动.*解析.*校验.*执行/u)
+  assert.match(template, /写完一个函数或测试.*dev:preflight -- --complexity/u)
+})
+
+// Pin CI's ordered commands, conditions, and environment. The runtime reads the gate graph.
+const PREFLIGHT_CI_JOBS = {
+  static: [
+    "    name: Run static checks",
+    "    if: github.event_name == 'pull_request'",
+    "    runs-on: ubuntu-latest",
+    "    timeout-minutes: 15",
+    "    steps:",
+    "      - name: Checkout merge commit",
+    "        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
+    "        with:",
+    "          ref: ${{ env.MERGE_REF }}",
+    "          fetch-depth: 2",
+    "          persist-credentials: false",
+    "      - name: Set up Node",
+    "        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0",
+    "        with:",
+    "          node-version-file: .node-version",
+    "          cache: npm",
+    "      - name: Install dependencies",
+    "        run: npm ci",
+    "      - name: Run static mode",
+    "        run: npm run gates -- static --base \"$(git rev-parse HEAD^1)\"",
+  ],
+  unit: [
+    "    name: Run unit tests with coverage",
+    "    needs: scope",
+    "    if: needs.scope.outputs.docs_only == 'false'",
+    "    runs-on: ubuntu-latest",
+    "    timeout-minutes: 30",
+    "    env:",
+    "      GIT_AUTHOR_NAME: github-actions[bot]",
+    "      GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com",
+    "      GIT_COMMITTER_NAME: github-actions[bot]",
+    "      GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com",
+    "    steps:",
+    "      - name: Checkout merge commit",
+    "        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
+    "        with:",
+    "          ref: ${{ env.MERGE_REF }}",
+    "          fetch-depth: 0",
+    "          persist-credentials: false",
+    "      - name: Prepare git defaults",
+    "        run: git config --global init.defaultBranch main",
+    "      - name: Set up Node",
+    "        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0",
+    "        with:",
+    "          node-version-file: .node-version",
+    "          cache: npm",
+    "      - name: Install dependencies",
+    "        run: npm ci",
+    "      - name: Run unit mode",
+    "        id: unit_lane",
+    "        env:",
+    "          BASE_SHA: ${{ needs.scope.outputs.base_sha }}",
+    "          HEAD_SHA: ${{ github.sha }}",
+    "          DSH_SUMMARY_DIR: ${{ runner.temp }}/job-summary",
+    "          DSH_JOB_SUMMARY_EXTERNAL: \"1\"",
+    "        run: npm run gates -- unit --base \"${{ needs.scope.outputs.base_sha }}\"",
+    "      - name: Run code-health mode",
+    "        id: code_health",
+    "        if: ${{ (vars.CODE_HEALTH || 'on') == 'on' }}",
+    "        env:",
+    "          BASE_SHA: ${{ needs.scope.outputs.base_sha }}",
+    "          HEAD_SHA: ${{ github.sha }}",
+    "          DSH_SUMMARY_DIR: ${{ runner.temp }}/job-summary",
+    "          DSH_JOB_SUMMARY_EXTERNAL: \"1\"",
+    "        run: |",
+    "          npm run gates -- run check-code-health --base \"${{ needs.scope.outputs.base_sha }}\"",
+    "          npm run dev:fallow-health",
+    "      - name: Upload test-unit",
+    "        if: always()",
+    "        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
+    "        with:",
+    "          name: test-unit",
+    "          path: |",
+    "            coverage/unit.lcov",
+    "            coverage/unit.json",
+    "            coverage/istanbul/coverage-final.json",
+    "            .dsh-cowork/gates/*.json",
+    "            .dsh-cowork/gates/*/*.log",
+    "          if-no-files-found: error",
+    "          retention-days: 14",
+    "      - name: Prepare job summary",
+    "        if: always()",
+    "        env:",
+    "          BASE_SHA: ${{ needs.scope.outputs.base_sha }}",
+    "          HEAD_SHA: ${{ github.sha }}",
+    "          DSH_SUMMARY_DIR: ${{ runner.temp }}/job-summary",
+    "          UNIT_LANE_OUTCOME: ${{ steps.unit_lane.outcome }}",
+    "          CODE_HEALTH_OUTCOME: ${{ steps.code_health.outcome }}",
+    "        run: node scripts/lib/job-summary.mjs write-unit",
+  ],
+}
+
+function assertPreflightCiJobs(source) {
+  for (const [job, expected] of Object.entries(PREFLIGHT_CI_JOBS)) {
+    const actual = jobSection(source, job).split('\n').slice(1)
+      .filter((line) => line.trim() && !line.trimStart().startsWith('#'))
+    assert.deepEqual(actual, expected, `preflight CI drift in ${job}`)
+  }
+}
+
+test('preflight maps complete static and unit jobs including hosted setup and evidence steps', () => {
+  assertPreflightCiJobs(workflow)
+  for (const [original, replacement] of [
+    ['          npm run dev:fallow-health', '          npm run dev:fallow-health\n          npm run additional-check'],
+    ['      - name: Run static mode', '      - name: Additional action\n        uses: example/check@v1\n      - name: Run static mode'],
+  ]) {
+    const changed = workflow.replace(original, replacement)
+    assert.notEqual(changed, workflow)
+    assert.throws(() => assertPreflightCiJobs(changed), /preflight CI drift/u)
+  }
+})
