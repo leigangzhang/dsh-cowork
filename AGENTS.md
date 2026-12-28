@@ -74,4 +74,4 @@ Before pushing, load [pre-push-checks](./.agents/skills/pre-push-checks/SKILL.md
 ## Done
 
 - Run `npm run check:repo-rules` for every change; add `npm run check:rules-self-test` after touching a skill, a guard, or `tools/workflow.json`.
-- Opening a PR starts a fresh independent review on the current head; a new commit needs a new verdict. PR text follows [pr-description](./.agents/skills/pr-description/SKILL.md).
+- Opening a PR starts a fresh independent review on the current head. A new commit needs a new verdict by default, including P0/P1 fixes. For P2/P3-only fixes or behavior-preserving function splits for complexity or line limits, the dispatcher checks the diff from the reviewed commit to the current head and records it in a PR comment, following the [re-review rules](./.agents/skills/dispatcher-sessions/references/review-and-merge.md#review-rounds-and-fixes). PR text follows [pr-description](./.agents/skills/pr-description/SKILL.md).

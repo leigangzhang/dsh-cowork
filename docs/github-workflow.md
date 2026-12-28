@@ -81,7 +81,7 @@ flowchart TD
 
 ### 3.2 一次改动的时序
 
-图 2 展示本地证据、CI、heavy、审查和合并的先后关系；`main` 前进时 `base-recheck` 会让其他 PR 重新进入运行。
+图 2 展示推送后并行启动的 CI 和独立审查。合并前须确认当前合并提交的 `pr-gate` 通过。`main` 前进时，`base-recheck` 会重新检查其他 PR。
 
 ```mermaid
 sequenceDiagram
@@ -95,22 +95,25 @@ sequenceDiagram
 
   A->>G: push agent/topic，创建 PR
   A->>G: 写 PR 描述：Motivation / Changes / Testing / Evidence / AI usage
-  G->>C: pull_request / label 事件，检出合并提交
-  C->>C: scope 分类；static；unit 覆盖率 + code-health
-  opt scope 判定 heavy_run=true
-    C->>H: 下载同 run test-unit，准备 heavy
-    H->>H: 宿主 smoke、browser/layered、keyless E2E
-    H-->>G: 上传 heavy-result artifact
+  par CI
+    G->>C: pull_request / label 事件，检出合并提交
+    C->>C: scope 分类；static；unit 覆盖率 + code-health
+    opt scope 判定 heavy_run=true
+      C->>H: 下载同 run test-unit，准备 heavy
+      H->>H: 宿主 smoke、browser/layered、keyless E2E
+      H-->>G: 上传 heavy-result artifact
+    end
+    C->>C: pr-gate 校验 scope / static / unit / heavy
+    C-->>A: 失败时返回日志和 job summary
+  and 独立审查
+    A->>R: 推送并创建 PR 后立即请求审查
+    R->>R: 核对当前 PR head 的差异、测试设计和可用证据
+    R->>G: 在 PR review 评论中给出结论
   end
-  C->>C: pr-gate 校验 scope / static / unit / heavy
-  C-->>A: 失败时返回日志和 job summary
-  A->>R: pr-gate 通过后请求独立审查
-  R->>R: 核对当前 PR head 的差异、测试设计、证据与 heavy 结果
-  R->>G: 在 PR review 评论中给出结论
   opt 版本或 E2E 范围变化
     A->>G: 干净工作区重录 release.json
   end
-  M->>G: 核对规则、检查与审查结论后手动 merge commit
+  M->>G: 确认 pr-gate 通过并核对审查结论后手动 merge commit
   G->>C: push: main 触发 base-recheck，其他 PR 重挂 recheck
 ```
 
@@ -236,7 +239,7 @@ npm run dev:gate-artifact -- --base <verified-base>
 
 ### 4.6 独立审查
 
-审查在 `pr-gate` 通过后进行（也可以提前读，但结论必须对应当前 PR head）。实现者不能担任自己改动的最终审查者。项目内使用 AgentTeams 时，审查者使用新上下文和只读方式工作；详细规则见 [dispatcher-sessions 的评审与合并](../.agents/skills/dispatcher-sessions/references/review-and-merge.md) 和 [code-review](../.agents/skills/code-review/SKILL.md)。
+推送并创建 PR 后立即派发独立审查，与 CI 并行。审查结论对应当前 PR head，合并前须确认当前合并提交的 `pr-gate` 通过。实现者不能担任自己改动的最终审查者。项目内使用 AgentTeams 时，审查者使用新上下文和只读方式工作；详细规则见 [dispatcher-sessions 的评审与合并](../.agents/skills/dispatcher-sessions/references/review-and-merge.md) 和 [code-review](../.agents/skills/code-review/SKILL.md)。
 
 审查的范围包括**代码是否正确、失败时如何处理、状态如何变化、安全、兼容性、测试设计、断言质量和文档是否一致**。审查者不直接修改代码；发现问题时提出审查意见，由作者修复。审查对象是 **PR 当前 head 及其合并提交上的证据**，包括差异、调用方、测试设计、断言是否验证外部结果、失败场景、资源清理、文档一致性，以及 `Testing`/`Not run` 与日志是否一致。
 
@@ -254,7 +257,7 @@ npm run dev:gate-artifact -- --base <verified-base>
 
 **GitHub 的 review 不要求审查者把所有测试不加选择地重跑一遍。审查者按 [code-review](../.agents/skills/code-review/SKILL.md) 选择最小但完整的验证：文档改动运行 `npm run check:repo-rules`；行为变更运行覆盖率、构建和 host smoke；交付、浏览器或 E2E 变更再核对分层覆盖率和 heavy 的 E2E 结果，并检查当前版本证据。**AgentTeams 的独立验证任务会另外运行仓库检查，见 [dispatcher-sessions 的 AgentTeam 规则](../.agents/skills/dispatcher-sessions/references/agent-team.md)。
 
-PR 创建后，交付方立即派发一个独立 review，不要等用户发现检查失败或审查缺失后再要求；新提交会让旧结论失效，必须在新 head 上重新派发 review。审查结论发布在 PR review 评论中。可选地，`npm run dev:review-marker` 生成的 `review-verdict:v2` 本地标记记录 head、base、diffSha、审查者和结论；它只是本地记录，不是 CI 输入，也不被任何 workflow 校验。实现者修复后 push 新提交时，旧结论不再对应当前 head，需要重新审查；解决冲突也会产生新 head，需要重新审查。`main` 前进只改变合并提交的 base，不改变 PR head 和 diff；维护者需要确认审查者看到的是当前 PR 改动，并在合并前核对新合并提交上的 `pr-gate` 通过。
+新提交默认需要新审查结论，P0/P1 修复仍须复审。若只修 P2/P3，或仅为复杂度和行数限制拆分函数且行为不变，由调度会话核对已审提交到当前 head 的差异并在 PR 下评论。按 [复审规则](../.agents/skills/dispatcher-sessions/references/review-and-merge.md#review-rounds-and-fixes) 判断是否需要当前 head 的标记。审查结论发布在 PR review 评论中。可选的 `npm run dev:review-marker` 生成本地 `review-verdict:v2` 标记，记录 head、base、diffSha、审查者和结论。CI 不读取该标记。`main` 前进后，维护者确认审查仍适用于当前 PR 改动，并核对新合并提交的 `pr-gate`。
 
 ### 4.7 `main` 规则集与合并
 
