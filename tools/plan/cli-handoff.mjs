@@ -23,7 +23,7 @@ async function readDraft(stdin, limit) {
 export async function runHandoff(root, parsed, io) {
   const { MAX_HANDOFF_BYTES, renderHandoffMarkdown } = await import('./handoff.mjs')
   const { verifyHandoff } = await import('./handoff-evidence.mjs')
-  const input = await readDraft(io.stdin, MAX_HANDOFF_BYTES)
+  const input = await readDraft(io.stdin ?? process.stdin, MAX_HANDOFF_BYTES)
   let result
   try {
     result = verifyHandoff(root, input, parsed.target, parsed.runId, parsed.digest)

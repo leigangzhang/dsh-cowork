@@ -529,7 +529,7 @@ async function executeCommand(root, parsed, io) {
 export async function runCli(argv, options = {}) {
   const io = {
     cwd: options.cwd ?? process.cwd(),
-    stdin: options.stdin ?? process.stdin,
+    stdin: options.stdin,
     stdout: options.stdout ?? process.stdout,
     stderr: options.stderr ?? process.stderr,
     resolveCheckoutRoot: options.resolveCheckoutRoot ?? mainCheckoutRoot,

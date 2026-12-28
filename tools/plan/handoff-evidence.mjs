@@ -40,29 +40,41 @@ function readLedger(root, runId, digest) {
   return { path, ledger }
 }
 
-function checkCheckout(root, value, identity) {
+function checkTaskBranch(root, value) {
   const branch = gitBytes(root, ['symbolic-ref', '--short', 'HEAD']).toString().trim()
   const target = parseBranch(branch)
   const { candidates } = matchTargetTask([], value.planId, branch)
   requireEvidence(target?.kind === 'task' && target.key === value.planId && candidates.includes(value.taskId) &&
     (!value.git || value.git.branch === branch), '交接目标与当前 Task 分支不符')
+}
+
+function checkCheckout(root, value, identity) {
+  checkTaskBranch(root, value)
   const current = collectIdentity(root, value.base)
-  requireEvidence(current.headSha === value.head && current.baseSha === value.base &&
-    current.diffSha256 === identity?.diffSha256 && identity.headSha === value.head &&
-    identity.baseSha === value.base && Array.isArray(identity.porcelain) &&
-    identity.porcelain.length === 0 && current.porcelain.length === 0, '账本与当前干净提交不符')
+  requireEvidence(current.headSha === value.head && current.baseSha === value.base, '交接提交与当前仓库不符')
+  requireEvidence(identity?.headSha === current.headSha && identity.baseSha === current.baseSha &&
+    identity.diffSha256 === current.diffSha256, '账本与当前提交不符')
+  requireEvidence(Array.isArray(identity.porcelain) && identity.porcelain.length === 0 &&
+    current.porcelain.length === 0, '请提供干净工作区的账本')
   return current
+}
+
+function checkGateResult(ledger, gate, state) {
+  const record = gate.command
+  requireEvidence(record && gate.state === state && Number.isSafeInteger(gate.exitCode) &&
+    gate.signal === null && record.signal === null && record.exitCode === gate.exitCode,
+    '检查结果不完整或已中断')
+  requireEvidence(isUtcTimestamp(gate.startedAt) && isUtcTimestamp(gate.finishedAt) &&
+    record.startedAt === gate.startedAt && record.finishedAt === gate.finishedAt &&
+    Array.isArray(ledger.summary[state]) && ledger.summary[state].includes(gate.id),
+    '检查时间或账本摘要不符')
 }
 
 function gateProof(ledger, gate, path, target, current, digest) {
   const spec = GATES.find((item) => item.id === gate.id)
   const record = gate.command
   const state = gate.exitCode === 0 ? 'passed' : 'failed'
-  requireEvidence(spec && record && gate.state === state && Number.isSafeInteger(gate.exitCode) &&
-    gate.signal === null && record.signal === null && record.exitCode === gate.exitCode &&
-    isUtcTimestamp(gate.startedAt) && isUtcTimestamp(gate.finishedAt) &&
-    record.startedAt === gate.startedAt && record.finishedAt === gate.finishedAt &&
-    ledger.summary[state]?.includes(gate.id), '检查结果不完整或已中断')
+  checkGateResult(ledger, gate, state)
   const args = spec.args.map((arg) => arg === '{base}' ? current.baseSha : arg)
   const command = [spec.command, ...args].join(' ')
   const env = Object.entries(spec.env).map(([key, value]) => key + '=' + value)
