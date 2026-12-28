@@ -1,6 +1,6 @@
 # Guard tests index
 
-Guards reject invalid fixtures and accept the live tree. Register each guard for `index-coverage`. Run with `node --test`.
+`index-coverage` checks guard registration. Run with `node --test`.
 
 | Guard | What it proves |
 |---|---|
@@ -77,7 +77,7 @@ Guards reject invalid fixtures and accept the live tree. Register each guard for
 | [plan-check-integration.test.mjs](plan-check-integration.test.mjs) | Plan integration rules 22–25, sync rules 26–27, merge hints. |
 | [plan-check-hot-files.test.mjs](plan-check-hot-files.test.mjs) | Hot-file rules 28–29 and warnings. |
 | [plan-check-snapshot.test.mjs](plan-check-snapshot.test.mjs) | Snapshot PR rules 30–33, warnings, and snapshot branch wiring. |
-| [plan-itsaplan.test.mjs](plan-itsaplan.test.mjs), [plan-itsaplan-export.test.mjs](plan-itsaplan-export.test.mjs), [plan-finish.test.mjs](plan-finish.test.mjs) | ItsaPlan mapping, block parser, issue mapping, approval, fake server; HTTP client/export; Finish writer. |
+| [plan-itsaplan.test.mjs](plan-itsaplan.test.mjs), [plan-itsaplan-export.test.mjs](plan-itsaplan-export.test.mjs), [plan-finish.test.mjs](plan-finish.test.mjs), [plan-sync.test.mjs](plan-sync.test.mjs), [plan-sync-rules.test.mjs](plan-sync-rules.test.mjs) | ItsaPlan mapping, parsing, approval, export, Finish, sync preview and decisions. |
 | [plan-lease.test.mjs](plan-lease.test.mjs) | Lease lifecycle, fencing, snapshots. |
 | [plan-merge.test.mjs](plan-merge.test.mjs) | Gates, merge, reopen. |
 | [plan-merge-intent.test.mjs](plan-merge-intent.test.mjs) | Intents, abandon, idempotency. |

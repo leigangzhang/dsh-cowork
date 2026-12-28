@@ -343,7 +343,7 @@ test('Plan-scope gate, merge, and reopen commands return snapshot failures befor
     const clock = fixedClock(T0)
     await prepareMergeReady(directory, clock)
     const dbPath = runtimeDb(directory)
-    tamper(dbPath, "DROP TRIGGER gates_answer_once; DROP TRIGGER gates_no_delete; DROP TABLE gates; DROP TRIGGER merges_no_update; DROP TRIGGER merges_no_delete; DROP TABLE merges; DROP TABLE merge_intents; DELETE FROM meta WHERE key = 'merge_rows_after_seq'; PRAGMA user_version = 3;")
+    tamper(dbPath, "DROP TRIGGER gates_answer_once; DROP TRIGGER gates_no_delete; DROP TABLE gates; DROP TRIGGER merges_no_update; DROP TRIGGER merges_no_delete; DROP TABLE merges; DROP TABLE merge_intents; DROP TABLE sync_run; DROP TABLE sync_state; DELETE FROM meta WHERE key = 'merge_rows_after_seq'; PRAGMA user_version = 3;")
     rmSync(join(directory, '.plan', 'PT.lock.json'))
     const beforeBytes = readFileSync(dbPath), gh = makeGh(prView())
     for (const args of [gateOpenArgs({ plan: { session: 'S1', generation: 1 } }), gateAnswerArgs('G1', 'yes'), mergeArgs('T1', 12), reopenArgs('T1', 'x')]) {
@@ -606,7 +606,7 @@ test('index rejects malformed merge rows and merge boundary metadata for every m
     })
   }
 })
-test('a v3 database upgrades to v4 with unchanged data and historical done events stay valid', async () => {
+test('a v3 database upgrades to v5 with unchanged data and historical done events stay valid', async () => {
   await withTempDir(async (directory) => {
     const clock = fixedClock(T0)
     writeSnapshot(directory, snapshotWith([snapshotTask('T1')]))
@@ -618,7 +618,7 @@ test('a v3 database upgrades to v4 with unchanged data and historical done event
     tamper(dbPath, `
       DROP TRIGGER gates_answer_once; DROP TRIGGER gates_no_delete; DROP TABLE gates;
       DROP TRIGGER merges_no_update; DROP TRIGGER merges_no_delete; DROP TABLE merges;
-      DROP TABLE merge_intents;
+      DROP TABLE merge_intents; DROP TABLE sync_run; DROP TABLE sync_state;
       DELETE FROM meta WHERE key = 'merge_rows_after_seq';
       PRAGMA user_version = 3;
     `)
@@ -626,13 +626,13 @@ test('a v3 database upgrades to v4 with unchanged data and historical done event
     assert.equal(before.version, 3)
     const upgraded = openStore(dbPath)
     try {
-      assert.equal(upgraded.pragma('user_version', { simple: true }), 4)
+      assert.equal(upgraded.pragma('user_version', { simple: true }), 5)
       assert.equal(upgraded.prepare('SELECT COUNT(*) AS count FROM gates').get().count, 0)
       assert.equal(upgraded.prepare('SELECT COUNT(*) AS count FROM merges').get().count, 0)
       assert.equal(upgraded.prepare('SELECT COUNT(*) AS count FROM merge_intents').get().count, 0)
     } finally { upgraded.close() }
     const after = stateOf(dbPath)
-    assert.equal(after.version, 4)
+    assert.equal(after.version, 5)
     assert.deepEqual({ ...after, version: 3, meta: after.meta.filter((row) => row.key !== 'merge_rows_after_seq') }, before)
     await indexOk(directory, clock)
   })
@@ -647,7 +647,7 @@ test('a v3 database upgrades to v4 with unchanged data and historical done event
     tamper(dbPath, `
       DROP TRIGGER gates_answer_once; DROP TRIGGER gates_no_delete; DROP TABLE gates;
       DROP TRIGGER merges_no_update; DROP TRIGGER merges_no_delete; DROP TABLE merges;
-      DROP TABLE merge_intents;
+      DROP TABLE merge_intents; DROP TABLE sync_run; DROP TABLE sync_state;
       DELETE FROM meta WHERE key = 'merge_rows_after_seq';
       PRAGMA user_version = 3;
     `)

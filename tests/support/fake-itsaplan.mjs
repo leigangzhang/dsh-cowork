@@ -260,6 +260,13 @@ function routeIssuePatch(state, issueId, body) {
   return { status: 200, body: clone(issue) }
 }
 const ROUTES = [
+  {
+    method: 'GET',
+    pattern: /^\/projects\/([^/]+)$/u,
+    handle: (state, query, body, match) => state.setup?.project.key === match[1]
+      ? { status: 200, body: state.setup }
+      : { status: 404, body: { error: 'Project not found' } },
+  },
   { method: 'GET', pattern: /^\/projects\/[^/]+\/issues$/u, handle: (state, query) => routeList(state, query) },
   {
     method: 'GET',
@@ -307,6 +314,7 @@ function routeRequest(state, method, pathname, query, body) {
 }
 function buildState(options) {
   return {
+    setup: clone(options.setup ?? null),
     issues: clone(options.issues ?? []),
     initiatives: clone(options.initiatives ?? {}),
     documents: clone(options.documents ?? {}),
@@ -359,6 +367,7 @@ async function handleRequest(context, req, res) {
  * Start one fake ItsaPlan server.
  *
  * @param {{
+ *   setup?: object,
  *   issues?: object[],
  *   initiatives?: object | Map<number, object>,
  *   documents?: object | Map<number, object>,
@@ -370,7 +379,7 @@ async function handleRequest(context, req, res) {
  * @returns {Promise<{
  *   url: string, port: number,
  *   requests: object[], requestCount: number,
- *   state: { issues: object[], initiatives: object, documents: object, documentComments: object, activity: object[] },
+ *   state: { setup: object | null, issues: object[], initiatives: object, documents: object, documentComments: object, activity: object[] },
  *   queueFault: (fault: object) => void,
  *   setAfterListPage: (hook: ((server: object) => void) | null) => void,
  *   setAfterRoute: (hook: ((server: object, pathname: string) => void) | null) => void,

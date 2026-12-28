@@ -781,6 +781,17 @@ export function evaluatePlanCheck(input = {}) {
   return applySnapshotRules(result, input, result.key)
 }
 
+const GIT_LOCATION_ENV = [
+  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_COMMON_DIR', 'GIT_NAMESPACE', 'GIT_PREFIX',
+]
+
+export function cleanedGitEnv(env) {
+  const sanitized = { ...env }
+  for (const key of GIT_LOCATION_ENV) delete sanitized[key]
+  return sanitized
+}
+
 function git(root, args, { buffer = false, env = undefined } = {}) {
   const result = spawnSync('git', ['-C', root, ...args], {
     encoding: buffer ? 'buffer' : 'utf8',
@@ -879,10 +890,10 @@ function catFileBatch(root, requests, env = undefined) {
   return parseBatchOutput(Buffer.from(result.stdout ?? []), requests.length)
 }
 
-function readBlobsByOid(root, oids) {
+function readBlobsByOid(root, oids, env = undefined) {
   const blobs = new Map()
   if (oids.length === 0) return blobs
-  const results = catFileBatch(root, oids)
+  const results = catFileBatch(root, oids, env)
   oids.forEach((oid, index) => {
     const result = results[index]
     if (result === null || result.type !== 'blob') throw new Error(`git cat-file --batch: missing blob ${oid}`)
@@ -1017,10 +1028,11 @@ function namingEntryWithBytes(entry, blobs) {
 function readNamingEntries(input) {
   const context = input.gitContext
   if (context === undefined) return []
+  const env = context.env === undefined ? undefined : cleanedGitEnv(context.env)
   const raw = git(context.root, [
     'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '-M', '-l0', '--ignore-submodules=none',
     context.baseSha, context.headSha,
-  ], { buffer: true })
+  ], { buffer: true, env })
   const entries = parseRawDiffZ(raw)
   const needed = new Set()
   for (const entry of entries) {
@@ -1028,7 +1040,7 @@ function readNamingEntries(input) {
     needed.add(entry.oldOid)
     needed.add(entry.newOid)
   }
-  const blobs = readBlobsByOid(context.root, [...needed])
+  const blobs = readBlobsByOid(context.root, [...needed], env)
   return entries.map((entry) => namingEntryWithBytes(entry, blobs))
 }
 
@@ -1274,7 +1286,7 @@ export function checkRepository({
   const result = evaluateBranchRules(input)
   if (shouldStopAfterBranchRules(result)) return { baseSha, headSha, changed: input.changed, result }
   attachSnapshots(rootPath, result.key, baseSha, headSha, input, result.direction)
-  input.gitContext = { root: rootPath, baseSha, headSha }
+  input.gitContext = { root: rootPath, baseSha, headSha, env }
   attachDirectionFacts(rootPath, input, result, { baseSha, headSha, changedEntries, hotFileMaxBuffer })
   return { baseSha, headSha, changed: input.changed, result: applySnapshotRules(result, input, result.key) }
 }

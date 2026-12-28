@@ -548,6 +548,37 @@ test('real git: shallow clone covers rule 20 pass and fail', () => {
     })
   }
 })
+test('real git: rule 20 naming reads ignore a nonexistent GIT_DIR', () => {
+  const namingTask = task({ dimension: 'naming' })
+  withTemp((root) => {
+    const repo = initRepo(root, {
+      baseSnapshot: snapshotOf([namingTask]),
+      baseFiles: { 'tests/fixtures/plan/a.mjs': 'export const oldName = 1\nconsole.log(oldName)\n' },
+    })
+    git(['checkout', '-q', '-b', 'task/PT-1-x'], repo)
+    writeSnapshot(repo, snapshotOf([{ ...namingTask, finish: finishFor('PT1') }]))
+    writeFiles(repo, { 'tests/fixtures/plan/a.mjs': 'export const newName = 1\nconsole.log(newName)\n' })
+    git(['add', '-A'], repo)
+    git(['commit', '-q', '-m', 'task'], repo)
+    const baseSha = git(['rev-parse', 'HEAD^'], repo).stdout.trim()
+    const headSha = git(['rev-parse', 'HEAD'], repo).stdout.trim()
+    const script = `
+      import { evaluatePlanCheck } from ${JSON.stringify(pathToFileURL(CHECK).href)}
+      const input = ${JSON.stringify(pairInput({ dimension: 'naming' }, ['.plan/PT.lock.json', 'tests/fixtures/plan/a.mjs']))}
+      input.gitContext = { root: process.cwd(), baseSha: '${baseSha}', headSha: '${headSha}', env: process.env }
+      const result = evaluatePlanCheck(input)
+      console.log(JSON.stringify(result))
+      process.exitCode = result.ok ? 0 : 1
+    `
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      cwd: repo, encoding: 'utf8', timeout: 60_000,
+      env: { ...GIT_ENV, GIT_DIR: join(root, 'missing-git-dir') },
+    })
+    assert.equal(child.status, 0, child.stdout + child.stderr)
+    assert.match(child.stdout, /naming_renames/u)
+  })
+})
+
 test('real git: rule 20 lists Git file renames and fails when similarity is too low', () => {
   const namingTask = task({ dimension: 'naming' })
   withTemp((root) => {

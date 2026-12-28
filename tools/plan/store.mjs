@@ -41,7 +41,8 @@ const { EMPTY_PROJECTION, projectEvents } = await import(
   new URL('../../src/domains/plan/index.ts', import.meta.url).href
 )
 
-export const STORE_SCHEMA_VERSION = 4
+export const STORE_SCHEMA_VERSION = 5
+const READABLE_SCHEMA_VERSIONS = Object.freeze([4, 5])
 
 const GENESIS_HASH = '0'.repeat(64)
 const GENESIS_HEAD_TEXT = canonicalJson({ seq: 0, hash: GENESIS_HASH })
@@ -260,6 +261,32 @@ CREATE TABLE merge_intents (
   plan_session TEXT NOT NULL,
   started_at TEXT NOT NULL,
   idempotency_key TEXT
+) STRICT;
+`
+
+const SCHEMA_V5 = `
+CREATE TABLE sync_state (
+  task_id TEXT NOT NULL,
+  field TEXT NOT NULL CHECK (field IN
+    ('column','base_sha','head_sha','pr','exec_session','review','startDate','dueDate')),
+  issue_id TEXT NOT NULL,
+  confirmed_value TEXT,
+  pending_value TEXT,
+  sent_at INTEGER,
+  superseded_value TEXT,
+  superseded_sent_at INTEGER,
+  last_error TEXT,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (task_id, field)
+) STRICT;
+CREATE TABLE sync_run (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  plan_session TEXT NOT NULL,
+  plan_generation INTEGER NOT NULL,
+  token TEXT NOT NULL,
+  acquired_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
 ) STRICT;
 `
 
@@ -622,12 +649,17 @@ const MIGRATIONS = [
       `).run(String(lastSeq))
     },
   }),
+  Object.freeze({ version: 5, apply: (db) => db.exec(SCHEMA_V5) }),
 ]
 
 function schemaVersionError(version, label = 'database schema version') {
   const error = new Error(`版本不支持: unsupported ${label}: ${String(version)}`)
   error.code = 'STORE_SCHEMA_UNSUPPORTED'
   return error
+}
+
+function isReadableSchemaVersion(version) {
+  return READABLE_SCHEMA_VERSIONS.includes(version)
 }
 
 function migrateLocked(db) {
@@ -701,12 +733,12 @@ export function openReadOnlyStore(dbPath) {
   }
 }
 
-/** Open a read-only store after checking it matches the current schema version. */
+/** Open a read-only store after checking it uses a readable schema version (v4 or v5). */
 export function openCurrentReadOnlyStore(dbPath) {
   const db = openReadOnlyStore(dbPath)
   try {
     const version = db.pragma('user_version', { simple: true })
-    if (version !== STORE_SCHEMA_VERSION) throw schemaVersionError(version)
+    if (!isReadableSchemaVersion(version)) throw schemaVersionError(version)
     return db
   } catch (error) {
     db.close()
@@ -1144,7 +1176,7 @@ export async function backupStore(db, destinationPath) {
 
 function readTaskStatusesLocked(db) {
   const version = currentVersion(db)
-  if (version !== STORE_SCHEMA_VERSION) throw schemaVersionError(version)
+  if (!isReadableSchemaVersion(version)) throw schemaVersionError(version)
   return new Map(
     db.prepare('SELECT task_id, status FROM task_state ORDER BY task_id').all()
       .map((row) => [row.task_id, row.status]),
@@ -1221,7 +1253,7 @@ function readOpenGateShowStates(db) {
 }
 function readTaskShowStatesLocked(db) {
   const version = currentVersion(db)
-  if (version !== STORE_SCHEMA_VERSION) throw schemaVersionError(version)
+  if (!isReadableSchemaVersion(version)) throw schemaVersionError(version)
   const states = readShowTaskStates(db)
   const latestSeq = new Map()
   applyShowSubmissions(db, states, latestSeq)
@@ -1449,12 +1481,12 @@ function outcomeFromIssues(issues) {
 function verifyOpenStore(snapshot, db, options) {
   const issues = []
   const version = currentVersion(db)
-  if (version !== STORE_SCHEMA_VERSION) {
+  if (!isReadableSchemaVersion(version)) {
     errorIssue(
       issues,
       'unsupported_schema_version',
       'database',
-      `版本不支持: unsupported schema version: ${String(version)}; expected ${STORE_SCHEMA_VERSION}`,
+      `版本不支持: unsupported schema version: ${String(version)}; expected ${READABLE_SCHEMA_VERSIONS.join(' or ')}`,
     )
     return { status: 'io', issues }
   }

@@ -13,6 +13,7 @@ import { boundedQuote, cappedList } from '../plan/format.mjs'
 import { EXIT_INVALID, EXIT_OK, EXIT_USAGE, formatIssue, issueView } from '../plan/cli-write.mjs'
 import {
   attachReferenceFacts,
+  cleanedGitEnv as gitEnv,
   evaluatePlanCheck,
   matchTargetTask,
   packageJsonVersionChanged,
@@ -52,17 +53,6 @@ function errorMessage(result, fallback) {
 
 function gitArgs(root, args) {
   return ['-C', root, ...args]
-}
-
-const GIT_LOCATION_ENV = [
-  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
-  'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_COMMON_DIR', 'GIT_NAMESPACE', 'GIT_PREFIX',
-]
-
-function gitEnv(env) {
-  const sanitized = { ...env }
-  for (const key of GIT_LOCATION_ENV) delete sanitized[key]
-  return sanitized
 }
 
 function gitText(root, args, env) {
@@ -464,10 +454,19 @@ function checkEffectiveChanges(root, key, base, headSha, env, issues) {
   }
 }
 
-function checkTipTargetFinish(tipState, taskKey, issues) {
-  if (!tipState.exists || tipState.decodeIssue !== null || tipState.snapshot === null) return
-  const tasks = Array.isArray(tipState.snapshot.tasks) ? tipState.snapshot.tasks : []
-  const tipTask = tasks.find((task) => task.key === taskKey)
+function checkTipTargetFinish(tipState, key, taskKey, issues) {
+  if (!tipState.exists) return
+  if (tipState.decodeIssue !== null || tipState.snapshot === null) {
+    const detail = tipState.decodeIssue?.message ?? '快照内容无效'
+    fail(issues, 'finish_tip_snapshot_invalid', `Plan 引用 tip 快照无法解析：${boundedQuote(detail)}；无法确认 tip 快照里是否已有 Finish，拒绝写入`)
+    return
+  }
+  const validation = validateGitSnapshot(tipState.snapshot, key)
+  if (!validation.ok) {
+    fail(issues, 'finish_tip_snapshot_invalid', 'Plan 引用 tip 快照校验失败，无法确认目标 Task 是否已有 Finish，拒绝写入')
+    return
+  }
+  const tipTask = tipState.snapshot.tasks.find((task) => task.key === taskKey)
   if (tipTask === undefined || tipTask.finish === null) return
   fail(issues, 'finish_base_already_finished', `Plan 引用 tip 快照里目标 Task ${boundedQuote(taskKey)} 已有 Finish：${JSON.stringify(tipTask.finish)}；下一步：先按 reopen 流程处理这个 Task，不能直接替换已有 Finish`)
 }
@@ -496,8 +495,12 @@ function decodeBaseSnapshot(baseState, issues) {
   return decoded.value
 }
 
+function validateGitSnapshot(value, key) {
+  return validateSnapshot(value, { pathExists: () => true, expectedKey: key })
+}
+
 function validateBaseSnapshotValue(value, key, issues) {
-  const result = validateSnapshot(value, { pathExists: () => true, expectedKey: key })
+  const result = validateGitSnapshot(value, key)
   if (result.ok) return true
   for (const issue of result.issues.filter((found) => found.severity === 'error')) {
     fail(issues, `finish_base_snapshot_${issue.code}`, `合并基快照校验失败：${issue.message}`)
@@ -558,7 +561,7 @@ function validateGitState(root, key, taskKey, snapshot, state, env, issues) {
   checkEffectiveChanges(root, key, context.mergeBase, state.headSha, env, issues)
   context.baseSnapshot = checkBaseSnapshot(state.base, snapshot, key, taskKey, issues)
   if (!issues.some((issue) => issue.code === 'finish_base_already_finished')) {
-    checkTipTargetFinish(state.tip, taskKey, issues)
+    checkTipTargetFinish(state.tip, key, taskKey, issues)
   }
   if (!state.changed.ok) {
     fail(issues, 'finish_diff_paths', `无法列出合并基到 HEAD 的改动：${boundedQuote(state.changed.error)}`)
@@ -620,7 +623,7 @@ function buildTaskPrInput(root, branchContext, gitContext, headSnapshot, state, 
     pathExists: treePathProbe(root, gitContext.headSha, env),
     headSnapshotExists: true,
     headSnapshot,
-    gitContext: { root, baseSha: gitContext.mergeBase, headSha: gitContext.headSha },
+    gitContext: { root, baseSha: gitContext.mergeBase, headSha: gitContext.headSha, env },
   }
   attachBaseRuleFacts(input, state)
   attachPackageJsonFacts(root, input, entries, gitContext, env)
