@@ -1,15 +1,17 @@
-// Read the complete local and remote task sets before emitting a preview.
+// Validate the complete local and remote task sets before any field changes.
+import { applyChanges } from './sync-apply.mjs'
+import { checkoutRoot, withRun } from './sync-store.mjs'
 import { runtimeDbPath } from '../plan/cli-write.mjs'
-import { createItsaPlanClient, ItsaPlanError } from './client.mjs'
+import { prepareSyncClient, ItsaPlanError } from './client.mjs'
 import { loadExistingSnapshot } from './export.mjs'
-import { loadMapping } from './mapping.mjs'
 import { parsePlanTaskBlock } from './plan-task.mjs'
 import { archivedMismatch, boardValueOf, canArchive, decideSyncField, SyncError } from './sync-rules.mjs'
 import { readLocalTargets } from './sync-targets.mjs'
 import { isArchivedIssue, validateIssueIdentity, validateProjectSetup } from './sync-validation.mjs'
 
-function localState(root, key, io) {
-  const { ok, value: mapping } = loadMapping()
+function localState(root, options, io) {
+  const { key, apply } = options
+  const { mapping: { ok, value: mapping }, connect } = prepareSyncClient({ env: io.env, fetchImpl: io.fetchImpl })
   if (!ok || !Object.hasOwn(mapping.plans, key)) throw new SyncError('invalid_mapping', '无法匹配 Plan 与 mapping.json')
   const plan = mapping.plans[key]
   const { snapshot } = loadExistingSnapshot(root, key)
@@ -18,8 +20,9 @@ function localState(root, key, io) {
   if (source.project !== mapping.project.key || source.initiativeId !== plan.initiativeId || source.documentId !== plan.documentId) {
     throw new SyncError('identity_mismatch', '快照来源与 mapping.json 不一致')
   }
-  const dbPath = runtimeDbPath(root, key, null, io.resolveCheckoutRoot)
-  return { mapping, plan, ...readLocalTargets({ root, dbPath, snapshot, mapping }) }
+  const resolveRoot = apply ? () => checkoutRoot(root, io) : io.resolveCheckoutRoot
+  const dbPath = runtimeDbPath(root, key, null, resolveRoot)
+  return { root, snapshot, mapping, plan, dbPath, options, io, connect }
 }
 
 function recordIssue(issues, issue, summary) {
@@ -52,24 +55,33 @@ async function readIssues(client, { mapping, plan, targetsByTask }) {
   return issues
 }
 
-function previewField(task, issue, field, target, { mapping, syncRowsByTask }) {
+function history(state) {
+  return {
+    confirmed: state.confirmed_value ?? null, pending: state.pending_value ?? null, sentAt: state.sent_at ?? null,
+    superseded: state.superseded_value ?? null, supersededAt: state.superseded_sent_at ?? null,
+  }
+}
+
+function previewField(task, issue, field, target, local) {
+  const { mapping, syncRowsByTask } = local
   const row = syncRowsByTask.get(`${task}\u0000${field}`)
   const state = row?.issue_id === String(issue.id) ? row : {}
   const input = {
     field, target, board: boardValueOf(field, issue, mapping), archived: isArchivedIssue(issue, mapping),
-    confirmed: state.confirmed_value ?? null, pending: state.pending_value ?? null, sentAt: state.sent_at ?? null,
-    superseded: state.superseded_value ?? null, finishColumn: String(mapping.columns.finish.id),
+    ...history(state), finishColumn: String(mapping.columns.finish.id),
   }
   const decision = decideSyncField(input)
   const mismatch = input.archived ? archivedMismatch(input) : null
   const warning = mismatch === null ? null : { ...mismatch, message: '归档后与上次同步不一致，先取消归档再重跑' }
-  return { task, issueId: issue.id, ...input, ...decision, warning }
+  const forced = decision.action === 'drift' && local.options.force === true
+  const late = decision.action === 'drift' && input.superseded !== null && input.board === input.superseded
+  return { task, issueId: issue.id, ...input, ...decision, warning, forced, late }
 }
 
 function previewTask(task, issue, local) {
   const rows = [...local.targetsByTask.get(task)].map(([field, target]) => previewField(task, issue, field, target, local))
   const column = rows.find((row) => row.field === 'column')
-  if (column.action === 'write' && column.target === String(local.mapping.columns.archived.id) && !canArchive(rows)) {
+  if (!local.options.apply && column.action === 'write' && column.target === String(local.mapping.columns.archived.id) && !canArchive(rows)) {
     column.action = 'skip'
     column.reason = 'archive_unconfirmed'
   }
@@ -81,14 +93,17 @@ const REASONS = {
   confirm_supersede: '目标已生效，旧请求被取代', already_equal: '已一致',
   confirmed_baseline: '看板与上次确认值一致', first_write: '首次同步且看板为空',
   pending_confirmed: '上次请求已生效', unexpected_board: '看板值与同步记录不符',
-  archive_unconfirmed: '非列字段尚未全部确认',
+  archive_unconfirmed: '非列字段尚未全部确认', force_changed: '预读后看板值已变化',
+  target_changed: '本地目标已变化，留待下轮',
 }
-const ACTIONS = { write: '将写入', confirm: '确认', skip: '跳过', drift: '漂移' }
+const ACTIONS = { failed: '失败', written: '已写入', write: '将写入', confirm: '确认', skip: '跳过', drift: '漂移' }
 
 function describe(row) {
   const board = JSON.stringify(row.board)
   const values = `${board} → ${JSON.stringify(row.target)}`
-  const detail = `${row.task} ${row.field} ${values} ${ACTIONS[row.action]} ${REASONS[row.reason]}`
+  const action = row.forced && row.action === 'drift' ? '将被覆盖' : ACTIONS[row.action]
+  const late = row.late ? ` 可能是 ${row.supersededAt} 发出未收到结果的旧请求迟到落地，可用 --force --apply 修正` : ''
+  const detail = `${row.task} ${row.field} ${values} ${action} ${row.message ?? REASONS[row.reason]}${late}`
   if (row.warning === null) return detail
   return `${detail} ${row.warning.message} ${board} ≠ ${JSON.stringify(row.warning.reference)}`
 }
@@ -108,20 +123,46 @@ function failure(error) {
   return { exitCode: 2, error: { code: 'local_io', message: '无法读取本地快照或运行数据库' } }
 }
 
-/** Preview only. Return 1 on drift or inconsistent input, 2 on usage or IO failure. */
-export async function runSync(root, { key, json }, io) {
-  let result
-  try {
-    const local = localState(root, key, io)
-    const issues = await readIssues(createItsaPlanClient({ env: io.env }), local)
-    const fields = [...issues].flatMap(([task, issue]) => previewTask(task, issue, local))
-    const exitCode = fields.some((field) => field.action === 'drift') ? 1 : 0
-    result = { key, exitCode, fields }
-  } catch (error) {
-    result = failure(error)
-  }
-  const text = json ? JSON.stringify(result) : result.error?.message ?? result.fields.map(describe).join('\n')
-  const output = result.error && !json ? io.stderr : io.stdout
+async function sync(ctx) {
+  const { io, options } = ctx
+  ctx.point?.('before_local')
+  Object.assign(ctx, readLocalTargets(ctx))
+  ctx.point?.('after_local')
+  ctx.client = ctx.connect()
+  ctx.point?.('before_issues')
+  ctx.issues = await readIssues(ctx.client, ctx)
+  ctx.point?.('after_issues')
+  ctx.compare = (task, issue) => previewTask(task, issue, ctx)
+  ctx.fields = [...ctx.issues].flatMap(([task, issue]) => ctx.compare(task, issue))
+  if (options.apply) await applyChanges(ctx)
+}
+
+function report(result, options, io) {
+  const lines = result.fields?.map(describe) ?? []
+  if (result.error) lines.push(result.error.message)
+  const text = options.json ? JSON.stringify(result) : lines.join('\n')
+  const output = result.error && !options.json ? io.stderr : io.stdout
   output.write(`${redact(text, io.env.ITSAPLAN_API_KEY)}\n`)
+}
+
+/** Preview by default. Only explicit apply can obtain a writer. */
+export async function runSync(root, options, io) {
+  const result = { key: options.key }
+  let ctx
+  try {
+    ctx = localState(root, options, io)
+    if (options.apply) await withRun(ctx, () => sync(ctx))
+    else await sync(ctx)
+    result.exitCode = ctx.fields.some(({ action }) => action === 'drift' || action === 'failed') ? 1 : 0
+  } catch (error) {
+    Object.assign(result, failure(error))
+    if (error.secondary) {
+      const secondary = failure(error.secondary).error
+      result.error.secondary = secondary.code
+      result.error.message += '。' + secondary.message
+    }
+  }
+  if (ctx?.fields) result.fields = ctx.fields
+  report(result, options, io)
   return result.exitCode
 }
