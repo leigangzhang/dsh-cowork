@@ -1,6 +1,6 @@
 # Guard tests index
 
-Guards reject invalid fixtures and accept the live tree. Register each guard; `index-coverage` checks each is registered; run with `node --test`.
+Guards reject invalid fixtures and accept the live tree. Register each guard for `index-coverage`. Run with `node --test`.
 
 | Guard | What it proves |
 |---|---|
@@ -55,16 +55,17 @@ Guards reject invalid fixtures and accept the live tree. Register each guard; `i
 | [lane-result.test.mjs](lane-result.test.mjs) | Run ids come from gate run or fresh safe id; results land under lanes. |
 | [live-assertions.test.mjs](live-assertions.test.mjs) | Live route and capability assertions follow declared rules. |
 | [live-budget.test.mjs](live-budget.test.mjs) | Live budget proxy counts requests/tokens, stops on limits, names balance failures. |
-| [live-preflight.test.mjs](live-preflight.test.mjs) | Live lane fails without provider key or declared model identity. |
-| [live-workflow.test.mjs](live-workflow.test.mjs) | Live workflow runs only on trusted events, requires secrets. |
+| [live-preflight.test.mjs](live-preflight.test.mjs) | Live requires provider key and declared model identity. |
+| [live-workflow.test.mjs](live-workflow.test.mjs) | Live workflow requires trusted events and secrets. |
 | [m12-migration-drill.test.mjs](m12-migration-drill.test.mjs) | v1-to-v2 migration drill prints and writes machine-readable evidence. |
 | [marker-check.test.mjs](marker-check.test.mjs) | Evidence markers must match HEAD, list valid screenshots. |
 | [mutation-baseline.test.mjs](mutation-baseline.test.mjs) | Mutation baseline publishing advances orphan branch. |
 | [mutation-cache.test.mjs](mutation-cache.test.mjs) | Mutation cache paths, keys, result format stable. |
-| [mutation-nightly-workflow.test.mjs](mutation-nightly-workflow.test.mjs) | Mutation nightly is manual/scheduled, pins its machines. |
+| [mutation-nightly-workflow.test.mjs](mutation-nightly-workflow.test.mjs) | Manual/scheduled mutation nightly pins machines. |
+| [mutation-nightly-merge-log.test.mjs](mutation-nightly-merge-log.test.mjs) | Merge log capture and truncation. |
 | [mutation-nightly-script.test.mjs](mutation-nightly-script.test.mjs) | Mutation-nightly staging, shards, merge, publish, issues. |
 | [mutation.test.mjs](mutation.test.mjs) | Mutation operators and mutant collection follow decision record. |
-| [negative-controls.test.mjs](negative-controls.test.mjs) | Negative-control shards parse and partition control set completely. |
+| [negative-controls.test.mjs](negative-controls.test.mjs) | Shards parse and partition all negative controls. |
 | [nightly-common.test.mjs](nightly-common.test.mjs) | Shared nightly helpers fail on bad inputs. |
 | [nightly-issue.test.mjs](nightly-issue.test.mjs) | Nightly issue template and lifecycle. |
 | [orchestration-lint.test.mjs](orchestration-lint.test.mjs) | Stage template and profile lint reject drifted assets. |
@@ -100,7 +101,7 @@ Guards reject invalid fixtures and accept the live tree. Register each guard; `i
 | [typecheck-policy.test.mjs](typecheck-policy.test.mjs) | Both TypeScript configs keep noUnused flags. |
 | [ui-style.test.mjs](ui-style.test.mjs) | Style-module scope and raw-color rules reject violations. |
 | [ui-system-boundary.test.mjs](ui-system-boundary.test.mjs) | UI rules stay host-neutral except product-facts reference. |
-| [verdict-marker.test.mjs](verdict-marker.test.mjs) | v2 review marker parses to reviewed identity and merge base. |
+| [verdict-marker.test.mjs](verdict-marker.test.mjs) | v2 marker yields reviewed identity and merge base. |
 | [workflow.test.mjs](workflow.test.mjs) | Workflow manifest shape, surface evidence, PR-description ownership hold. |
-| [visual-lane.mjs](visual-lane.mjs) | Visual-lane wiring helper used by its test and conventions self-test. |
+| [visual-lane.mjs](visual-lane.mjs) | Visual wiring helper for lane test and conventions self-test. |
 | [visual-lane.test.mjs](visual-lane.test.mjs) | Visual lane wiring and tolerance pinned. |

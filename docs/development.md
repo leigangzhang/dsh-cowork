@@ -75,6 +75,10 @@ sourcemap 只留在本地，不提交。
 
 ## 检查命令
 
+1. 写代码时用 `npm run dev:preflight -- --complexity` 检查改动。快速诊断只使用相关测试的覆盖率。
+2. 提交前用 [find-simplifications](../.agents/skills/find-simplifications/SKILL.md) 检查是否能复用现有实现或简化分支。
+3. 推送前运行 `npm run dev:preflight`，确认静态检查、单元覆盖率和代码健康检查通过。默认按当前分支选择目标，可用 `--base <ref>` 指定。预检检查本地工作树，heavy 由 CI 运行。
+
 ```sh
 npm run check:repo-rules              # 可执行约定、文档发布清单、E2E 证据
 npm run check:rules-self-test    # 证明检查本身能失败

@@ -52,7 +52,7 @@ Class: simplification
 
 ## Testing
 
-- [A1] M2/M3/S0 驱动与对应测试已删除；`src/probe-engine.ts`、`src/probe-store.ts` 在该轮结束时仍保留（M0 probe），后由 `7cd91abf` 删除；dev 面保留 M0 health/run/status、M12 run/status 共 5 条路由、2 条事件流、1 个工具（`cowork_probe`）和 1 个 preset（`cowork-probe`） — `source`：[index.ts](../../../../src/app/apply.ts)、[dev-gate.test.mjs](../../../../tests/guards/dev-gate.test.mjs)
+- [A1] M2/M3/S0 驱动与对应测试已删除；`src/probe-engine.ts`、`src/probe-store.ts` 在该轮结束时仍保留（M0 probe），后由 `7cd91abf` 删除；dev 面保留 M0 health/run/status、M12 run/status 共 5 条路由、2 条事件流、1 个工具（`cowork_probe`）和 1 个 preset（`cowork-probe`） — `source`：[index.ts@14e8b0c](https://github.com/leigangzhang/dsh-cowork/blob/14e8b0c30f0df79f6f65c0bc301bb3ce5f672b3a/src/index.ts)、[dev-gate.test.mjs@14e8b0c](https://github.com/leigangzhang/dsh-cowork/blob/14e8b0c30f0df79f6f65c0bc301bb3ce5f672b3a/tests/dev-gate.test.mjs)
 - [A2] `noUnusedLocals`/`noUnusedParameters` 在 host 开启且 17 处未用符号清零；`recordActivity`/`errorActivity`/`checkoutDeps`/`TOPIC_STATUS_VALUES`/`review/override-reason-required` 无生产引用 — `source`：[tsconfig.json](../../../../tsconfig.json)、[tool-runtime.ts](../../../../src/platform/tool-runtime.ts)、[tool-model.ts](../../../../src/platform/tool-model.ts)
 - [A3] 940 个测试通过；coverage 66.42/83.11/83.19（floor 65/82/80）；typecheck/build 通过 — `tests`、`packaging`
 - [A4] 无 `.dsh-cowork` 的干净 worktree 上 `npm run check` 通过；`host-smoke` 5/5 通过 — `workflow`、`packaging`

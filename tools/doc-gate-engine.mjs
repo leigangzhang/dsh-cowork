@@ -17,6 +17,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { isIP } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, normalize, relative, resolve, sep } from 'node:path'
 import { gitListedFiles } from '../scripts/lib/file-walk.mjs'
@@ -223,11 +224,136 @@ function compileForbiddenRegexes(check) {
   return check.regex.map((pattern) => compileForbiddenRegex(check, pattern))
 }
 
-function forbiddenLineErrors(rel, text, compiled) {
+const HTTP_URL = /https?:\/\/[^\s<>()[\]"'`]+/giu
+
+/** This repository's public hosts and names; any URL naming them stays checked. */
+const REPOSITORY_OWNER = 'leigangzhang'
+const REPOSITORY_NAME = 'dsh-cowork'
+const REPOSITORY_HOSTS = Object.freeze(['github.com', 'githubusercontent.com', 'github.dev', 'github.io'])
+const REPOSITORY_WORDS = /leigangzhang|dsh-cowork|(?<![\w-])(?:github\.com|githubusercontent\.com|github\.dev|github\.io)(?![\w-])/iu
+const URL_GLUE = /[,;，；\\]/u
+const PLAN_PATHS = /^(?:v\d+(?:\.\d+)*|plan(?:\.md)?|handoff(?:\.md)?|readme\.md|contract\.md)$/iu
+const PLAN_TAIL_START = /^[a-z0-9_-]/iu
+
+/** Whether the check explicitly opts into the narrow external-URL exemption. */
+function allowsExternalUrls(check) {
+  if (check.allowExternalUrls === undefined) return false
+  if (typeof check.allowExternalUrls !== 'boolean') {
+    throw new Error(`check ${check.id}: allowExternalUrls must be a boolean`)
+  }
+  return check.allowExternalUrls
+}
+
+/** Lowercase hostname without trailing-root dots. */
+function normalizedHostname(hostname) {
+  return hostname.toLowerCase().replace(/\.+$/u, '')
+}
+
+/** GitHub-hosted URL forms can point back into this repository, so they stay checked. */
+function isRepositoryHost(hostname) {
+  const host = normalizedHostname(hostname)
+  return REPOSITORY_HOSTS.some((domain) => host === domain || host.endsWith(`.${domain}`))
+}
+
+/** Whether a hostname is an IP, local name, or otherwise not a public DNS name. */
+function isNetworkOrLocalHost(hostname) {
+  return isIP(hostname) !== 0 || hostname.includes(':') || hostname.includes('%')
+    || hostname === 'localhost' || hostname.endsWith('.localhost') || !hostname.includes('.')
+}
+
+/** One ASCII hostname label without empty, punycode, or malformed forms. */
+function isValidHostLabel(label) {
+  if (label === '' || /^xn--/iu.test(label)) return false
+  return /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/iu.test(label)
+}
+
+/** Only a plain public DNS hostname qualifies; IPs and local names never do. */
+function isOrdinaryPublicHost(hostname) {
+  if (hostname !== normalizedHostname(hostname) || isNetworkOrLocalHost(hostname)) return false
+  const labels = hostname.split('.')
+  return labels.every(isValidHostLabel) && !/^\d+$/u.test(labels.at(-1))
+}
+
+/** Raw authority between the scheme and the first path/query/hash delimiter. */
+function authorityOf(candidate) {
+  const match = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/iu.exec(candidate)
+  return match === null ? '' : match[1]
+}
+
+/** Whether a path tail after `docs/plan/` looks like this repository's frozen plan layout. */
+function isRepositoryPlanTail(tail) {
+  if (!PLAN_TAIL_START.test(tail)) return true
+  const path = tail.split(/[?#\s,;，；]/u)[0]
+  return path.split('/').some((segment) => PLAN_PATHS.test(segment.replace(/\.+$/u, '')))
+}
+
+/** Whether any decoded `docs/plan/` segment ends in this repository's plan layout. */
+function hasRepositoryPlanShape(decoded) {
+  const marker = /docs\/plan\//gu
+  let match
+  while ((match = marker.exec(decoded)) !== null) {
+    if (isRepositoryPlanTail(decoded.slice(match.index + match[0].length))) return true
+  }
+  return false
+}
+
+/** Raw authority is a bare host, with no credentials, brackets, port, or escapes. */
+function isPlainAuthority(authority) {
+  return authority !== '' && !/[@:[\]%]/u.test(authority)
+}
+
+/** Whether decoded text nests another URL or scheme-relative path. */
+function hasNestedUrl(decoded) {
+  const afterScheme = decoded.replace(/^https?:\/\//u, '')
+  return afterScheme.includes('://') || afterScheme.includes('//')
+}
+
+/** Parse one plain http(s) URL, rejecting ambiguous or credentialed forms. */
+function parseExternalUrl(candidate) {
+  if (URL_GLUE.test(candidate) || !isPlainAuthority(authorityOf(candidate))) return null
+  let url
+  try {
+    url = new URL(candidate)
+  } catch {
+    return null
+  }
+  if (!/^https?:$/u.test(url.protocol)) return null
+  if (url.username !== '' || url.password !== '' || url.port !== '') return null
+  return url
+}
+
+/** Whether decoded text still names this repository or another URL. */
+function hasRepositoryReference(decoded) {
+  return REPOSITORY_WORDS.test(decoded) || hasNestedUrl(decoded) || hasRepositoryPlanShape(decoded)
+}
+
+/** Decoded text of a complete, unambiguous external http(s) URL, or null. */
+function allowedExternalUrl(candidate) {
+  const url = parseExternalUrl(candidate)
+  if (url === null) return null
+  const host = url.hostname.toLowerCase()
+  if (!isOrdinaryPublicHost(host) || isRepositoryHost(host)) return null
+  const decoded = decodeFragment(candidate).toLowerCase()
+  if (hasRepositoryReference(decoded)) return null
+  return decoded
+}
+
+/** A complete, unambiguous external http(s) URL is not a repository plan reference. */
+function isAllowedExternalUrl(candidate) {
+  return allowedExternalUrl(candidate) !== null
+}
+
+/** Remove allowed external URLs so neither literal text nor decoded fragments inside them match. */
+function withoutAllowedExternalUrls(line) {
+  return line.replace(HTTP_URL, (candidate) => (isAllowedExternalUrl(candidate) ? ' ' : candidate))
+}
+
+function forbiddenLineErrors(rel, text, compiled, allowExternalUrls) {
   const violations = []
   text.split('\n').forEach((line, index) => {
+    const checked = allowExternalUrls ? withoutAllowedExternalUrls(line) : line
     for (const [pattern, regex] of compiled) {
-      if (regex.test(line)) violations.push(`${rel}:${index + 1}: matches forbidden pattern '${pattern}'`)
+      if (regex.test(checked)) violations.push(`${rel}:${index + 1}: matches forbidden pattern '${pattern}'`)
     }
   })
   return violations
@@ -330,12 +456,13 @@ function forbiddenLinkErrors(rel, text, prefixes, seen) {
   return violations
 }
 
-function forbiddenFragmentErrors(rel, text, prefixes, seen) {
+function forbiddenFragmentErrors(rel, text, prefixes, seen, allowExternalUrls) {
   if (prefixes.length === 0) return []
   const segmentMatchers = forbiddenSegmentMatchers(prefixes)
   const violations = []
   for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
-    for (const fragment of pathFragments(line)) {
+    const checked = allowExternalUrls ? withoutAllowedExternalUrls(line) : line
+    for (const fragment of pathFragments(checked)) {
       const match = forbiddenPrefixFor(fragment, rel, prefixes, segmentMatchers)
       if (match === undefined) continue
       const key = `${match.prefix}\0${match.path}`
@@ -350,12 +477,13 @@ function forbiddenFragmentErrors(rel, text, prefixes, seen) {
 export function checkForbiddenRegex(rootDir, check) {
   const compiled = compileForbiddenRegexes(check)
   const prefixes = linkPathPrefixes(check)
+  const allowExternalUrls = allowsExternalUrls(check)
   const violations = []
   for (const [rel, text] of iterFiles(rootDir, check.patterns, check.exclude)) {
     const seen = new Set()
-    violations.push(...forbiddenLineErrors(rel, text, compiled))
+    violations.push(...forbiddenLineErrors(rel, text, compiled, allowExternalUrls))
     violations.push(...forbiddenLinkErrors(rel, text, prefixes, seen))
-    violations.push(...forbiddenFragmentErrors(rel, text, prefixes, seen))
+    violations.push(...forbiddenFragmentErrors(rel, text, prefixes, seen, allowExternalUrls))
   }
   return violations
 }
@@ -854,6 +982,7 @@ function linkPrefixProbeFailures() {
     patterns: ['*.md'],
     regex: ['docs/plan/'],
     linkPathPrefixes: ['docs/plan/'],
+    allowExternalUrls: true,
   }
   const targets = [
     'docs/plan/README.md',
@@ -897,15 +1026,21 @@ function linkPrefixProbeFailures() {
   const missed = expected.filter((name) => !caught.has(name))
   const clean = withFixtures(
     {
-      'AGENTS.md': '# A\n\n[data-conversation-scroll]:has(.cwi-viewer) > [data-composer-seat] { display: none }\n\nSee [the guide](docs/planning/README.md), docs/checks.md, and a docs / plan b.\n',
+      'AGENTS.md': '# A\n\n[data-conversation-scroll]:has(.cwi-viewer) > [data-composer-seat] { display: none }\n\nSee [the guide](docs/planning/README.md), docs/checks.md, and a docs / plan b.\n\nSee https://manual.example/docs/%70lan/overview and https://docs.example/docs/plan/overview.\n',
     },
     (dir) => checkForbiddenRegex(dir, check),
   )
-  if (missed.length === 0 && clean.length === 0) {
-    console.log('PASS forbidden-regex-link-prefix: split, decoded path fragments rejected in every container; unrelated paths accepted')
+  const strict = { ...check }
+  delete strict.allowExternalUrls
+  const strictLeak = withFixtures(
+    { 'AGENTS.md': '# A\n\nSee https://manual.example/docs/plan/overview.\n' },
+    (dir) => checkForbiddenRegex(dir, strict),
+  )
+  if (missed.length === 0 && clean.length === 0 && strictLeak.length > 0) {
+    console.log('PASS forbidden-regex-link-prefix: split, decoded path fragments rejected in every container; unrelated paths and declared-only external URLs accepted')
     return 0
   }
-  console.error(`FAIL forbidden-regex-link-prefix: missed ${missed.join(', ')} or rejected clean document`)
+  console.error(`FAIL forbidden-regex-link-prefix: missed ${missed.join(', ')} or rejected clean document or exempted without declaration`)
   return 1
 }
 

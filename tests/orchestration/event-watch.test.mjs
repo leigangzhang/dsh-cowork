@@ -690,7 +690,10 @@ test('discovery follows the GUI port to the inspector pid and matches the projec
     targets: async (ports) => {
       targetsCalls.push(ports)
       if (ports.includes('3080')) throw new Error('no inspector target answered on 3080')
-      return [{ port: 9230, id: 't1', title: 'node', type: 'node', ws: 'ws://host-9230' }]
+      return [
+        { port: '9230', targets: [] },
+        { port: 9230, id: 't1', title: 'node', type: 'node', ws: 'ws://host-9230' },
+      ]
     },
     where: async (url) => {
       assert.equal(url, 'ws://host-9230')

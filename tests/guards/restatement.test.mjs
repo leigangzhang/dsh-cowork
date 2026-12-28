@@ -109,9 +109,15 @@ test('the four orchestration rules match concept combinations across wordings, n
     ['host-budget', '每个宿主机上限是两个重执行会话。\n'],
     ['host-budget', '单台机器最多同时跑 2 个重负载会话。\n'],
     ['host-budget', 'A host runs no more than two heavy sessions\n'],
+    ['host-budget', 'Per host, at most two resource-intensive sessions.\n'],
     ['baseline-sync', '主分支前进后，已审文件没变就沿用旧结论\n'],
+    ['baseline-sync', '目标分支有新提交时，已审文件没变就沿用原结论。\n'],
+    ['baseline-sync', 'Plan 前进到新提交后，已审文件没变就沿用原结论。\n'],
+    ['baseline-sync', 'The plan changed and was reviewed; reuse the existing verdict.\n'],
+    ['baseline-sync', 'The plan changed to a new commit; keep the existing review conclusion for reviewed files.\n'],
     ['context-caps', '到 45 万交接，50 万停止\n'],
     ['context-caps', '会话用到 300k 就交接，400k 必须停\n'],
+    ['context-caps', 'Context limits: 10 entries; cap at 30/40 万轮换。\n'],
     ['super-mode', 'With danger-full-access the sandbox is gone and approvals are never asked\n'],
   ]
   for (const [rule, text] of cases) {
@@ -134,14 +140,43 @@ test('the four orchestration rules match concept combinations across wordings, n
     'The PR diff changed after main moved, so rerun the unit tests.\n',
     'The default batch sizes are 300,000 and 400,000 rows for CSV imports.\n',
     'The test matrix includes danger-full-access. Do not disable the CI sandbox for these tests.\n',
+    'Never disable the CI sandbox when testing danger-full-access.\n',
     'Super mode does not disable the sandbox.\n',
     '超级权限不要关闭沙箱。\n',
+    'The plan changed after the meeting; update the diagram.\n',
   ]
   for (const text of unrelated) {
     assert.deepEqual(restatementProblems([{ path: 'docs/other.md', text }]), [], text.trim())
   }
 })
 
+
+test('unrelated-unit filtering removes only its own tokens from a context-cap sentence', () => {
+  assert.match(
+    problemsIn('docs/other.md', 'Context limits: 10 entries; cap at 30/40 万轮换。\n'),
+    /restates context-caps/u,
+    'a leading 10 entries must not suppress a real 30/40 万 cap pair later in the same sentence',
+  )
+  assert.match(
+    problemsIn('docs/other.md', 'The context keeps 10 entries and stops at 300k/400k tokens.\n'),
+    /restates context-caps/u,
+  )
+  assert.match(
+    problemsIn('docs/other.md', 'Context limit stops at 300,000 tokens and 400,000 tokens; the export keeps 10 entries.\n'),
+    /restates context-caps/u,
+    'a later 10 entries must not suppress the earlier real token cap pair',
+  )
+  assert.deepEqual(
+    restatementProblems([{ path: 'docs/other.md', text: 'Import 300,000 rows by default and stop at 400,000 rows.\n' }]),
+    [],
+    'row counts that are the cap pair remain unrelated',
+  )
+  assert.deepEqual(
+    restatementProblems([{ path: 'docs/other.md', text: 'The context default is 300,000 rows and stops at 400,000 rows.\n' }]),
+    [],
+    'context-bearing row counts remain unrelated to real token caps',
+  )
+})
 
 test('the legacy rules still scan every extension under the original asset path', () => {
   const asset = '.agents/skills/dispatcher-sessions/assets/review-fixture.txt'
