@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import {
   existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
   rmSync, symlinkSync, writeFileSync,
@@ -460,6 +461,41 @@ test('expired leases are reclaimed and stale holders are refused', () => {
     assert.equal(own.lease.paths[0].path, 'z')
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+test('SIGKILL after acquire leaves a lease that is reclaimed once at expiry', async (t) => {
+  const root = makeRepo(t)
+  const input = leaseInput(root, { ttlMinutes: 5 })
+  const holder = spawn(process.execPath, ['--input-type=module', '-e', `
+    import { acquireLease } from ${JSON.stringify(LEASE_MODULE)}
+    const input = JSON.parse(process.argv[1])
+    acquireLease({ ...input, clock: () => new Date(${JSON.stringify(T0)}) })
+    process.stdin.resume()
+    process.stdout.write('HELD')
+  `, JSON.stringify(input)], { env: GIT_ENV, stdio: ['pipe', 'pipe', 'inherit'] })
+  const exited = once(holder, 'close')
+  try {
+    const [ready] = await once(holder.stdout, 'data', { signal: AbortSignal.timeout(10_000) })
+    assert.equal(ready.toString(), 'HELD')
+  } finally {
+    holder.kill('SIGKILL')
+    assert.deepEqual(await exited, [null, 'SIGKILL'])
+  }
+
+  const next = { ...input, taskKey: 'T2', session: 'S2' }
+  assertCode(() => acquireLease(next), 'lease_conflict')
+  const clock = clk(T1)
+  const result = acquireLease({ ...next, clock })
+  assert.equal(result.acquired, true)
+  assert.equal(result.reclaimed.length, 1)
+  assertCode(() => renewLease({ ...input, clock, generation: 1 }), 'lease_not_held')
+  const db = openReadStore(input.dbPath)
+  try {
+    assert.deepEqual(readEvents(db).map(({ kind, lease_id }) => [kind, lease_id]), [
+      ['acquired', 'RT:T1'], ['reclaimed', 'RT:T1'], ['acquired', 'RT:T2'],
+    ])
+  } finally {
+    closeStore(db)
   }
 })
 test('concurrent renew and acquire at expiry leave one active holder and reclaim once', async (t) => {

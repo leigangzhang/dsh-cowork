@@ -3,9 +3,9 @@
 # checkout, stages it on macbook over the LAN, syncs the two caches, snapshots
 # the pre-run cache index, builds the shard plan, and delivers it. `shards` runs
 # one cold slice per matrix job on whichever `mutation` runner is free; each
-# slice copies the staged worktree, takes the machine-wide heavy lock through
-# `npm run test:mutation`, writes verdicts to the local cache, and drops its
-# ledger for `collect`. `collect` (mac-mini, always) syncs both caches, merges
+# slice copies the staged worktree, runs its shard directly through
+# `npm run test:mutation` (no heavy lock), writes verdicts to the local cache,
+# and drops its ledger for `collect`. `collect` (mac-mini, always) syncs both caches, merges
 # the shard ledgers, checks the merged ledger against the pre-run cache index,
 # pushes the cache to orphan branch `baseline/mutation`, and opens or closes one
 # `mutation-nightly` issue. `merge` enforces the per-file floors.
@@ -64,10 +64,10 @@ jobs:
   # writer for baseline/mutation.
   plan:
     name: Plan the mutation shards
-    # mac-mini carries both the `heavy` and `mutation` labels; `mutation` alone
-    # would also match macbook. The plan and collect jobs own the cache hub, the
-    # peer staging, and the orphan-branch push, so they stay on mac-mini.
-    runs-on: [self-hosted, mutation, heavy]
+    # mac-mini carries the `mutation-hub` label; `mutation` alone would also
+    # match macbook. The plan and collect jobs own the cache hub, the peer
+    # staging, and the orphan-branch push, so they stay on mac-mini.
+    runs-on: [self-hosted, mutation, mutation-hub]
     timeout-minutes: 40
     env:
       GIT_AUTHOR_NAME: github-actions[bot]
@@ -157,8 +157,8 @@ jobs:
         id: node
         run: node scripts/ci/mutation-nightly.mjs verify-node
 
-      # The persistent npm cache is shared across nights; clear it above 2 GiB
-      # so a disk-constrained runner does not fail mid-install.
+      # Mutation keeps its own persistent npm cache, separate from heavy's so a
+      # cache clean cannot race a heavy install; clear it above 2 GiB.
       - name: Prepare npm cache
         id: npm_cache
         run: node scripts/ci/mutation-nightly.mjs configure-npm-cache
@@ -198,7 +198,7 @@ jobs:
       # already has it; macbook receives it over the same SSH channel the cache
       # sync uses. The step verifies the remote copy hash so a silently
       # truncated transfer cannot look like a delivered plan; a peer that is
-      # offline here makes the summary schedule every shard on mac-mini.
+      # offline here makes the summary schedule every shard on the mutation-hub runner.
       - name: Prepare peer plan
         id: deliver
         continue-on-error: true
@@ -206,7 +206,7 @@ jobs:
 
       # Always writes the plan's unified summary and exports the shard
       # placement; a tolerated peer failure degrades the summary and schedules
-      # every shard on mac-mini.
+      # every shard on the mutation-hub runner.
       - name: Prepare job summary
         id: summarize
         if: always()
@@ -229,17 +229,17 @@ jobs:
           [ -n "$fails" ] || fails='- bootstrap (the run scripts were not staged)'
           document="$(printf '## Plan the mutation shards\n\n❌ failed — the nightly helper script was not staged in the workspace\n\n- run: %s\n\nFailed step(s):\n%s\n' "${RUN_URL:-unknown}" "$fails")"
           [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf '%s\n' "$document" >> "$GITHUB_STEP_SUMMARY"
-          [ -z "${GITHUB_OUTPUT:-}" ] || printf '%s\n' 'shards_runs_on=["self-hosted","mutation","heavy"]' >> "$GITHUB_OUTPUT"
+          [ -z "${GITHUB_OUTPUT:-}" ] || printf '%s\n' 'shards_runs_on=["self-hosted","mutation","mutation-hub"]' >> "$GITHUB_OUTPUT"
 
   # Runs one cold matrix slice per job on whichever mutation runner is free;
   # placement follows plan's peer probe, so an offline macbook leaves every
-  # shard on mac-mini (the only runner carrying the `heavy` label).
+  # shard on the mutation-hub runner (mac-mini).
   shards:
     name: Run mutation shard ${{ matrix.shard }} of 6
     needs: plan
     # Both mutation machines share the stage and plan only after the plan job
     # proves peer staging and plan delivery; otherwise every shard stays on
-    # mac-mini (the only runner with the `heavy` label).
+    # the mutation-hub runner (mac-mini).
     runs-on: ${{ fromJSON(needs.plan.outputs.shards_runs_on) }}
     timeout-minutes: 240
     strategy:
@@ -308,8 +308,8 @@ jobs:
         id: node
         run: node scripts/ci/mutation-nightly.mjs verify-node
 
-      # The persistent npm cache is shared across nights; clear it above 2 GiB
-      # so a disk-constrained runner does not fail mid-install.
+      # Mutation keeps its own persistent npm cache, separate from heavy's so a
+      # cache clean cannot race a heavy install; clear it above 2 GiB.
       - name: Prepare npm cache
         id: npm_cache
         run: node scripts/ci/mutation-nightly.mjs configure-npm-cache
@@ -318,11 +318,11 @@ jobs:
         id: install
         run: npm ci --prefer-offline --no-audit --no-fund
 
-      # `npm run test:mutation` holds the machine-wide heavy lock, reads the
-      # selection cache, ignores the result cache (`--no-cache-read`), and
-      # writes a `complete: false` ledger with exit code 3 when the deadline
-      # hits. Exit 0 and 3 both count as the shard doing its job; collect decides
-      # from the ledger whether it can merge.
+      # The shard invokes `npm run test:mutation` directly, not through gates,
+      # so it takes no heavy lock. It reads the selection cache, ignores the
+      # result cache (`--no-cache-read`), and writes a `complete: false` ledger
+      # with exit code 3 when the deadline hits. Exit 0 and 3 both count as the
+      # shard doing its job; collect decides from the ledger whether it can merge.
       # Baseline tests create temporary repositories with an explicit
       # `git init -q -b main`; they must not depend on the runner's global git
       # config. The runner user's personal hooks or signing config must not
@@ -380,7 +380,7 @@ jobs:
     # A dead shard must still produce the issue and the cache sync, so collect
     # always runs and reports before it fails the run.
     if: always()
-    runs-on: [self-hosted, mutation, heavy]
+    runs-on: [self-hosted, mutation, mutation-hub]
     timeout-minutes: 60
     permissions:
       contents: write
@@ -449,8 +449,8 @@ jobs:
         id: node
         run: node scripts/ci/mutation-nightly.mjs verify-node
 
-      # The persistent npm cache is shared across nights; clear it above 2 GiB
-      # so a disk-constrained runner does not fail mid-install.
+      # Mutation keeps its own persistent npm cache, separate from heavy's so a
+      # cache clean cannot race a heavy install; clear it above 2 GiB.
       - name: Prepare npm cache
         id: npm_cache
         run: node scripts/ci/mutation-nightly.mjs configure-npm-cache

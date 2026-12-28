@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import {
   chmodSync,
   existsSync,
@@ -355,8 +356,84 @@ test('write transactions recheck versions and roll back every write', (t) => {
   )
 })
 
+test('two first writers see one v1 schema across a concurrent commit', { timeout: 20000 }, async (t) => {
+  const root = tmpDir(t, 'pl-store-two-writers-')
+  const storeUrl = new URL('../../tools/path-lease/store.mjs', import.meta.url).href
+  const scriptPath = join(root, 'writer.mjs')
+  writeFileSync(scriptPath, `
+import { readSync, writeSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { closeStore, openStore, readHeader } from ${JSON.stringify(storeUrl)}
+
+const [path, pause] = process.argv.slice(2)
+function barrier() {
+  writeSync(1, 'ready')
+  if (readSync(0, Buffer.alloc(1)) !== 1) throw new Error('missing release')
+}
+
+// Pause after SQLite returns the real version, before the next query can see a commit.
+if (pause === 'version') {
+  const prepare = DatabaseSync.prototype.prepare
+  DatabaseSync.prototype.prepare = function (sql) {
+    const statement = prepare.call(this, sql)
+    if (sql === 'PRAGMA user_version') {
+      DatabaseSync.prototype.prepare = prepare
+      const get = statement.get.bind(statement)
+      statement.get = () => {
+        const row = get()
+        barrier()
+        return row
+      }
+    }
+    return statement
+  }
+}
+const db = openStore(path, { beforeMigrateLock: pause === 'lock' ? barrier : undefined })
+try {
+  if (readHeader(db).userVersion !== 1) throw new Error('expected v1')
+} finally {
+  closeStore(db)
+}
+`)
+  for (const pause of ['version', 'lock']) {
+    const dbPath = join(root, `${pause}.db`)
+    const empty = new DatabaseSync(dbPath)
+    empty.exec('PRAGMA journal_mode = WAL')
+    empty.close()
+    const child = spawn(process.execPath, [scriptPath, dbPath, pause], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    const exited = once(child, 'close')
+    let stderr = ''
+    child.stderr.setEncoding('utf8')
+    child.stderr.on('data', (chunk) => { stderr += chunk })
+    let db
+    try {
+      const ready = await Promise.race([
+        once(child.stdout, 'data').then(([data]) => data.toString()),
+        exited.then(() => stderr),
+      ])
+      assert.equal(ready, 'ready')
+      db = openStore(dbPath)
+      child.stdin.end('x')
+      assert.deepEqual(await exited, [0, null], stderr)
+      assert.equal(readHeader(db).userVersion, 1)
+      const tables = db.prepare(
+        "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name",
+      ).all()
+      assert.deepEqual(tables.map(({ name }) => name), [
+        'lease_events', 'lease_paths', 'meta', 'path_leases',
+      ])
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+      await exited
+      closeStore(db)
+    }
+  }
+})
+
 test('store schema triggers reject invalid mutations', (t) => {
-  const { db } = storeDb(t, 'pl-store-triggers-')
+  const { db, dbPath } = storeDb(t, 'pl-store-triggers-')
   t.after(() => closeStore(db))
   insertLeaseRow(db, leaseRow())
   assert.throws(
@@ -423,6 +500,21 @@ test('store schema triggers reject invalid mutations', (t) => {
     () => db.prepare('DELETE FROM lease_events').run(),
     /append-only/u,
   )
+  const original = readEvents(db)
+  const replace = `INSERT OR REPLACE INTO lease_events
+    SELECT seq, at, 'released', lease_id, plan_key, task_key, holder_session,
+      generation, paths_json, reason FROM lease_events`
+  const raw = new DatabaseSync(dbPath)
+  t.after(() => raw.close())
+  raw.exec('PRAGMA recursive_triggers = OFF')
+  for (const connection of [db, raw]) {
+    assert.throws(() => connection.exec(replace), /append-only/u)
+    assert.deepEqual(readEvents(connection), original)
+  }
+  writeEvent(db, { ...event, kind: 'released', at: T1 })
+  assert.deepEqual(readEvents(db).map(({ seq, kind }) => [seq, kind]), [
+    [1, 'acquired'], [2, 'released'],
+  ])
   assert.throws(
     () => insertLeaseRow(db, leaseRow({
       leaseId: 'P2:T1',

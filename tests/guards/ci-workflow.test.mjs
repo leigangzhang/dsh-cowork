@@ -408,7 +408,7 @@ test('artifacts use the job-content names and the heavy job downloads the same-r
     assert.match(download, /uses: actions\/download-artifact@[0-9a-f]{40}/)
     assert.match(download, /^          name: test-unit$/m)
     const uploadHeavy = stepBlock(heavy, 'Upload heavy-result')
-    assert.match(uploadHeavy, /^        if: always\(\)$/m)
+    assert.match(uploadHeavy, /^        if: always\(\) && steps\.checkout\.outcome == 'success'$/m)
     assert.match(uploadHeavy, /^          name: heavy-result$/m)
     assert.ok(uploadHeavy.includes('heavy-result/'), 'heavy-result artifact is missing heavy-result/')
     assert.deepEqual(gateUploadPaths(uploadHeavy), ['.dsh-cowork/gates/*.json', '.dsh-cowork/gates/*/*.log'], 'heavy gate upload paths')
@@ -424,6 +424,11 @@ test('artifacts use the job-content names and the heavy job downloads the same-r
   assert.throws(
     () => assertArtifacts(workflow.replace('if-no-files-found: error', 'if-no-files-found: warn')),
     /if-no-files-found: error/u,
+  )
+  assert.throws(
+    () => assertArtifacts(workflow.replaceAll("        if: always() && steps.checkout.outcome == 'success'", '        if: always()')),
+    /AssertionError/u,
+    'a heavy artifact upload after a failed checkout must turn the guard red',
   )
   assert.throws(
     () => assertArtifacts(workflow.replace('            heavy-result/\n', '            heavy-result.json\n')),

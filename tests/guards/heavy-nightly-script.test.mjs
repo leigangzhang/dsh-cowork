@@ -17,9 +17,19 @@ test('requireRunnerVariables needs a set, executable DSH_BIN_PATH', () => {
   const dir = mkdtempSync(join(tmpdir(), 'cowork-heavy-nightly-vars-'))
   try {
     const binary = join(dir, 'dsh')
+    const githubEnv = join(dir, 'github-env')
+    writeFileSync(githubEnv, '')
     writeFileSync(binary, '#!/bin/sh\n')
     chmodSync(binary, 0o755)
-    assert.doesNotThrow(() => requireRunnerVariables({ environment: { DSH_BIN_PATH: binary } }))
+    assert.doesNotThrow(() => requireRunnerVariables({ environment: { DSH_BIN_PATH: binary, GITHUB_ENV: githubEnv } }))
+    assert.equal(
+      readFileSync(githubEnv, 'utf8'),
+      `DSH_BIN_PATH=${binary}\nDSH_BIN_LATEST=${binary}\nDSH_BIN_FLOOR=${binary}\nDSH_BIN=${binary}\n`,
+    )
+    assert.throws(
+      () => requireRunnerVariables({ environment: { DSH_BIN_PATH: binary } }),
+      /GITHUB_ENV is not set/u,
+    )
     assert.throws(
       () => requireRunnerVariables({ environment: {} }),
       /repository variable DSH_BIN_PATH is not set/,

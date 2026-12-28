@@ -45,6 +45,7 @@ import {
 } from './mutation-nightly-summary.mjs'
 import {
   MUTATION_CACHE_ROOT,
+  MUTATION_NPM_CACHE_NAME,
   MUTATION_STAGE_REPO,
   configureNpmCache,
   parseStepOutcomes,
@@ -110,6 +111,9 @@ function workspaceOf(environment) {
 
 /** The runner label list when both peer staging and plan delivery succeeded. */
 const READY_RUNS_ON = '["self-hosted","mutation"]'
+
+/** The fallback runner label list: the cache hub and plan owner. */
+const HUB_RUNS_ON = '["self-hosted","mutation","mutation-hub"]'
 
 /** The nightly run drop directory for one GitHub run. */
 function runDirOf(environment, home = homeOf(environment)) {
@@ -381,9 +385,7 @@ export function deliverPlan({ environment = process.env, home = homeOf(environme
 
 /** Which runner labels the shards job may use given peer readiness. */
 export function shardRunsOn({ peerOutcome = '', deliverOutcome = '' } = {}) {
-  return peerOutcome === 'success' && deliverOutcome === 'success'
-    ? '["self-hosted","mutation"]'
-    : '["self-hosted","mutation","heavy"]'
+  return peerOutcome === 'success' && deliverOutcome === 'success' ? READY_RUNS_ON : HUB_RUNS_ON
 }
 
 /** Build the plan summary model from the workflow environment. */
@@ -410,7 +412,7 @@ export function summarizePlan({ environment = process.env, home = homeOf(environ
   const runsOn = shardRunsOn({ peerOutcome: environment.PEER_OUTCOME, deliverOutcome: environment.DELIVER_OUTCOME })
   writeOutputs(environment, { shards_runs_on: runsOn })
   if (runsOn !== READY_RUNS_ON) {
-    console.error(`::warning::the peer is not ready for shards (worktree: ${String(environment.PEER_OUTCOME ?? '')}, plan: ${String(environment.DELIVER_OUTCOME ?? '')}); scheduling every shard on mac-mini`)
+    console.error(`::warning::the peer is not ready for shards (worktree: ${String(environment.PEER_OUTCOME ?? '')}, plan: ${String(environment.DELIVER_OUTCOME ?? '')}); scheduling every shard on the mutation-hub runner`)
   }
   writeJobSummary(renderMutationPlanSummary(planSummaryModel(environment, runsOn, runDir)), { environment })
 }
@@ -1115,7 +1117,8 @@ const COMMAND_HANDLERS = Object.freeze({
   'stage-peer': ({ environment }) => { stagePeer({ environment }) },
   'copy-worktree': ({ argv, environment }) => { copyWorktree({ environment, role: optionValue(argv, '--role', 'shards') }) },
   'verify-node': ({ environment }) => { verifyNodeVersion({ cwd: workspaceOf(environment) }) },
-  'configure-npm-cache': ({ environment }) => { configureNpmCache({ cwd: workspaceOf(environment), env: environment }) },
+  'configure-npm-cache': ({ environment }) =>
+    configureNpmCache({ cwd: workspaceOf(environment), env: environment, cacheName: MUTATION_NPM_CACHE_NAME }),
   'resolve-deadline': ({ environment }) => { resolveDeadlineCommand({ environment }) },
   'build-plan': ({ environment, home }) => { buildPlan({ environment, home, runDir: resolveExistingRunDir(environment, home) }) },
   'deliver-plan': ({ environment, home }) => { deliverPlan({ environment, home, runDir: resolveExistingRunDir(environment, home) }) },
