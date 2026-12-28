@@ -20,8 +20,9 @@ function setup(t, linked = false) {
   mkdirSync(checkout)
   if (linked) {
     const git = (args) => execFileSync('git', args, { cwd: checkout, timeout: 10_000, stdio: 'pipe' })
-    git(['init', '-q'])
-    git(['worktree', 'add', '--orphan', '-b', 'render-test', root])
+    git(['init', '-q', '-b', 'main'])
+    git(['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-m', 'fixture'])
+    git(['worktree', 'add', '--detach', root])
   }
   const file = join(root, '.plan', 'PT.lock.json')
   const dbPath = join(checkout, '.dsh-cowork', 'plan', 'PT.db')

@@ -63,6 +63,10 @@ test('同层按快照顺序，根节点右移只改变显示列，跨层边保�
     assert.equal(box['data-box'], nodes[i]['data-task'])
     if (i > 0) assert.ok(Number(box.y) > Number(boxes[i - 1].y) + Number(boxes[i - 1].height))
   }
+  assertEdgeGeometry(html, boxes)
+})
+
+function assertEdgeGeometry(html, boxes) {
   for (const edge of attributes(html, 'path', 'from')) {
     const source = boxes.find((b) => b['data-box'] === edge['data-from'])
     const target = boxes.find((b) => b['data-box'] === edge['data-to'])
@@ -73,18 +77,20 @@ test('同层按快照顺序，根节点右移只改变显示列，跨层边保�
     assert.ok(startY > Number(source.y) && startY < Number(source.y) + Number(source.height))
     assert.ok(endY > Number(target.y) && endY < Number(target.y) + Number(target.height))
     assert.ok(exit < entry)
-    for (const box of boxes) {
-      const left = Number(box.x)
-      const right = left + Number(box.width)
-      const top = Number(box.y)
-      const bottom = top + Number(box.height)
-      assert.ok(exit < left || exit > right)
-      assert.ok(entry < left || entry > right)
-      assert.ok(bridge < top || bridge > bottom)
-    }
+    for (const box of boxes) assertClearRoute(box, exit, entry, bridge)
     assert.equal(edge['marker-end'], 'url(#arrow)')
   }
-})
+}
+
+function assertClearRoute(box, exit, entry, bridge) {
+  const left = Number(box.x)
+  const right = left + Number(box.width)
+  const top = Number(box.y)
+  const bottom = top + Number(box.height)
+  assert.ok(exit < left || exit > right)
+  assert.ok(entry < left || entry > right)
+  assert.ok(bridge < top || bridge > bottom)
+}
 
 test('第 3 层后继不触发右移，重复依赖各有独立连线', () => {
   const input = snapshot([['A'], ['B', ['A', 'A']], ['C', ['B']], ['D'], ['E', ['C', 'D']]])
