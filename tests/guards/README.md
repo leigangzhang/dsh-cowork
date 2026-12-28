@@ -105,3 +105,4 @@
 | [workflow.test.mjs](workflow.test.mjs) | Workflow manifest shape, surface evidence, PR-description ownership hold. |
 | [visual-lane.mjs](visual-lane.mjs) | Visual wiring helper for lane test and conventions self-test. |
 | [visual-lane.test.mjs](visual-lane.test.mjs) | Visual lane wiring and tolerance pinned. |
+| [plan-render.test.mjs](plan-render.test.mjs), [plan-render-cli.test.mjs](plan-render-cli.test.mjs) | Static DAG layout, escaping, read-only SQLite and CLI output. |
