@@ -11,6 +11,7 @@ export const PLAN_COMMANDS = Object.freeze([
   'index',
   'lease',
   'gate',
+  'handoff',
   'merge',
   'reopen',
   'dispatch',
