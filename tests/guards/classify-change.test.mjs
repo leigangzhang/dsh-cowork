@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 import { classifyPaths, decideHeavy, explainHeavy, formatScopeReport, isCoreOnlyPath, isDocsOnlyPath, runClassifier } from '../../scripts/ci/classify-change.mjs'
+import { requireJobs } from '../../scripts/ci/require-jobs.mjs'
 
 test('docs-only classification is limited to docs and README', () => {
   for (const path of ['docs/github-workflow.md', 'docs/plan/v0.2/design/flow.md', 'README.md']) {
@@ -99,11 +100,12 @@ test('scope decides heavy and heavy_run from the event, branch, repository, labe
   assert.deepEqual(decide({ eventName: 'push', heavyLabel: 'true' }), { heavy: 'skip', heavyRun: false })
 })
 
-test('task and plan heads keep every automatic heavy counterexample blocked', () => {
+test('task and plan heads targeting main keep every automatic heavy counterexample blocked', () => {
   const base = {
     eventName: 'pull_request',
     docsOnly: false,
     coreOnly: false,
+    baseRef: 'main',
     headRef: 'task/feature',
     sameRepo: 'true',
     heavyAuto: '',
@@ -121,6 +123,55 @@ test('task and plan heads keep every automatic heavy counterexample blocked', ()
   }
   for (const headRef of ['tasks/x', 'planning/x', 'feature/task/x', 'feature/plan/x']) {
     assert.deepEqual(decide({ headRef }), { heavy: 'required', heavyRun: false })
+  }
+})
+
+test('the target branch decides whether pr-gate may accept a skipped heavy job', () => {
+  const plan = {
+    eventName: 'pull_request',
+    sameRepo: 'true',
+    baseRef: 'plan/RT-runtime',
+    headRef: 'task/RT-8-plan-heavy',
+  }
+  const skip = { heavy: 'skip', heavyRun: false }
+  const run = { heavy: 'required', heavyRun: true }
+  const blocked = { heavy: 'required', heavyRun: false }
+  const cases = [
+    [{}, skip],
+    [{ headRef: 'sync/RT-date' }, skip],
+    [{ headRef: 'agent/feature', heavyAuto: 'false' }, skip],
+    [{ headRef: 'plan/other' }, skip],
+    [{ heavyLabel: 'true' }, run],
+    [{ headRef: 'sync/RT-date', heavyLabel: 'true', heavyAuto: 'false' }, run],
+    [{ baseRef: 'main', headRef: 'plan/RT-runtime' }, run],
+    [{ baseRef: 'main', headRef: 'agent/feature' }, run],
+    [{ baseRef: 'main', heavyAuto: 'false' }, blocked],
+    [{ baseRef: 'main', headRef: 'sync/RT-date' }, blocked],
+    [{ baseRef: undefined }, run],
+    [{ baseRef: 'planning/feature' }, run],
+    [{ baseRef: 'feature/plan/x' }, run],
+    [{ sameRepo: undefined }, blocked],
+    [{ sameRepo: 'false' }, blocked],
+    [{ sameRepo: 'false', heavyLabel: 'true' }, blocked],
+    [{ coreOnly: true, heavyLabel: 'true' }, run],
+    [{ coreOnly: true, sameRepo: 'false' }, skip],
+    [{ docsOnly: true, heavyLabel: 'true' }, skip],
+  ]
+  for (const [overrides, expected] of cases) {
+    const decision = decideHeavy({ ...plan, ...overrides })
+    assert.deepEqual(decision, expected, JSON.stringify(overrides))
+    const jobs = {
+      scope: 'success',
+      static: 'success',
+      unit: 'success',
+      docsOnly: overrides.docsOnly ?? false,
+      heavyRequired: decision.heavy,
+      heavy: 'skipped',
+    }
+    assert.equal(requireJobs(jobs).ok, expected.heavy === 'skip')
+    assert.equal(requireJobs({ ...jobs, heavy: 'failure' }).ok, false)
+    assert.equal(requireJobs({ ...jobs, static: 'failure' }).ok, false)
+    assert.equal(requireJobs({ ...jobs, unit: 'skipped' }).ok, overrides.docsOnly === true)
   }
 })
 
@@ -330,6 +381,7 @@ test('classifier prints a path preview and writes the full list to GITHUB_STEP_S
       GITHUB_OUTPUT: outputFile,
       GITHUB_STEP_SUMMARY: summaryFile,
       EVENT_NAME: 'pull_request',
+      BASE_REF: 'main',
       HEAD_REF: 'agent/feature',
       SAME_REPO: 'true',
       HEAVY_AUTO: 'true',
@@ -366,6 +418,21 @@ test('classifier prints a path preview and writes the full list to GITHUB_STEP_S
     const withoutSummary = spawnSync(process.execPath, args, { cwd: repo, env: envWithoutSummary, encoding: 'utf8' })
     assert.equal(withoutSummary.status, 0, withoutSummary.stderr)
     assert.equal(existsSync(summaryFile), false, 'an unset GITHUB_STEP_SUMMARY must be skipped')
+
+    const planEnv = { ...env, BASE_REF: 'plan/RT-runtime', HEAD_REF: 'sync/RT-date' }
+    await rm(outputFile)
+    const sync = spawnSync(process.execPath, args, { cwd: repo, env: planEnv, encoding: 'utf8' })
+    assert.equal(sync.status, 0, sync.stderr)
+    assert.match(sync.stdout, /^base_ref=plan\/RT-runtime$/m)
+    assert.match(sync.stdout, /^heavy=skip \(plan target without heavy label\)$/m)
+    assert.equal(await readFile(outputFile, 'utf8'), 'docs_only=false\ncore_only=false\nheavy=skip\nheavy_run=false\n')
+    assert.match(await readFile(summaryFile, 'utf8'), /^- base_ref: plan\/RT-runtime$/m)
+
+    const direct = spawnSync(process.execPath, [...args, '--base-ref', 'main'], {
+      cwd: repo, env: planEnv, encoding: 'utf8',
+    })
+    assert.equal(direct.status, 0, direct.stderr)
+    assert.match(direct.stdout, /^heavy=required \(code paths changed\)$/m)
   } finally {
     await rm(repo, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
@@ -421,6 +488,12 @@ test('classifier diffs base against the merge commit inside a depth-2 shallow cl
       heavyRun: false,
     })
     assert.equal(await readFile(outputFile, 'utf8'), 'docs_only=false\ncore_only=false\nheavy=required\nheavy_run=false\n')
+    const task = runClassifier(['--base', baseSha, '--head', featureSha], {
+      cwd: shallow,
+      env: { BASE_REF: 'plan/RT-runtime', HEAD_REF: 'task/feature', SAME_REPO: 'true' },
+    })
+    assert.equal(task.heavy, 'skip')
+    assert.equal(task.heavyRun, false)
   } finally {
     await rm(repo, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
     await rm(shallow, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })

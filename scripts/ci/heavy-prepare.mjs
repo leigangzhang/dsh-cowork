@@ -3,15 +3,17 @@
  * Prepare the heavy runner before installing dependencies.
  *
  * The job requires the runner's Node to match `.node-version`, points npm at
- * the persistent machine cache through `GITHUB_ENV`, sets the default branch
- * for temporary test repositories, and starts an empty command-results file for
- * the heavy publisher.
+ * the persistent machine cache through `GITHUB_ENV`, resolves the runner's dsh
+ * binary for the host gates, sets the default branch for temporary test
+ * repositories, and starts an empty command-results file for the heavy
+ * publisher.
  */
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { resolveDshBinary } from '../lib/runner-paths.mjs'
 
 function requiredEnv(env, name) {
   const value = env[name]
@@ -54,23 +56,27 @@ function configureGitBranch(cwd, env) {
  *
  * @param {{cwd?: string, env?: Record<string, string | undefined>,
  *   nodeVersion?: string}} [input] Injectable environment for tests.
- * @returns {{cacheDir: string, nodeVersion: string}} Prepared values.
+ * @returns {{cacheDir: string, nodeVersion: string, dsh: {value: string, variable: string, source: string}}} Prepared values.
  */
 export function prepareRunner({ cwd = process.cwd(), env = process.env, nodeVersion = process.version } = {}) {
   assertNodeVersion(nodeVersion, expectedNodeVersion(cwd))
   const { githubEnv, commandsFile } = runnerEnv(env)
+  const dsh = resolveDshBinary({ environment: env })
   const cacheDir = npmCacheDir(env)
-  appendFileSync(githubEnv, `npm_config_cache=${cacheDir}\n`)
+  appendFileSync(
+    githubEnv,
+    `npm_config_cache=${cacheDir}\nDSH_BIN_PATH=${dsh.value}\nDSH_BIN_LATEST=${dsh.value}\nDSH_BIN=${dsh.value}\n`,
+  )
   configureGitBranch(cwd, env)
   writeFileSync(commandsFile, '')
-  return { cacheDir, nodeVersion }
+  return { cacheDir, nodeVersion, dsh }
 }
 
 const invoked = process.argv[1]
 if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)) {
   try {
     const prepared = prepareRunner()
-    process.stdout.write(`prepared runner: Node ${prepared.nodeVersion}, npm cache ${prepared.cacheDir}\n`)
+    process.stdout.write(`prepared runner: Node ${prepared.nodeVersion}, npm cache ${prepared.cacheDir}, dsh ${prepared.dsh.value} (${prepared.dsh.source})\n`)
   } catch (error) {
     process.stderr.write(`heavy-prepare: ${error instanceof Error ? error.message : String(error)}\n`)
     process.exitCode = 1
