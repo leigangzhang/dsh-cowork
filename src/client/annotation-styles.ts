@@ -26,6 +26,19 @@ const MONO_FONT = "ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, mon
  * rather than as something the human typed in this turn.
  */
 const ANNOTATION_NODE_CSS = `
+/* DSH hosts with sent-text slots wrap the disclosure in their native bubble. */
+[data-chat-flow-kind="user"] :has(> [data-message-bubble] .cw-annotation-row) {
+  align-items: stretch;
+  max-width: none;
+  width: 100%;
+}
+[data-message-bubble]:has(.cw-annotation-row) {
+  display: contents;
+}
+[data-chat-flow-kind="user"]:has(.cw-annotation-row) [data-clock="start"] {
+  display: none;
+}
+
 .cw-annotation-row {
   display: flex;
   flex-direction: column;
@@ -104,6 +117,7 @@ const ANNOTATION_NODE_CSS = `
 }
 
 .cw-annotation-body {
+  display: block;
   max-height: 360px;
   margin: 0 8px 4px;
   padding: 8px 10px;
@@ -122,6 +136,7 @@ const ANNOTATION_NODE_CSS = `
 }
 
 .cw-annotation-pre {
+  display: block;
   margin: 0;
   font-family: ${MONO_FONT};
   font-size: 11.5px;
@@ -193,6 +208,7 @@ const ANNOTATION_NODE_CSS = `
   }
 
   .cw-annotation-body {
+  display: block;
     max-height: min(50vh, 360px);
   }
 }

@@ -651,16 +651,22 @@ function planPanelRoutes(context: PlanPanelApiContext): PlanRouteSpec[] {
   ]
 }
 
-/** The host-authenticated request check; absent service fails closed. */
-function hostRejection(request: IncomingMessage, context: PlanPanelApiContext): PlanApiError | null {
-  if (context.requestRejection === undefined) {
-    return new PlanApiError('request/unauthenticated', '宿主连接服务未提供认证检查')
+/**
+ * The host-authenticated request check; absent host admission fails closed.
+ * DSH 0.4 routes by default through `webServer`'s required admission and pass
+ * the admitted peer as the handler's trailing argument; older hosts expose
+ * `connection.requestRejection` instead.
+ */
+function hostRejection(request: IncomingMessage, context: PlanPanelApiContext, peer?: unknown): PlanApiError | null {
+  if (context.requestRejection !== undefined) {
+    const rejection = context.requestRejection(request)
+    if (rejection === undefined) return null
+    return rejection === 401
+      ? new PlanApiError('request/unauthenticated', '请求未认证')
+      : new PlanApiError('request/forbidden', `宿主拒绝了请求（${String(rejection)}）`)
   }
-  const rejection = context.requestRejection(request)
-  if (rejection === undefined) return null
-  return rejection === 401
-    ? new PlanApiError('request/unauthenticated', '请求未认证')
-    : new PlanApiError('request/forbidden', `宿主拒绝了请求（${String(rejection)}）`)
+  if (peer !== undefined && peer !== null) return null
+  return new PlanApiError('request/unauthenticated', '宿主连接服务未提供认证检查')
 }
 
 /** Dispatch one request through the same-origin fence, host auth and route table. */
@@ -669,10 +675,11 @@ async function dispatch(
   response: ServerResponse,
   context: PlanPanelApiContext,
   routes: readonly PlanRouteSpec[],
+  peer?: unknown,
 ): Promise<void> {
   try {
     assertPlanSameOrigin(request)
-    const rejection = hostRejection(request, context)
+    const rejection = hostRejection(request, context, peer)
     if (rejection !== null) throw rejection
     const url = requestUrl(request)
     const pathname = url.pathname
@@ -712,17 +719,17 @@ interface PlanPanelRouteHost {
   register(route: {
     readonly kind: 'prefix'
     readonly path: string
-    readonly handler: (request: IncomingMessage, response: ServerResponse) => void | Promise<void>
+    readonly handler: (request: IncomingMessage, response: ServerResponse, peer?: unknown) => void | Promise<void>
   }): () => void
 }
 
 /** Create the Node request handler over one assembled panel context. */
 export function createPlanPanelHandler(
   options: PlanPanelApiOptions,
-): (request: IncomingMessage, response: ServerResponse) => Promise<void> {
+): (request: IncomingMessage, response: ServerResponse, peer?: unknown) => Promise<void> {
   const context = createPlanPanelApiContext(options)
   const routes = planPanelRoutes(context)
-  return (request, response) => dispatch(request, response, context, routes)
+  return (request, response, peer) => dispatch(request, response, context, routes, peer)
 }
 
 /** Register the single `/api/cowork` prefix route on the host webserver. */

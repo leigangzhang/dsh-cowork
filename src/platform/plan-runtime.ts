@@ -540,20 +540,23 @@ function hostServiceOf<T>(ctx: RuntimeHostContext, name: string): T | undefined 
 }
 
 /**
- * Resolve the host interval registration without injecting the `timer` service.
+ * Resolve the host interval registration without injecting the timer service.
  *
- * The host mixes `interval` onto contexts from its `timer` service, so reading
- * `ctx.interval` directly throws unless the plugin declares `timer` in its
- * inject list. Reading the service through `ctx.get` keeps the timer optional:
- * a host without it still loads the plugin and the switch warns instead of
+ * The host mixes `interval` onto contexts from its timer service, so reading
+ * `ctx.interval` directly throws unless the plugin declares that service in
+ * its inject list. DSH 0.4 names the service `std:timer`; DSH 0.2 exposes
+ * `timer`. Reading the service through `ctx.get` keeps the timer optional: a
+ * host without it still loads the plugin and the switch warns instead of
  * failing startup. A context that exposes the mixed-in function directly (the
  * guard's fake host) is still accepted.
  */
 function hostIntervalOf(ctx: RuntimeHostContext): HostInterval | undefined {
-  const timer = hostServiceOf<{ interval?: HostInterval }>(ctx, 'timer')
-  if (timer !== undefined && typeof timer.interval === 'function') {
-    const interval = timer.interval.bind(timer)
-    return (callback, delayMs) => interval(callback, delayMs)
+  for (const serviceName of ['std:timer', 'timer']) {
+    const timer = hostServiceOf<{ interval?: HostInterval }>(ctx, serviceName)
+    if (timer !== undefined && typeof timer.interval === 'function') {
+      const interval = timer.interval.bind(timer)
+      return (callback, delayMs) => interval(callback, delayMs)
+    }
   }
   try {
     const interval = ctx.interval
