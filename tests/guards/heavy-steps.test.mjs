@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmodSync, cpSync, existsSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -9,13 +9,21 @@ import { fileURLToPath } from 'node:url'
 
 import { findUnitLedger, reuseUnitCoverage } from '../../scripts/ci/heavy-unit-coverage.mjs'
 import { prepareRunner } from '../../scripts/ci/heavy-prepare.mjs'
-import { prepareVisualBaselines } from '../../scripts/lib/heavy-visual-baselines.mjs'
+import { prepareVisualBaselines, summarizeVisualBaselines } from '../../scripts/lib/heavy-visual-baselines.mjs'
+import { collectHeavyEnvironment, environmentInputs, UNKNOWN_VALUE } from '../../scripts/lib/heavy-environment.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const scripts = {
   prepare: resolve(root, 'scripts/ci/heavy-prepare.mjs'),
   visual: resolve(root, 'scripts/lib/heavy-visual-baselines.mjs'),
   unit: resolve(root, 'scripts/ci/heavy-unit-coverage.mjs'),
+}
+
+function fakeDsh(directory) {
+  const path = join(directory, 'fake-dsh')
+  writeFileSync(path, '#!/bin/sh\necho 0.8.0\n')
+  chmodSync(path, 0o755)
+  return path
 }
 
 test('heavy prepare checks the Node version and initializes runner defaults', async () => {
@@ -30,10 +38,16 @@ test('heavy prepare checks the Node version and initializes runner defaults', as
     const commandsFile = join(tmp, 'commands.jsonl')
     await writeFile(githubEnv, '')
     await writeFile(commandsFile, 'stale\n')
-    const env = { ...process.env, HOME: home, GITHUB_ENV: githubEnv, HEAVY_COMMANDS_FILE: commandsFile }
+    const dsh = fakeDsh(tmp)
+    const env = { ...process.env, HOME: home, GITHUB_ENV: githubEnv, HEAVY_COMMANDS_FILE: commandsFile, DSH_BIN_PATH: dsh }
     const result = spawnSync(process.execPath, [scripts.prepare], { cwd: workspace, env, encoding: 'utf8' })
     assert.equal(result.status, 0, result.stderr)
-    assert.match(await readFile(githubEnv, 'utf8'), new RegExp(`^npm_config_cache=${home.replaceAll('/', '\\/')}\\/\\.cache\\/dsh-cowork\\/npm$`, 'm'))
+    const envLines = await readFile(githubEnv, 'utf8')
+    assert.match(envLines, new RegExp(`^npm_config_cache=${home.replaceAll('/', '\\/')}\\/\\.cache\\/dsh-cowork\\/npm$`, 'm'))
+    assert.match(envLines, new RegExp(`^DSH_BIN_PATH=${dsh.replaceAll('/', '\\/')}$`, 'm'))
+    assert.match(envLines, new RegExp(`^DSH_BIN_LATEST=${dsh.replaceAll('/', '\\/')}$`, 'm'))
+    assert.match(envLines, new RegExp(`^DSH_BIN=${dsh.replaceAll('/', '\\/')}$`, 'm'))
+    assert.match(result.stdout, /dsh .* \(repository variable DSH_BIN_PATH\)/)
     assert.equal(await readFile(commandsFile, 'utf8'), '')
     assert.match(await readFile(join(home, '.gitconfig'), 'utf8'), /defaultBranch = main/)
 
@@ -182,10 +196,17 @@ test('heavy prepare API validates the Node version and writes runner defaults', 
     const githubEnv = join(tmp, 'github-env')
     const commandsFile = join(tmp, 'commands.jsonl')
     await writeFile(githubEnv, '')
-    const env = { ...process.env, HOME: home, GITHUB_ENV: githubEnv, HEAVY_COMMANDS_FILE: commandsFile }
+    const dsh = fakeDsh(tmp)
+    const env = { ...process.env, HOME: home, GITHUB_ENV: githubEnv, HEAVY_COMMANDS_FILE: commandsFile, DSH_BIN_PATH: dsh }
     const prepared = prepareRunner({ cwd: workspace, env, nodeVersion: process.version })
     assert.equal(prepared.cacheDir, join(home, '.cache', 'dsh-cowork', 'npm'))
-    assert.match(await readFile(githubEnv, 'utf8'), /^npm_config_cache=.*\.cache\/dsh-cowork\/npm$/m)
+    assert.equal(prepared.dsh.value, dsh)
+    assert.deepEqual(prepared.dsh.source, 'repository variable DSH_BIN_PATH')
+    const envLines = await readFile(githubEnv, 'utf8')
+    assert.match(envLines, /^npm_config_cache=.*\.cache\/dsh-cowork\/npm$/m)
+    assert.match(envLines, new RegExp(`^DSH_BIN_PATH=${dsh.replaceAll('/', '\\/')}$`, 'm'))
+    assert.match(envLines, new RegExp(`^DSH_BIN_LATEST=${dsh.replaceAll('/', '\\/')}$`, 'm'))
+    assert.match(envLines, new RegExp(`^DSH_BIN=${dsh.replaceAll('/', '\\/')}$`, 'm'))
     assert.equal(await readFile(commandsFile, 'utf8'), '')
     assert.match(await readFile(join(home, '.gitconfig'), 'utf8'), /defaultBranch = main/)
     assert.throws(
@@ -278,4 +299,95 @@ test('heavy unit coverage CLI rejects missing required flags', () => {
   const missingArtifact = spawnSync(process.execPath, [scripts.unit, '--unit-dir', 'unit'], { encoding: 'utf8' })
   assert.equal(missingArtifact.status, 1)
   assert.match(missingArtifact.stderr, /missing required --artifact <json>/)
+})
+
+
+test('visual baseline summary hashes sorted file names and contents and rejects a missing directory', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'cowork-visual-summary-'))
+  try {
+    const directory = join(tmp, 'baselines')
+    await mkdir(join(directory, 'nested'), { recursive: true })
+    await writeFile(join(directory, 'b.png'), 'second')
+    await writeFile(join(directory, 'a.png'), 'first')
+    await writeFile(join(directory, 'nested', 'c.png'), 'third')
+    const summary = summarizeVisualBaselines(directory)
+    assert.equal(summary.count, 3)
+    assert.match(summary.hash, /^[0-9a-f]{64}$/u)
+    assert.deepEqual(summarizeVisualBaselines(directory), summary, 're-reading the same files is stable')
+    await writeFile(join(directory, 'a.png'), 'changed')
+    assert.notEqual(summarizeVisualBaselines(directory).hash, summary.hash, 'content changes the total hash')
+    assert.throws(() => summarizeVisualBaselines(join(tmp, 'missing')), /visual baselines are missing/u)
+  } finally {
+    await rm(tmp, { recursive: true, force: true })
+  }
+})
+
+test('heavy entry points run from a dependency-free checkout before npm ci', async () => {
+  const tmp = await realpath(await mkdtemp(join(tmpdir(), 'cowork-heavy-no-modules-')))
+  try {
+    for (const name of ['scripts', 'tools', 'package.json']) cpSync(join(root, name), join(tmp, name), { recursive: true })
+    await writeFile(join(tmp, '.node-version'), `${process.version.slice(1)}\n`)
+    const home = join(tmp, 'home')
+    await mkdir(home)
+    const githubEnv = join(tmp, 'github-env')
+    const commandsFile = join(tmp, 'commands.jsonl')
+    const summary = join(tmp, 'summary.md')
+    await writeFile(githubEnv, '')
+    await writeFile(commandsFile, '')
+    const dsh = fakeDsh(tmp)
+    const env = {
+      PATH: process.env.PATH,
+      HOME: home,
+      DSH_BIN_PATH: dsh,
+      GITHUB_ENV: githubEnv,
+      GITHUB_STEP_SUMMARY: summary,
+      HEAVY_COMMANDS_FILE: commandsFile,
+    }
+    assert.equal(existsSync(join(tmp, 'node_modules')), false)
+    const run = (script, args = []) => spawnSync(process.execPath, [join(tmp, script), ...args], {
+      cwd: tmp,
+      env,
+      encoding: 'utf8',
+    })
+    const prepare = run('scripts/ci/heavy-prepare.mjs')
+    assert.equal(prepare.status, 0, prepare.stderr)
+    const requireVars = run('scripts/ci/heavy-nightly.mjs', ['require-vars'])
+    assert.equal(requireVars.status, 0, requireVars.stderr)
+    const writeSummary = run('scripts/ci/heavy-nightly.mjs', ['write-summary'])
+    assert.equal(writeSummary.status, 0, writeSummary.stderr)
+    assert.match(await readFile(summary, 'utf8'), /^## Run the heavy nightly checks$/m)
+    const publish = run('scripts/ci/publish-heavy.mjs')
+    assert.notEqual(publish.status, 0)
+    assert.match(publish.stderr, /publish-heavy: GH_TOKEN is not set/u)
+    assert.doesNotMatch(`${prepare.stderr}${requireVars.stderr}${writeSummary.stderr}${publish.stderr}`, /ERR_MODULE_NOT_FOUND|Cannot find package/u)
+  } finally {
+    await rm(tmp, { recursive: true, force: true })
+  }
+})
+
+test('heavy environment metadata reports unknown fields with their reason', () => {
+  const environment = collectHeavyEnvironment({
+    environment: { RUNNER_NAME: 'mac-mini' },
+    workspace: '/workspace',
+    nodeVersion: 'v22.21.1',
+    readDsh: () => '0.8.0',
+    readPlaywright: () => { throw new Error('playwright package is missing') },
+    readVisual: () => '2 files; sha256 abcdef',
+  })
+  assert.deepEqual(environment.runner, { value: 'mac-mini', reason: null })
+  assert.equal(environment.playwright.value, null)
+  assert.equal(environment.playwright.reason, 'playwright package is missing')
+  assert.equal(environmentInputs(environment).find((row) => row.label === 'Playwright').value, `${UNKNOWN_VALUE}（playwright package is missing）`)
+  const missingRunner = collectHeavyEnvironment({
+    environment: {},
+    nodeVersion: '',
+    readDsh: () => '',
+    readPlaywright: () => '',
+    readVisual: () => '',
+  })
+  for (const item of Object.values(missingRunner)) assert.equal(item.value, null)
+  const rows = environmentInputs(missingRunner)
+  assert.equal(rows.length, 6)
+  assert.ok(rows.every((row) => row.value.startsWith(`${UNKNOWN_VALUE}（`)))
+  assert.equal(environmentInputs(null).every((row) => row.value.includes('environment metadata was not collected')), true)
 })

@@ -3,9 +3,11 @@
   "pluginVersion": "0.2.1",
   "host": {
     "tested": [
-      "0.2.1-rc.2"
+      "0.2.1-rc.2",
+      "0.4.0-rc.1"
     ],
-    "compatibleMajorMinor": "0.2"
+    "compatibleMajorMinor": "0.2",
+    "compatibleVersions": ["0.4.0-rc.1"]
   },
   "scenarios": [
     {

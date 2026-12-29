@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -206,7 +206,7 @@ test('no workflow job calls repository scripts before its workspace has code', (
     /calls a repository script before workspace code/u,
     'a bootstrap step outside the whitelist must turn the guard red',
   )
-  const bootstrapWithoutScripts = workflow.replace('          git -C "$source" archive "$GITHUB_SHA" scripts | tar -x -C "$workspace"', '          git -C "$source" archive "$GITHUB_SHA" docs | tar -x -C "$workspace"')
+  const bootstrapWithoutScripts = workflow.replace('          git -C "$source" archive "$GITHUB_SHA" scripts tools .github/workflows | tar -x -C "$workspace"', '          git -C "$source" archive "$GITHUB_SHA" docs | tar -x -C "$workspace"')
   assert.throws(
     () => assertNoScriptBeforeWorkspace(bootstrapWithoutScripts),
     /calls a repository script before workspace code/u,
@@ -308,9 +308,13 @@ test('the mutation bootstrap copies the run commit scripts from LOCAL_REPO into 
     const workspace = join(tmp, 'workspace')
     const home = join(tmp, 'home')
     mkdirSync(join(repo, 'scripts/ci'), { recursive: true })
+    mkdirSync(join(repo, 'tools'), { recursive: true })
+    mkdirSync(join(repo, '.github/workflows'), { recursive: true })
     mkdirSync(workspace)
     mkdirSync(home)
     writeFileSync(join(repo, 'scripts/ci/mutation-nightly.mjs'), 'console.log("run commit")\n')
+    writeFileSync(join(repo, 'tools/placeholder.txt'), 'tools payload\n')
+    writeFileSync(join(repo, '.github/workflows/mutation-nightly.yml'), 'name: placeholder\n')
     const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' }
     const git = (args) => {
       const result = spawnSync('git', ['-C', repo, '-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'core.hooksPath=/dev/null', ...args], { encoding: 'utf8', env: gitEnv })
@@ -330,6 +334,116 @@ test('the mutation bootstrap copies the run commit scripts from LOCAL_REPO into 
     }, workspace)
     assert.equal(result.status, 0, result.stderr)
     assert.equal(readFileSync(join(workspace, 'scripts/ci/mutation-nightly.mjs'), 'utf8'), 'console.log("run commit")\n')
+    assert.equal(readFileSync(join(workspace, '.github/workflows/mutation-nightly.yml'), 'utf8'), 'name: placeholder\n')
+  } finally {
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+})
+
+test('every mutation job bootstrap extracts the directories its imported modules need', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cowork-mutation-imports-'))
+  try {
+    const repo = join(tmp, 'repo')
+    mkdirSync(repo)
+    cpSync(join(root, 'scripts'), join(repo, 'scripts'), { recursive: true })
+    cpSync(join(root, 'tools'), join(repo, 'tools'), { recursive: true })
+    cpSync(join(root, '.github/workflows'), join(repo, '.github/workflows'), { recursive: true })
+    const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' }
+    const git = (args) => {
+      const result = spawnSync('git', ['-C', repo, '-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'core.hooksPath=/dev/null', ...args], { encoding: 'utf8', env: gitEnv })
+      assert.equal(result.status, 0, result.stderr)
+      return String(result.stdout).trim()
+    }
+    git(['init', '-q', '-b', 'main'])
+    git(['add', '.'])
+    git(['commit', '-qm', 'run commit'])
+    const sha = git(['rev-parse', 'HEAD'])
+    for (const job of ['plan', 'shards', 'collect']) {
+      const workspace = join(tmp, `workspace-${job}`)
+      const home = join(tmp, `home-${job}`)
+      mkdirSync(workspace)
+      mkdirSync(home)
+      const checked = runStep(workflow, jobBlock(workflow, job), 'Checkout run scripts', {
+        HOME: home,
+        GITHUB_WORKSPACE: workspace,
+        GITHUB_SHA: sha,
+        LOCAL_REPO: repo,
+        PEER_HOST: 'macbook',
+      }, workspace)
+      assert.equal(checked.status, 0, `${job} bootstrap failed: ${checked.stderr}`)
+      assert.deepEqual(readdirSync(workspace).sort(), ['.github', 'scripts', 'tools'], `${job} bootstrap must place only the extracted directories in the workspace`)
+      const script = "Promise.all([import('./scripts/ci/mutation-nightly.mjs'), import('./scripts/lanes/mutation-cache.mjs')]).catch((error) => { console.error(error); process.exit(1) })"
+      const loaded = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+        cwd: workspace,
+        encoding: 'utf8',
+        env: { ...process.env, HOME: home },
+      })
+      assert.equal(loaded.status, 0, `${job} bootstrap modules must import without node_modules: ${loaded.stderr}`)
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+})
+
+test('a real bootstrap workspace records a copy-step failure and named summary', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cowork-mutation-bootstrap-copy-'))
+  try {
+    const repo = join(tmp, 'repo')
+    const workspace = join(tmp, 'workspace')
+    const home = join(tmp, 'home')
+    mkdirSync(repo)
+    cpSync(join(root, 'scripts'), join(repo, 'scripts'), { recursive: true })
+    cpSync(join(root, 'tools'), join(repo, 'tools'), { recursive: true })
+    cpSync(join(root, '.github/workflows'), join(repo, '.github/workflows'), { recursive: true })
+    writeFileSync(join(repo, 'package.json'), '{}\n')
+    mkdirSync(workspace)
+    mkdirSync(home)
+    const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' }
+    const git = (args) => {
+      const result = spawnSync('git', ['-C', repo, '-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'core.hooksPath=/dev/null', ...args], { encoding: 'utf8', env: gitEnv })
+      assert.equal(result.status, 0, result.stderr)
+      return String(result.stdout).trim()
+    }
+    git(['init', '-q', '-b', 'main'])
+    git(['add', '.'])
+    git(['commit', '-qm', 'run commit'])
+    const sha = git(['rev-parse', 'HEAD'])
+    const checked = runStep(workflow, jobBlock(workflow, 'shards'), 'Checkout run scripts', {
+      HOME: home,
+      GITHUB_WORKSPACE: workspace,
+      GITHUB_SHA: sha,
+      LOCAL_REPO: repo,
+      PEER_HOST: 'macbook',
+    }, workspace)
+    assert.equal(checked.status, 0, checked.stderr)
+    assert.equal(existsSync(join(workspace, 'package.json')), false, 'bootstrap must extract only its declared paths, not a full repository')
+    const output = join(tmp, 'github-output')
+    const summary = join(tmp, 'summary.md')
+    writeFileSync(output, '')
+    writeFileSync(summary, '')
+    const result = spawnSync(process.execPath, ['scripts/ci/mutation-nightly.mjs', 'write-shard-summary'], {
+      cwd: workspace,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        HOME: home,
+        GITHUB_RUN_ID: '31',
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: summary,
+        GITHUB_SHA: sha,
+        SHARD: '1',
+        SHARDS: '6',
+        DEADLINE: '2026-01-02T05:45:00.000Z',
+        STEP_OUTCOMES: JSON.stringify({ bootstrap: { outcome: 'success' }, copy: { outcome: 'failure' }, node: { outcome: 'skipped' } }),
+      },
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const meta = JSON.parse(readFileSync(join(home, '.cache/dsh-cowork/mutation/nightly/31/meta-1.json'), 'utf8'))
+    assert.equal(meta.stage, 'copy')
+    assert.match(meta.reason, /copy step failed \(failure\)/u)
+    const text = readFileSync(summary, 'utf8')
+    assert.match(text, /\| Checkout run scripts \| success \| - \| - \|/u)
+    assert.match(text, /\| Checkout staged worktree \| failure \| - \| failure \|/u)
   } finally {
     rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
@@ -376,7 +490,7 @@ test('plan and collect stay on mac-mini and the shards fan out on both machines'
   function assertPlacement(source) {
     const plan = jobBlock(source, 'plan')
     assert.match(plan, /^    name: Plan the mutation shards$/m)
-    assert.match(plan, /runs-on: \[self-hosted, mutation, heavy\]/u)
+    assert.match(plan, /runs-on: \[self-hosted, mutation, mutation-hub\]/u)
     assert.match(plan, /^      deadline: \$\{\{ steps\.deadline\.outputs\.deadline \}\}$/m)
     assert.match(plan, /^      peer_plan: \$\{\{ steps\.deliver\.outcome \}\}$/m)
     assert.match(plan, /^      shards_runs_on: \$\{\{ steps\.summarize\.outputs\.shards_runs_on \}\}$/m)
@@ -388,7 +502,7 @@ test('plan and collect stay on mac-mini and the shards fan out on both machines'
     assert.match(shards, /^      max-parallel: 2$/m)
     const collect = jobBlock(source, 'collect')
     assert.match(collect, /^    name: Collect and publish the mutation results$/m)
-    assert.match(collect, /runs-on: \[self-hosted, mutation, heavy\]/u)
+    assert.match(collect, /runs-on: \[self-hosted, mutation, mutation-hub\]/u)
     assert.match(collect, /^    if: always\(\)$/m)
     assert.match(collect, /^    needs: \[plan, shards\]$/m)
   }
@@ -403,7 +517,7 @@ test('plan and collect stay on mac-mini and the shards fan out on both machines'
     'a static two-machine runs-on must turn the guard red',
   )
   assert.throws(
-    () => assertPlacement(workflow.replace('    if: always()\n    runs-on: [self-hosted, mutation, heavy]', '    if: success()\n    runs-on: [self-hosted, mutation, heavy]')),
+    () => assertPlacement(workflow.replace('    if: always()\n    runs-on: [self-hosted, mutation, mutation-hub]', '    if: success()\n    runs-on: [self-hosted, mutation, mutation-hub]')),
     /if: always/u,
   )
 })
@@ -690,7 +804,7 @@ test('the mutation issue and summary fallbacks open an issue and write a summary
     assert.match(planSummaryText, /^## Plan the mutation shards$/m)
     assert.match(planSummaryText, /Checkout run scripts|bootstrap/u)
     assert.match(planSummaryText, /actions\/runs\/9/u)
-    assert.match(readFileSync(summaryEnvironment.GITHUB_OUTPUT, 'utf8'), /^shards_runs_on=\["self-hosted","mutation","heavy"\]$/m)
+    assert.match(readFileSync(summaryEnvironment.GITHUB_OUTPUT, 'utf8'), /^shards_runs_on=\["self-hosted","mutation","mutation-hub"\]$/m)
 
     const collectSummary = runStep(workflow, jobBlock(workflow, 'collect'), 'Prepare job summary', summaryEnvironment, collectWorkspace)
     assert.equal(collectSummary.status, 0, collectSummary.stderr)

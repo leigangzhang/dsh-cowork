@@ -89,6 +89,7 @@ test('the live repository catalog is green against the derived public surface', 
     }),
     [],
   )
+  assert.equal(hostSupport(manifest.host, '0.4.0-rc.1').tested, true)
 })
 
 test('every manifest scenario id resolves to the same static module', () => {
@@ -196,6 +197,16 @@ test('a covered or unknown debt entry is stale', () => {
   assert.ok(unknown.some((problem) => problem.includes('no live public surface')))
 })
 
+test('debt validation reports duplicate keys and missing fields before uncovered surfaces', () => {
+  const entries = [{ key: 'tool:debt', reason: 'r', exitCondition: 'e' }, { key: 'tool:debt' }]
+  assert.deepEqual(problems({ debt: { entries }, surfaceKeys: [...SURFACE_KEYS, 'tool:debt', 'tool:new'] }), [
+    'coverage-debt.entries[1].key repeats tool:debt',
+    'coverage-debt.entries[1].reason must be a non-empty string',
+    'coverage-debt.entries[1].exitCondition must be a non-empty string',
+    'public key has no keyless scenario and no reviewed debt entry: tool:new',
+  ])
+})
+
 test('an unregistered scenario env is red', () => {
   const unregistered = problems({ manifest: { ...BASE_MANIFEST, scenarios: [{ ...SCENARIO, env: 'elsewhere' }] } })
   assert.ok(unregistered.some((problem) => problem.includes('env elsewhere is not registered')))
@@ -219,4 +230,48 @@ test('host support accepts the tested patch and rejects another minor line', () 
   assert.equal(hostSupport(host, '0.2.9').tested, false)
   assert.equal(hostSupport(host, '0.3.0').supported, false)
   assert.equal(hostSupport(host, 'unknown').supported, false)
+  assert.equal(hostSupport(host, '0.4.0-rc.1').supported, false)
+})
+
+test('the catalog admits only the exact additional host and tracks verification separately', () => {
+  const version = '0.4.0-rc.1'
+  const host = { ...manifest.host, tested: ['0.2.1-rc.2'] }
+  assert.equal(hostSupport(host, version).supported, true)
+  assert.equal(hostSupport(host, version).tested, false)
+  assert.equal(hostSupport({ ...host, tested: [...host.tested, version] }, version).tested, true)
+  assert.equal(hostSupport(host, '0.2.1-rc.2').tested, true)
+  assert.equal(hostSupport(host, '0.2.9').supported, true)
+  for (const other of ['0.3.0', '0.4.0-rc.2', '0.4.0', '0.4.0-rc.1+build', '0.5.0', 'unknown']) {
+    assert.equal(hostSupport(host, other).supported, false, other)
+  }
+})
+
+test('host support rejects non-array exact versions even when a string contains the requested version', () => {
+  for (const compatibleVersions of ['0.4.0-rc.1', null, { version: '0.4.0' }]) {
+    const host = { ...manifest.host, compatibleVersions }
+    for (const version of ['0.4.0', host.tested[0]]) {
+      const support = hostSupport(host, version)
+      assert.equal(support.supported, false)
+      assert.equal(support.tested, false)
+      assert.match(support.reason, /compatibleVersions must be an array/u)
+    }
+  }
+})
+
+test('the manifest guard rejects invalid exact host lists and unsupported tested versions', () => {
+  const host = BASE_MANIFEST.host
+  for (const compatibleVersions of ['0.4.0-rc.1', [], [null], ['invalid'], ['0.4.0-rc..1'], ['0.4.0', '0.4.0']]) {
+    const invalid = { ...BASE_MANIFEST, host: { ...host, compatibleVersions } }
+    assert.match(problems({ manifest: invalid }).join('\n'), /compatibleVersions/u)
+  }
+  const invalid = { ...BASE_MANIFEST, host: { ...host, tested: ['0.3.0'] } }
+  assert.match(problems({ manifest: invalid }).join('\n'), /host\.tested/u)
+})
+
+test('the manifest rejects whitespace around tested versions', () => {
+  const host = manifest.host
+  for (const version of [' 0.2.1-rc.2', '0.2.1-rc.2 ', ' 0.2.1-rc.2 ']) {
+    const invalid = { ...BASE_MANIFEST, host: { ...host, tested: [version] } }
+    assert.match(problems({ manifest: invalid }).join('\n'), /host\.tested/u, JSON.stringify(version))
+  }
 })

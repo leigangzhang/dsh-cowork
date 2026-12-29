@@ -17,6 +17,12 @@ export const NPM_CACHE_LIMIT_KB = 2_097_152
 /** The machine-local mutation cache root. */
 export const MUTATION_CACHE_ROOT = '.cache/dsh-cowork/mutation'
 
+/** npm cache directory shared by heavy jobs on one machine. */
+export const HEAVY_NPM_CACHE_NAME = 'npm'
+
+/** npm cache directory used by mutation jobs, separate from heavy's. */
+export const MUTATION_NPM_CACHE_NAME = 'mutation-npm'
+
 /** The machine-local staged mutation worktree. */
 export const MUTATION_STAGE_REPO = '.cache/dsh-cowork/mutation/repo'
 
@@ -38,11 +44,17 @@ function trimNpmCache({ cacheDir, sizeKb, cwd, env, spawn }) {
 /**
  * Create the npm cache directory, trim it at the ceiling, and export its path.
  *
- * @param {{cwd?: string, env?: NodeJS.ProcessEnv, home?: string, spawn?: typeof spawnSync}} [input] Run context.
+ * @param {{cwd?: string, env?: NodeJS.ProcessEnv, home?: string, spawn?: typeof spawnSync, cacheName?: string}} [input] Run context.
  * @returns {string} Cache directory.
  */
-export function configureNpmCache({ cwd = process.cwd(), env = process.env, home = env.HOME ?? homedir(), spawn = spawnSync } = {}) {
-  const cacheDir = join(home, '.cache', 'dsh-cowork', 'npm')
+export function configureNpmCache({
+  cwd = process.cwd(),
+  env = process.env,
+  home = env.HOME ?? homedir(),
+  spawn = spawnSync,
+  cacheName = HEAVY_NPM_CACHE_NAME,
+} = {}) {
+  const cacheDir = join(home, '.cache', 'dsh-cowork', cacheName)
   mkdirSync(cacheDir, { recursive: true })
   trimNpmCache({ cacheDir, sizeKb: directoryKb(cacheDir, spawn), cwd, env, spawn })
   const target = env.GITHUB_ENV

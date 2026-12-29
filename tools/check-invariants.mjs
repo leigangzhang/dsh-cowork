@@ -23,6 +23,8 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
+import { reportBudgetWarnings } from '../scripts/lib/job-summary.mjs'
 import {
   MAX_FILE_BYTES,
   changedPaths,
@@ -34,6 +36,7 @@ import {
   runChecks,
   selectChecks,
   selfTest as engineSelfTest,
+  withFixtures,
 } from './doc-gate-engine.mjs'
 import { browserFloorFileProblems, coverageContractProblems } from './coverage-gaps.mjs'
 import { GATES, MUTATION_GATES_ENABLED, MUTATION_MODE_GATES } from './gates/graph.mjs'
@@ -2430,8 +2433,27 @@ function closeoutSelfTestCases() {
   ]
 }
 
+function budgetWarningCases() {
+  const checks = loadConfig(configPath).checks.filter((check) => check.warnOn)
+  return checks.map((check) => {
+    const path = check.patterns[0]
+    const limit = check[check.warnOn]
+    const [sample, unit] = check.warnOn === 'maxWords' ? ['word ', 'words'] : ['x', 'bytes']
+    const probe = (files) => withFixtures(files, (dir) => runChecks(dir, [check])[0])
+    const warning = `${path}: ${limit + 1} ${unit}, budget is ${limit}`
+    return {
+      name: `${check.id} reports only overruns as warnings`,
+      print: true,
+      fail: () => isDeepStrictEqual(probe({ [path]: sample.repeat(limit + 1) }), [check.id, [], [warning]])
+        && isDeepStrictEqual(probe({ [path]: sample.repeat(limit) }), [check.id, [], []])
+        && probe({})[1].length === 1,
+    }
+  })
+}
+
 function projectSelfTest() {
   const cases = [
+    ...budgetWarningCases(),
     ...e2eSelfTestCases(),
     ...releaseEvidenceSelfTestCases(),
     ...coverageFloorSelfTestCases(),
@@ -2600,15 +2622,15 @@ if (args.list) {
 }
 
 let violations = 0
-for (const [id, problems] of runChecks(root, checks)) {
-  if (problems.length === 0) {
-    console.log(`PASS ${id}`)
-    continue
-  }
-  console.log(`FAIL ${id}`)
+const budgetWarnings = []
+for (const [id, problems, warnings] of runChecks(root, checks)) {
+  if (problems.length > 0) console.log(`FAIL ${id}`)
+  else if (warnings.length === 0) console.log(`PASS ${id}`)
+  budgetWarnings.push(...warnings)
   for (const problem of problems) console.log(`  ${problem}`)
   violations += problems.length
 }
+reportBudgetWarnings('static', budgetWarnings)
 
 const styleGuard = styleGuardProblems(root)
 if (styleGuard.problems.length > 0) {

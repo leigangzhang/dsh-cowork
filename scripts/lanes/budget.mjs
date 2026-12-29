@@ -48,7 +48,7 @@ import { runScript } from '../cli-entry.mjs'
 import { installSignalCleanup, startDshHost } from '../lib/dsh-host-session.mjs'
 import { createScenarioContext } from '../lib/context.mjs'
 import { createDefaultFixture } from '../lib/fixture.mjs'
-import { startScriptedModel, text, tool } from '../lib/scripted-model.mjs'
+import { instructionJson, startScriptedModel, text, tool } from '../lib/scripted-model.mjs'
 import { BUDGET_RATCHET } from '../../tools/invariant-rules.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -311,17 +311,6 @@ async function samplePanelRoute(ctx, path, warmup, samples, fixedDelayMs = 0) {
     durations.push(durationMs + fixedDelayMs)
   }
   return durations
-}
-
-/** The JSON arguments an instruction embeds after its tool name. */
-function instructionJson(prompt) {
-  const start = prompt.lastIndexOf('{"')
-  if (start < 0) return null
-  try {
-    return JSON.parse(prompt.slice(start))
-  } catch {
-    return null
-  }
 }
 
 /**

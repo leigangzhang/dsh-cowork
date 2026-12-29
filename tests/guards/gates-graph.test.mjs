@@ -307,7 +307,7 @@ test('every nightly gate declares a bounded timeout within the nightly job budge
   assert.equal(byId.get('check-repo-rules').timeoutMs, 90_000)
   assert.equal(byId.get('check-rules-self-test').timeoutMs, 90_000)
   assert.equal(byId.get('check-invariant-delta').timeoutMs, 90_000)
-  assert.equal(byId.get('test-unit').timeoutMs, 300_000)
+  assert.equal(byId.get('test-unit').timeoutMs, 375_000)
   assert.equal(byId.get('test-visual').timeoutMs, 90_000)
   assert.equal(byId.get('test-host-smoke-floor').timeoutMs, 120_000)
   assert.equal(byId.get('test-e2e-floor').timeoutMs, 240_000)
@@ -638,6 +638,7 @@ test('nightly schedules visual after browser with the same build dependency as h
   assert.equal(MODES.nightly.indexOf('test-visual'), MODES.nightly.indexOf('test-browser') + 1, 'nightly places visual beside browser like heavy')
   assert.equal(MODES.heavy.indexOf('test-visual'), MODES.heavy.indexOf('test-browser') + 1, 'heavy keeps visual beside browser')
   assert.deepEqual(GATES.find((gate) => gate.id === 'test-visual').needs, ['build'], 'visual still depends on build')
+  assert.equal(GATES.find((gate) => gate.id === 'test-visual').exclusive, true, 'visual must run exclusively')
   assert.throws(
     () => assertNightlyVisual(MODES.nightly.filter((id) => id !== 'test-visual')),
     /nightly must schedule visual/u,

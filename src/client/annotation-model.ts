@@ -29,7 +29,7 @@ import type {
  * the ASCII core carries a format version. The value must stay identical to
  * `ANNOTATION_MARKER` in `src/platform/annotation-prompt.ts`.
  */
-export const ANNOTATION_MARKER_TEXT = '\uE000cowork-annotation/v1\uE001'
+const ANNOTATION_MARKER_TEXT = '\uE000cowork-annotation/v1\uE001'
 
 /** Row title shown before the summary; also the empty-summary fallback. */
 const ANNOTATION_ROW_TITLE = '批注投递'
@@ -60,7 +60,7 @@ export interface ParsedAnnotationMessage {
  * @param text - the joined message text, or any untrusted value
  * @returns the parsed parts, or `null` when this is a normal user message
  */
-export function parseAnnotationMessage(text: unknown): ParsedAnnotationMessage | null {
+function parseAnnotationMessage(text: unknown): ParsedAnnotationMessage | null {
   if (!isAnnotationDelivery(text)) return null
   const lines = text.split('\n')
   const summary = (lines[1] ?? '').trim() || ANNOTATION_ROW_TITLE
@@ -268,12 +268,55 @@ const ANNOTATION_NODE_OPTIONS: SlotRegisterOptions = Object.freeze({
   }),
 })
 
+/** Keep the native row when it owns the message-source chain. */
+function registerAnnotationEntry(
+  slots: SlotsService,
+  component: SlotComponent,
+  deps: AnnotationNodeBindingDeps,
+): () => void {
+  if (typeof slots.spec !== 'function') return slots.register(ANNOTATION_NODE_OPTIONS, component)
+  let cancelled = false
+  let dispose = noop
+  // Both renderers can inject into the Chat slot during the same turn.
+  queueMicrotask(() => {
+    if (cancelled || slots.spec?.('conversation.chat.user.before') !== undefined) return
+    try {
+      dispose = slots.register(ANNOTATION_NODE_OPTIONS, component)
+    } catch (error) {
+      warnAnnotationRegistration(deps, error)
+    }
+  })
+  return () => {
+    cancelled = true
+    dispose()
+  }
+}
+
+const ANNOTATION_TEXT_NODE_ID = 'cowork-annotation'
+
+/** Treat a complete annotation delivery as one node in DSH's sent-user-text factory. */
+export const annotationTextRule = {
+  id: ANNOTATION_TEXT_NODE_ID,
+  order: -1,
+  match(text: string, from: number) {
+    if (from !== 0) return undefined
+    const display = annotationDisplay(text)
+    if (display === null) return undefined
+    return { id: ANNOTATION_TEXT_NODE_ID, start: 0, end: text.length, data: display }
+  },
+}
+
 /**
  * Failure reporting hook for the registration seam. The host logger is
  * injected rather than imported, because `src/` must not log directly.
  */
 export interface AnnotationNodeBindingDeps {
   readonly warn?: (message: string) => void
+}
+
+function warnAnnotationRegistration(deps: AnnotationNodeBindingDeps, error: unknown): void {
+  const detail = error instanceof Error ? error.message : String(error)
+  deps.warn?.(`[dsh-cowork] annotation node renderer registration failed; keeping the host user renderer: ${detail}`)
 }
 
 function noop(): void {
@@ -301,11 +344,10 @@ export function bindAnnotationNode(
 ): () => void {
   if (!slots || typeof slots.inject !== 'function' || typeof slots.register !== 'function') return noop
   try {
-    const dispose = slots.inject(ANNOTATION_NODE_OPTIONS.name, () => slots.register(ANNOTATION_NODE_OPTIONS, component))
+    const dispose = slots.inject(ANNOTATION_NODE_OPTIONS.name, () => registerAnnotationEntry(slots, component, deps))
     return typeof dispose === 'function' ? dispose : noop
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error)
-    deps.warn?.(`[dsh-cowork] annotation node renderer registration failed; keeping the host user renderer: ${detail}`)
+    warnAnnotationRegistration(deps, error)
     return noop
   }
 }

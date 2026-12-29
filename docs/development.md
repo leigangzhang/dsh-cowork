@@ -75,6 +75,10 @@ sourcemap 只留在本地，不提交。
 
 ## 检查命令
 
+1. 写代码时用 `npm run dev:preflight -- --complexity` 检查改动。快速诊断只使用相关测试的覆盖率。
+2. 提交前用 [find-simplifications](../.agents/skills/find-simplifications/SKILL.md) 检查是否能复用现有实现或简化分支。
+3. 推送前运行 `npm run dev:preflight`，确认静态检查、单元覆盖率和代码健康检查通过。默认按当前分支选择目标，可用 `--base <ref>` 指定。预检检查本地工作树，heavy 由 CI 运行。
+
 ```sh
 npm run check:repo-rules              # 可执行约定、文档发布清单、E2E 证据
 npm run check:rules-self-test    # 证明检查本身能失败
@@ -162,7 +166,7 @@ live 已暂停（GitHub 手动停用：`gh workflow disable live.yml`）；触�
 ### 跳过规则与 base 前进
 
 - 除依赖 job 失败导致的跳过外，`scope` 是唯一决定 skipped 的地方：docs-only（只改 `docs/**` 和 `README.md`）跳过 `unit` 与 `heavy`；core-only（只改 `src/domains/**`、`src/store/**`、`tests/domains/**`、`tests/store/**`、`docs/**`、`.agents/**`、`README.md`，且不碰 `package.json`、`package-lock.json`、`cordis.patch.yml`）在没有 `heavy` label 时跳过 `heavy`。`heavy` 的 `needs` 含 `static`、`unit`，它们失败时 GitHub 会自动跳过 `heavy`；这不是 `scope` 放宽，`pr-gate` 仍因 `static`/`unit` 失败而失败。
-- `heavy_run=true` 只有同仓库 PR 且满足下列之一：带 `heavy` label，或 head 分支以 `agent/`、`task/` 或 `plan/` 开头且仓库变量 `HEAVY_AUTO` 不为 `false`。fork 的 `heavy_run` 恒为 `false`，非 docs-only 时 `pr-gate` 失败并提示改为同仓库分支；信任边界见 [heavy-run.md#3-触发条件与信任边界](heavy-run.md#3-触发条件与信任边界)。
+- 同仓库 PR 指向 `plan/**` 时默认跳过 heavy。非 docs-only 可加 `heavy` 标签手动运行。集成 PR、直接指向 `main` 的 PR 和 fork 的判定见 [heavy-run.md](heavy-run.md#31-触发条件的设计)。
 - 不因 `main` 前进更新 PR 分支。`push: main` 的 `base-recheck` 摘挂 `recheck` 标签触发新合并提交上的完整重跑；`GITHUB_TOKEN` 打的标签不会触发 workflow，所以使用 PAT；解决冲突会改变 head，需要重新审查。
 
 ### Job summaries

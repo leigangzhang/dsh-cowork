@@ -2,6 +2,7 @@
  * Summary for the heavy job and its step/command rows.
  */
 import { detailsBlock, formatDuration, renderJobSummary, shortSha } from '../lib/summary-format.mjs'
+import { environmentInputs } from '../lib/heavy-environment.mjs'
 
 function heavyUnitSourceRow(source) {
   if (source === null || source === undefined) return null
@@ -56,13 +57,14 @@ function coverageGapContent(gaps) {
   return gaps.reason === undefined ? 'unavailable' : String(gaps.reason)
 }
 
-function heavyInputs(result, ledger, event) {
+function heavyInputs(result, ledger, event, environment) {
   return [
     { label: 'event', value: event },
     { label: 'base', value: shortSha(result.base) },
     { label: 'head', value: shortSha(result.head) },
     { label: 'current main', value: shortSha(result.currentMain) },
     { label: 'run', value: ledger?.runId ?? '-' },
+    ...environmentInputs(environment),
   ]
 }
 
@@ -70,10 +72,17 @@ function heavyInputs(result, ledger, event) {
  * Summary for the `heavy` job.
  *
  * @param {{result: object, ledger?: object|null, commands: object[],
- *   unitCoverage?: object|null, event?: string}} input Heavy result and gate records.
+ *   unitCoverage?: object|null, event?: string, environment?: object|null}} input Heavy result and gate records.
  * @returns {string} Summary Markdown.
  */
-export function renderHeavySummary({ result, ledger = null, commands = [], unitCoverage = null, event = 'local' }) {
+export function renderHeavySummary({
+  result,
+  ledger = null,
+  commands = [],
+  unitCoverage = null,
+  event = 'local',
+  environment = null,
+}) {
   const source = unitCoverage ?? result.unitCoverage
   const sourceRow = heavyUnitSourceRow(source)
   const commandRows = commands.map(heavyCommandRow)
@@ -89,7 +98,7 @@ export function renderHeavySummary({ result, ledger = null, commands = [], unitC
     conclusion: passed
       ? `heavy result pass (${String(blockingPassed)}/${String(blocking.length)} blocking commands passed)`
       : `heavy result fail: ${reasons.join('; ') || 'blocking command failed'}`,
-    inputs: heavyInputs(result, ledger, event),
+    inputs: heavyInputs(result, ledger, event, environment),
     results,
     details: gapDetail === null ? [] : [gapDetail],
     artifacts: ['heavy-result'],

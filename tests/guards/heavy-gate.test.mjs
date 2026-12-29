@@ -260,7 +260,7 @@ test('the CI heavy job runs one aggregate and writes its result artifact', () =>
   assert.match(heavy, /run: npm run gates -- heavy --base "\$BASE_SHA" --commands-file "\$HEAVY_COMMANDS_FILE"/)
   assert.match(heavy, /DSH_COVERAGE_MERGE_ONLY: "1"/)
   assert.match(heavy, /run: node scripts\/ci\/publish-heavy\.mjs/)
-  assert.match(heavy, /^        if: always\(\)$/m)
+  assert.match(heavy, /^        if: always\(\) && steps\.checkout\.outcome == 'success'$/m)
   // No per-lane commands survive; only the required local unit fallback does.
   assert.doesNotMatch(workflow, /npm run (?:typecheck|build|test:host-smoke|coverage:layered|coverage:gaps|test:e2e(?::bash)?|check:transcripts|invariant-delta)\b/u)
   assert.match(heavy, /if: steps\.unit\.outputs\.reuse == 'false'\n        env:\n          DSH_JOB_SUMMARY_EXTERNAL: "1"\n        run: npm run gates -- unit --base "\$BASE_SHA"$/mu)
