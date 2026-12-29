@@ -233,6 +233,13 @@ export interface ChatUserNodeProps {
   readonly loadImage?: unknown
 }
 
+/** A matcher's result is consumed by the host text factory as one keyed node. */
+interface UserTextRule {
+  readonly id: string
+  readonly order: number
+  match(text: string, from: number): { id: string; start: number; end: number; data: object } | undefined
+}
+
 /**
  * The client context the panel is applied with. Only `slots` is required: the
  * plugin's `inject` array names it, so the host guarantees it before `apply`.
@@ -243,6 +250,9 @@ export interface ClientContext {
   readonly logger?: { warn?(message: string): void }
   readonly sidebarRight?: SidebarRightService
   readonly sidebarRightTabs?: SidebarRightTabsService
+  readonly uiConversation?: {
+    readonly userText?: { register(rule: UserTextRule): () => void }
+  }
   readonly uiWorkspace?: UiWorkspaceService
   readonly sessions?: SessionsService
   readonly sessionNotices?: SessionNoticesService

@@ -198,39 +198,35 @@ async function scenarioWorkItemChain(page) {
     true,
     'Escape returns focus to the trigger',
   )
-  // Ordinary user messages keep the host bubble path and never render the
-  // annotation chrome; exactly one delivery row exists for this batch.
-  assert.ok(await page.locator('[data-chat-flow-kind="user"] .cw-user-row').count() >= 1)
+  const ordinaryUser = '[data-chat-flow-kind="user"]:not(:has(.cw-annotation-row))'
+  const userRows = page.locator(ordinaryUser).filter({ has: page.locator('[data-message-bubble], .cw-user-row') })
+  assert.ok(await userRows.count() >= 1, 'ordinary user text stays in its message bubble')
   assert.equal(await page.locator('.cw-annotation-row').count(), 1)
 
-  // The local time + copy row copies the message text and confirms inside the
-  // row for a bounded window. Headless Chromium denies clipboard writes without
-  // a granted permission, so the scenario grants it before pressing the button.
-  const userRow = page.locator('[data-chat-flow-kind="user"] .cw-user-row').first()
-  const copyAction = '[data-chat-flow-kind="user"] .cw-user-row .cw-user-action'
-  const copyButton = userRow.locator('.cw-user-action')
+  // Verify the same accessible copy behaviour on the native and legacy rows.
+  const userRow = userRows.first()
+  await userRow.getByTestId('fixture-user-source').waitFor({ timeout: 10_000 })
+  const copyButton = userRow.locator('[data-clock="start"] button').first()
   assert.equal(await copyButton.getAttribute('aria-label'), '复制')
   const rowText = await userRow.innerText()
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], {
     origin: new URL(page.url()).origin,
   })
-  await copyButton.click()
-  await page.waitForFunction(
-    (selector) => document.querySelector(selector)?.getAttribute('aria-label') === '已复制',
-    copyAction,
-    { timeout: 10_000 },
-  )
+  await userRow.hover()
+  const copyControl = await copyButton.elementHandle()
+  assert.notEqual(copyControl, null)
+  const copiedLabel = await userRow.locator('.cw-user-row').count() > 0 ? '已复制' : '复制成功'
+  await Promise.all([
+    page.waitForFunction(({ button, label }) => button.getAttribute('aria-label') === label,
+      { button: copyControl, label: copiedLabel }, { timeout: 10_000 }),
+    copyButton.click(),
+  ])
   const copied = await page.evaluate(() => navigator.clipboard.readText())
   assert.ok(
     copied.length > 0 && rowText.includes(copied),
     `the copy affordance must write the message text, got ${copied}`,
   )
-  // The confirmation is a window, not a permanent label.
-  await page.waitForFunction(
-    (selector) => document.querySelector(selector)?.getAttribute('aria-label') === '复制',
-    copyAction,
-    { timeout: 10_000 },
-  )
+  await page.waitForFunction((button) => button.getAttribute('aria-label') === '复制', copyControl, { timeout: 10_000 })
   await coworkTab(page).click()
   await viewer.waitFor({ timeout: 10_000 })
 

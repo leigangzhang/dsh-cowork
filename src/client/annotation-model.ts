@@ -29,7 +29,7 @@ import type {
  * the ASCII core carries a format version. The value must stay identical to
  * `ANNOTATION_MARKER` in `src/platform/annotation-prompt.ts`.
  */
-export const ANNOTATION_MARKER_TEXT = '\uE000cowork-annotation/v1\uE001'
+const ANNOTATION_MARKER_TEXT = '\uE000cowork-annotation/v1\uE001'
 
 /** Row title shown before the summary; also the empty-summary fallback. */
 const ANNOTATION_ROW_TITLE = '批注投递'
@@ -60,7 +60,7 @@ export interface ParsedAnnotationMessage {
  * @param text - the joined message text, or any untrusted value
  * @returns the parsed parts, or `null` when this is a normal user message
  */
-export function parseAnnotationMessage(text: unknown): ParsedAnnotationMessage | null {
+function parseAnnotationMessage(text: unknown): ParsedAnnotationMessage | null {
   if (!isAnnotationDelivery(text)) return null
   const lines = text.split('\n')
   const summary = (lines[1] ?? '').trim() || ANNOTATION_ROW_TITLE
@@ -268,18 +268,7 @@ const ANNOTATION_NODE_OPTIONS: SlotRegisterOptions = Object.freeze({
   }),
 })
 
-const ANNOTATION_NODE_OPTIONS_WITHOUT_CHILDREN: SlotRegisterOptions = Object.freeze({
-  name: 'conversation.chat.node',
-  key: 'user',
-  priority: -1,
-})
-
-/**
- * DSH 0.4 declares `conversation.chat.user.before` on its own `user` entry and
- * rejects a second declaration. Its registry also exposes `spec`, unlike the
- * 0.2 host. Register without the child table when introspection exists, then
- * add it only if no host entry declared the slot in the same turn.
- */
+/** Keep the native row when it owns the message-source chain. */
 function registerAnnotationEntry(
   slots: SlotsService,
   component: SlotComponent,
@@ -287,21 +276,34 @@ function registerAnnotationEntry(
 ): () => void {
   if (typeof slots.spec !== 'function') return slots.register(ANNOTATION_NODE_OPTIONS, component)
   let cancelled = false
-  let disposeCurrent = slots.register(ANNOTATION_NODE_OPTIONS_WITHOUT_CHILDREN, component)
+  let dispose = noop
+  // Both renderers can inject into the Chat slot during the same turn.
   queueMicrotask(() => {
     if (cancelled || slots.spec?.('conversation.chat.user.before') !== undefined) return
     try {
-      disposeCurrent()
-      disposeCurrent = slots.register(ANNOTATION_NODE_OPTIONS, component)
+      dispose = slots.register(ANNOTATION_NODE_OPTIONS, component)
     } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error)
-      deps.warn?.(`[dsh-cowork] annotation node renderer registration failed; keeping the host user renderer: ${detail}`)
+      warnAnnotationRegistration(deps, error)
     }
   })
   return () => {
     cancelled = true
-    disposeCurrent()
+    dispose()
   }
+}
+
+const ANNOTATION_TEXT_NODE_ID = 'cowork-annotation'
+
+/** Treat a complete annotation delivery as one node in DSH's sent-user-text factory. */
+export const annotationTextRule = {
+  id: ANNOTATION_TEXT_NODE_ID,
+  order: -1,
+  match(text: string, from: number) {
+    if (from !== 0) return undefined
+    const display = annotationDisplay(text)
+    if (display === null) return undefined
+    return { id: ANNOTATION_TEXT_NODE_ID, start: 0, end: text.length, data: display }
+  },
 }
 
 /**
@@ -310,6 +312,11 @@ function registerAnnotationEntry(
  */
 export interface AnnotationNodeBindingDeps {
   readonly warn?: (message: string) => void
+}
+
+function warnAnnotationRegistration(deps: AnnotationNodeBindingDeps, error: unknown): void {
+  const detail = error instanceof Error ? error.message : String(error)
+  deps.warn?.(`[dsh-cowork] annotation node renderer registration failed; keeping the host user renderer: ${detail}`)
 }
 
 function noop(): void {
@@ -340,8 +347,7 @@ export function bindAnnotationNode(
     const dispose = slots.inject(ANNOTATION_NODE_OPTIONS.name, () => registerAnnotationEntry(slots, component, deps))
     return typeof dispose === 'function' ? dispose : noop
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error)
-    deps.warn?.(`[dsh-cowork] annotation node renderer registration failed; keeping the host user renderer: ${detail}`)
+    warnAnnotationRegistration(deps, error)
     return noop
   }
 }

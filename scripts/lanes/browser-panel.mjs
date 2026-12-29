@@ -45,6 +45,7 @@ import {
   writePageDiagnostics,
 } from '../lib/ui-capture-support.mjs'
 import { seedBrowserProject, seedPlanProject, seedSecondaryProject } from '../../tests/browser/fixtures.mjs'
+import { createUserSourceFixture } from '../../tests/browser/support/user-source-fixture.mjs'
 import { BROWSER_SCENARIO_RUNNERS, engageSession } from '../../tests/browser/scenarios.mjs'
 import { BROWSER_FAULTS } from '../../tests/browser/faults.mjs'
 import {
@@ -756,6 +757,7 @@ async function startLane({ chromium, primaryRepo, secondaryRepo, emptyRepo, plan
     cwd: primaryRepo,
     profileName: 'cowork-browser',
     prefix: 'cowork-browser-host-',
+    fixturePackageRoot: createUserSourceFixture(resources.laneRoot),
     env: { DEEPSEEK_API_KEY: 'browser-scripted-key' },
     patchOptions: { extraEntries: scriptedEntries(model) },
   })

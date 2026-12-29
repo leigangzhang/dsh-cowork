@@ -557,16 +557,21 @@ async function stopConnection(connection, shutdownTimeoutMs = SHUTDOWN_TIMEOUT_M
   activeHostChildren.delete(connection.child)
 }
 
-/** Install the current package artifact into the temporary profile. */
-function installHostPackage({ layout, hostEnv, dsh }) {
-  const manifest = JSON.parse(readFileSync(resolve(layout.root, 'package.json'), 'utf8'))
-  const packResult = runCommand('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', layout.tempRoot], {
-    cwd: layout.root,
+/** Pack one package into the temporary profile's staging directory. */
+function packHostPackage(layout, hostEnv, packageDirectory) {
+  const result = runCommand('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', layout.tempRoot], {
+    cwd: packageDirectory,
     env: hostEnv,
   })
-  const packed = JSON.parse(packResult.stdout)[0]
+  const packed = JSON.parse(result.stdout)[0]
   if (typeof packed?.filename !== 'string' || packed.filename === '') throw new Error('npm pack returned no filename')
-  const tarball = join(layout.tempRoot, packed.filename)
+  return join(layout.tempRoot, packed.filename)
+}
+
+/** Install the current package artifact into the temporary profile. */
+function installHostPackage({ layout, hostEnv, dsh, fixturePackageRoot }) {
+  const manifest = JSON.parse(readFileSync(resolve(layout.root, 'package.json'), 'utf8'))
+  const tarball = packHostPackage(layout, hostEnv, layout.root)
   runCommand(dsh, ['--profile', layout.profileName, '--from-default-profile', 'web', '--dump-config'], {
     cwd: layout.cwd,
     env: hostEnv,
@@ -575,6 +580,10 @@ function installHostPackage({ layout, hostEnv, dsh }) {
     cwd: layout.cwd,
     env: hostEnv,
   })
+  if (fixturePackageRoot !== undefined) {
+    const fixture = packHostPackage(layout, hostEnv, fixturePackageRoot)
+    runCommand(dsh, ['plugin', '--profile', layout.profileName, 'add', fixture], { cwd: layout.cwd, env: hostEnv })
+  }
   // Release artifacts intentionally omit the client source map. The browser
   // coverage lane still needs it to map the served combo bundle back to
   // src/client, so restore the local build map into this temporary install.
@@ -640,6 +649,7 @@ async function authenticateHost({ output }) {
  * @param {boolean} [options.keep] Keep the temporary tree after stop.
  * @param {string} [options.prefix] mkdtemp prefix.
  * @param {'floor'|'latest'} [options.role] Host role whose binary and identity this session uses.
+ * @param {string} [options.fixturePackageRoot] Local test plugin to install alongside the artifact.
  * @param {object} [options.patchOptions] Optional `profilePatch` fields (idle threshold and extra entries).
  * @returns {Promise<{packageJson: object, host: {role: string, version: string, binarySha256: string}, tarball: string, tempRoot: string, dshHome: string, npmCache: string, origin: string, authenticatedUrl: string, cookie: string, child: import('node:child_process').ChildProcess|null, logTail: () => string, restart: () => Promise<object>, stop: () => Promise<void>}>}
  */
@@ -723,7 +733,7 @@ export async function startDshHost(options = {}) {
     stop,
   }
   try {
-    const installed = installHostPackage({ layout, hostEnv, dsh })
+    const installed = installHostPackage({ layout, hostEnv, dsh, fixturePackageRoot: options.fixturePackageRoot })
     writeFileSync(layout.patchPath, profilePatch(layout.patchRepoPath, options.patchOptions), 'utf8')
     host.packageJson = installed.manifest
     host.tarball = installed.tarball
