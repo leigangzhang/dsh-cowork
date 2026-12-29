@@ -95,3 +95,4 @@ Index tools used by checks, gates, evidence or CI by role and caller. Exclude te
 | [kinds.json](kinds.json) | Markdown file kind assignments. | [doc-gate-engine.mjs](doc-gate-engine.mjs) |
 | [publish.json](publish.json) | Markdown visibility. | [doc-gate-engine.mjs](doc-gate-engine.mjs), [check-invariants.mjs](check-invariants.mjs) |
 |[plan/render.mjs](plan/render.mjs), [plan/cli-render.mjs](plan/cli-render.mjs)|Static DAG| `dev:plan` |
+|[plan/worktree.mjs](plan/worktree.mjs)|Worktrees|[plan-worktree.test.mjs](../tests/guards/plan-worktree.test.mjs)|
