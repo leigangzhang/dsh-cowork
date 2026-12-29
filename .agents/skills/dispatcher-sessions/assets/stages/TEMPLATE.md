@@ -32,7 +32,9 @@
 
 每条检查写成「命令 → 期望结果」，或写成可由只读命令核对的事实。命令必须是仓库里现在就能跑的命令，例如 `npm run check:repo-rules`、`npm run gates -- pr --base origin/main`、`node scripts/dev/heavy-lock.mjs -- <命令>`、`npm run dev:review-marker -- --base origin/main --verdict <pass|needs_revision|reject> --model <模型>`。门禁 id 和工作流名从 `tools/gates/graph.mjs` 与 `.github/workflows/` 取；计划中的检查不写成已存在。
 
-- 首次推送前本地跑 `npm run dev:fallow-audit -- --base <base>`（先跑定向覆盖率），complexity introduced 和 worsened 都为 0。
+复杂度预算。单个函数的圈复杂度控制在 10 以内，测试用表驱动，解析、校验和执行拆开。
+
+写完一个函数或测试就运行一次 `npm run dev:preflight -- --complexity`。推送前运行 `npm run dev:preflight`。
 - 本地检查、PR 状态、CI 的 `pr-gate`、独立评审 marker 各自一条。
 - 没跑成的检查写明哪条、为什么，不能写成通过。
 - 需要用户决定的事单独列出，不混进完成检查。
@@ -93,7 +95,7 @@
 - 授权出处：`<用户当次授权>`；以下为条件占位条目，只有用户当次授权点名包含的动作才抄入，模板本身不产生授权。
 - 条件条目（仅当用户当次授权包含时才写入）：工作树内改文件；`git add`、`git commit`、`git push`；`gh pr create`、`gh pr edit`、`gh pr checks`、`gh pr view`。
 - 条件条目（仅当用户当次授权包含时才写入）：运行 `npm run check:repo-rules`、`npm run gates -- pr --base <verified-base>`、`npm run dev:review-marker ...`。
-- 不授权（始终列出）：合并 PR、改 main、force push、改仓库变量/开关、安装软件、改 `.env`。
+- 不授权（始终列出）：合并 PR、改 main、force push、改仓库变量/开关、安装软件、改 `.env`。调度会话核对合并条件后，明确指示该 Plan 复用的专用合并会话执行 DSH Task 的合并，该会话不使用「【执行】」标记；Codex Task 可由原执行线程按调度会话的明确指令执行合并。
 - 仓库外写入（仅当用户当次授权包含安装时才写入）：`<无 | 在 PR 之后运行 node .agents/skills/dispatcher-sessions/scripts/apply-profile.mjs --check 与安装>`。
 
 ## 完成检查

@@ -31,16 +31,16 @@
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { branchTotals, functionTotals, lineTotals, mergeLcovRecords, parseLcov, renderLcov, totalsOf } from '../lib/coverage-lcov.mjs'
-import { writeIstanbulCoverage } from '../lib/coverage-istanbul.mjs'
+import { istanbulCoverageFromRecords } from '../lib/coverage-istanbul.mjs'
 import { failureTail, runScript } from '../lib/cli-support.mjs'
-import { gitState } from '../lib/identity.mjs'
+import { gitState, sha256 } from '../lib/identity.mjs'
 import { filesIn, gitListedFiles } from '../lib/file-walk.mjs'
 import { commandRecord, hashInputs, resolveRunId, serializableTests, tapStatuses, writeLaneResult } from '../lib/lane-result.mjs'
-import { writeJobSummary, writeSummaryFragment } from '../lib/job-summary.mjs'
+import { reportBudgetWarnings, writeJobSummary, writeSummaryFragment } from '../lib/job-summary.mjs'
 import { renderUnitSummary } from '../lib/gate-summary-fragments.mjs'
 import { LANE_ENV_PREFIX } from '../lib/lane-environment.mjs'
 
@@ -72,6 +72,24 @@ const MAX_CHILD_OUTPUT_BYTES = 64 * 1024 * 1024
 
 /** The default pool ceiling; more workers than this do not shorten the lane. */
 const DEFAULT_MAX_JOBS = 6
+
+const TEST_FILE_MAX_LINES = 1_200
+
+/** The guard checks every regular test file, including files outside Git's inventory. */
+export function testFileBudgetWarnings(cwd) {
+  const files = filesIn(join(cwd, 'tests'), (name) => name.endsWith('.test.mjs'))
+  if (files.length === 0) throw new Error('no test files found under tests/')
+  const warnings = []
+  for (const file of files) {
+    const text = readFileSync(file, 'utf8')
+    const lines = (text.match(/\n/g) ?? []).length + Number(text !== '' && !text.endsWith('\n'))
+    if (lines > TEST_FILE_MAX_LINES) {
+      const path = relative(cwd, file).split(sep).join('/')
+      warnings.push(`${path}: ${lines} lines, budget is ${TEST_FILE_MAX_LINES}`)
+    }
+  }
+  return warnings
+}
 
 /**
  * Environment for one child test process.
@@ -430,6 +448,12 @@ function emitModuleGroup(group, log, environment) {
   if (actions) log('::endgroup::')
 }
 
+function publishCoverageFile(rawDir, destination, contents) {
+  const temporary = join(rawDir, 'publish.tmp')
+  writeFileSync(temporary, contents)
+  renameSync(temporary, destination)
+}
+
 /**
  * Run every test file in its own process and merge the LCOV reports.
  *
@@ -463,7 +487,8 @@ export async function runUnitCoverage({
   const metaPath = join(outputDir, 'unit.json')
   rmSync(reportPath, { force: true })
   rmSync(metaPath, { force: true })
-  const rawDir = join(outputDir, 'unit-raw')
+  const gateRun = environment.DSH_GATE_RUN?.trim() || null
+  const rawDir = join(outputDir, 'unit-raw', gateRun === null ? 'local' : resolveRunId(environment))
   rmSync(rawDir, { recursive: true, force: true })
   mkdirSync(rawDir, { recursive: true })
   rmSync(join(outputDir, 'istanbul'), { recursive: true, force: true })
@@ -511,13 +536,13 @@ export async function runUnitCoverage({
   const tests = new Map(ordered.map((file, index) => [file, measured[index].tests]))
   const reportText = renderLcov(canonical)
   const diagnostics = totalsOf(records)
-  writeFileSync(`${reportPath}.tmp`, reportText)
-  renameSync(`${reportPath}.tmp`, reportPath)
-  const istanbul = writeIstanbulCoverage({
-    records,
-    outputPath: join(outputDir, 'istanbul', 'coverage-final.json'),
-    root: cwd,
-  })
+  publishCoverageFile(rawDir, reportPath, reportText)
+  const istanbul = istanbulCoverageFromRecords(records, { root: cwd })
+  const istanbulEntries = Object.values(istanbul)
+  const istanbulBytes = `${JSON.stringify(istanbul)}\n`
+  const istanbulPath = join(outputDir, 'istanbul', 'coverage-final.json')
+  mkdirSync(dirname(istanbulPath), { recursive: true })
+  publishCoverageFile(rawDir, istanbulPath, istanbulBytes)
   const meta = {
     formatVersion: 1,
     lane: 'unit',
@@ -530,11 +555,13 @@ export async function runUnitCoverage({
     durationMs: Date.now() - started,
     artifact: gitState(cwd),
     gateArtifact,
+    gateRun,
     report: 'coverage/unit.lcov',
     istanbul: {
       report: ISTANBUL_REPORT_RELATIVE,
-      files: istanbul.files,
-      functions: istanbul.functions,
+      files: istanbulEntries.length,
+      functions: istanbulEntries.reduce((total, entry) => total + Object.keys(entry.fnMap).length, 0),
+      sha256: sha256(istanbulBytes),
     },
     totals: { lines: totalsOf(canonical).lines },
     diagnostics: {
@@ -544,8 +571,8 @@ export async function runUnitCoverage({
     },
     modules: records.size,
   }
-  writeFileSync(`${metaPath}.tmp`, `${JSON.stringify(meta, null, 2)}\n`)
-  renameSync(`${metaPath}.tmp`, metaPath)
+  publishCoverageFile(rawDir, metaPath, `${JSON.stringify(meta, null, 2)}\n`)
+  rmSync(rawDir, { recursive: true, force: true })
   return { reportPath, metaPath, meta, records, tests }
 }
 function percentage(covered, total) {
@@ -746,6 +773,8 @@ async function main() {
     return
   }
   const jobs = resolveJobs({ jobs: values.jobs })
+  // Successful child output stays in the test runner, so publish warnings here.
+  reportBudgetWarnings('unit', testFileBudgetWarnings(REPO_ROOT))
   const { meta, tests, records } = await collectUnitRun(jobs, values)
   const result = await runCoverageResult(values)
   const owned = ownerTotals(result.files)

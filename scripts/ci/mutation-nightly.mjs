@@ -45,6 +45,7 @@ import {
 } from './mutation-nightly-summary.mjs'
 import {
   MUTATION_CACHE_ROOT,
+  MUTATION_NPM_CACHE_NAME,
   MUTATION_STAGE_REPO,
   configureNpmCache,
   parseStepOutcomes,
@@ -110,6 +111,9 @@ function workspaceOf(environment) {
 
 /** The runner label list when both peer staging and plan delivery succeeded. */
 const READY_RUNS_ON = '["self-hosted","mutation"]'
+
+/** The fallback runner label list: the cache hub and plan owner. */
+const HUB_RUNS_ON = '["self-hosted","mutation","mutation-hub"]'
 
 /** The nightly run drop directory for one GitHub run. */
 function runDirOf(environment, home = homeOf(environment)) {
@@ -381,9 +385,7 @@ export function deliverPlan({ environment = process.env, home = homeOf(environme
 
 /** Which runner labels the shards job may use given peer readiness. */
 export function shardRunsOn({ peerOutcome = '', deliverOutcome = '' } = {}) {
-  return peerOutcome === 'success' && deliverOutcome === 'success'
-    ? '["self-hosted","mutation"]'
-    : '["self-hosted","mutation","heavy"]'
+  return peerOutcome === 'success' && deliverOutcome === 'success' ? READY_RUNS_ON : HUB_RUNS_ON
 }
 
 /** Build the plan summary model from the workflow environment. */
@@ -410,7 +412,7 @@ export function summarizePlan({ environment = process.env, home = homeOf(environ
   const runsOn = shardRunsOn({ peerOutcome: environment.PEER_OUTCOME, deliverOutcome: environment.DELIVER_OUTCOME })
   writeOutputs(environment, { shards_runs_on: runsOn })
   if (runsOn !== READY_RUNS_ON) {
-    console.error(`::warning::the peer is not ready for shards (worktree: ${String(environment.PEER_OUTCOME ?? '')}, plan: ${String(environment.DELIVER_OUTCOME ?? '')}); scheduling every shard on mac-mini`)
+    console.error(`::warning::the peer is not ready for shards (worktree: ${String(environment.PEER_OUTCOME ?? '')}, plan: ${String(environment.DELIVER_OUTCOME ?? '')}); scheduling every shard on the mutation-hub runner`)
   }
   writeJobSummary(renderMutationPlanSummary(planSummaryModel(environment, runsOn, runDir)), { environment })
 }
@@ -575,13 +577,26 @@ function shardLedgerFiles(runDir) {
     .map((name) => join(runDir, name))
 }
 
+/**
+ * Child-output cap for logged commands. Node's 1 MiB default is below a full
+ * mutation merge report, so 16 MiB gives the report room while keeping a
+ * runaway child bounded; overflow is logged as a failed command.
+ */
+const MAX_LOGGED_OUTPUT_BYTES = 16 * 1024 * 1024
+
 /** Run one child, capture its output to a runner log, and return the code and signal. */
-function captureLoggedCommand({ environment, command, args, cwd, logName, spawn = spawnSync, spawnOptions = {} } = {}) {
+function captureLoggedCommand({ environment, command, args, cwd, logName, spawn = spawnSync, spawnOptions = {}, maxLoggedOutputBytes = MAX_LOGGED_OUTPUT_BYTES } = {}) {
   const logPath = join(runnerTempOf(environment), logName)
-  const result = spawn(command, args, { cwd, env: environment, encoding: 'utf8', ...spawnOptions })
-  if (result.error !== undefined) throw result.error
+  const result = spawn(command, args, { cwd, env: environment, encoding: 'utf8', maxBuffer: maxLoggedOutputBytes, ...spawnOptions })
   const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
   mkdirSync(dirname(logPath), { recursive: true })
+  if (result.error !== undefined) {
+    if (result.error.code !== 'ENOBUFS') throw result.error
+    const notice = `\n[mutation-nightly] child output exceeded the ${String(maxLoggedOutputBytes)}-byte buffer; captured output was truncated\n`
+    const logged = `${output}${notice}`
+    writeFileSync(logPath, logged, 'utf8')
+    return { output: logged, code: 1, signal: result.signal ?? null }
+  }
   writeFileSync(logPath, output, 'utf8')
   const code = typeof result.status === 'number' ? result.status : 1
   return { output, code, signal: result.signal ?? null }
@@ -595,7 +610,7 @@ function writeOptionalOutputs(environment, outputs) {
 }
 
 /** Merge the shard ledgers and copy the merged ledger to the next-plan cache. */
-export function mergeCommand({ environment = process.env, home = homeOf(environment), runDir, cwd = process.cwd(), spawn = spawnSync } = {}) {
+export function mergeCommand({ environment = process.env, home = homeOf(environment), runDir, cwd = process.cwd(), spawn = spawnSync, maxLoggedOutputBytes = MAX_LOGGED_OUTPUT_BYTES } = {}) {
   const merged = join(runDir, 'merged.json')
   const plan = join(runDir, 'plan.json')
   const shardFiles = shardLedgerFiles(runDir)
@@ -612,6 +627,7 @@ export function mergeCommand({ environment = process.env, home = homeOf(environm
     logName: 'merge.log',
     spawn,
     spawnOptions: { stdio: ['ignore', 'pipe', 'pipe'] },
+    maxLoggedOutputBytes,
   })
   emitBufferedOutput('mutation merge', output, code, environment)
   writeOutputs(environment, { exit_code: String(code), signal: signal ?? '' })
@@ -1101,7 +1117,8 @@ const COMMAND_HANDLERS = Object.freeze({
   'stage-peer': ({ environment }) => { stagePeer({ environment }) },
   'copy-worktree': ({ argv, environment }) => { copyWorktree({ environment, role: optionValue(argv, '--role', 'shards') }) },
   'verify-node': ({ environment }) => { verifyNodeVersion({ cwd: workspaceOf(environment) }) },
-  'configure-npm-cache': ({ environment }) => { configureNpmCache({ cwd: workspaceOf(environment), env: environment }) },
+  'configure-npm-cache': ({ environment }) =>
+    configureNpmCache({ cwd: workspaceOf(environment), env: environment, cacheName: MUTATION_NPM_CACHE_NAME }),
   'resolve-deadline': ({ environment }) => { resolveDeadlineCommand({ environment }) },
   'build-plan': ({ environment, home }) => { buildPlan({ environment, home, runDir: resolveExistingRunDir(environment, home) }) },
   'deliver-plan': ({ environment, home }) => { deliverPlan({ environment, home, runDir: resolveExistingRunDir(environment, home) }) },

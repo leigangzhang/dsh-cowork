@@ -297,7 +297,7 @@ export const NIGHTLY_JOB_RESERVE_MS = 60 * 60 * 1000
  * single heavy runner past its job timeout. `test-mutation` keeps the engine's
  * 15-minute deadline and gets five extra minutes for setup and partial ledger
  * writing. `check-typescript` and `test-unit` run in the nightly aggregate,
- * so they also carry bounds (`test-unit` given 300s: the hosted runner measured
+ * so they also carry bounds (`test-unit` given 375s: the hosted runner measured
  * 170-203s, and twice slowed past 240s on slower CI runners);
  * `test-visual` and the floor host gates carry bounds too. Other non-heavy
  * gates leave `timeoutMs: null` and rely on their job timeout; local pr/record
@@ -371,7 +371,7 @@ const GATE_DECLARATIONS = [
     args: ['run', 'test:unit'],
     base: 'none',
     summary: 'unit',
-    timeoutMs: 300_000,
+    timeoutMs: 375_000,
     needs: ['build'],
     after: ['check-repo-rules', 'check-rules-self-test', 'check-typescript', 'check-invariant-delta'],
     reach: ['state'],
@@ -481,6 +481,8 @@ const GATE_DECLARATIONS = [
     base: 'none',
     timeoutMs: 90_000,
     needs: ['build'],
+    // Runs alone: in parallel with test-unit or test-e2e it competes for host resources.
+    exclusive: true,
     reach: ['ui'],
     inputs: [
       'src/client/**', 'tests/visual/**',

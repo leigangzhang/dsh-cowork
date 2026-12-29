@@ -1,6 +1,6 @@
 # Scripts index
 
-Scripts invoked by `package.json`, workflows, or other scripts. Register with purpose and caller; `index-coverage` verifies listed paths exist and referenced paths are listed.
+List scripts called by `package.json`, workflows or scripts with purpose and caller. `index-coverage` verifies paths and registration.
 
 ## Build and shared entry
 
@@ -46,7 +46,7 @@ Scripts invoked by `package.json`, workflows, or other scripts. Register with pu
 |---|---|---|
 | [dev/closeout-record.mjs](dev/closeout-record.mjs) | Writes a stage closeout from ledgers and session cost. | `npm run dev:closeout-record` |
 | [dev/heavy-lock.mjs](dev/heavy-lock.mjs) | Serializes gate runs with a machine-wide lock. | gate runner (internal); gate input |
-| [dev/heavy-lock-holder.mjs](dev/heavy-lock-holder.mjs) | Acquires the machine lock, guards registered process targets, and deletes the lock itself after they exit. | tools/gates/lock.mjs; heavy-lock manual CLI |
+| [dev/heavy-lock-holder.mjs](dev/heavy-lock-holder.mjs) | Holds the machine lock until registered processes exit, then releases it. | tools/gates/lock.mjs; heavy-lock manual CLI |
 | [dev/heavy-runner-action-cache.mjs](dev/heavy-runner-action-cache.mjs) | Prefills/checks heavy runner action cache. | runner maintenance; `--check` |
 | [dev/hooks-install.mjs](dev/hooks-install.mjs) | Installs local git hooks in this worktree. | `npm run dev:hooks-install` |
 | [dev/plugin-profile.sh](dev/plugin-profile.sh) | Manages the local plugin profile. | `npm run dev:plugin-*` |
@@ -73,6 +73,10 @@ Scripts invoked by `package.json`, workflows, or other scripts. Register with pu
 | [lanes/mutation/self-test.mjs](lanes/mutation/self-test.mjs) | Negative controls for the mutation gate. | [check-invariants.mjs](../tools/check-invariants.mjs) |
 | [lanes/mutation/shards.mjs](lanes/mutation/shards.mjs) | Shard planning and merging for mutation runs. | mutation CLI, engine, self-test, check-invariants |
 | [lanes/negative-controls.mjs](lanes/negative-controls.mjs) | Negative-control runner. | `npm run test:negative-controls` |
+| [lanes/preflight.mjs](lanes/preflight.mjs) | Local CI preflight. | `npm run dev:preflight` |
+| [lanes/preflight/gates.mjs](lanes/preflight/gates.mjs) | Gate results and coverage snapshots. | preflight |
+| [lanes/preflight/process.mjs](lanes/preflight/process.mjs) | Child process cleanup. | gates |
+| [lanes/preflight/complexity.mjs](lanes/preflight/complexity.mjs) | Focused coverage and complexity diagnostics. | preflight |
 | [lanes/test-coverage.mjs](lanes/test-coverage.mjs) | Unit coverage lane; isolates lane environment. | `npm run test:unit` |
 | [lanes/transcripts.mjs](lanes/transcripts.mjs) | Transcript lane capturing prompts and mounted tools. | `npm run check:transcripts`, `evidence:transcripts-record` |
 | [lanes/ui-capture.mjs](lanes/ui-capture.mjs) | Replayable UI screenshot matrix. | `npm run evidence:ui-capture` |
@@ -101,6 +105,7 @@ Scripts invoked by `package.json`, workflows, or other scripts. Register with pu
 | [lib/identity.mjs](lib/identity.mjs) | Worktree and artifact diff identities. | coverage, evidence, reviews, gates |
 | [lib/gate-summary-fragments.mjs](lib/gate-summary-fragments.mjs) | Gate summary fragments and unit/code-health renderers. | gates, code-health, test coverage |
 | [lib/heavy-contract.mjs](lib/heavy-contract.mjs) | Heavy commands and test-unit reuse table. | publish-heavy, heavy-unit-coverage, guard tests |
+| [lib/heavy-environment.mjs](lib/heavy-environment.mjs) | Heavy summary runner, tool, and visual baseline metadata. | [heavy-summary.mjs](ci/heavy-summary.mjs), [heavy-nightly-summary.mjs](ci/heavy-nightly-summary.mjs) |
 | [lib/heavy-visual-baselines.mjs](lib/heavy-visual-baselines.mjs) | Mirrors machine-local visual baselines. | `ci.yml` job `heavy`, `heavy-nightly.yml` |
 | [lib/job-summary.mjs](lib/job-summary.mjs) | Mode summary assembly and fragment CLI. | CI scripts, gates, code-health |
 | [lib/summary-format.mjs](lib/summary-format.mjs) | Job-summary format and 1 MiB writer. | summary modules |
@@ -110,6 +115,8 @@ Scripts invoked by `package.json`, workflows, or other scripts. Register with pu
 | [lib/lane-result.mjs](lib/lane-result.mjs) | Machine-readable lane result record. | lanes, evidence, gate tooling |
 | [lib/lane-timeouts.mjs](lib/lane-timeouts.mjs) | Timing model for versioned E2E scenarios. | e2e lane, live scenarios |
 | [lib/live-budget.mjs](lib/live-budget.mjs) | Loopback proxy enforcing live request and token budgets. | e2e lane |
+| [lib/playwright-version.mjs](lib/playwright-version.mjs) | Reads the installed Playwright version with Node built-ins only. | [ui-capture.mjs](lanes/ui-capture.mjs), [heavy-environment.mjs](lib/heavy-environment.mjs) |
+| [lib/runner-paths.mjs](lib/runner-paths.mjs) | Runner-local path override resolution and validation. | [heavy-prepare.mjs](ci/heavy-prepare.mjs), [heavy-nightly.mjs](ci/heavy-nightly.mjs), [heavy-environment.mjs](lib/heavy-environment.mjs) |
 | [lib/scripted-model.mjs](lib/scripted-model.mjs) | Deterministic Anthropic Messages endpoint. | lanes, scenarios |
 | [lib/turns.mjs](lib/turns.mjs) | Per-turn ledger for live scenarios. | E2E context, tests |
 | [lib/ui-capture-support.mjs](lib/ui-capture-support.mjs) | Shared plumbing for browser evidence lanes. | browser-panel, ui-capture |

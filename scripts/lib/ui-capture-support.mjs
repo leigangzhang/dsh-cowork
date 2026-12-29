@@ -83,9 +83,10 @@ export async function handleStartDialog(page) {
  *
  * @param {import('playwright').Page} page The loaded host page.
  * @param {number} timeoutMs Upper bound for the footer entry and the panel.
+ * @param {string} [panelTestId] Root expected for the host configuration.
  */
-export async function openCoworkPanel(page, timeoutMs) {
-  const panel = page.getByTestId('cw-panel')
+export async function openCoworkPanel(page, timeoutMs, panelTestId = 'cw-panel') {
+  const panel = page.getByTestId(panelTestId)
   if (await panel.isVisible().catch(() => false)) return
   const footer = page.getByRole('button', { name: '打开 Cowork 面板' })
   await footer.waitFor({ timeout: timeoutMs })
@@ -100,13 +101,14 @@ export async function openCoworkPanel(page, timeoutMs) {
  * @param {import('playwright').Page} page The page to navigate.
  * @param {{authenticatedUrl: string}} host The started temporary host.
  * @param {number} panelTimeoutMs Upper bound for entering the panel.
+ * @param {string} [panelTestId] Root expected for the host configuration.
  * @returns {Promise<import('playwright').Page>} The same page.
  */
-export async function openHostPage(page, host, panelTimeoutMs) {
+export async function openHostPage(page, host, panelTimeoutMs, panelTestId) {
   await page.goto(host.authenticatedUrl, { waitUntil: 'domcontentloaded' })
   await page.locator('[data-composer-input][contenteditable="true"]').first().waitFor({ timeout: 30_000 })
   await dismissFirstRun(page)
-  await openCoworkPanel(page, panelTimeoutMs)
+  await openCoworkPanel(page, panelTimeoutMs, panelTestId)
   return page
 }
 

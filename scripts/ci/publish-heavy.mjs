@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url'
 import { collectGateArtifact, isAncestor } from '../review/gate-artifact.mjs'
 import { fetchCurrentMainSha } from './github-response.mjs'
 import { HEAVY_COMMANDS } from '../lib/heavy-contract.mjs'
+import { collectHeavyEnvironment } from '../lib/heavy-environment.mjs'
 import { writeJobSummary } from '../lib/job-summary.mjs'
 import { renderHeavySummary } from './heavy-summary.mjs'
 import { workflowStepOutcomeLabels } from './workflow-steps.mjs'
@@ -551,6 +552,7 @@ async function publishFromGit(config) {
     commands: summaryCommands,
     unitCoverage,
     event: process.env.GITHUB_EVENT_NAME ?? 'local',
+    environment: collectHeavyEnvironment({ environment: process.env, workspace: config.workspace }),
   }), { environment: process.env })
   return { decision, resultPath: config.resultPath }
 }

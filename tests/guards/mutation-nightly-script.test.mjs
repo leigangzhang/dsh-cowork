@@ -133,8 +133,8 @@ test('deadlineFrom returns the next local 05:45 and the deadline command exports
 
 test('shardRunsOn keeps both machines only when peer staging and plan delivery succeed', () => {
   assert.equal(shardRunsOn({ peerOutcome: 'success', deliverOutcome: 'success' }), '["self-hosted","mutation"]')
-  assert.equal(shardRunsOn({ peerOutcome: 'failure', deliverOutcome: 'success' }), '["self-hosted","mutation","heavy"]')
-  assert.equal(shardRunsOn({ peerOutcome: 'success', deliverOutcome: 'failure' }), '["self-hosted","mutation","heavy"]')
+  assert.equal(shardRunsOn({ peerOutcome: 'failure', deliverOutcome: 'success' }), '["self-hosted","mutation","mutation-hub"]')
+  assert.equal(shardRunsOn({ peerOutcome: 'success', deliverOutcome: 'failure' }), '["self-hosted","mutation","mutation-hub"]')
   const dir = tempDir()
   try {
     const output = join(dir, 'github-output')
@@ -175,7 +175,7 @@ test('shardRunsOn keeps both machines only when peer staging and plan delivery s
     } finally {
       console.error = originalError
     }
-    assert.match(readFileSync(output, 'utf8'), /^shards_runs_on=\["self-hosted","mutation","heavy"\]$/m)
+    assert.match(readFileSync(output, 'utf8'), /^shards_runs_on=\["self-hosted","mutation","mutation-hub"\]$/m)
     assert.match(errors.join('\n'), /::warning::the peer is not ready for shards/u)
     const document = readFileSync(summary, 'utf8')
     assert.match(document, /^## Plan the mutation shards$/m)
@@ -850,6 +850,43 @@ test('writeShardSummary records the preparation stage when a shard leaves no met
     assert.equal(meta.stage, 'install')
     assert.equal(meta.exitCode, null)
     assert.match(meta.reason, /install step failed/u)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a copy-step failure with no shard meta is recorded as stage copy and classified as infrastructure', () => {
+  const dir = tempDir()
+  try {
+    const home = join(dir, 'home')
+    const output = join(dir, 'github-output')
+    const summary = join(dir, 'summary.md')
+    writeFileSync(output, '')
+    writeFileSync(summary, '')
+    writeShardSummary({
+      environment: {
+        HOME: home,
+        GITHUB_RUN_ID: '23',
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: summary,
+        GITHUB_SHA: 'a'.repeat(40),
+        SHARD: '1',
+        SHARDS: '1',
+        DEADLINE: '2026-01-02T05:45:00.000Z',
+        STEP_OUTCOMES: JSON.stringify({ copy: { outcome: 'failure' }, node: { outcome: 'skipped' } }),
+      },
+      home,
+    })
+    const runDir = join(home, '.cache/dsh-cowork/mutation/nightly/23')
+    const meta = JSON.parse(readFileSync(join(runDir, 'meta-1.json'), 'utf8'))
+    assert.equal(meta.stage, 'copy')
+    assert.match(meta.reason, /copy step failed \(failure\)/u)
+    writeFileSync(join(runDir, 'merged.json'), '{"perFile":{}}\n')
+    const { log } = fakeGh(dir)
+    issueCommand({ environment: issueEnv(dir, runDir) })
+    const calls = readFileSync(log, 'utf8')
+    assert.match(calls, /\*\*Failure class:\*\* infrastructure/u)
+    assert.doesNotMatch(calls, /\*\*Failure class:\*\* gate fault/u)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

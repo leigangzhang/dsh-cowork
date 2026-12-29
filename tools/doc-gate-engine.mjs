@@ -149,25 +149,26 @@ function sectionVariants(section, check) {
   return variants
 }
 
-export function checkBudget(rootDir, check) {
+export function checkBudget(rootDir, check, warnings) {
+  const violations = []
   const limits = []
-  for (const field of ['maxLines', 'maxWords', 'maxBytes']) {
+  const metrics = [
+    ['maxLines', 'lines', countLines],
+    ['maxWords', 'words', countWords],
+    ['maxBytes', 'bytes', Buffer.byteLength],
+  ]
+  for (const [field, unit, count] of metrics) {
     const value = check[field]
     if (value === undefined) continue
     if (!Number.isInteger(value) || value < 1) throw new Error(`check ${check.id}: ${field} must be a positive integer`)
-    limits.push([field, value])
+    const target = check.warnOn === field && warnings ? warnings : violations
+    limits.push({ limit: value, unit, count, target })
   }
   if (limits.length === 0) throw new Error(`check ${check.id}: needs maxLines, maxWords, or maxBytes`)
-  const violations = []
   for (const [rel, text] of iterFiles(rootDir, check.patterns, check.exclude)) {
-    for (const [field, limit] of limits) {
-      const counted = field === 'maxLines'
-        ? countLines(text)
-        : field === 'maxWords'
-          ? countWords(text)
-          : Buffer.byteLength(text, 'utf8')
-      const unit = field === 'maxLines' ? 'lines' : field === 'maxWords' ? 'words' : 'bytes'
-      if (counted > limit) violations.push(`${rel}: ${counted} ${unit}, budget is ${limit}`)
+    for (const { limit, unit, count, target } of limits) {
+      const counted = count(text)
+      if (counted > limit) target.push(`${rel}: ${counted} ${unit}, budget is ${limit}`)
     }
   }
   return violations
@@ -814,6 +815,22 @@ const RUNNERS = {
   'kind-manifest': checkKindManifest,
 }
 
+function validWarning(check) {
+  const { warnOn, patterns } = check
+  if (warnOn === undefined) return true
+  if (check.kind !== 'budget' || !check[warnOn]) return false
+  if (warnOn === 'maxWords') return patterns.every((path) => /(^|\/)README\.md$/u.test(path))
+  return warnOn === 'maxBytes' && patterns.every((path) => path === 'docs/KNOWN_ISSUES.md')
+}
+
+function validatePatterns(check, errors) {
+  if (!Array.isArray(check?.patterns) || !check.patterns.length) {
+    errors.push(`check ${check?.id ?? '(unnamed)'} needs patterns`)
+  } else if (!validWarning(check)) {
+    errors.push(`check ${check.id}: invalid warnOn`)
+  }
+}
+
 export function validateConfig(config) {
   const errors = []
   if (!config || typeof config !== 'object') return ['workflow config must be an object']
@@ -838,7 +855,7 @@ export function validateConfig(config) {
       else if (ids.has(check.id)) errors.push(`duplicate document check id: ${check.id}`)
       else ids.add(check.id)
       if (!SUPPORTED_KINDS.includes(check?.kind)) errors.push(`check ${check?.id ?? '(unnamed)'} has unsupported kind ${check?.kind}`)
-      if (!Array.isArray(check?.patterns) || check.patterns.length === 0) errors.push(`check ${check?.id ?? '(unnamed)'} needs patterns`)
+      validatePatterns(check, errors)
       if (check?.exclude !== undefined && !Array.isArray(check.exclude)) errors.push(`check ${check?.id ?? '(unnamed)'} exclude must be a list`)
     }
   }
@@ -851,9 +868,10 @@ export function runChecks(rootDir, checks) {
     const runner = RUNNERS[check.kind]
     if (!runner) throw new Error(`check ${check.id}: unsupported kind ${check.kind}`)
     const matched = iterFiles(rootDir, check.patterns, check.exclude).length
-    let violations = runner(rootDir, check)
+    const warnings = []
+    let violations = runner(rootDir, check, warnings)
     if (matched === 0) violations = [`no file matched ${JSON.stringify(check.patterns)}: a check with no subject cannot fail`, ...violations]
-    results.push([check.id, violations])
+    results.push([check.id, violations, warnings])
   }
   return results
 }
@@ -910,7 +928,7 @@ function writeFixtures(files) {
   return dir
 }
 
-function withFixtures(files, fn) {
+export function withFixtures(files, fn) {
   const dir = writeFixtures(files)
   try {
     return fn(dir)
@@ -1106,22 +1124,14 @@ export function selfTest() {
   failed += linkPrefixProbeFailures()
   failed += skillBodyProbeFailures()
 
-  const wordCheck = { id: 'self-words', kind: 'budget', patterns: ['NOTE.md'], maxWords: 10 }
-  const overWords = withFixtures({ 'NOTE.md': 'one two three four five six seven eight nine ten eleven\n' }, (dir) => RUNNERS.budget(dir, wordCheck))
-  const underWords = withFixtures({ 'NOTE.md': 'one two three\n' }, (dir) => RUNNERS.budget(dir, wordCheck))
-  if (overWords.length > 0 && underWords.length === 0) console.log('PASS budget-words: word ceiling fires independently')
-  else {
-    console.error('FAIL budget-words: word ceiling did not fire or rejected a short file')
-    failed += 1
-  }
-
-  const byteCheck = { id: 'self-bytes', kind: 'budget', patterns: ['NOTE.md'], maxBytes: 10 }
-  const overBytes = withFixtures({ 'NOTE.md': 'x'.repeat(20) }, (dir) => RUNNERS.budget(dir, byteCheck))
-  const underBytes = withFixtures({ 'NOTE.md': 'x' }, (dir) => RUNNERS.budget(dir, byteCheck))
-  if (overBytes.length > 0 && underBytes.length === 0) console.log('PASS budget-bytes: byte ceiling fires independently')
-  else {
-    console.error('FAIL budget-bytes: byte ceiling did not fire or rejected a short file')
-    failed += 1
+  for (const [field, sample] of [['maxWords', 'one '.repeat(11)], ['maxBytes', 'x'.repeat(20)]]) {
+    const check = { id: field, kind: 'budget', patterns: ['NOTE.md'], [field]: 10 }
+    const probe = (text) => withFixtures({ 'NOTE.md': text }, (dir) => checkBudget(dir, check))
+    if (probe(sample).length > 0 && probe('x').length === 0) console.log(`PASS ${field}: ceiling fires independently`)
+    else {
+      console.error(`FAIL ${field}: ceiling did not fire or rejected a short file`)
+      failed += 1
+    }
   }
 
   const publishProbes = [
