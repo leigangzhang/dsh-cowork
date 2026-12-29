@@ -36,7 +36,6 @@ import {
   pluginBundleEntries,
 } from '../lib/client-coverage.mjs'
 import { gateArtifactFromEnv } from './test-coverage.mjs'
-import { createUserSourceFixture } from '../lib/browser-user-source-fixture.mjs'
 import { failurePayload, redactUrl } from '../lib/browser-evidence.mjs'
 import {
   handleStartDialog,
@@ -743,6 +742,41 @@ function scriptedEntries(model) {
     '- id: session-title-llm',
     '  disabled: true',
   ]
+}
+
+const USER_SOURCE_FIXTURE_PACKAGE = 'dsh-cowork-test-user-source'
+
+function createUserSourceFixture(laneRoot) {
+  const directory = join(laneRoot, USER_SOURCE_FIXTURE_PACKAGE)
+  mkdirSync(directory)
+  const write = (name, content) => writeFileSync(join(directory, name), content)
+  write('package.json', JSON.stringify({
+    name: USER_SOURCE_FIXTURE_PACKAGE,
+    version: '0.0.0',
+    main: './index.cjs',
+    exports: { '.': './index.cjs', './client': './client.cjs', './package.json': './package.json' },
+    dsh: { client: { platform: 'web' }, bundle: { patch: './cordis.patch.yml' } },
+  }))
+  write('index.cjs', 'exports.apply = () => {}\n')
+  write('client.cjs', `
+window.__ModuleLoader__.load({
+  id: ${JSON.stringify(USER_SOURCE_FIXTURE_PACKAGE)},
+  factory: (require) => {
+    const React = require('react')
+    return {
+      inject: ['slots'],
+      apply(ctx) {
+        ctx.slots.inject('conversation.chat.user.before', () => ctx.slots.register({
+          name: 'conversation.chat.user.before',
+          select: (owner) => owner.kind === 'user' && owner.source?.kind === 'user' ? true : null,
+        }, () => React.createElement('span', { 'data-testid': 'fixture-user-source' }, '消息来源夹具')))
+      },
+    }
+  },
+})
+`)
+  write('cordis.patch.yml', `- insert:\n    - id: ${USER_SOURCE_FIXTURE_PACKAGE}\n      name: ${USER_SOURCE_FIXTURE_PACKAGE}\n`)
+  return directory
 }
 
 /** Start the scripted model, temporary hosts, and Chromium pages. */
