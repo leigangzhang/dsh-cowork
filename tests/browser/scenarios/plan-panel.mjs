@@ -42,7 +42,9 @@ async function scenarioDagAndObserve(page) {
   assert.match(await page.getByTestId('observe-attention').innerText(), /2/)
   await page.getByTestId('obs-tile-concurrency').waitFor()
   await page.getByTestId('obs-tile-tokens').waitFor()
-  await page.getByTestId('obs-tile-rotation').waitFor()
+  const rotation = page.getByTestId('obs-tile-rotation')
+  await rotation.getByText('fixture-observe-topic', { exact: true }).waitFor()
+  assert.match(await rotation.innerText(), /75%/)
   await page.getByTestId('obs-tile-health').waitFor()
   await assertNoLegacyPanelSurface(page)
 

@@ -534,7 +534,7 @@ test('mutation plan summary marks a tolerated peer failure degraded and a requir
     steps: { stage: { outcome: 'success' }, peer: { outcome: 'failure' }, deliver: { outcome: 'success' } },
     labels,
     tolerated: ['peer'],
-    runsOn: '["self-hosted","mutation","heavy"]',
+    runsOn: '["self-hosted","mutation","mutation-hub"]',
     shardPlan: plan,
   })
   assert.match(degraded, /^## Plan the mutation shards$/m)

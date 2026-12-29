@@ -363,67 +363,71 @@ test('the project master resolver reads the index and treats a missing index as 
 })
 
 test('mountPlanRuntime reads the host timer service without requiring it in inject', async (t) => {
-  const repo = realpathSync(mkdtempSync(join(tmpdir(), 'cowork-plan-mount-')))
-  t.after(() => rmSync(repo, { recursive: true, force: true }))
-  const effects = []
-  const provided = new Map()
-  const listeners = []
-  const intervals = []
-  const ctx = {
-    get(name) {
-      return name === 'timer'
-        ? {
-            interval(callback, delayMs) {
-              const entry = { callback, delayMs, stopped: false }
-              intervals.push(entry)
-              return () => {
-                entry.stopped = true
+  for (const serviceName of ['timer', 'std:timer']) {
+    await t.test(serviceName, async (t) => {
+      const repo = realpathSync(mkdtempSync(join(tmpdir(), 'cowork-plan-mount-')))
+      t.after(() => rmSync(repo, { recursive: true, force: true }))
+      const effects = []
+      const provided = new Map()
+      const listeners = []
+      const intervals = []
+      const ctx = {
+        get(name) {
+          return name === serviceName
+            ? {
+                interval(callback, delayMs) {
+                  const entry = { callback, delayMs, stopped: false }
+                  intervals.push(entry)
+                  return () => {
+                    entry.stopped = true
+                  }
+                },
               }
-            },
+            : undefined
+        },
+        effect(callback, label) {
+          effects.push({ label, disposer: callback() })
+          return () => {}
+        },
+        provide(name, value) {
+          provided.set(name, value)
+          return () => {
+            provided.delete(name)
           }
-        : undefined
-    },
-    effect(callback, label) {
-      effects.push({ label, disposer: callback() })
-      return () => {}
-    },
-    provide(name, value) {
-      provided.set(name, value)
-      return () => {
-        provided.delete(name)
+        },
+        on(name, handler) {
+          const entry = { name, handler }
+          listeners.push(entry)
+          return () => {
+            const index = listeners.indexOf(entry)
+            if (index >= 0) listeners.splice(index, 1)
+          }
+        },
+        get interval() {
+          throw new Error('cannot get property "interval" without inject')
+        },
       }
-    },
-    on(name, handler) {
-      const entry = { name, handler }
-      listeners.push(entry)
-      return () => {
-        const index = listeners.indexOf(entry)
-        if (index >= 0) listeners.splice(index, 1)
-      }
-    },
-    get interval() {
-      throw new Error('cannot get property "interval" without inject')
-    },
+      mountPlanRuntime(ctx, {
+        enabled: true,
+        repoPath: repo,
+        sessionController: {},
+        workspaceRegistry: {},
+        log: () => {},
+      })
+      assert.equal(effects.length, 1)
+      assert.equal(effects[0].label, 'dsh-cowork: plan runtime')
+      const dispose = await effects[0].disposer
+      assert.equal(provided.has('coworkPlanRuntime'), true)
+      assert.equal(intervals.length, 1)
+      assert.equal(intervals[0].delayMs, 60_000)
+      assert.equal(listeners.length, 1)
+      assert.equal(listeners[0].name, 'session/event')
+      await dispose()
+      assert.equal(provided.has('coworkPlanRuntime'), false)
+      assert.equal(intervals[0].stopped, true)
+      assert.equal(listeners.length, 0)
+    })
   }
-  mountPlanRuntime(ctx, {
-    enabled: true,
-    repoPath: repo,
-    sessionController: {},
-    workspaceRegistry: {},
-    log: () => {},
-  })
-  assert.equal(effects.length, 1)
-  assert.equal(effects[0].label, 'dsh-cowork: plan runtime')
-  const dispose = await effects[0].disposer
-  assert.equal(provided.has('coworkPlanRuntime'), true)
-  assert.equal(intervals.length, 1)
-  assert.equal(intervals[0].delayMs, 60_000)
-  assert.equal(listeners.length, 1)
-  assert.equal(listeners[0].name, 'session/event')
-  await dispose()
-  assert.equal(provided.has('coworkPlanRuntime'), false)
-  assert.equal(intervals[0].stopped, true)
-  assert.equal(listeners.length, 0)
 })
 
 test('mountPlanRuntime warns instead of mounting when the host timer cannot be read', () => {

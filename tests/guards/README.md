@@ -1,12 +1,12 @@
 # Guard tests index
 
-`index-coverage` checks guard registration. Run with `node --test`.
+Guards reject invalid fixtures and accept the live tree. List each once. `index-coverage` checks entries and paths. Run `node --test <file>`.
 
 | Guard | What it proves |
 |---|---|
-| [architecture.test.mjs](architecture.test.mjs) | Source imports resolve and layer/import directions hold. |
-| [base-recheck.test.mjs](base-recheck.test.mjs) | Open PRs recheck after main advances. |
-| [budget-lane.test.mjs](budget-lane.test.mjs) | Budget-lane percentiles and failing summaries. |
+| [architecture.test.mjs](architecture.test.mjs) | Source relative imports resolve and the layer/import directions hold. |
+| [base-recheck.test.mjs](base-recheck.test.mjs) | Main advances refresh recheck labels on all open non-draft PRs. |
+| [budget-lane.test.mjs](budget-lane.test.mjs) | Budget-lane percentiles and failing summaries follow their contract. |
 | [browser-cleanup.test.mjs](browser-cleanup.test.mjs) | Browser-panel failures and signals close browser and host groups. |
 | [change-scope.test.mjs](change-scope.test.mjs) | Change-scope separates path states; unknown bases fail closed. |
 | [checks-rules.test.mjs](checks-rules.test.mjs) | Check-system rules and pending-violation ratchets. |
@@ -69,6 +69,12 @@
 | [nightly-common.test.mjs](nightly-common.test.mjs) | Shared nightly helpers fail on bad inputs. |
 | [nightly-issue.test.mjs](nightly-issue.test.mjs) | Nightly issue template and lifecycle. |
 | [orchestration-lint.test.mjs](orchestration-lint.test.mjs) | Stage template and profile lint reject drifted assets. |
+| [path-lease-paths.test.mjs](path-lease-paths.test.mjs) | Lease paths, overlap, and symlinks. |
+| [path-lease-store.test.mjs](path-lease-store.test.mjs) | SQLite schema, migration, and transaction checks. |
+| [path-lease-lease.test.mjs](path-lease-lease.test.mjs) | Lease lifecycle, conflicts. |
+| [path-lease-cli.test.mjs](path-lease-cli.test.mjs) | CLI contract, output. |
+| [runner-paths.test.mjs](runner-paths.test.mjs) | Runner path override precedence and validation. |
+| [runner-routing.test.mjs](runner-routing.test.mjs) | Heavy and mutation labels are exclusive and match target machines. |
 | [pack-path-independence.test.mjs](pack-path-independence.test.mjs) | Packed files ignore checkout path. |
 | [packaging.test.mjs](packaging.test.mjs) | Package identity, entry points, declared platforms valid. |
 | [plan-check.test.mjs](plan-check.test.mjs) | Direction, snapshots, shell safety, shallow trees, pre-push bases. |

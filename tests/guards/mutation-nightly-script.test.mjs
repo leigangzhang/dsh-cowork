@@ -133,8 +133,8 @@ test('deadlineFrom returns the next local 05:45 and the deadline command exports
 
 test('shardRunsOn keeps both machines only when peer staging and plan delivery succeed', () => {
   assert.equal(shardRunsOn({ peerOutcome: 'success', deliverOutcome: 'success' }), '["self-hosted","mutation"]')
-  assert.equal(shardRunsOn({ peerOutcome: 'failure', deliverOutcome: 'success' }), '["self-hosted","mutation","heavy"]')
-  assert.equal(shardRunsOn({ peerOutcome: 'success', deliverOutcome: 'failure' }), '["self-hosted","mutation","heavy"]')
+  assert.equal(shardRunsOn({ peerOutcome: 'failure', deliverOutcome: 'success' }), '["self-hosted","mutation","mutation-hub"]')
+  assert.equal(shardRunsOn({ peerOutcome: 'success', deliverOutcome: 'failure' }), '["self-hosted","mutation","mutation-hub"]')
   const dir = tempDir()
   try {
     const output = join(dir, 'github-output')
@@ -175,7 +175,7 @@ test('shardRunsOn keeps both machines only when peer staging and plan delivery s
     } finally {
       console.error = originalError
     }
-    assert.match(readFileSync(output, 'utf8'), /^shards_runs_on=\["self-hosted","mutation","heavy"\]$/m)
+    assert.match(readFileSync(output, 'utf8'), /^shards_runs_on=\["self-hosted","mutation","mutation-hub"\]$/m)
     assert.match(errors.join('\n'), /::warning::the peer is not ready for shards/u)
     const document = readFileSync(summary, 'utf8')
     assert.match(document, /^## Plan the mutation shards$/m)

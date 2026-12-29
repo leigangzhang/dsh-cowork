@@ -746,6 +746,10 @@ test('missing connection service fails closed and 403 rejections map to forbidde
     assert.equal(closed.status, 401)
     assert.equal(closed.body.error.code, 'request/unauthenticated')
   })
+  await withPanel({ connection: null, peer: { principal: 'admitted' } }, async ({ server }) => {
+    const admitted = await server.json(withSession('/api/cowork/snapshot'), {})
+    assert.equal(admitted.status, 200)
+  })
   await withPanel({
     connection: { requestRejection: () => 403 },
   }, async ({ server }) => {

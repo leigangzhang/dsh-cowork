@@ -8,7 +8,7 @@
 # main. PR updates and every labeled
 # event trigger a full rerun; a skipped required check counts as passing, so
 # labels must never reuse a partial run. Repository variables: HEAVY_AUTO
-# enables automatic heavy runs on agent/**, task/**, sync/**, snapshot/**, and plan/** PRs,
+# enables automatic heavy runs from agent/**, task/**, and plan/** into main,
 # HEAVY_REPO_PATH points at the self-hosted clone, and CODE_HEALTH=off disables
 # the code-health step. Secret: RECHECK_LABEL_TOKEN is the PAT used by
 # base-recheck.
@@ -72,6 +72,7 @@ jobs:
         id: scope
         env:
           EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
           HEAD_REF: ${{ github.head_ref }}
           SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
           HEAVY_AUTO: ${{ vars.HEAVY_AUTO }}
@@ -200,9 +201,9 @@ jobs:
           CODE_HEALTH_OUTCOME: ${{ steps.code_health.outcome }}
         run: node scripts/lib/job-summary.mjs write-unit
 
-  # Heavy runs only on the self-hosted runner for same-repository PRs; scope
-  # never sets heavy_run for forks, and core-only PRs opt in with the heavy
-  # label. Its checkout stays inline because it runs before any repository
+  # Heavy runs on a self-hosted heavy runner for same-repository PRs; scope
+  # never sets heavy_run for forks. Core-only PRs and PRs targeting plan/**
+  # opt in with the heavy label. Checkout stays inline before any repository
   # script exists.
   heavy:
     name: Run host checks on the heavy runner
@@ -226,15 +227,40 @@ jobs:
     # commit.
     steps:
       - name: Checkout merge commit
+        id: checkout
         env:
           SOURCE_TOKEN: ${{ github.token }}
         run: |
+          local_repo="${DSH_COWORK_LOCAL_REPO_PATH:-}"
+          if [ -n "$local_repo" ]; then
+            LOCAL_REPO="$local_repo"
+            local_repo_source="runner .env variable DSH_COWORK_LOCAL_REPO_PATH"
+          else
+            local_repo_source="repository variable HEAVY_REPO_PATH"
+          fi
+          case "$LOCAL_REPO" in
+            '') echo "::error::repository variable HEAVY_REPO_PATH is not set and runner .env variable DSH_COWORK_LOCAL_REPO_PATH is not set"; exit 1 ;;
+            -*) echo "::error::$local_repo_source must not start with '-'"; exit 1 ;;
+          esac
+          if [[ "$LOCAL_REPO" == *[[:cntrl:]]* ]]; then
+            echo "::error::$local_repo_source must not contain control characters"
+            exit 1
+          fi
+          if [[ "$LOCAL_REPO" =~ ^[[:space:]]|[[:space:]]$ ]]; then
+            echo "::error::$local_repo_source must not have leading or trailing whitespace"
+            exit 1
+          fi
+          case "$LOCAL_REPO" in
+            /*) ;;
+            *) echo "::error::$local_repo_source must be an absolute path"; exit 1 ;;
+          esac
           test -d "$LOCAL_REPO/.git" || {
-            echo "::error::local repository not found at $LOCAL_REPO"
+            echo "::error::local repository not found at $LOCAL_REPO ($local_repo_source)"
             exit 1
           }
+          printf 'LOCAL_REPO=%s\nLOCAL_REPO_SOURCE=%s\n' "$LOCAL_REPO" "$local_repo_source" >> "$GITHUB_ENV"
           find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-          git clone --no-hardlinks --no-checkout "$LOCAL_REPO" .
+          git clone --no-local --no-checkout "$LOCAL_REPO" .
           auth="$(printf 'x-access-token:%s' "$SOURCE_TOKEN" | base64 | tr -d '\n')"
           config="$(mktemp "${RUNNER_TEMP:-/tmp}/git-auth.XXXXXX")"
           chmod 600 "$config"
@@ -248,6 +274,31 @@ jobs:
           trap - EXIT INT TERM
           git checkout --detach FETCH_HEAD
 
+      # A checkout failure leaves no checked-out helper and may leave stale
+      # files from a previous run; report it inline without executing workspace
+      # code, and keep the job failed.
+      - name: Prepare checkout summary
+        # Non-success includes failure, cancellation, and skipped checkout outcomes.
+        if: always() && steps.checkout.outcome != 'success'
+        env:
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          RUNNER_NAME: ${{ runner.name }}
+        run: |
+          {
+            echo "## Run host checks on the heavy runner"
+            echo
+            echo "❌ failed — Checkout merge commit (${CHECKOUT_OUTCOME:-unknown})"
+            echo
+            echo "### Inputs"
+            echo "| Item | Value |"
+            echo "| --- | --- |"
+            echo "| runner | ${RUNNER_NAME:-unknown} |"
+            echo "| checkout | ${CHECKOUT_OUTCOME:-unknown} |"
+            echo
+            echo "The heavy result was not published because the checkout did not succeed."
+          } >> "${GITHUB_STEP_SUMMARY:?GITHUB_STEP_SUMMARY is not set}"
+          exit 1
+
       # Guards against runner drift before install: checks Node against
       # .node-version, points npm at the persistent machine cache, sets the
       # default branch for temporary test repos, and truncates the
@@ -255,6 +306,7 @@ jobs:
       - name: Prepare runner
         id: prepare_runner
         env:
+          DSH_BIN_PATH: ${{ vars.DSH_BIN_PATH }}
           HEAVY_COMMANDS_FILE: ${{ runner.temp }}/heavy-commands.jsonl
         run: node scripts/ci/heavy-prepare.mjs
 
@@ -316,14 +368,18 @@ jobs:
           HEAVY_GAP_REPORT: ${{ runner.temp }}/coverage-gaps.txt
         run: npm run gates -- heavy --base "$BASE_SHA" --commands-file "$HEAVY_COMMANDS_FILE"
 
-      # Always write the result artifact, even when the heavy lane fails or stops
-      # early: publish-heavy recomputes head/diff identity and turns missing
-      # command rows into a fail verdict instead of a silent success.
+      # Write the result artifact when checkout succeeded, even when the heavy
+      # lane fails or stops early: publish-heavy recomputes head/diff identity
+      # and turns missing command rows into a fail verdict instead of a silent
+      # success.
       - name: Prepare heavy result
-        if: always()
+        if: always() && steps.checkout.outcome == 'success'
         env:
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          RUNNER_NAME: ${{ runner.name }}
+          DSH_BIN_PATH: ${{ vars.DSH_BIN_PATH }}
           HEAVY_WORKSPACE: ${{ github.workspace }}
           HEAVY_BASE_REF: ${{ needs.scope.outputs.base_sha }}
           HEAVY_BEFORE_ARTIFACT: ${{ runner.temp }}/heavy-artifact.before.json
@@ -341,11 +397,12 @@ jobs:
         run: node scripts/ci/publish-heavy.mjs
 
       # Upload the staged result directory and gate ledgers even on failure so
-      # the run can be inspected. The publisher writes heavy-result.json before
+      # the run can be inspected. A failed checkout skips upload so stale host
+      # files are never packaged. The publisher writes heavy-result.json before
       # staging, so a missing result is already a failed step; upload itself
       # errors instead of warning when no files match.
       - name: Upload heavy-result
-        if: always()
+        if: always() && steps.checkout.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: heavy-result

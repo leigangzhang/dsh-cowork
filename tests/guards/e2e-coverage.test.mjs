@@ -89,6 +89,7 @@ test('the live repository catalog is green against the derived public surface', 
     }),
     [],
   )
+  assert.equal(hostSupport(manifest.host, '0.4.0-rc.1').tested, true)
 })
 
 test('every manifest scenario id resolves to the same static module', () => {

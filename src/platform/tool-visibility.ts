@@ -3,7 +3,9 @@
  *
  * The host exposes `agent.ctx.tools.restrict({ allow, deny })`, scoped to one
  * agent and disposed with it. On every `agent/created` event this module reads
- * the agent's visible tools and denies the ones its cowork role must not see:
+ * the agent's visible tools (`tools.schemas(agent)` on older hosts,
+ * `tools.getAll(agent)` on DSH 0.4+) and denies the ones its cowork role must
+ * not see:
  *
  * - master: `dev_*` tools (environment-changing tooling is never cowork work)
  *   and the plan-layer tools whose `TOOL_ACCESS` admits no master;
@@ -11,9 +13,10 @@
  * - reviewer: `cowork_checkout_merge`, `cowork_route`, `cowork_review_request`
  *   (the transcript claim's forbidden surface) and every plan-layer tool.
  *
- * A host without the scoped restrict/schemas API, or a restriction the host
- * refuses, is logged and left uninstalled: the plugin keeps its previous
- * behavior instead of failing startup or silently pretending it trimmed.
+ * A host without the scoped restrict and schema-reading API, or a restriction
+ * the host refuses, is logged and left uninstalled: the plugin keeps its
+ * previous behavior instead of failing startup or silently pretending it
+ * trimmed.
  */
 import { TOOL_ACCESS, TOOL_NAMES } from '../protocol/index.js'
 import {
@@ -93,6 +96,7 @@ export function visibleToolsForRole(role: CoworkRole, visibleNames: readonly str
 export interface ScopedToolsService {
   restrict?(filter: { readonly deny?: readonly string[]; readonly allow?: readonly string[] }): (() => void) | void
   schemas?(scope?: unknown): readonly { readonly name?: unknown }[]
+  getAll?(scope?: unknown): readonly { readonly name?: unknown }[]
 }
 
 /** The slice of a host agent this module reads. */
@@ -112,6 +116,8 @@ export interface ToolVisibilityHost {
 export interface ToolVisibilityOptions {
   /** Fallback schema reader when the agent scope exposes none. */
   schemas?(agent: ToolVisibilityAgent): readonly { readonly name?: unknown }[] | undefined
+  /** Fallback tool-list reader for DSH 0.4+ when the agent scope exposes none. */
+  getAll?(agent: ToolVisibilityAgent): readonly { readonly name?: unknown }[] | undefined
   log?(message: string): void
 }
 
@@ -138,14 +144,23 @@ type VisibleToolsRead =
   | { readonly ok: true; readonly tools: RestrictableTools; readonly names: string[] }
   | { readonly ok: false; readonly skip: string }
 
+type VisibleToolReader = (agent: ToolVisibilityAgent) => readonly { readonly name?: unknown }[] | undefined
+
+function visibleToolReader(agent: ToolVisibilityAgent, options: ToolVisibilityOptions): VisibleToolReader | undefined {
+  const tools = agent.ctx?.tools
+  if (typeof tools?.schemas === 'function') return tools.schemas.bind(tools)
+  if (typeof tools?.getAll === 'function') return tools.getAll.bind(tools)
+  return options.schemas ?? options.getAll
+}
+
 function readVisibleTools(agent: ToolVisibilityAgent, options: ToolVisibilityOptions): VisibleToolsRead {
   const tools = agent.ctx?.tools
-  const schemas = typeof tools?.schemas === 'function' ? tools.schemas.bind(tools) : options.schemas
-  if (tools === undefined || typeof tools.restrict !== 'function' || schemas === undefined) {
-    return { ok: false, skip: 'was not installed: the host exposes no scoped tools.schemas/restrict' }
+  const read = visibleToolReader(agent, options)
+  if (tools === undefined || typeof tools.restrict !== 'function' || read === undefined) {
+    return { ok: false, skip: 'was not installed: the host exposes no scoped tools.schemas/getAll/restrict' }
   }
   try {
-    return { ok: true, tools: tools as RestrictableTools, names: toolNamesOf(schemas(agent) ?? []) }
+    return { ok: true, tools: tools as RestrictableTools, names: toolNamesOf(read(agent) ?? []) }
   } catch (error) {
     return { ok: false, skip: `could not read the visible tools: ${describeError(error)}` }
   }
@@ -233,6 +248,7 @@ export function registerToolVisibility(
 export interface ToolVisibilityContext {
   readonly tools?: {
     schemas?(scope?: unknown): readonly { readonly name?: unknown }[]
+    getAll?(scope?: unknown): readonly { readonly name?: unknown }[]
   }
   readonly logger?: { warn?(message: string): void }
   effect(callback: () => () => void, label: string): unknown
@@ -254,10 +270,14 @@ interface RoleVisibilityHost {
 export function installRoleToolVisibility(ctx: unknown, host: unknown): void {
   const scope = ctx as RoleVisibilityHost
   const schemas = scope.tools?.schemas
+  const getAll = scope.tools?.getAll
   scope.effect(() => {
     const registration = registerToolVisibility(host as ToolVisibilityHost, {
       ...(typeof schemas === 'function'
         ? { schemas: (agent: ToolVisibilityAgent) => schemas.call(scope.tools, agent) }
+        : {}),
+      ...(typeof getAll === 'function'
+        ? { getAll: (agent: ToolVisibilityAgent) => getAll.call(scope.tools, agent) }
         : {}),
       log: (message) => scope.logger?.warn?.(`cowork: ${message}`),
     })

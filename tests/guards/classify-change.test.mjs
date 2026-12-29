@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 import { classifyPaths, decideHeavy, explainHeavy, formatScopeReport, isCoreOnlyPath, isDocsOnlyPath, runClassifier } from '../../scripts/ci/classify-change.mjs'
+import { requireJobs } from '../../scripts/ci/require-jobs.mjs'
 
 test('docs-only classification is limited to docs and README', () => {
   for (const path of ['docs/github-workflow.md', 'docs/plan/v0.2/design/flow.md', 'README.md']) {
@@ -88,8 +89,8 @@ test('scope decides heavy and heavy_run from the event, branch, repository, labe
   const decide = (overrides) => decideHeavy({ ...base, ...overrides })
   assert.deepEqual(decide({}), { heavy: 'required', heavyRun: true })
   assert.deepEqual(decide({ headRef: 'task/feature' }), { heavy: 'required', heavyRun: true })
-  assert.deepEqual(decide({ headRef: 'sync/feature' }), { heavy: 'required', heavyRun: true })
-  assert.deepEqual(decide({ headRef: 'snapshot/feature' }), { heavy: 'required', heavyRun: true })
+  assert.deepEqual(decide({ headRef: 'sync/feature' }), { heavy: 'required', heavyRun: false })
+  assert.deepEqual(decide({ headRef: 'snapshot/feature' }), { heavy: 'required', heavyRun: false })
   assert.deepEqual(decide({ headRef: 'plan/feature' }), { heavy: 'required', heavyRun: true })
   assert.deepEqual(decide({ heavyAuto: 'false' }), { heavy: 'required', heavyRun: false })
   assert.deepEqual(decide({ headRef: 'main' }), { heavy: 'required', heavyRun: false })
@@ -101,18 +102,19 @@ test('scope decides heavy and heavy_run from the event, branch, repository, labe
   assert.deepEqual(decide({ eventName: 'push', heavyLabel: 'true' }), { heavy: 'skip', heavyRun: false })
 })
 
-test('task and plan heads keep every automatic heavy counterexample blocked', () => {
+test('task and plan heads targeting main keep every automatic heavy counterexample blocked', () => {
   const base = {
     eventName: 'pull_request',
     docsOnly: false,
     coreOnly: false,
+    baseRef: 'main',
     headRef: 'task/feature',
     sameRepo: 'true',
     heavyAuto: '',
     heavyLabel: 'false',
   }
   const decide = (overrides) => decideHeavy({ ...base, ...overrides })
-  for (const headRef of ['task/feature', 'sync/feature', 'snapshot/feature', 'plan/feature']) {
+  for (const headRef of ['task/feature', 'plan/feature']) {
     assert.deepEqual(decide({ headRef }), { heavy: 'required', heavyRun: true })
     assert.deepEqual(decide({ headRef, sameRepo: 'false' }), { heavy: 'required', heavyRun: false })
     assert.deepEqual(decide({ headRef, sameRepo: 'false', heavyLabel: 'true' }), { heavy: 'required', heavyRun: false })
@@ -121,8 +123,57 @@ test('task and plan heads keep every automatic heavy counterexample blocked', ()
     assert.deepEqual(decide({ headRef, coreOnly: true }), { heavy: 'skip', heavyRun: false })
     assert.deepEqual(decide({ headRef, docsOnly: true, heavyLabel: 'true' }), { heavy: 'skip', heavyRun: false })
   }
-  for (const headRef of ['tasks/x', 'planning/x', 'syncs/x', 'snapshots/x', 'feature/task/x', 'feature/plan/x']) {
+  for (const headRef of ['sync/feature', 'snapshot/feature', 'tasks/x', 'planning/x', 'syncs/x', 'snapshots/x', 'feature/task/x', 'feature/plan/x']) {
     assert.deepEqual(decide({ headRef }), { heavy: 'required', heavyRun: false })
+  }
+})
+
+test('the target branch decides whether pr-gate may accept a skipped heavy job', () => {
+  const plan = {
+    eventName: 'pull_request',
+    sameRepo: 'true',
+    baseRef: 'plan/RT-runtime',
+    headRef: 'task/RT-8-plan-heavy',
+  }
+  const skip = { heavy: 'skip', heavyRun: false }
+  const run = { heavy: 'required', heavyRun: true }
+  const blocked = { heavy: 'required', heavyRun: false }
+  const cases = [
+    [{}, skip],
+    [{ headRef: 'sync/RT-date' }, skip],
+    [{ headRef: 'agent/feature', heavyAuto: 'false' }, skip],
+    [{ headRef: 'plan/other' }, skip],
+    [{ heavyLabel: 'true' }, run],
+    [{ headRef: 'sync/RT-date', heavyLabel: 'true', heavyAuto: 'false' }, run],
+    [{ baseRef: 'main', headRef: 'plan/RT-runtime' }, run],
+    [{ baseRef: 'main', headRef: 'agent/feature' }, run],
+    [{ baseRef: 'main', heavyAuto: 'false' }, blocked],
+    [{ baseRef: 'main', headRef: 'sync/RT-date' }, blocked],
+    [{ baseRef: undefined }, run],
+    [{ baseRef: 'planning/feature' }, run],
+    [{ baseRef: 'feature/plan/x' }, run],
+    [{ sameRepo: undefined }, blocked],
+    [{ sameRepo: 'false' }, blocked],
+    [{ sameRepo: 'false', heavyLabel: 'true' }, blocked],
+    [{ coreOnly: true, heavyLabel: 'true' }, run],
+    [{ coreOnly: true, sameRepo: 'false' }, skip],
+    [{ docsOnly: true, heavyLabel: 'true' }, skip],
+  ]
+  for (const [overrides, expected] of cases) {
+    const decision = decideHeavy({ ...plan, ...overrides })
+    assert.deepEqual(decision, expected, JSON.stringify(overrides))
+    const jobs = {
+      scope: 'success',
+      static: 'success',
+      unit: 'success',
+      docsOnly: overrides.docsOnly ?? false,
+      heavyRequired: decision.heavy,
+      heavy: 'skipped',
+    }
+    assert.equal(requireJobs(jobs).ok, expected.heavy === 'skip')
+    assert.equal(requireJobs({ ...jobs, heavy: 'failure' }).ok, false)
+    assert.equal(requireJobs({ ...jobs, static: 'failure' }).ok, false)
+    assert.equal(requireJobs({ ...jobs, unit: 'skipped' }).ok, overrides.docsOnly === true)
   }
 })
 
@@ -222,8 +273,8 @@ test('scope decisions include a reason for every branch', () => {
   const cases = [
     [{}, 'required', 'code paths changed', true, 'same repo, agent/** branch, HEAVY_AUTO=true'],
     [{ headRef: 'task/feature' }, 'required', 'code paths changed', true, 'same repo, task/** branch, HEAVY_AUTO=true'],
-    [{ headRef: 'sync/feature' }, 'required', 'code paths changed', true, 'same repo, sync/** branch, HEAVY_AUTO=true'],
-    [{ headRef: 'snapshot/feature' }, 'required', 'code paths changed', true, 'same repo, snapshot/** branch, HEAVY_AUTO=true'],
+    [{ headRef: 'sync/feature' }, 'required', 'code paths changed', false, 'head branch is not one of agent/**, task/**, plan/**'],
+    [{ headRef: 'snapshot/feature' }, 'required', 'code paths changed', false, 'head branch is not one of agent/**, task/**, plan/**'],
     [{ headRef: 'plan/feature' }, 'required', 'code paths changed', true, 'same repo, plan/** branch, HEAVY_AUTO=true'],
     [{ headRef: 'plan/feature', heavyAuto: '' }, 'required', 'code paths changed', true, 'same repo, plan/** branch, HEAVY_AUTO unset'],
     [{ heavyLabel: 'true' }, 'required', 'heavy label present', true, 'heavy label present'],
@@ -232,8 +283,8 @@ test('scope decisions include a reason for every branch', () => {
     [{ sameRepo: undefined }, 'required', 'code paths changed', false, 'not a pull request run (SAME_REPO unset)'],
     [{ heavyAuto: 'false' }, 'required', 'code paths changed', false, 'HEAVY_AUTO=false'],
     [{ heavyAuto: '' }, 'required', 'code paths changed', true, 'same repo, agent/** branch, HEAVY_AUTO unset'],
-    [{ headRef: 'main' }, 'required', 'code paths changed', false, 'head branch is not one of agent/**, task/**, sync/**, snapshot/**, plan/**'],
-    [{ headRef: 'tasks/x' }, 'required', 'code paths changed', false, 'head branch is not one of agent/**, task/**, sync/**, snapshot/**, plan/**'],
+    [{ headRef: 'main' }, 'required', 'code paths changed', false, 'head branch is not one of agent/**, task/**, plan/**'],
+    [{ headRef: 'tasks/x' }, 'required', 'code paths changed', false, 'head branch is not one of agent/**, task/**, plan/**'],
     [{ docsOnly: true }, 'skip', 'docs-only change', false, 'heavy is not required'],
     [{ coreOnly: true }, 'skip', 'core-only change without heavy label', false, 'heavy is not required'],
     [{ coreOnly: true, heavyLabel: 'true' }, 'required', 'heavy label present', true, 'heavy label present'],
@@ -334,6 +385,7 @@ test('classifier prints a path preview and writes the full list to GITHUB_STEP_S
       GITHUB_OUTPUT: outputFile,
       GITHUB_STEP_SUMMARY: summaryFile,
       EVENT_NAME: 'pull_request',
+      BASE_REF: 'main',
       HEAD_REF: 'agent/feature',
       SAME_REPO: 'true',
       HEAVY_AUTO: 'true',
@@ -370,6 +422,21 @@ test('classifier prints a path preview and writes the full list to GITHUB_STEP_S
     const withoutSummary = spawnSync(process.execPath, args, { cwd: repo, env: envWithoutSummary, encoding: 'utf8' })
     assert.equal(withoutSummary.status, 0, withoutSummary.stderr)
     assert.equal(existsSync(summaryFile), false, 'an unset GITHUB_STEP_SUMMARY must be skipped')
+
+    const planEnv = { ...env, BASE_REF: 'plan/RT-runtime', HEAD_REF: 'sync/RT-date' }
+    await rm(outputFile)
+    const sync = spawnSync(process.execPath, args, { cwd: repo, env: planEnv, encoding: 'utf8' })
+    assert.equal(sync.status, 0, sync.stderr)
+    assert.match(sync.stdout, /^base_ref=plan\/RT-runtime$/m)
+    assert.match(sync.stdout, /^heavy=skip \(plan target without heavy label\)$/m)
+    assert.equal(await readFile(outputFile, 'utf8'), 'docs_only=false\ncore_only=false\nheavy=skip\nheavy_run=false\n')
+    assert.match(await readFile(summaryFile, 'utf8'), /^- base_ref: plan\/RT-runtime$/m)
+
+    const direct = spawnSync(process.execPath, [...args, '--base-ref', 'main'], {
+      cwd: repo, env: planEnv, encoding: 'utf8',
+    })
+    assert.equal(direct.status, 0, direct.stderr)
+    assert.match(direct.stdout, /^heavy=required \(code paths changed\)$/m)
   } finally {
     await rm(repo, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
@@ -425,6 +492,12 @@ test('classifier diffs base against the merge commit inside a depth-2 shallow cl
       heavyRun: false,
     })
     assert.equal(await readFile(outputFile, 'utf8'), 'docs_only=false\ncore_only=false\nheavy=required\nheavy_run=false\n')
+    const task = runClassifier(['--base', baseSha, '--head', featureSha], {
+      cwd: shallow,
+      env: { BASE_REF: 'plan/RT-runtime', HEAD_REF: 'task/feature', SAME_REPO: 'true' },
+    })
+    assert.equal(task.heavy, 'skip')
+    assert.equal(task.heavyRun, false)
   } finally {
     await rm(repo, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
     await rm(shallow, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
