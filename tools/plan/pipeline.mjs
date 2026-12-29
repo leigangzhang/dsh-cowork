@@ -95,6 +95,12 @@ function checkIsolation(first, second) {
   if (first.scope.some(a => second.scope.some(b => overlaps(a, b)))) throw new Error('worker scope conflict')
 }
 
+function checkIndependentRoles(writers, reviewer, verifier) {
+  if (!reviewer || !verifier || reviewer === verifier || writers.includes(reviewer) || writers.includes(verifier)) {
+    throw new Error('independent verification and review required')
+  }
+}
+
 function assignments(context, template) {
   const { workers, base, deliverer, reviewer, verifier, session } = context
   const implementations = template.steps.filter(step => step.role.startsWith('implementer'))
@@ -103,9 +109,7 @@ function assignments(context, template) {
   if (second) checkIsolation(first, second)
   const writers = workers.map(worker => worker.session)
   if (!writers.includes(deliverer)) throw new Error('invalid deliverer')
-  if (!reviewer || !verifier || reviewer === verifier || writers.includes(reviewer) || writers.includes(verifier)) {
-    throw new Error('independent verification and review required')
-  }
+  checkIndependentRoles(writers, reviewer, verifier)
   return { coordinator: session, implementer: first.session, 'implementer-b': second?.session, reviewer, verifier, deliverer }
 }
 
@@ -158,13 +162,16 @@ export function begin(context, template = templates.get(readPolicy(context.polic
   })
 }
 
-function checkRun(state, context) {
-  checkInputs(context)
+function checkRunIdentity(state, context) {
   if (state.plan !== context.plan || state.task !== context.task || state.base !== context.base) {
     throw new Error('task or base mismatch')
   }
   if (state.session !== context.session || state.generation !== context.generation ||
       state.taskGeneration !== context.taskLease?.generation) throw new Error('generation changed')
+  checkTaskLease(context, state.roles.deliverer, state.taskGeneration)
+}
+
+function checkRunContract(state, context) {
   if (state.templateDigest !== digest(templates.get(state.template))) throw new Error('template changed')
   if (state.policyVersion !== context.version || state.policy !== policyDigest(context.policy)) {
     throw new Error('policy changed')
@@ -173,7 +180,12 @@ function checkRun(state, context) {
   if (state.workers !== digest(context.workers) || !isDeepStrictEqual(state.roles, assignments(context, templates.get(state.template)))) {
     throw new Error('assignment changed')
   }
-  checkTaskLease(context, state.roles.deliverer, state.taskGeneration)
+}
+
+function checkRun(state, context) {
+  checkInputs(context)
+  checkRunIdentity(state, context)
+  checkRunContract(state, context)
   if (state.artifact && !isDeepStrictEqual(state.artifact, context.artifact)) throw new Error('artifact changed')
 }
 
@@ -183,12 +195,16 @@ function readySteps(state) {
     !state.completed[step.id] && step.after.every(id => state.completed[id]))
 }
 
-function makeJob(state, context, step) {
-  const session = state.roles[step.role]
-  const artifact = step.role.startsWith('implementer') && step.id !== repair.id
-    ? context.products?.get(session)
-    : artifactSteps.has(step.id) || step.id === repair.id ? context.artifact : null
-  if (step.id !== 'impact-scan' && !validArtifact(artifact)) throw new Error('invalid artifact')
+function jobArtifact(context, step, session) {
+  if (step.id === 'impact-scan') return null
+  const artifact = artifactSteps.has(step.id) || step.id === repair.id
+    ? context.artifact
+    : context.products?.get(session)
+  if (!validArtifact(artifact)) throw new Error('invalid artifact')
+  return structuredClone(artifact)
+}
+
+function jobInputs(state, context, step) {
   const inputs = step.after.map(id => state.completed[id])
   if (step.id === integration) {
     for (const id of step.after) {
@@ -197,10 +213,15 @@ function makeJob(state, context, step) {
       if (!isDeepStrictEqual(state.completed[id].artifact, expected)) throw new Error('branch artifact changed')
     }
   }
+  return structuredClone(inputs)
+}
+
+function makeJob(state, context, step) {
+  const session = state.roles[step.role]
   const identity = {
     plan: state.plan, task: state.task, generation: state.generation, base: state.base,
     template: state.template, templateDigest: state.templateDigest, step: step.id, session,
-    artifact: structuredClone(artifact), inputs: structuredClone(inputs),
+    artifact: jobArtifact(context, step, session), inputs: jobInputs(state, context, step),
     round: state.repairs, policy: state.policy, policyVersion: state.policyVersion, command: step.id === verification ? [...state.command] : null,
   }
   const check = digest(identity)
@@ -242,12 +263,16 @@ export function dispatch(state, context) {
   return publish(context, state, { ...state, pending: jobs })
 }
 
-function checkResult(job, result) {
-  const { outcome, exitCode, output } = result
-  if (output !== undefined && (job.step !== repair.id || outcome !== 'pass')) throw new Error('unexpected result output')
+function checkExitCode(outcome, exitCode) {
   if (!Number.isSafeInteger(exitCode) || exitCode < 0 || (outcome === 'pass') !== (exitCode === 0)) {
     throw new Error('invalid result exit code')
   }
+}
+
+function checkResult(job, result) {
+  const { outcome, exitCode, output } = result
+  if (output !== undefined && (job.step !== repair.id || outcome !== 'pass')) throw new Error('unexpected result output')
+  checkExitCode(outcome, exitCode)
   if (outcome === 'repair' && job.step === review) return
   if (outcome !== 'pass' && outcome !== 'fail') throw new Error('invalid result outcome')
 }
@@ -329,22 +354,28 @@ function sameTarget(request, target) {
     request.baseRef === target.baseRef && request.headRef === target.headRef
 }
 
-function matchesHistory(context, request) {
-  const history = context.history
-  if (!history || !request || !validArtifact(context.artifact)) return false
-  if (history.managed !== false) return false
+function matchesOriginal(history, request) {
+  if (!history || !request || history.managed !== false) return false
   if (history.intentId !== null && (typeof history.intentId !== 'string' || !history.intentId.trim())) return false
-  if (!isDeepStrictEqual(request, history.original) || !sameTarget(request, history.target)) return false
+  return isDeepStrictEqual(request, history.original) && sameTarget(request, history.target)
+}
+
+function matchesHistory(context, request) {
+  if (!matchesOriginal(context.history, request) || !validArtifact(context.artifact)) return false
   if (request.plan !== context.plan || request.task !== context.task || request.head !== context.artifact.head) return false
   if (request.session !== context.session || request.generation !== context.generation) return false
   return validTarget(request)
 }
 
+function matchesEntry(entry, intentId, request, sha, result) {
+  if (!entry || entry.intentId !== intentId || entry.key !== request.key || entry.mergeCommit !== sha) return false
+  return isDeepStrictEqual(entry.original, request) && isDeepStrictEqual(entry.result, result)
+}
+
 function replayMatches(context, request, sha) {
   const { entry, intentId } = context.history
   const result = { task: request.task, head: request.head, mergeCommit: sha, done: true }
-  if (!entry || entry.intentId !== intentId || entry.key !== request.key || entry.mergeCommit !== sha) return false
-  if (!isDeepStrictEqual(entry.original, request) || !isDeepStrictEqual(entry.result, result)) return false
+  if (!matchesEntry(entry, intentId, request, sha, result)) return false
   if (!isDeepStrictEqual(context.done, result)) return false
   const index = { consistent: true, task: request.task, mergeCommit: sha }
   return isDeepStrictEqual(context.index, index) && Array.isArray(context.ready) &&
