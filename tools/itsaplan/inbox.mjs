@@ -194,32 +194,60 @@ function documentComments(items, id) {
   })
 }
 
+function checkInitiative(issue, id) {
+  check(issue.initiativeId === undefined || issue.initiativeId === id)
+  check(issue.initiative === undefined || issue.initiative?.id === id)
+  check(issue.initiativeId !== undefined || issue.initiative !== undefined)
+}
+
+function validateIssue(summary, issue, scope, mapping) {
+  check(issue?.id === summary.id && summary.projectId === mapping.project.id && issue.projectId === summary.projectId)
+  check(summary.initiativeId === scope.initiative && typeof summary.archived === 'boolean')
+  checkInitiative(issue, scope.initiative)
+  check(issue.archived === undefined || issue.archived === summary.archived)
+  check(isArchivedIssue(issue, mapping) === isArchivedIssue(summary, mapping))
+}
+
 async function readIssue(client, summary, scope, mapping) {
   const issue = await client.getIssue(summary.id)
-  check(issue?.id === summary.id && issue.projectId === mapping.project.id)
-  check((issue.initiative?.id ?? issue.initiativeId) === scope.initiative)
-  check(!isArchivedIssue(issue, mapping))
+  validateIssue(summary, issue, scope, mapping)
+  if (isArchivedIssue(issue, mapping)) return null
   const source = sourceInfo(summary, summary.id, 'issue')
   source.number = summary.identifier
   source.comments = feedComments(await client.getIssueFeed(summary.id), source)
   return source
 }
 
+// Initiative mirrors omit reply and edit metadata. Match their IDs against the
+// complete issue feeds before filtering by author or previously read versions.
+function checkMirrors(feed, issues) {
+  for (const item of feed) {
+    if (item.source !== 'issue' || item.kind !== 'comment') continue
+    check(identifier(item.id) && issues.has(item.issueId))
+    const comments = issues.get(item.issueId)
+    if (comments !== null) check(comments.has(item.id))
+  }
+}
+
 async function scan(client, scope, mapping) {
   const initiative = sourceInfo(await client.getInitiative(scope.initiative), scope.initiative, 'initiative')
   const document = sourceInfo(await client.getDocument(scope.document), scope.document, 'document')
-  initiative.comments = feedComments(await client.getInitiativeFeed(scope.initiative), initiative)
+  const feed = await client.getInitiativeFeed(scope.initiative)
+  initiative.comments = feedComments(feed, initiative)
   document.comments = documentComments(await client.listDocumentComments(scope.document), scope.document)
-  const issues = await client.listIssues(scope.project, { initiativeId: scope.initiative, sort: 'created', dir: 'asc' })
+  const issues = await client.listIssues(scope.project, {
+    initiativeId: scope.initiative, includeArchived: true, sort: 'created', dir: 'asc',
+  })
   check(issues.length <= MAX_ISSUES)
   const sources = [initiative, document]
-  const seen = new Set()
+  const seen = new Map()
   for (const issue of issues) {
     check(Number.isSafeInteger(issue?.id) && issue.id > 0 && !seen.has(issue.id))
-    check(issue.initiativeId === scope.initiative && typeof issue.archived === 'boolean')
-    seen.add(issue.id)
-    if (!isArchivedIssue(issue, mapping)) sources.push(await readIssue(client, issue, scope, mapping))
+    const source = await readIssue(client, issue, scope, mapping)
+    seen.set(issue.id, source === null ? null : new Set(source.comments.map((item) => item.id)))
+    if (source !== null) sources.push(source)
   }
+  checkMirrors(feed, seen)
   return sources
 }
 
@@ -253,18 +281,19 @@ function isInvalidData(error) {
     ['protocol', 'pagination_cursor', 'too_large', 'bad_json'].includes(error?.code)
 }
 
-function reportFailure(error, io) {
+function reportFailure(error, io, displayed) {
   if (error?.message === MISSING_METADATA) {
     io.stderr.write(MISSING_METADATA + '\n')
     return 1
   }
   const invalid = isInvalidData(error)
   const message = invalid ? 'inbox 数据、范围或游标无效，未推进已读位置' : 'inbox 网络、认证或本地操作失败'
-  io.stderr.write(message + '\n')
+  io.stderr.write(message + (displayed ? '，刚显示的游标无效' : '') + '\n')
   return invalid ? 1 : 2
 }
 
 export async function runInboxCli(root, parsed, io) {
+  let displayed = false
   try {
     const { ok, value: mapping } = loadMapping()
     check(ok && Object.hasOwn(mapping.plans, parsed.key))
@@ -275,10 +304,14 @@ export async function runInboxCli(root, parsed, io) {
     const sources = parsed.ack === undefined ? await readSources(client, scope, mapping) : []
     await runInbox({
       ...parsed, path, scope, sources, complete: true, approver: mapping.approverUserId,
-      sensitive: io.env.ITSAPLAN_API_KEY, write: (text) => writeOutput(io.stdout, text),
+      sensitive: io.env.ITSAPLAN_API_KEY,
+      write: async (text) => {
+        await writeOutput(io.stdout, text)
+        displayed = !parsed.all
+      },
     })
     return 0
   } catch (error) {
-    return reportFailure(error, io)
+    return reportFailure(error, io, displayed)
   }
 }

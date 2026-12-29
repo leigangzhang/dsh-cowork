@@ -177,7 +177,8 @@ function sync(rest) {
 
 function inbox(rest) {
   const [key, ...args] = rest
-  const invalid = 'inbox 需要一个 KEY 和可选的 --ack、--all、--json'
+  const invalid = 'inbox 需要一个 KEY 和可选的 --ack、--all、--json\n' +
+    'Initiative 直接评论缺少回复或编辑信息时无法签发游标。--all 只读展示并标记信息未知。'
   if (!PLAN_KEY_PATTERN.test(key)) throw new Error(invalid)
   const flags = new Set(args.filter((arg) => arg === '--json' || arg === '--all'))
   const remaining = args.filter((arg) => !flags.has(arg))

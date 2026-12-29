@@ -39,7 +39,13 @@ async function command(ctx, ...args) {
   let stdout = '', stderr = ''
   const code = await runCli(['inbox', 'PT', ...args], {
     cwd: ctx.root, resolveCheckoutRoot: () => ctx.root, env: ctx.env,
-    stdout: { write: (text) => { stdout += text } }, stderr: { write: (text) => { stderr += text } },
+    stdout: {
+      write: (text) => {
+        stdout += text
+        ctx.onOutput?.()
+      },
+    },
+    stderr: { write: (text) => { stderr += text } },
   })
   assert.ok(!stdout.includes(fakeKey) && !stderr.includes(fakeKey))
   return { code, stdout, stderr }
@@ -155,6 +161,100 @@ test('HTTP feed pages keep replies with their roots and do not double-count init
     assert.equal(pages.length, 4)
     assert.ok(pages[1].query.cursor)
   }
+})
+
+async function rejectWithoutReplacing(ctx) {
+  const before = inspect(ctx.path)
+  const result = await command(ctx, '--json')
+  assert.equal(result.code, 1)
+  assert.equal(result.stdout, '')
+  assert.deepEqual(inspect(ctx.path), before)
+}
+
+for (const [path, body] of [
+  ['/projects/DSHC/issues', []],
+  ['/issues/1/feed', { items: [], nextCursor: null }],
+]) {
+  test(`persistent mirror gap at ${path} preserves the earlier cursor`, async (t) => {
+    const ctx = await httpFixture(t, [activity(1), activity(2, { issueId: 2 })])
+    const previous = JSON.parse((await command(ctx, '--json')).stdout)
+    assert.equal(previous.count, 2)
+    ctx.server.setBeforeResponse((phase, request) => {
+      if (phase === 'before' && request.path === path) ctx.server.queueFault({ status: 200, body })
+    })
+    await rejectWithoutReplacing(ctx)
+    await rejectWithoutReplacing(ctx)
+    assert.equal((await command(ctx, '--ack', previous.cursor)).code, 0)
+    assert.ok(!ctx.server.requests.some(({ path }) => path === '/issues/2/feed'))
+  })
+}
+
+test('summary and detail conflicts never replace a pending batch', async (t) => {
+  const ctx = await httpFixture(t, [activity(1)])
+  const previous = JSON.parse((await command(ctx, '--json')).stdout)
+  const issue = ctx.server.state.issues[0]
+  issue.initiative = { id: 99 }
+  await rejectWithoutReplacing(ctx)
+  issue.initiative = { id: mapping.plans.PT.initiativeId }
+  ctx.server.setBeforeResponse((phase, request) => {
+    if (phase === 'before' && request.path === '/issues/1') {
+      ctx.server.queueFault({ status: 200, body: { ...issue, initiativeId: 99 } })
+    }
+  })
+  await rejectWithoutReplacing(ctx)
+  ctx.server.setBeforeResponse(null)
+  for (const mismatch of [{ projectId: 99 }, { archived: true }, { columnId: mapping.columns.archived.id }]) {
+    ctx.server.setBeforeResponse((phase, request) => {
+      if (phase === 'before' && request.path === '/projects/DSHC/issues') {
+        ctx.server.queueFault({ status: 200, body: [{ ...issue, archived: false, ...mismatch }, ctx.server.state.issues[1]] })
+      }
+    })
+    await rejectWithoutReplacing(ctx)
+  }
+  assert.equal((await command(ctx, '--ack', previous.cursor)).code, 0)
+})
+
+test('a foreign store is rejected before reading and inside the issuing transaction', () => withTempDir((directory) => {
+  const path = fixture(directory, 6)
+  const initial = readInbox(path, scope)
+  const writable = openStore(path)
+  try {
+    writable.prepare("INSERT INTO meta (key, value) VALUES ('plan_key', 'XX')").run()
+    legacyStore(writable, 6)
+  } finally {
+    writable.close()
+  }
+  const before = inspect(path)
+  assert.throws(() => readInbox(path, scope), /inbox 状态或游标无效/u)
+  assert.throws(() => issueCursor(path, scope, initial, cursor, batch), /inbox 状态或游标无效/u)
+  assert.deepEqual(inspect(path), before)
+}))
+
+test('a failed issuance warns that the displayed cursor is invalid', async (t) => {
+  const ctx = await httpFixture(t)
+  const previous = JSON.parse((await command(ctx, '--json')).stdout)
+  const before = inspect(ctx.path)
+  ctx.onOutput = () => {
+    const db = openStore(ctx.path)
+    try {
+      db.exec("CREATE TRIGGER reject_issuance BEFORE UPDATE ON inbox_state BEGIN SELECT RAISE(ABORT, 'synthetic'); END")
+    } finally {
+      db.close()
+    }
+  }
+  const result = await command(ctx, '--json')
+  assert.equal(result.code, 2)
+  assert.match(result.stderr, /刚显示的游标无效/u)
+  assert.notEqual(JSON.parse(result.stdout).cursor, previous.cursor)
+  assert.deepEqual(inspect(ctx.path).store, before.store)
+  ctx.onOutput = undefined
+  const db = openStore(ctx.path)
+  try {
+    db.exec('DROP TRIGGER reject_issuance')
+  } finally {
+    db.close()
+  }
+  assert.equal((await command(ctx, '--ack', previous.cursor)).code, 0)
 })
 
 test('HTTP errors and incomplete pages cannot replace an earlier valid cursor', async (t) => {

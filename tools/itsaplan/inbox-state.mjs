@@ -26,6 +26,8 @@ function versions(values) {
 
 function readState(db, scope) {
   const empty = { generation: 0, confirmed: [], pending: [], issued: null, acknowledged: null }
+  const registered = db.prepare("SELECT value FROM meta WHERE key = 'plan_key'").get()
+  requireValid(registered === undefined || registered.value === scope.key)
   if (db.pragma('user_version', { simple: true }) < 7) return empty
   const row = db.prepare('SELECT * FROM inbox_state WHERE plan_key = ?').get(scope.key)
   if (!row) return empty
