@@ -183,6 +183,30 @@ export function flushGateOutput(ctx, entry, footer, failed) {
   for (const line of lines) ctx.log(line)
 }
 
+function gateDeadline(ctx, gate) {
+  const deadline = ctx.reuseDeadlines.get(gate.id) ?? (gate.timeoutMs == null ? Infinity : performance.now() + gate.timeoutMs)
+  ctx.reuseDeadlines.delete(gate.id)
+  return deadline
+}
+
+function gateEnvironment(ctx, gate, deadline) {
+  const childEnv = { ...ctx.env, ...gate.env, DSH_GATE_RUN: ctx.runId, DSH_SUMMARY_DIR: ctx.summaryDir }
+  if (gate.id === 'evidence-compose') childEnv.DSH_PREVIOUS_EVIDENCE = ctx.previousEvidence ?? 'absent'
+  childEnv.DSH_GATE_MODE = ctx.mode
+  childEnv.DSH_GATE_ID = gate.id
+  delete childEnv.GITHUB_STEP_SUMMARY
+  delete childEnv.DSH_BUILD_DEADLINE_NS
+  if (ctx.lock.held) childEnv.DSH_HEAVY_LOCK_HELD = '1'
+  setBuildDeadline(childEnv, gate, deadline)
+  return childEnv
+}
+
+function setBuildDeadline(childEnv, gate, deadline) {
+  if (Number.isFinite(deadline) && (gate.id === 'build' || gate.id === 'release-build')) {
+    childEnv.DSH_BUILD_DEADLINE_NS = deadlineValue(deadline)
+  }
+}
+
 /**
  * Start one gate process, record its queue time, and enqueue its settle promise.
  *
@@ -191,21 +215,14 @@ export function flushGateOutput(ctx, entry, footer, failed) {
  */
 export function startGate(ctx, gate, beforeSpawn = () => {}) {
   const record = ctx.records.get(gate.id)
-  const deadline = ctx.reuseDeadlines.get(gate.id) ?? (gate.timeoutMs == null ? Infinity : performance.now() + gate.timeoutMs)
-  ctx.reuseDeadlines.delete(gate.id)
+  const deadline = gateDeadline(ctx, gate)
   record.attempts += 1
   const startedAtMs = Date.now()
   const readyAtMs = ctx.readyAt.get(gate.id)
   record.queueMs = readyAtMs === undefined ? 0 : startedAtMs - readyAtMs
   const args = gate.args.map((arg) => arg.replaceAll('{base}', ctx.base).replaceAll('{runId}', ctx.runId))
   const commandLine = [...Object.entries(gate.env).map(([name, value]) => `${name}=${value}`), gate.command, ...args].join(' ')
-  const childEnv = { ...ctx.env, ...gate.env, DSH_GATE_RUN: ctx.runId, DSH_SUMMARY_DIR: ctx.summaryDir }
-  if (gate.id === 'evidence-compose') childEnv.DSH_PREVIOUS_EVIDENCE = ctx.previousEvidence ?? 'absent'
-  childEnv.DSH_GATE_MODE = ctx.mode
-  childEnv.DSH_GATE_ID = gate.id
-  delete childEnv.GITHUB_STEP_SUMMARY
-  delete childEnv.DSH_BUILD_DEADLINE_NS
-  if (ctx.lock.held) childEnv.DSH_HEAVY_LOCK_HELD = '1'
+  const childEnv = gateEnvironment(ctx, gate, deadline)
   beforeSpawn()
   const logPath = join(ctx.ledgerDir, ctx.runId, `${gate.id}.log`)
   const capture = createGateCapture(ctx.gateOutputLimitBytes, logPath, (error) => {
@@ -215,9 +232,6 @@ export function startGate(ctx, gate, beforeSpawn = () => {}) {
     else throw failure
   })
   checkDeadline(deadline, ctx.buildAbort.signal)
-  if (Number.isFinite(deadline) && (gate.id === 'build' || gate.id === 'release-build')) {
-    childEnv.DSH_BUILD_DEADLINE_NS = deadlineValue(deadline)
-  }
   const child = spawn(gate.command, args, {
     cwd: ctx.cwd,
     env: childEnv,

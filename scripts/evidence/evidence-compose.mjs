@@ -923,6 +923,37 @@ function buildEvidence(cwd, runId, lanes) {
   }
 }
 
+function evidenceTarget(cwd, runId, outPath) {
+  if (typeof runId !== 'string' || runId.trim() === '') throw new Error('evidence:compose needs --run <runId>')
+  const target = resolve(cwd, outPath)
+  const previous = existsSync(target) ? sha256(readFileSync(target)) : null
+  if (process.env.DSH_GATE_MODE === 'record' && (previous ?? 'absent') !== process.env.DSH_PREVIOUS_EVIDENCE) {
+    throw new Error('evidence target changed since the run started')
+  }
+  return { target, previous }
+}
+
+function loadRecordLanes(cwd, runId, parsedCatalog, checkRun) {
+  const required = requiredLanes(parsedCatalog)
+  const lanes = readLaneResults({ cwd, runId })
+  const problems = laneRunProblems({ lanes, runId, required, cwd })
+  if (problems.length > 0) throw new Error(`run ${runId} is not composable:\n${problems.join('\n')}`)
+  if (checkRun) assertCompletedRecord(cwd, runId)
+  return lanes
+}
+
+function validateComposedReport(report, parsedCatalog, pluginVersion) {
+  const laneProblems = laneCoverage(report.commands).problems
+  if (laneProblems.length > 0) throw new Error(`the composed commands do not cover every blocking lane:\n${laneProblems.join('\n')}`)
+  const structure = releaseEvidenceProblems({
+    report,
+    catalog: parsedCatalog,
+    packageVersion: pluginVersion,
+    mode: 'structure',
+  })
+  if (structure.length > 0) throw new Error(`the composed report is not valid:\n${structure.join('\n')}`)
+}
+
 /**
  * Read the run, validate it, compose the report, validate its structure, and
  * write it. A matrix whose floor and latest rows name one binary is printed as a
@@ -952,18 +983,9 @@ export async function composeReleaseEvidence({
   log = (message) => console.log(message),
   checkRun = false,
 } = {}) {
-  if (typeof runId !== 'string' || runId.trim() === '') throw new Error('evidence:compose needs --run <runId>')
-  const target = resolve(cwd, outPath)
-  const previous = existsSync(target) ? sha256(readFileSync(target)) : null
-  if (process.env.DSH_GATE_MODE === 'record' && (previous ?? 'absent') !== process.env.DSH_PREVIOUS_EVIDENCE) {
-    throw new Error('evidence target changed since the run started')
-  }
+  const { target, previous } = evidenceTarget(cwd, runId, outPath)
   const parsedCatalog = catalog ?? readJson(cwd, 'tests/acceptance/invariants.json')
-  const required = requiredLanes(parsedCatalog)
-  const lanes = readLaneResults({ cwd, runId })
-  const problems = laneRunProblems({ lanes, runId, required, cwd })
-  if (problems.length > 0) throw new Error(`run ${runId} is not composable:\n${problems.join('\n')}`)
-  if (checkRun) assertCompletedRecord(cwd, runId)
+  const lanes = loadRecordLanes(cwd, runId, parsedCatalog, checkRun)
   const release = readBuildReceipt(cwd, runId, 'release-build')
   const identity = await releaseIdentity(cwd, {
     pack: () => pack(cwd, { packageRoot: release.packageRoot }), hostVersion, catalogDigest,
@@ -971,15 +993,7 @@ export async function composeReleaseEvidence({
   if (identity.artifactSha256 !== release.record.tarballSha256) throw new Error('release tarball does not match its build record')
   Object.assign(identity, buildEvidence(cwd, runId, lanes))
   const report = composeReport({ catalog: parsedCatalog, lanes, identity })
-  const laneProblems = laneCoverage(report.commands).problems
-  if (laneProblems.length > 0) throw new Error(`the composed commands do not cover every blocking lane:\n${laneProblems.join('\n')}`)
-  const structure = releaseEvidenceProblems({
-    report,
-    catalog: parsedCatalog,
-    packageVersion: identity.pluginVersion,
-    mode: 'structure',
-  })
-  if (structure.length > 0) throw new Error(`the composed report is not valid:\n${structure.join('\n')}`)
+  validateComposedReport(report, parsedCatalog, identity.pluginVersion)
   mkdirSync(dirname(target), { recursive: true })
   const temporary = `${target}.tmp-${String(process.pid)}`
   await withBuildLock(cwd, () => {

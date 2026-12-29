@@ -1318,7 +1318,7 @@ async function runEntries({ selected, runRoot, host, fixtures, model, ledgers, l
   }
 }
 
-async function runScenarios(values, manifest, mode, modeFilter) {
+function scenarioInputs(values, manifest, mode, modeFilter) {
   const { activeFault, selected } = selectScenarios(values, manifest, mode, modeFilter)
   const hasLive = selected.some((scenario) => scenario.mode === 'live-model')
   const live = validateLiveEntries(selected)
@@ -1327,6 +1327,11 @@ async function runScenarios(values, manifest, mode, modeFilter) {
   const ledgers = new Map(selected.map((entry) => [entry.id, scenarioLedgerOf(entry.id)]))
   for (const [id, ledger] of ledgers) assertLedger(id, ledger)
 
+  return { activeFault, selected, hasLive, live, priceBasis, fixtures, ledgers }
+}
+
+async function runScenarios(values, manifest, mode, modeFilter) {
+  const { activeFault, selected, hasLive, live, priceBasis, fixtures, ledgers } = scenarioInputs(values, manifest, mode, modeFilter)
   const role = runRole(hasLive)
   const hostFacts = hostFactsOf(manifest, hasLive, role)
   if (hostFacts === null) return

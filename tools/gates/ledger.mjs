@@ -337,22 +337,27 @@ export function verifyGateBuild(ctx, gate) {
   return verifyBuildRecord(ctx.cwd, bound.record.mode, bound.runId, bound.record.generation)
 }
 
-export function acceptBuildResult(ctx, gate, deadline) {
-  const record = ctx.records.get(gate.id)
-  if (gate.id === 'build' || gate.id === 'release-build') {
-    const build = readBuildReceipt(ctx.cwd, ctx.runId, gate.id)
-    const mode = gate.id === 'release-build' || ctx.mode === 'release' ? 'release' : 'measurement'
-    if (build.record.mode !== mode) throw new Error('unexpected build mode')
-    bindBuild(ctx, gate.id, build)
-  } else if (gate.requiresBuild && ctx.builds.size > 0) {
-    const build = verifyGateBuild(ctx, gate)
-    const lane = readLaneResults({ cwd: ctx.cwd, runId: ctx.runId }).get(gate.id)
-    if (lane && (lane.identity.generation !== build.record.generation || lane.identity.artifactSha256 !== build.record.artifactSha256)) {
-      throw new Error(`stale lane identity for ${gate.id}`)
-    }
-    record.buildIdentity = artifactIdentity(build.record)
-    record.artifactSha256 = build.record.artifactSha256
+function acceptProducer(ctx, gate) {
+  const build = readBuildReceipt(ctx.cwd, ctx.runId, gate.id)
+  const mode = gate.id === 'release-build' || ctx.mode === 'release' ? 'release' : 'measurement'
+  if (build.record.mode !== mode) throw new Error('unexpected build mode')
+  bindBuild(ctx, gate.id, build)
+}
+
+function acceptConsumer(ctx, gate) {
+  const build = verifyGateBuild(ctx, gate)
+  const lane = readLaneResults({ cwd: ctx.cwd, runId: ctx.runId }).get(gate.id)
+  if (lane && (lane.identity.generation !== build.record.generation || lane.identity.artifactSha256 !== build.record.artifactSha256)) {
+    throw new Error(`stale lane identity for ${gate.id}`)
   }
+  const record = ctx.records.get(gate.id)
+  record.buildIdentity = artifactIdentity(build.record)
+  record.artifactSha256 = build.record.artifactSha256
+}
+
+export function acceptBuildResult(ctx, gate, deadline) {
+  if (gate.id === 'build' || gate.id === 'release-build') acceptProducer(ctx, gate)
+  else if (gate.requiresBuild && ctx.builds.size > 0) acceptConsumer(ctx, gate)
   if (gate.id === 'check-transcripts' || gate.id === 'test-budget') {
     writeBuildReceipt(ctx.cwd, ctx.runId, gate.id, verifyGateBuild(ctx, gate), { deadline, signal: ctx.buildAbort.signal })
   }

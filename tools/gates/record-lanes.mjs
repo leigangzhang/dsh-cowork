@@ -377,6 +377,14 @@ const COVERAGE_SIDECARS = Object.freeze({
   'test-browser': Object.freeze({ path: 'coverage/client.json', nested: true }),
 })
 
+function bindBrowserSidecar({ gateId, build, artifact, rebound, sourceGeneration }) {
+  if (gateId === 'test-browser' && build) {
+    assertBrowserBuild(artifact, build, sourceGeneration)
+    rebound.originalGeneration = artifact.originalGeneration ?? sourceGeneration
+    rebound.build = { ...artifact.build, generation: build.record.generation }
+  }
+}
+
 /**
  * Re-point a reused coverage lane's sidecar at the current run.
  *
@@ -404,11 +412,7 @@ export function rebindReusedCoverageSidecar({ cwd, gateId, headSha, build, sourc
   const artifact = parsed?.artifact
   if (artifact === null || typeof artifact !== 'object') return false
   const rebound = { ...artifact, head: headSha, dirty: false, gitStatus: [] }
-  if (gateId === 'test-browser' && build) {
-    assertBrowserBuild(artifact, build, sourceGeneration)
-    rebound.originalGeneration = artifact.originalGeneration ?? sourceGeneration
-    rebound.build = { ...artifact.build, generation: build.record.generation }
-  }
+  bindBrowserSidecar({ gateId, build, artifact, rebound, sourceGeneration })
   if (spec.nested) delete rebound.gateArtifact
   parsed.artifact = rebound
   if (!spec.nested) delete parsed.gateArtifact
@@ -994,6 +998,19 @@ export function findReusedGate({ gate, context, key = null }) {
   return denied('no prior passing run matches the reuse key')
 }
 
+function prepareReusedSidecar({ cwd, gateId, headSha, build, lane }) {
+  if (gateId !== 'test-browser' || !build) return false
+  const rebound = rebindReusedCoverageSidecar({ cwd, gateId, headSha, build, sourceGeneration: lane.identity.generation })
+  if (!rebound) throw new Error('missing browser coverage sidecar')
+  return true
+}
+
+function reusedIdentity({ lane, headSha, diffSha256, generation, gateId }) {
+  const identity = { ...lane.identity, headSha, diffSha256 }
+  if (!generation || gateId === 'test-unit') return identity
+  return { ...identity, generation, originalGeneration: lane.identity.generation }
+}
+
 /**
  * Write a reused channel's lane into the current run.
  *
@@ -1019,15 +1036,12 @@ export function writeReusedLane({ cwd, runId, gateId, reusedFrom, key, lane, hea
   const laneId = GATE_LANES[gateId]
   if (laneId === undefined) return null
   if (lane === null || lane === undefined) throw new Error(`record reuse: gate "${gateId}" has no lane to copy`)
-  if (gateId === 'test-browser' && build) {
-    const rebound = rebindReusedCoverageSidecar({ cwd, gateId, headSha, build, sourceGeneration: lane.identity.generation })
-    if (!rebound) throw new Error('missing browser coverage sidecar')
-  }
+  const bound = prepareReusedSidecar({ cwd, gateId, headSha, build, lane })
   const written = writeLaneResult({
     cwd,
     gateId: laneId,
     runId,
-    identity: { ...lane.identity, headSha, diffSha256, ...(generation && gateId !== 'test-unit' ? { generation, originalGeneration: lane.identity.generation } : {}) },
+    identity: reusedIdentity({ lane, headSha, diffSha256, generation, gateId }),
     command: lane.command,
     results: lane.results,
     inputsSha256: lane.inputsSha256 ?? {},
@@ -1035,7 +1049,7 @@ export function writeReusedLane({ cwd, runId, gateId, reusedFrom, key, lane, hea
     reuse: { key: key.key, files: key.files },
     host: lane.host ?? null,
   }).result
-  if (!build || gateId !== 'test-browser') rebindReusedCoverageSidecar({ cwd, gateId, headSha })
+  if (!bound) rebindReusedCoverageSidecar({ cwd, gateId, headSha })
   return written
 }
 
