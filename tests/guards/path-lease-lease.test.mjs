@@ -325,12 +325,11 @@ test('real temp filesystem folds NFC/NFD names and case variants to one lease ke
     rmSync(root, { recursive: true, force: true })
   }
 })
-test('NFD prefixes in requests and stored leases cannot bypass symlink checks', (t) => {
+function checkAliasPrefix(t, original) {
   const root = makeRepo(t)
   const base = git(root, ['rev-parse', 'HEAD']).trim()
-  const nfd = 'Cafe\u0301'
-  const nfc = nfd.normalize('NFC')
-  const paths = [`${nfd}/file`, `${nfd}/dir/`]
+  const nfc = original.normalize('NFC')
+  const paths = [`${original}/file`, `${original}/`]
   const input = leaseInput(root, { paths })
   acquireLease(input)
   const link = join(root, 'link')
@@ -341,14 +340,14 @@ test('NFD prefixes in requests and stored leases cannot bypass symlink checks', 
   let hasSymlink = true
   // Model a filesystem that distinguishes the two spellings even on macOS.
   t.mock.method(fs, 'lstatSync', (path, ...args) => {
-    if (path === join(root, nfd)) return originalStat(hasSymlink ? link : root, ...args)
+    if (path === join(root, original)) return originalStat(hasSymlink ? link : root, ...args)
     if (path === join(root, nfc) && hasDirectory) return originalStat(root, ...args)
     return originalStat(path, ...args)
   })
   t.mock.method(fs, 'readdirSync', (path, ...args) => {
     const entries = originalRead(path, ...args)
     if (path !== root || args.length) return entries
-    return [...entries, nfd, ...(hasDirectory ? [nfc] : [])]
+    return [...entries, original, ...(hasDirectory ? [nfc] : [])]
   })
   syncBuiltinESMExports()
   t.after(() => {
@@ -366,6 +365,14 @@ test('NFD prefixes in requests and stored leases cannot bypass symlink checks', 
   hasSymlink = false
   assertCode(() => acquireLease(input), 'invalid_path', 2)
   assertCode(() => checkLease({ ...input, base, generation: 1 }), 'invalid_path', 2)
+}
+
+test('NFD prefixes in requests and stored leases cannot bypass symlink checks', (t) => {
+  checkAliasPrefix(t, 'Cafe\u0301')
+})
+
+test('stored ASCII prefixes detect canonically equivalent Unicode symlinks', (t) => {
+  checkAliasPrefix(t, '\u212a')
 })
 
 test('leased directory rejects symlinks, including tracked symlinks', () => {

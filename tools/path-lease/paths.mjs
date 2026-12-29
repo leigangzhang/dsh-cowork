@@ -406,24 +406,20 @@ function prefixStats(root, segments) {
   return stats
 }
 
-// Old leases store NFC only. Resolve each segment independently because a
-// worktree can mix normalization forms even within one path.
+// Old leases store NFC only. Even an ASCII segment can have a Unicode alias
+// on disk (for example, K and the Kelvin sign).
 function diskSpelling(root, literalPath) {
-  if (literalPath.normalize('NFD') === literalPath.normalize('NFC')) return literalPath
   const segments = literalPath.split('/')
   let parent = root
   for (let index = 0; index < segments.length; index += 1) {
-    const segment = segments[index]
-    if (segment.normalize('NFD') !== segment.normalize('NFC')) {
-      const normalized = segment.normalize('NFC')
-      const matches = readdirSync(parent).filter((name) => name.normalize('NFC') === normalized)
-      if (matches.length > 1) {
-        const link = matches.find((name) => lstatOrNull(join(parent, name))?.isSymbolicLink())
-        if (link !== undefined) return [...segments.slice(0, index), link].join('/')
-        throw new PathLeaseError('invalid_path', `路径拼写有歧义：${sanitizeText(literalPath)}`, null, 2)
-      }
-      segments[index] = matches[0] ?? segment
+    const normalized = segments[index].normalize('NFC')
+    const matches = readdirSync(parent).filter((name) => name.normalize('NFC') === normalized)
+    if (matches.length > 1) {
+      const link = matches.find((name) => lstatOrNull(join(parent, name))?.isSymbolicLink())
+      if (link !== undefined) return [...segments.slice(0, index), link].join('/')
+      throw new PathLeaseError('invalid_path', `路径拼写有歧义：${sanitizeText(literalPath)}`, null, 2)
     }
+    segments[index] = matches[0] ?? segments[index]
     parent = join(parent, segments[index])
     if (!lstatOrNull(parent)?.isDirectory()) break
   }
