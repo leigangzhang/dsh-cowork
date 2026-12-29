@@ -690,6 +690,10 @@ export function findResidualProcesses({ worktree, currentPid = process.pid, sour
   } catch {
     return unavailable
   }
+  return processScanResult(scan, root, unavailable)
+}
+
+function processScanResult(scan, root, unavailable) {
   if (!scan || (!scan.stray.length && scan.unknown)) return unavailable
   if (!scan.stray.length) return { ok: true, checked: true, stray: [] }
   const listing = scan.stray.map((entry) => 'pid ' + entry.pid + ' (' + entry.name + ')').join(', ')
