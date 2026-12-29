@@ -494,3 +494,135 @@ test('a bound key cannot be transferred to a new generation or used for abandon'
     assert.deepEqual(stateOf(path), after)
   })
 })
+
+function directOptions(clock, gh, key = null) {
+  return {
+    planKey: 'PT', taskId: 'PT-1', pr: 12, planSession: 'S1', planGeneration: 1,
+    snapshot: snapshotWith([snapshotTask('PT-1')]), clock: clock.clock, git: fakeGit,
+    gh, idempotencyKey: key, reason: 'verify closed PR',
+  }
+}
+
+function mergedRemote(clock) {
+  return makeGh(prView({ state: 'MERGED', mergedAt: clock.now(), mergeCommit: { oid: MERGE_COMMIT } }))
+}
+
+test('direct managed calls reject before remote reads, including registration and cleanup', async () => {
+  const { mergeTask, registerMerge, abandonMerge } = await import('../../tools/plan/merge.mjs')
+  await withTempDir(async directory => {
+    const clock = fixedClock(T0)
+    const before = await leaveIntent(directory, clock, ['--key', 'K'])
+    clock.advance(4)
+    const db = runtimeDb(directory)
+    const remote = mergedRemote(clock)
+    const options = { ...directOptions(clock, remote.gh, 'K'), managed: true }
+    for (const execute of [mergeTask, registerMerge, abandonMerge]) {
+      const input = execute === abandonMerge ? { ...options, idempotencyKey: 'cleanup' } : options
+      assert.throws(() => execute(db, input), { code: 'merge_managed_unsupported' })
+      assert.deepEqual(stateOf(db), before)
+    }
+    assert.deepEqual([remote.state.viewCalls, remote.state.mergeCalls], [0, 0])
+  })
+})
+
+test('expired intents and completed registrations reject old holders and new generations with or without K', async () => {
+  const { mergeTask, registerMerge, abandonMerge } = await import('../../tools/plan/merge.mjs')
+  for (const key of [null, 'K']) {
+    for (const registered of [false, true]) {
+      await withTempDir(async directory => {
+        const clock = fixedClock(T0)
+        const db = runtimeDb(directory)
+        const before = await leaveIntent(directory, clock, key ? ['--key', key] : [])
+        clock.advance(4)
+        const remote = mergedRemote(clock)
+        const options = directOptions(clock, remote.gh, key)
+        if (registered) registerMerge(db, options)
+        clock.advance(61)
+        if (!registered) {
+          for (const session of ['S1', 'S2']) {
+            const acquire = ['lease', 'acquire', 'PT', '--scope', 'plan', '--session', session, '--json']
+            assertRejected(await cli(directory, acquire, clock), 'merge_in_progress')
+            assert.deepEqual(stateOf(db), before)
+          }
+        }
+        // An externally advanced lease is a fixture, not authorization to consume the intent.
+        tamper(db, "UPDATE leases SET holder_session='S2',generation=2,expires_at='2026-12-26T09:00:00Z' WHERE lease_key='plan'")
+        const current = stateOf(db)
+        const views = remote.state.viewCalls
+        for (const execute of [mergeTask, registerMerge]) {
+          assert.throws(() => execute(db, options), { code: 'plan_lease_not_held' })
+          for (const supplied of [key, null, 'other']) {
+            const next = { ...options, planSession: 'S2', planGeneration: 2, idempotencyKey: supplied }
+            const code = supplied === key ? 'merge_generation_mismatch' : 'idempotency_conflict'
+            assert.throws(() => execute(db, next), { code })
+            assert.deepEqual(stateOf(db), current)
+          }
+        }
+        if (!registered) {
+          const next = { ...options, planSession: 'S2', planGeneration: 2, idempotencyKey: 'cleanup' }
+          assert.throws(() => abandonMerge(db, next), { code: 'merge_generation_mismatch' })
+          const gate = planGateArgs().map(value => value === 'S1' ? 'S2' : value === '1' ? '2' : value)
+          assertRejected(await cli(directory, gate, clock), 'merge_in_progress')
+        }
+        assert.deepEqual(stateOf(db), current)
+        assert.deepEqual([remote.state.viewCalls, remote.state.mergeCalls], [views, 0])
+      })
+    }
+  }
+})
+
+test('same-generation registration preserves original evidence and unlocks Plan gates only after success', async () => {
+  for (const key of [null, 'K']) {
+    await withTempDir(async directory => {
+      const clock = fixedClock(T0)
+      const db = runtimeDb(directory)
+      const before = await leaveIntent(directory, clock, key ? ['--key', key] : [])
+      const args = ['merge', 'register', ...mergeArgs('PT-1', 12, key ? ['--key', key] : []).slice(1)]
+      const remote = mergedRemote(clock)
+      clock.advance(3)
+      assertRejected(await cli(directory, args, clock, remote.gh), 'merge_in_progress')
+      clock.advance(1)
+      remote.state.pr.mergeCommit = null
+      assertRejected(await cli(directory, args, clock, remote.gh), 'merge_commit_missing')
+      assertRejected(await cli(directory, planGateArgs(), clock), 'merge_in_progress')
+      assert.deepEqual(stateOf(db), before)
+      remote.state.restSha = MERGE_COMMIT
+      const result = jsonOf(assertStatus(await cli(directory, args, clock, remote.gh), 0))
+      const after = stateOf(db)
+      const original = JSON.parse(before.merge_intents[0].binding)
+      const recorded = JSON.parse(after.merges[0].binding)
+      for (const field of ['intentId', 'key', 'request', 'requestHash', 'review', 'target', 'seq']) {
+        assert.deepEqual(recorded[field], original[field])
+      }
+      assert.equal(result.mergeCommit, MERGE_COMMIT)
+      assert.deepEqual([after.merge_intents.length, after.merges.length, after.command_log.length], [0, 1, key ? 1 : 0])
+      const events = after.events.slice(before.events.length)
+      assert.equal(events.filter(event => event.type === 'assignment.released').length, 1)
+      assert.equal(events.filter(event => event.type === 'task.status_changed' && JSON.parse(event.payload).to === 'done').length, 1)
+      assert.deepEqual(jsonOf(assertStatus(await cli(directory, args, clock, remote.gh), 0)), result)
+      assert.deepEqual(stateOf(db), after)
+      assert.equal(remote.state.mergeCalls, 0)
+      assertStatus(await cli(directory, planGateArgs(), clock), 0)
+      await indexNoErrors(directory, clock)
+    })
+  }
+})
+
+test('first OPEN merge requires a successful pr-gate for the submitted head', async () => {
+  await withTempDir(async directory => {
+    const clock = fixedClock(T0)
+    await prepareMergeReady(directory, clock)
+    const db = runtimeDb(directory)
+    const before = stateOf(db)
+    const remote = makeGh(prView())
+    const gate = { name: 'pr-gate', head_sha: T1, status: 'completed', conclusion: 'success', app: { slug: 'github-actions' } }
+    for (const runs of [[], [{ ...gate, conclusion: 'failure' }], [{ ...gate, head_sha: T2 }]]) {
+      const gh = args => args.at(-1).includes('/check-runs')
+        ? { status: 0, stdout: JSON.stringify({ total_count: runs.length, check_runs: runs }) }
+        : remote.gh(args)
+      assertRejected(await cli(directory, mergeArgs('PT-1', 12, ['--key', 'K']), clock, gh), 'pr_gate_failed')
+      assert.deepEqual(stateOf(db), before)
+    }
+    assert.equal(remote.state.mergeCalls, 0)
+  })
+})
