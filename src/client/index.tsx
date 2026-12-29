@@ -2,8 +2,7 @@
  * Cowork panel — browser half entry.
  *
  * Registers the right-Sidebar `Cowork` tab type, its body and chip title, the
- * bottom-bar entry, the guide capsule, and the annotation user-row renderer
- * (the keyed `conversation.chat.node` entry for `user`). `slots` is declared
+ * bottom-bar entry, the guide capsule, and the annotation disclosure. `slots` is declared
  * because the host's static precheck and cordis both require it before `apply`
  * may touch `ctx.slots`; every newer service is injected optionally so a host
  * without them still loads the plugin and only degrades the affected action.
@@ -14,7 +13,7 @@
  */
 import { ensureAnnotationStyles } from './annotation-styles.ts'
 import { ensureDocumentStyles } from './document/styles.ts'
-import { registerAnnotationNode } from './annotation-node.tsx'
+import { registerAnnotationNode, registerAnnotationText } from './annotation-node.tsx'
 import { ensurePanelStyles } from './styles.ts'
 import { ensureWorkItemStyles } from './work-item/styles.ts'
 import { WorkItemViewer } from './work-item/panel.tsx'
@@ -38,10 +37,7 @@ export function apply(ctx: ClientContext): void {
   ensureAnnotationStyles()
   ensureDocumentStyles()
 
-  // Replace the host's keyed `user` renderer: a marker delivery folds into a
-  // disclosure row, every other user message keeps the host content factory and
-  // its message-source chain. The slot registry owns the registration lifetime,
-  // so unloading this plugin fiber restores the host renderer.
+  registerAnnotationText(ctx)
   registerAnnotationNode(ctx.slots, { warn: (message) => { ctx.logger?.warn?.(message) } })
 
   // The work-item viewer is the session-scoped Cowork conversation view: one
