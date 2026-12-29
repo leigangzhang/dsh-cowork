@@ -46,7 +46,7 @@ import { cpus } from 'node:os'
 import { join, resolve } from 'node:path'
 import { defaultFailFast } from './modes.mjs'
 import { validateGraph } from './graph-validation.mjs'
-import { finalizeRun } from './finalize.mjs'
+import { finalizeRecord, finalizeRun } from './finalize.mjs'
 import {
   BASE_EQUALS_HEAD_SKIP_REASON,
   LEDGER_HOME,
@@ -170,11 +170,12 @@ export async function runGates(options) {
   try {
     try {
       await runGateLoop(ctx)
-      if (ctx.builds.size === 0 && !ctx.selectedIds.has('evidence-compose')) return await finalizeRun(ctx)
+      if (ctx.builds.size === 0 && !ctx.selectedIds.has('evidence-compose')) return finalizeRun(ctx)
       const digest = ctx.records.get('evidence-compose')?.state === 'passed' ? await catalogDigestOf(ctx.cwd) : null
       return await withBuildLock(ctx.cwd, () => {
         verifyRunBuilds(ctx)
-        return finalizeRun(ctx, () => verifyStagedEvidence(ctx.cwd, ctx.runId, ctx.previousEvidence, digest))
+        if (ctx.mode !== 'record') return finalizeRun(ctx)
+        return finalizeRecord(ctx, () => verifyStagedEvidence(ctx.cwd, ctx.runId, ctx.previousEvidence, digest))
       }, { signal: ctx.buildAbort.signal })
     } catch (error) {
       if (ctx.committed) return committedFailure(ctx, error)

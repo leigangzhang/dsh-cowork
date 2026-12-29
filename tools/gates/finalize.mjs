@@ -65,9 +65,13 @@ export function writeRunLedger(ctx, ledger = buildRunLedger(ctx)) {
 }
 
 /** Build and write the run ledger, then return it with the verdict exit code. */
-export async function finalizeRun(ctx, verifyEvidence) {
+export function finalizeRun(ctx) {
+  return writeRunLedger(ctx)
+}
+
+export async function finalizeRecord(ctx, verifyEvidence) {
   const ledger = buildRunLedger(ctx)
-  if (ctx.mode !== 'record' || ledger.summary.verdict !== 'passed' || !ctx.selectedIds.has('evidence-compose')) {
+  if (ledger.summary.verdict !== 'passed' || !ctx.selectedIds.has('evidence-compose')) {
     return writeRunLedger(ctx, ledger)
   }
   if (ctx.selectedIds.size !== ctx.modeGateIds.length || ctx.pending.length || ctx.running.size || ctx.abortError) {

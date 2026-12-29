@@ -1,4 +1,4 @@
-import { buildRunLedger, finalizeRun } from '../../tools/gates/finalize.mjs'
+import { buildRunLedger, finalizeRecord } from '../../tools/gates/finalize.mjs'
 import { GRAPH } from '../../tools/gates/modes.mjs'
 import { BASE_EQUALS_HEAD_SKIP_REASON, collectIdentity, initialRecords } from '../../tools/gates/ledger.mjs'
 import { HOST_CHECK_NAMES, withBuildLock } from '../../scripts/lib/build-record.mjs'
@@ -253,7 +253,7 @@ function publicationContext({ dir, runId, report }, base = 'HEAD') {
 
 async function finalizeFixture(ctx) {
   const digest = await catalogDigestOf(ctx.cwd)
-  return withBuildLock(ctx.cwd, () => finalizeRun(ctx, () => verifyStagedEvidence(ctx.cwd, ctx.runId, null, digest)))
+  return withBuildLock(ctx.cwd, () => finalizeRecord(ctx, () => verifyStagedEvidence(ctx.cwd, ctx.runId, null, digest)))
 }
 
 test('a different scheduling base has its own digest and permits a clean record', async t => {
@@ -387,7 +387,7 @@ test('cancellation after ledger persistence cannot promote an interrupted candid
   const ctx = publicationContext(fixture)
   const target = join(fixture.dir, 'tests/acceptance/evidence/release.json')
   const digest = await catalogDigestOf(ctx.cwd)
-  const operation = withBuildLock(ctx.cwd, () => finalizeRun(ctx, () => {
+  const operation = withBuildLock(ctx.cwd, () => finalizeRecord(ctx, () => {
     const staged = verifyStagedEvidence(ctx.cwd, ctx.runId, null, digest)
     queueMicrotask(() => ctx.buildAbort.abort())
     return staged
