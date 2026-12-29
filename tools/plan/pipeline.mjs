@@ -411,6 +411,10 @@ export function registration(context, request, evidence) {
   if (!canReadRegistration(context, request) || !verifiedMerge(request, evidence)) return 'stop'
   const { verifiedSha, registered } = evidence
   if (registered === true) return replayMatches(context, request, verifiedSha) ? 'replay' : 'stop'
+  return firstRegistration(context, registered)
+}
+
+function firstRegistration(context, registered) {
   if (registered !== undefined && registered !== false) return 'stop'
   if (context.history.entry || context.done || context.index) return 'stop'
   return 'register'
