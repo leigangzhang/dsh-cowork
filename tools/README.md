@@ -95,3 +95,4 @@ Register tools called, imported or read by repository checks, gates, evidence sc
 | [kinds.json](kinds.json) | Markdown file kind assignments. | [doc-gate-engine.mjs](doc-gate-engine.mjs) |
 | [publish.json](publish.json) | Public/internal classification of Markdown files. | [doc-gate-engine.mjs](doc-gate-engine.mjs), [check-invariants.mjs](check-invariants.mjs) |
 |[plan/render.mjs](plan/render.mjs), [plan/cli-render.mjs](plan/cli-render.mjs)|Static DAG| `dev:plan` |
+|[plan/worktree.mjs](plan/worktree.mjs)|Worktree checks|[plan-worktree.test.mjs](../tests/guards/plan-worktree.test.mjs)|
