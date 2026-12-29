@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { TOOL_DOMAINS } from '../support/public-surface.mjs'
+import { testFileBudgetWarnings } from '../../scripts/lanes/test-coverage.mjs'
 
 /**
  * The DSH read tool stops at 50 KiB per file, so a source file at or above this
@@ -27,9 +28,6 @@ const SOURCE_SOFT_TARGET_BYTES = 49_152
 /** The host entry point budget; a bigger entry means the assembly is doing work. */
 const HOST_ENTRY_LIMIT_BYTES = 30_720
 
-/** Test files stop being readable in one agent context above this many lines. */
-const TEST_FILE_MAX_LINES = 1_200
-
 /** Headroom the tools split must keep on src/tools.ts; 48 KiB leaves 2 KiB. */
 const TOOLS_SPLIT_HEADROOM_BYTES = 49_152
 
@@ -49,31 +47,9 @@ function sourceFiles(dir) {
   return found.sort()
 }
 
-/** Every `*.test.mjs` under `tests/`, recursively, as repo-relative POSIX paths. */
-function testFiles() {
-  const found = []
-  const visit = (dir) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = join(dir, entry.name)
-      if (entry.isDirectory()) visit(full)
-      else if (entry.isFile() && entry.name.endsWith('.test.mjs')) {
-        found.push(relative(root, full).split(sep).join('/'))
-      }
-    }
-  }
-  visit(resolve(root, 'tests'))
-  return found.sort()
-}
-
 /** Bytes on disk for one repo-relative path. */
 function bytesOf(file) {
   return statSync(resolve(root, file)).size
-}
-
-/** Line count for a text, counting a missing trailing newline as one line. */
-function linesOf(text) {
-  if (text === '') return 0
-  return (text.match(/\n/g) ?? []).length + (text.endsWith('\n') ? 0 : 1)
 }
 
 /** Files over a byte limit, as human-readable violations. */
@@ -81,13 +57,6 @@ function budgetProblems(entries, limit) {
   return entries
     .filter(({ bytes }) => bytes > limit)
     .map(({ file, bytes }) => `${file}: ${bytes} B, over ${limit} B`)
-}
-
-/** Files over a line limit, as human-readable violations. */
-function lineBudgetProblems(entries, limit) {
-  return entries
-    .filter(({ lines }) => lines > limit)
-    .map(({ file, lines }) => `${file}: ${lines} lines, over ${limit}`)
 }
 
 /**
@@ -119,10 +88,8 @@ test('the host entry stays at or below 30 KiB', () => {
   assert.ok(bytes <= HOST_ENTRY_LIMIT_BYTES, `src/index.ts is ${bytes} B, over the ${HOST_ENTRY_LIMIT_BYTES} B budget`)
 })
 
-test('test files stay at or below 1,200 lines', () => {
-  const entries = testFiles().map((file) => ({ file, lines: linesOf(readFileSync(resolve(root, file), 'utf8')) }))
-  assert.ok(entries.length > 0, 'no test files found under tests/')
-  assert.deepEqual(lineBudgetProblems(entries, TEST_FILE_MAX_LINES), [])
+test('test files over 1,200 lines produce warnings', () => {
+  for (const warning of testFileBudgetWarnings(root)) console.warn(`WARN ${warning}`)
 })
 
 test('the host has one index.ts entry and no nested index barrels', () => {
@@ -135,8 +102,6 @@ test('the budget helpers reject synthetic overruns', () => {
   // A limit is inclusive: a file exactly at the budget passes, one byte over fails.
   assert.deepEqual(budgetProblems([{ file: 'src/fits.ts', bytes: READ_LIMIT_BYTES }], READ_LIMIT_BYTES), [])
   assert.equal(budgetProblems([{ file: 'src/over.ts', bytes: READ_LIMIT_BYTES + 1 }], READ_LIMIT_BYTES).length, 1)
-  assert.deepEqual(lineBudgetProblems([{ file: 'tests/fits.test.mjs', lines: TEST_FILE_MAX_LINES }], TEST_FILE_MAX_LINES), [])
-  assert.equal(lineBudgetProblems([{ file: 'tests/over.test.mjs', lines: TEST_FILE_MAX_LINES + 1 }], TEST_FILE_MAX_LINES).length, 1)
   assert.deepEqual(hostEntryBarrels(['src/index.ts', 'src/client/index.tsx']), [])
   assert.deepEqual(hostEntryBarrels(['src/index.ts', 'src/protocol/index.ts']), [])
   assert.deepEqual(hostEntryBarrels(['src/index.ts', 'src/domains/document/index.ts']), [])

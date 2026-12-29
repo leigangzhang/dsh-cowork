@@ -34,6 +34,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { installSignalCleanup, startDshHost } from '../lib/dsh-host-session.mjs'
 import { sanitizeEvidenceText } from '../lib/evidence-sanitize.mjs'
+import { readPlaywrightVersion } from '../lib/playwright-version.mjs'
 import {
   dismissFirstRun,
   handleStartDialog,
@@ -297,9 +298,11 @@ function pngPixelSize(filePath) {
   return { width: head.readUInt32BE(16), height: head.readUInt32BE(20) }
 }
 
+export { readPlaywrightVersion }
+
 function playwrightVersion() {
   try {
-    return JSON.parse(readFileSync(resolve(root, 'node_modules/playwright/package.json'), 'utf8')).version
+    return readPlaywrightVersion()
   } catch {
     return 'unknown'
   }

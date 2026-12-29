@@ -1,15 +1,15 @@
 {
   "formatVersion": 1,
-  "decision": ".agents/notes/implemented/architecture/2026-11-30-capability-consistent-presets.md",
-  "reason": "34 个工具、角色可见集、计划/上报段落；关联 INV-COST-1/INV-COMM-1",
-  "updatedAt": "2026-12-14T16:39:45.615Z",
-  "dshVersion": "0.2.1-rc.2",
+  "decision": ".agents/notes/implemented/testing/2026-12-28-dsh-0-4-transcript-snapshot.md",
+  "reason": "DSH 0.4.0-rc.1 宿主提示词与工具集；用户 2026-12-28 授权，详见 #281",
+  "updatedAt": "2026-12-29T02:20:09.107Z",
+  "dshVersion": "0.4.0-rc.1",
   "pluginVersion": "0.2.1",
   "presets": {
     "cowork-master": {
       "role": "master",
-      "promptSha256": "2d2c39824a5bc89dce878f66a8d570eeda68e9b78f6f834e292459ea35dfc6ff",
-      "promptLength": 5445,
+      "promptSha256": "63a89d46f3e0a090fc3e25994c8eed31244993a9ce071cc7b82675c7537a7ad8",
+      "promptLength": 25078,
       "tools": [
         {
           "name": "ask_user_question",
@@ -140,20 +140,24 @@
           "schemaSha256": "7b5233541ed80d38cd87353bfd483390c79f9c72b9cd5512ee9392266f6350da"
         },
         {
-          "name": "todo_write",
-          "schemaSha256": "50fd402335241ae84b6e6157ddc30659c10b4bb9d51070181adb61f28fe29cb7"
+          "name": "cua_run_code",
+          "schemaSha256": "f5d1ae5bb21d88c92078e38f7bb34a6dacea26179292f10b82dd80d83490e2ce"
         },
         {
-          "name": "working_directory",
-          "schemaSha256": "bfb2212c3367692f21b3202e211894b159b6abc9c22a79ac01b868f7b04a1c13"
+          "name": "todo_write",
+          "schemaSha256": "50fd402335241ae84b6e6157ddc30659c10b4bb9d51070181adb61f28fe29cb7"
         }
       ]
     },
     "cowork-topic": {
       "role": "topic",
-      "promptSha256": "2269570dbd78c7d2087b331a9fba0266ca2a21081f158745cf35f390dea54b1b",
-      "promptLength": 6266,
+      "promptSha256": "8132b3caf2246d6812fdf2024b841b22d106344ba8e38f763427057a31e217bb",
+      "promptLength": 25872,
       "tools": [
+        {
+          "name": "apply_patch",
+          "schemaSha256": "05956e150f05d29cbe77609d46524140fb868dc8b34d55843df61344eed34c7a"
+        },
         {
           "name": "ask_user_question",
           "schemaSha256": "58adb302897a1b16a7e4d88d63edd4726ba151499741a4c4ab16fa170cb462a5"
@@ -287,6 +291,10 @@
           "schemaSha256": "7b5233541ed80d38cd87353bfd483390c79f9c72b9cd5512ee9392266f6350da"
         },
         {
+          "name": "cua_run_code",
+          "schemaSha256": "f5d1ae5bb21d88c92078e38f7bb34a6dacea26179292f10b82dd80d83490e2ce"
+        },
+        {
           "name": "edit",
           "schemaSha256": "f39d7a16ceb66453d639b747170f6fbdc65dddd2248f19f48ea9ecf6b2edb94e"
         },
@@ -327,10 +335,6 @@
           "schemaSha256": "50fd402335241ae84b6e6157ddc30659c10b4bb9d51070181adb61f28fe29cb7"
         },
         {
-          "name": "working_directory",
-          "schemaSha256": "bfb2212c3367692f21b3202e211894b159b6abc9c22a79ac01b868f7b04a1c13"
-        },
-        {
           "name": "write",
           "schemaSha256": "720b7ef326684e4e4ab669ba978f3967f357c3034128e7a24974201e863105f0"
         }
@@ -338,8 +342,8 @@
     },
     "cowork-reviewer": {
       "role": "reviewer",
-      "promptSha256": "fbc8ca5383b8aeae11c298f4d62127e156ca1e2772d0241009593c2ca7f1d597",
-      "promptLength": 3761,
+      "promptSha256": "6347792041ab69eac79da7dae4c2cf950f44f91b702ec84e2fcfc4d989b1ee8f",
+      "promptLength": 23456,
       "tools": [
         {
           "name": "bash",
@@ -450,16 +454,16 @@
           "schemaSha256": "7b5233541ed80d38cd87353bfd483390c79f9c72b9cd5512ee9392266f6350da"
         },
         {
+          "name": "cua_run_code",
+          "schemaSha256": "f5d1ae5bb21d88c92078e38f7bb34a6dacea26179292f10b82dd80d83490e2ce"
+        },
+        {
           "name": "glob",
           "schemaSha256": "d9a178cb82d2943ebcdd5ba3a034b09002994018add24139fee80a4aac1f14d3"
         },
         {
           "name": "grep",
           "schemaSha256": "2923f36d932ac82bffa39e87b9fbb0e85a50f272e8f9e9ef140244f4b4c8afe8"
-        },
-        {
-          "name": "working_directory",
-          "schemaSha256": "bfb2212c3367692f21b3202e211894b159b6abc9c22a79ac01b868f7b04a1c13"
         }
       ]
     }

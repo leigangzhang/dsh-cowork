@@ -108,6 +108,31 @@ test('synthetic sourcemap maps executed lines and exposes a failing gate', () =>
   }), ['src/client/missing.tsx: missing from browser coverage report'])
 })
 
+test('each host combo maps its own generated offsets before merging hits', () => {
+  const map = syntheticMap('/plugins/src/client/demo.tsx', [0, 1, 2])
+  const firstUrl = 'http://127.0.0.1:9000/plugins/??dsh-project-cowork/client.js'
+  const secondUrl = 'http://127.0.0.1:9001/plugins/??fixture/client.js,dsh-project-cowork/client.js'
+  const firstMap = { version: 3, sections: [{ offset: { line: 0, column: 0 }, map }] }
+  const other = syntheticMap('/plugins/src/client/foreign.tsx', [0])
+  const secondMap = { version: 3, sections: [
+    { offset: { line: 0, column: 0 }, map: other },
+    { offset: { line: 1, column: 0 }, map },
+  ] }
+  const source = 'first\nsecond\nthird\n'
+  const prefixed = `other\n${source}`
+  const report = clientCoverageFromEntries({
+    repoRoot: '/repo', sourceExists: () => true, sectionIndex: 0, sourceMapPayload: firstMap,
+    sourceMaps: new Map([[firstUrl, firstMap], [secondUrl, secondMap]]),
+    entries: [
+      { url: firstUrl, source, functions: [{ functionName: 'first', ranges: [{ start: 0, end: 6, count: 1 }] }] },
+      { url: secondUrl, source: prefixed, functions: [{ functionName: 'third', ranges: [{ start: 19, end: 25, count: 1 }] }] },
+    ],
+  })
+  assert.deepEqual(report.files.map(({ file, coveredLines, totalFunctions }) => ({ file, coveredLines, totalFunctions })), [
+    { file: 'src/client/demo.tsx', coveredLines: [1, 3], totalFunctions: 2 },
+  ])
+})
+
 test('the mapped report renders LCOV with the same covered and uncovered lines', () => {
   const text = ['const first = 1', 'function Demo() {', '  return first', '}', ''].join('\n')
   const report = clientCoverageFromEntry({

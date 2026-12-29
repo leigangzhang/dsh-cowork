@@ -51,11 +51,13 @@
 ## nightly（两机）
 
 - [mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) 只由 `schedule`（cron `5 10 * * *`，PST 02:05 / PDT 03:05）与 `workflow_dispatch` 触发；fork PR 不会在 self-hosted 上运行。每片在当晚本地 05:45 前结束。
+- 拓扑：每台机器各有一个 `[self-hosted, heavy]` heavy runner（只接 heavy job）和一个 `[self-hosted, mutation]` mutation runner；mac-mini 的 mutation runner 另带 `mutation-hub` 标签，`plan`、`collect` 精确使用 `[self-hosted, mutation, mutation-hub]`，普通分片使用 `[self-hosted, mutation]`。两台机器的 `heavy` 与 `mutation` 任务可同时运行，因此 npm 缓存分目录：heavy 用 `~/.cache/dsh-cowork/npm`，mutation 用 `~/.cache/dsh-cowork/mutation-npm`；两者只测量并清理自己的目录。
 - job 不从 GitHub 取仓库：plan 从 mac-mini 本地 checkout 取当晚 sha（本地已有对象就跳过 fetch），把 worktree rsync 给 macbook，每片从本机 stage 复制。之后 plan 合并两机缓存、快照运行前索引、`plan --shards 6` 写本次 run 的 plan，经 SSH 交给 macbook。
-- 矩阵 6 片、`max-parallel: 2`：每片 checkout 当晚 sha，经 `npm run test:mutation` 拿机器级 heavy 锁，跑 `--shard k/6 --plan <本次 plan> --no-cache-read --deadline-at <当晚 05:45>`；结果写本机缓存，账本与运行信息落到 `~/.cache/dsh-cowork/mutation/nightly/<run>/`。
+- 矩阵 6 片、`max-parallel: 2`：每片 checkout 当晚 sha，直接运行 `npm run test:mutation -- --shard k/6 --plan <本次 plan> --no-cache-read --deadline-at <当晚 05:45>`（不拿机器级 heavy 锁），结果写本机缓存，账本与运行信息落到 `~/.cache/dsh-cowork/mutation/nightly/<run>/`。
 - collect（mac-mini，`if: always()`）再同步缓存并取回 macbook 的账本，`merge` 得完整账本（缺片、重复、部分账本都失败）并判下限；`evidence:mutation-cache verify` 用运行前快照逐键比较冷跑结果，漂移非零即开工单，逐条列出缓存状态、冷跑状态与来源文件。
 - 只有 collect 写孤立分支 `baseline/mutation`：`results/`、`selection/` 并集复制，加 `ledger/latest.json`、`manifest.json` 与 `manifest/<日期>.json`；14 天内没有 manifest 引用的 `results/<envHash>` 被清理，`evidence:mutation-cache pull` 从这两个缓存目录取缺失条目。
-- 分片缺失、merge 不过、下限跌破、漂移非零或推分支失败时开或更新 `mutation-nightly` 工单，恢复后评论并关闭；macbook 离线时 mac-mini 独自跑，到 05:45 未完成的片写部分账本并开工单。
+- 分片缺失、merge 不过、下限跌破、漂移非零或推分支失败时开或更新 `mutation-nightly` 工单，恢复后评论并关闭；macbook 离线时 mac-mini 的 mutation-hub runner 独自跑，到 05:45 未完成的片写部分账本并开工单。分片派出后 macbook 掉线或分片重跑不会自动回退到 mac-mini。
+- 分片重跑：`gh run rerun --failed` 在同一 run 上重跑失败 job，复用原 run 的 plan 输出且不重跑 plan、不重算 `shards_runs_on`。重跑的分片若落到没有当晚 stage 的机器，会因缺少 stage 失败；不要依赖自动回退，需要时重新 dispatch 整个 nightly。
 
 ## 状态与分数
 

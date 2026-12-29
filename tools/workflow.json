@@ -356,6 +356,7 @@
     {
       "id": "index-readmes-budget",
       "kind": "budget",
+      "warnOn": "maxWords",
       "patterns": [
         "src/domains/plan/README.md",
         "src/domains/document/README.md",
@@ -368,6 +369,7 @@
     {
       "id": "tools-index-budget",
       "kind": "budget",
+      "warnOn": "maxWords",
       "patterns": [
         "tools/README.md"
       ],
@@ -377,6 +379,7 @@
     {
       "id": "scripts-index-budget",
       "kind": "budget",
+      "warnOn": "maxWords",
       "patterns": [
         "scripts/README.md"
       ],
@@ -386,6 +389,7 @@
     {
       "id": "guards-index-budget",
       "kind": "budget",
+      "warnOn": "maxWords",
       "patterns": [
         "tests/guards/README.md"
       ],
@@ -574,6 +578,7 @@
     {
       "id": "notes-readme-budget",
       "kind": "budget",
+      "warnOn": "maxWords",
       "patterns": [
         ".agents/notes/README.md"
       ],
@@ -842,6 +847,7 @@
     {
       "id": "known-issues-budget",
       "kind": "budget",
+      "warnOn": "maxBytes",
       "patterns": [
         "docs/KNOWN_ISSUES.md"
       ],

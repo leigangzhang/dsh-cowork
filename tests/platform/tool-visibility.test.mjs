@@ -377,3 +377,59 @@ test('installRoleToolVisibility works without ctx tools or logger', () => {
   cleanup()
   assert.equal(host.listeners.length, 0)
 })
+
+test('registerToolVisibility reads visible tools through the DSH 0.4 getAll API', () => {
+  const filters = []
+  const seen = []
+  const agent = presetAgent('dsh-04-reviewer', 'cowork-reviewer', {
+    getAll(scope) {
+      seen.push(scope)
+      return VISIBLE.map((name) => ({ name }))
+    },
+    restrict: (filter) => { filters.push(filter) },
+  })
+  const host = fakeHost([agent])
+  const logs = []
+  const registration = registerToolVisibility(host, { log: (message) => logs.push(message) })
+  assert.deepEqual(registration.restricted(), ['dsh-04-reviewer'])
+  assert.deepEqual(registration.skipped(), [])
+  assert.deepEqual(seen, [agent])
+  assert.deepEqual(filters, [{
+    deny: [
+      'cowork_route',
+      'cowork_checkout_merge',
+      'cowork_review_request',
+      ...PLAN_TOOLS,
+    ],
+  }])
+  assert.deepEqual(logs, [])
+})
+
+test('installRoleToolVisibility forwards the DSH 0.4 ctx getAll reader', () => {
+  const effects = []
+  const filters = []
+  const calls = []
+  const ctx = {
+    tools: {
+      getAll(scope) {
+        calls.push(scope)
+        return [{ name: 'cowork_route' }, { name: 'bash' }]
+      },
+    },
+    effect(callback, label) {
+      effects.push({ callback, label })
+      return () => {}
+    },
+  }
+  const agent = presetAgent('dsh-04-ctx', 'cowork-reviewer', {
+    restrict: (filter) => { filters.push(filter) },
+  })
+  const host = fakeHost()
+  installRoleToolVisibility(ctx, host)
+  const cleanup = effects[0].callback()
+  host.emit(agent)
+  assert.deepEqual(calls, [agent])
+  assert.deepEqual(filters, [{ deny: ['cowork_route'] }])
+  cleanup()
+  assert.equal(host.listeners.length, 0)
+})
