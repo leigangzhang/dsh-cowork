@@ -170,13 +170,7 @@ export async function runGates(options) {
   try {
     try {
       await runGateLoop(ctx)
-      if (ctx.builds.size === 0 && !ctx.selectedIds.has('evidence-compose')) return finalizeRun(ctx)
-      const digest = ctx.records.get('evidence-compose')?.state === 'passed' ? await catalogDigestOf(ctx.cwd) : null
-      return await withBuildLock(ctx.cwd, () => {
-        verifyRunBuilds(ctx)
-        if (ctx.mode !== 'record') return finalizeRun(ctx)
-        return finalizeRecord(ctx, () => verifyStagedEvidence(ctx.cwd, ctx.runId, ctx.previousEvidence, digest))
-      }, { signal: ctx.buildAbort.signal })
+      return await finishRun(ctx)
     } catch (error) {
       if (ctx.committed) return committedFailure(ctx, error)
       return await abortRun(ctx, error)
@@ -191,6 +185,16 @@ export async function runGates(options) {
       committedFailure(ctx, error)
     }
   }
+}
+
+async function finishRun(ctx) {
+  if (ctx.builds.size === 0 && !ctx.selectedIds.has('evidence-compose')) return finalizeRun(ctx)
+  const digest = ctx.records.get('evidence-compose')?.state === 'passed' ? await catalogDigestOf(ctx.cwd) : null
+  return withBuildLock(ctx.cwd, () => {
+    verifyRunBuilds(ctx)
+    if (ctx.mode !== 'record') return finalizeRun(ctx)
+    return finalizeRecord(ctx, () => verifyStagedEvidence(ctx.cwd, ctx.runId, ctx.previousEvidence, digest))
+  }, { signal: ctx.buildAbort.signal })
 }
 
 function committedFailure(ctx, error) {

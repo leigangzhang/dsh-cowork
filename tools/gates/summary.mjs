@@ -87,6 +87,14 @@ function formatRunSummary(ctx, ledger) {
   })
 }
 
+function strictSummary(ctx) {
+  return ctx.mode === 'record' && !ctx.abortReason
+}
+
+function summaryWriter(ctx) {
+  return ctx.mode === 'record' ? durableWrite : undefined
+}
+
 export function writeJobSummaryForRun(ctx, ledger) {
   if (ctx.mode === 'heavy' || ctx.env.DSH_JOB_SUMMARY_EXTERNAL === '1') return
   const summaryPath = ctx.env.GITHUB_STEP_SUMMARY
@@ -95,13 +103,9 @@ export function writeJobSummaryForRun(ctx, ledger) {
   ctx.summaryAttempted = true
   try {
     const path = outputPath(ctx.cwd, resolve(summaryPath), { reserved: ctx.reservedOutputs })
-    if (ctx.mode === 'record') {
-      writeJobSummary(formatRunSummary(ctx, ledger), { path, writeFile: durableWrite })
-    } else {
-      writeJobSummary(formatRunSummary(ctx, ledger), { path })
-    }
+    writeJobSummary(formatRunSummary(ctx, ledger), { path, writeFile: summaryWriter(ctx) })
   } catch (error) {
-    if (ctx.mode === 'record' && !ctx.abortReason) throw error
+    if (strictSummary(ctx)) throw error
     ctx.log(`WARN job summary: cannot append ${summaryPath}: ${error.message}`)
   }
 }

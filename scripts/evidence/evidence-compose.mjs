@@ -979,11 +979,7 @@ export function verifyStagedEvidence(cwd, runId, previous, catalogSha256, publis
   const { report } = staged
   const catalog = readJson(cwd, 'tests/acceptance/invariants.json')
   const lanes = loadRecordLanes(cwd, runId, catalog, false, published)
-  for (const lane of lanes.values()) {
-    if (lane.identity.headSha !== report.headSha || lane.identity.diffSha256 !== report.diffSha256) {
-      throw new Error('record lane identity mismatch')
-    }
-  }
+  assertLaneIdentity(lanes, report)
   const release = readBuildReceipt(cwd, runId, 'release-build')
   const identity = { ...report, ...buildEvidence(cwd, runId, lanes) }
   const fresh = composeReport({ catalog, lanes, identity })
@@ -994,6 +990,14 @@ export function verifyStagedEvidence(cwd, runId, previous, catalogSha256, publis
     throw new Error('record inputs changed before evidence publication')
   }
   return staged
+}
+
+function assertLaneIdentity(lanes, report) {
+  for (const lane of lanes.values()) {
+    if (lane.identity.headSha !== report.headSha || lane.identity.diffSha256 !== report.diffSha256) {
+      throw new Error('record lane identity mismatch')
+    }
+  }
 }
 
 function matchesWorktree(cwd, report, published) {
@@ -1023,6 +1027,22 @@ function validateComposedReport(report, parsedCatalog, pluginVersion) {
     mode: 'structure',
   })
   if (structure.length > 0) throw new Error(`the composed report is not valid:\n${structure.join('\n')}`)
+}
+
+async function tryReplay(cwd, runId, outPath, target, official, log) {
+  const ledgerPath = join(cwd, '.dsh-cowork/gates', runId + '.json')
+  const ledger = existsSync(ledgerPath) ? JSON.parse(readRegular(ledgerPath, MAX_EVIDENCE_BYTES)) : null
+  if (!ledger || (!ledger.publication && !official)) return null
+  assertCompletedRecord(cwd, runId)
+  const digest = await catalogDigestOf(cwd)
+  return replayEvidence({
+    cwd, ledgerPath, ledger, log,
+    verify: (published, source) => verifyStagedEvidence(cwd, runId, ledger.publication?.previous?.sha256 ?? null, digest, published, source),
+    output: official ? null : bytes => {
+      mkdirSync(dirname(target), { recursive: true })
+      durableWrite(outputPath(cwd, outPath), bytes)
+    },
+  })
 }
 
 /**
@@ -1056,20 +1076,8 @@ export async function composeReleaseEvidence({
 } = {}) {
   const { target, previous, official, staging } = evidenceTarget(cwd, runId, outPath)
   if (checkRun && !staging) {
-    const ledgerPath = join(cwd, '.dsh-cowork/gates', runId + '.json')
-    const ledger = existsSync(ledgerPath) ? JSON.parse(readRegular(ledgerPath, MAX_EVIDENCE_BYTES)) : null
-    if (ledger?.publication || (ledger && official)) {
-      assertCompletedRecord(cwd, runId)
-      const digest = await catalogDigestOf(cwd)
-      return replayEvidence({
-        cwd, ledgerPath, ledger, log,
-        verify: (published, source) => verifyStagedEvidence(cwd, runId, ledger.publication?.previous?.sha256 ?? null, digest, published, source),
-        output: official ? null : bytes => {
-          mkdirSync(dirname(target), { recursive: true })
-          durableWrite(outputPath(cwd, outPath), bytes)
-        },
-      })
-    }
+    const replayed = await tryReplay(cwd, runId, outPath, target, official, log)
+    if (replayed) return replayed
   }
   const parsedCatalog = catalog ?? readJson(cwd, 'tests/acceptance/invariants.json')
   const lanes = loadRecordLanes(cwd, runId, parsedCatalog, checkRun)
