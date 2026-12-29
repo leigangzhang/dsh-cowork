@@ -475,6 +475,10 @@ test('every reusable gate hashes its runner import closure through its inputs', 
   assert.deepEqual(importClosureProblems(GATES), [])
   // The exact regression t6 found: a shared runner outside the key. Dropping it
   // must turn the guard red, not merely shrink the list silently.
+  const missingOwnership = GATES.map(gate => gate.id === 'test-e2e-live'
+    ? { ...gate, inputs: gate.inputs.filter(path => path !== 'tools/gates/process-tree.mjs') }
+    : gate)
+  assert.deepEqual(importClosureProblems(missingOwnership), ['test-e2e-live: tools/gates/process-tree.mjs'])
   const droppedE2e = GATES.map((gate) => (gate.id === 'test-e2e-live'
     ? { ...gate, inputs: gate.inputs.filter((pattern) => pattern !== 'scripts/lib/lane-result.mjs') }
     : gate))

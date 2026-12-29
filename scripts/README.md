@@ -117,6 +117,8 @@ List scripts called by `package.json`, workflows or scripts with purpose and cal
 | [lib/lane-result.mjs](lib/lane-result.mjs) | Machine-readable lane result record. | lanes, evidence, gate tooling |
 | [lib/lane-timeouts.mjs](lib/lane-timeouts.mjs) | Timing model for versioned E2E scenarios. | e2e lane, live scenarios |
 | [lib/live-budget.mjs](lib/live-budget.mjs) | Loopback proxy enforcing live request and token budgets. | e2e lane |
+| [lib/live-host-ownership.mjs](lib/live-host-ownership.mjs) | Verifies live host process identities before signaling. | e2e lane |
+| [lib/live-runner.mjs](lib/live-runner.mjs) | Monitors the runner connection and confirms live lane completion. | gate runner, e2e lane |
 | [lib/pack-artifact.mjs](lib/pack-artifact.mjs) | Normalizes package files and hashes the tarball. | host smoke and evidence |
 | [lib/playwright-version.mjs](lib/playwright-version.mjs) | Reads the installed Playwright version with Node built-ins only. | [ui-capture.mjs](lanes/ui-capture.mjs), [heavy-environment.mjs](lib/heavy-environment.mjs) |
 | [lib/runner-paths.mjs](lib/runner-paths.mjs) | Runner-local path override resolution and validation. | [heavy-prepare.mjs](ci/heavy-prepare.mjs), [heavy-nightly.mjs](ci/heavy-nightly.mjs), [heavy-environment.mjs](lib/heavy-environment.mjs) |

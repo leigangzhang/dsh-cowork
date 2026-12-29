@@ -13,6 +13,7 @@
 import { spawn } from 'node:child_process'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
+import { setLiveEnvironment } from '../../scripts/lib/live-runner.mjs'
 import { checkDeadline, deadlineValue } from '../../scripts/lib/build-record.mjs'
 
 /**
@@ -213,7 +214,7 @@ function setBuildDeadline(childEnv, gate, deadline) {
  * `beforeSpawn` runs after `startedAtMs` and `queueMs` are sampled and before
  * the child starts, so reuse-key hashing stays out of the queue-time field.
  */
-export function startGate(ctx, gate, beforeSpawn = () => {}) {
+export function startGate(ctx, gate, beforeSpawn = () => {}, endpoint) {
   const record = ctx.records.get(gate.id)
   const deadline = gateDeadline(ctx, gate)
   record.attempts += 1
@@ -223,6 +224,7 @@ export function startGate(ctx, gate, beforeSpawn = () => {}) {
   const args = gate.args.map((arg) => arg.replaceAll('{base}', ctx.base).replaceAll('{runId}', ctx.runId))
   const commandLine = [...Object.entries(gate.env).map(([name, value]) => `${name}=${value}`), gate.command, ...args].join(' ')
   const childEnv = gateEnvironment(ctx, gate, deadline)
+  setLiveEnvironment(childEnv, endpoint)
   beforeSpawn()
   const logPath = join(ctx.ledgerDir, ctx.runId, `${gate.id}.log`)
   const capture = createGateCapture(ctx.gateOutputLimitBytes, logPath, (error) => {
@@ -232,6 +234,7 @@ export function startGate(ctx, gate, beforeSpawn = () => {}) {
     else throw failure
   })
   checkDeadline(deadline, ctx.buildAbort.signal)
+  endpoint?.checkStartup()
   const child = spawn(gate.command, args, {
     cwd: ctx.cwd,
     env: childEnv,
@@ -241,7 +244,7 @@ export function startGate(ctx, gate, beforeSpawn = () => {}) {
   child.stdout.on('data', capture.append)
   child.stderr.on('data', capture.append)
   const entry = {
-    gate, child, startedAtMs, commandLine, interrupted: false, timedOut: false,
+    endpoint, gate, child, startedAtMs, commandLine, interrupted: false, timedOut: false,
     deadline,
     terminationStarted: false, terminationEscalated: false, cleanupStarted: false,
     cleanupComplete: false, cleanupFailed: false, groupActive: true, exitCheckPending: false,
@@ -262,6 +265,11 @@ export function startGate(ctx, gate, beforeSpawn = () => {}) {
   ctx.running.set(gate.id, entry)
   ctx.pending.splice(ctx.pending.indexOf(gate), 1)
   armGateTimeout(ctx, entry)
+  endpoint?.attach(() => {
+    if (entry.result !== undefined || entry.interrupted || entry.timedOut) return
+    entry.cleanupFailed = true
+    beginTermination(ctx, entry)
+  })
 }
 
 /** Whether a timeout or fail-fast termination owns this gate's settlement. */
@@ -269,9 +277,27 @@ function isTerminatingEntry(entry) {
   return entry.timedOut || entry.interrupted
 }
 
+function settleLiveEndpoint(entry) {
+  if (entry.endpointClosing || !(entry.errorResult ?? entry.closeInfo)) return
+  entry.endpointClosing = true
+  entry.endpoint.waitForEnd().then(() => entry.endpoint.close()).then(() => {
+    if (!entry.endpoint.completed) entry.cleanupFailed = true
+  }, () => {
+    entry.cleanupFailed = true
+  }).finally(() => {
+    entry.endpoint = undefined
+    maybeSettleEntry(entry)
+  })
+}
+
 /** Resolve the settlement promise once both status and cleanup requirements hold. */
 function maybeSettleEntry(entry) {
   if (entry.result !== undefined) return
+  if (entry.endpoint) return settleLiveEndpoint(entry)
+  settleClosedEntry(entry)
+}
+
+function settleClosedEntry(entry) {
   if (entry.errorResult !== undefined) {
     entry.result = entry.errorResult
     entry.cleanupComplete = true
@@ -667,6 +693,7 @@ function startCleanup(ctx, entry, normal) {
 function beginTermination(ctx, entry) {
   if (entry.terminationStarted) return
   entry.terminationStarted = true
+  entry.endpoint?.close().catch(() => { entry.cleanupFailed = true })
   startCleanup(ctx, entry, false)
 }
 

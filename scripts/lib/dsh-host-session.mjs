@@ -20,6 +20,8 @@
  * satisfy the declared range. The release evidence records both roles, so a
  * record that skipped the floor host is visibly incomplete.
  */
+import { setImmediate as yieldToEvents } from 'node:timers/promises'
+import { createLiveOwnership } from './live-host-ownership.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, lstatSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -45,6 +47,8 @@ const SIGNAL_EXIT_CODES = Object.freeze({ SIGHUP: 129, SIGINT: 130, SIGABRT: 134
 
 /** Host children currently owned by a session, so signal cleanup can reach them all. */
 const activeHostChildren = new Set()
+const hostStops = new WeakMap()
+const liveStops = new WeakMap()
 
 /** Wait without busy-spinning. */
 const delay = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms))
@@ -407,7 +411,17 @@ function processGroupAlive(pid) {
  * @param {import('node:child_process').ChildProcess|null} child Host process.
  * @returns {Promise<void>}
  */
-async function stopChild(child, shutdownTimeoutMs = SHUTDOWN_TIMEOUT_MS) {
+function stopChild(child, shutdownTimeoutMs = SHUTDOWN_TIMEOUT_MS, forceDeadline) {
+  if (child === null) return Promise.resolve()
+  const existing = hostStops.get(child)
+  if (existing) return existing
+  const stopLive = liveStops.get(child)
+  const stopping = stopLive ? stopLive(shutdownTimeoutMs, forceDeadline) : stopProcess(child, shutdownTimeoutMs)
+  hostStops.set(child, stopping)
+  return stopping
+}
+
+async function stopProcess(child, shutdownTimeoutMs) {
   if (child === null) return
   const pid = child.pid
   const exited = () => child.exitCode !== null || child.signalCode !== null
@@ -426,8 +440,10 @@ async function stopChild(child, shutdownTimeoutMs = SHUTDOWN_TIMEOUT_MS) {
 }
 
 /** Stop every host process currently owned by a starting or running session. */
-async function terminateActiveHostChildren() {
-  await Promise.all([...activeHostChildren].map((child) => stopChild(child)))
+async function terminateActiveHostChildren(forceDeadline) {
+  const results = await Promise.allSettled([...activeHostChildren].map(child => stopChild(child, SHUTDOWN_TIMEOUT_MS, forceDeadline)))
+  const failed = results.find(result => result.status === 'rejected')
+  if (failed) throw failed.reason
 }
 
 /**
@@ -448,18 +464,18 @@ export function installSignalCleanup(cleanup, options = {}) {
   const onSignal = (signal) => {
     if (cleaning) return
     cleaning = true
+    options.onCancel?.()
     const code = SIGNAL_EXIT_CODES[signal] ?? 1
     process.exitCode = code
+    const deadline = performance.now() + forceExitMs
     const timer = setTimeout(() => process.exit(code), forceExitMs)
-    Promise.resolve()
-      .then(() => cleanup(signal))
-      .catch((error) => {
-        console.error(`cleanup after ${String(signal)} failed: ${error instanceof Error ? error.message : String(error)}`)
-      })
-      .then(() => terminateActiveHostChildren())
-      .catch((error) => {
-        console.error(`host cleanup after ${String(signal)} failed: ${error instanceof Error ? error.message : String(error)}`)
-      })
+    const report = (label, error) => {
+      if (options.canLog?.() !== false) console.error(`${label} after ${String(signal)} failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    const closeLane = Promise.resolve().then(() => cleanup(signal)).catch(error => report('cleanup', error))
+    const closeHosts = () => terminateActiveHostChildren(deadline).catch(error => report('host cleanup', error))
+    const stopping = options.signal ? Promise.allSettled([closeHosts(), closeLane]) : closeLane.then(closeHosts)
+    stopping
       .finally(() => {
         clearTimeout(timer)
         process.exit(code)
@@ -469,7 +485,9 @@ export function installSignalCleanup(cleanup, options = {}) {
     handlers.set(signal, onSignal)
     process.on(signal, onSignal)
   }
+  options.signal?.addEventListener('abort', onSignal, { once: true })
   return () => {
+    options.signal?.removeEventListener('abort', onSignal)
     for (const [signal, handler] of handlers) process.off(signal, handler)
   }
 }
@@ -532,8 +550,8 @@ function removeTempRoot(tempRoot, keep) {
 async function stopConnection(connection, shutdownTimeoutMs = SHUTDOWN_TIMEOUT_MS) {
   if (connection === null) return
   connection.output.detach()
-  await stopChild(connection.child, shutdownTimeoutMs)
-  activeHostChildren.delete(connection.child)
+  try { await stopChild(connection.child, shutdownTimeoutMs) }
+  finally { activeHostChildren.delete(connection.child) }
 }
 
 /** Pack one package into the temporary profile's staging directory. */
@@ -717,6 +735,10 @@ function spawnHostProcess({ layout, hostEnv, dsh }) {
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   activeHostChildren.add(child)
+  if (layout.live && child.pid) {
+    const stop = createLiveOwnership(child)
+    liveStops.set(child, stop)
+  }
   return { child, output: attachHostOutput(child) }
 }
 
@@ -766,6 +788,7 @@ export async function startDshHost(options = {}) {
   const role = options.role ?? 'latest'
   assertArtifact(root)
   const layout = hostLayout(options, root)
+  layout.live = options.signal !== undefined
   const hostEnv = hostEnvironment(layout, options)
   // Resolve the host before anything spawns, and remove the temporary tree the
   // layout already created when the preflight fails; the session's own stop()
@@ -791,9 +814,13 @@ export async function startDshHost(options = {}) {
 
   /** Spawn one host process and authenticate it, replacing the live fields. */
   const startHost = async () => {
+    if (options.signal) await yieldToEvents()
+    options.signal?.throwIfAborted()
+    if (stopPromise !== null) throw new Error('host session already stopped')
     connection = spawnHostProcess({ layout, hostEnv, dsh })
     host.child = connection.child
     const auth = await authenticateHost(connection)
+    options.signal?.throwIfAborted()
     host.origin = auth.origin
     host.authenticatedUrl = auth.authenticatedUrl
     host.cookie = auth.cookie

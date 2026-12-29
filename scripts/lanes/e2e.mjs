@@ -40,6 +40,7 @@ import { SCENARIOS } from '../../tests/e2e/scenarios/index.mjs'
 import { scenarioCheckNames } from '../lib/checks.mjs'
 import { faultById } from '../lib/faults.mjs'
 import { hostIdentityFor, hostMatrixPreflight, hostRoleFrom, installSignalCleanup, startDshHost } from '../lib/dsh-host-session.mjs'
+import { connectLiveRunner, watchLiveOutput } from '../lib/live-runner.mjs'
 import { sanitizeEvidenceText } from '../lib/evidence-sanitize.mjs'
 import { consumerBuild } from '../build/build-artifact.mjs'
 import { commandRecord, hashInputs, laneTracePath, resolveRunId, publishLaneResult } from '../lib/lane-result.mjs'
@@ -722,6 +723,7 @@ async function runLiveScenario(input) {
   const startedMs = Date.now()
   const trials = []
   for (let index = 1; index <= evaluation.trials; index += 1) {
+    input.signal?.throwIfAborted()
     trials.push(await runLiveTrial({ ...input, index }))
   }
   const passedTrials = trials.filter((trial) => trial.passed).length
@@ -865,8 +867,9 @@ function buildModeFor(hasLive) {
 }
 
 /** Boot the one host a run uses, with the provider patch the lane needs. */
-async function startRunHost({ hasLive, live, model, pluginProject, keep, role, budget }) {
+async function startRunHost({ hasLive, live, model, pluginProject, keep, role, budget, signal }) {
   return startDshHost({
+    signal,
     build: await consumerBuild(root, buildModeFor(hasLive)),
     role,
     patchRepoPath: pluginProject,
@@ -1219,7 +1222,7 @@ function evidenceLaneId(mode, role) {
  * @param {object} input.summary Completed run summary.
  * @returns {void}
  */
-function writeEvidenceLane({ mode, role, host, values, activeFault, summary }) {
+function writeEvidenceLane({ mode, role, host, values, activeFault, summary, signal }) {
   const gateId = evidenceLaneId(mode, role)
   if (gateId === null || activeFault !== null || values.scenario !== undefined) return
   return publishLaneResult({
@@ -1232,7 +1235,7 @@ function writeEvidenceLane({ mode, role, host, values, activeFault, summary }) {
     },
     inputsSha256: hashInputs(root, ['package.json', 'tests/e2e/manifest.json']),
     host: laneHostOf(host),
-  }, host.build)
+  }, host.build, signal)
 }
 
 /** Parse the E2E lane CLI flags. */
@@ -1254,9 +1257,9 @@ function parseE2eOptions() {
 
 /** Stop the started host, live budget proxy, and scripted model. */
 async function stopE2eResources({ host, model, budget = null }) {
-  if (host !== null) await host.stop()
-  await closeLiveBudget(budget)
-  if (model !== null) await model.close()
+  const outcomes = await Promise.allSettled([host?.stop(), closeLiveBudget(budget), model?.close()])
+  const failure = outcomes.find(outcome => outcome.status === 'rejected')
+  if (failure) throw failure.reason
 }
 
 async function main() {
@@ -1281,8 +1284,9 @@ async function runSelectedMode(values) {
   await runScenarios(values, manifest, mode, MODE_FILTER)
 }
 
-async function runEntries({ selected, runRoot, host, fixtures, model, ledgers, live, priceBasis, values, budget, activeFault, results, runDir }) {
+async function runEntries({ selected, runRoot, host, fixtures, model, ledgers, live, priceBasis, values, budget, activeFault, results, runDir, signal }) {
   for (const entry of selected) {
+    signal?.throwIfAborted()
     const scenario = loadScenario(entry)
     const outcome = entry.mode === 'live-model'
       ? {
@@ -1297,7 +1301,7 @@ async function runEntries({ selected, runRoot, host, fixtures, model, ledgers, l
             ledger: ledgers.get(entry.id),
             live,
             priceBasis,
-            keep: values.keep, budget,
+            keep: values.keep, budget, signal,
           }),
         }
       : await runKeylessScenario({
@@ -1330,6 +1334,40 @@ function scenarioInputs(values, manifest, mode, modeFilter) {
   return { activeFault, selected, hasLive, live, priceBasis, fixtures, ledgers }
 }
 
+async function disposeRunRoot(runRoot, keep) {
+  if (!keep) return rm(runRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  if (output(process.stdout)) console.log(`kept run root ${runRoot}`)
+}
+
+function createRunLifecycle(hasLive, cleanup) {
+  const signal = hasLive ? liveController?.signal : undefined
+  let connection
+  let stopping
+  const stop = () => {
+    stopping ??= cleanup()
+    return stopping
+  }
+  const uninstall = installSignalCleanup(stop, { signal, onCancel: cancelLive, canLog: () => output(process.stderr) })
+  return {
+    signal,
+    stop,
+    async open(live) {
+      if (signal) connection = await connectLiveRunner(signal, cancelLive)
+      signal?.throwIfAborted()
+      const budget = await openLiveBudget(live)
+      if (signal?.aborted) {
+        await closeLiveBudget(budget)
+        signal.throwIfAborted()
+      }
+      return budget
+    },
+    async finish() {
+      await connection?.finish()
+      uninstall()
+    },
+  }
+}
+
 async function runScenarios(values, manifest, mode, modeFilter) {
   const { activeFault, selected, hasLive, live, priceBasis, fixtures, ledgers } = scenarioInputs(values, manifest, mode, modeFilter)
   const role = runRole(hasLive)
@@ -1346,37 +1384,45 @@ async function runScenarios(values, manifest, mode, modeFilter) {
   let host = null
   let artifact = null
   let runDir = null
-  const budget = await openLiveBudget(live)
-  const uninstall = installSignalCleanup(() => stopE2eResources({ host, model, budget }))
-
+  const lifecycle = createRunLifecycle(hasLive, () => stopE2eResources({ host, model, budget }))
+  const { signal } = lifecycle
+  let budget = null
   try {
+    budget = await lifecycle.open(live)
     model = hasLive ? liveModelStub() : await startScriptedModel()
     mkdirSync(join(root, '.dsh-cowork/e2e'), { recursive: true })
     runDir = join(root, '.dsh-cowork/e2e', startedAt.replace(/[:.]/gu, '-'))
     mkdirSync(runDir, { recursive: true })
-    host = await startRunHost({ hasLive, live, model, pluginProject, keep: values.keep, role, budget })
+    host = await startRunHost({ hasLive, live, model, pluginProject, keep: values.keep, role, budget, signal })
     artifact = artifactIdentity(host.tarball)
-    await runEntries({ selected, runRoot, host, fixtures, model, ledgers, live, priceBasis, values, budget, activeFault, results, runDir })
+    await runEntries({ selected, runRoot, host, fixtures, model, ledgers, live, priceBasis, values, budget, activeFault, results, runDir, signal })
   } finally {
-    uninstall()
-    await stopE2eResources({ host, model, budget })
+    await lifecycle.stop()
     writeLiveBudgetTrace(budget)
-    if (values.keep) console.log(`kept run root ${runRoot}`)
-    else await rm(runRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    await disposeRunRoot(runRoot, values.keep)
   }
 
+  signal?.throwIfAborted()
   reportLiveBudget(budget)
   const summary = composeRunSummary({ mode, support, packageJson, dshVersion, startedAt, artifact, live, selected, priceBasis, results })
   writeRunSummary({ runDir, out: values.out, summary })
   finishRun({ results, mode, activeFault, liveSection: summary.live, packageJson, dshVersion, role })
-  await writeEvidenceLane({ mode, role, host, values, activeFault, summary })
+  await writeEvidenceLane({ mode, role, host, values, activeFault, summary, signal })
+  await lifecycle.finish()
 }
 
-main().catch((error) => {
+const liveController = process.env.DSH_GATE_ID === 'test-e2e-live' ? new AbortController() : null
+const cancelLive = () => liveController?.abort()
+const output = liveController ? watchLiveOutput(cancelLive) : () => true
+
+function reportFailure(error) {
+  cancelLive()
   const message = liveGuardFailureMessage(error)
-  console.error(`FAIL e2e: ${message}`)
+  if (output(process.stderr)) console.error(`FAIL e2e: ${message}`)
   if (message.includes('hit the live budget:') || message.includes('请为 CI 账号充值')) {
     appendLiveFailureSummary(process.env.GITHUB_STEP_SUMMARY, message)
   }
   process.exitCode = 1
-})
+}
+
+main().catch(reportFailure)
