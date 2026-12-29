@@ -44,11 +44,11 @@ import { HOST_MATRIX_GATES, HOST_ROLES } from '../../tools/gates/graph.mjs'
 import { laneCoverage } from '../../tools/release-gate.mjs'
 import { catalogSha256 } from '../lib/catalog.mjs'
 import {
-  requiresTranscriptClaims, artifactIdentity, assertRunId, buildDirectory, BUILD_CHECK_GATES,
+  requiresTranscriptClaims, artifactIdentity, assertRunId, BUILD_CHECK_GATES,
   durableWrite, evidenceFiles, evidenceSnapshot, EVIDENCE_PATH, MAX_EVIDENCE_BYTES,
   outputPath, readBuildReceipt, readRegular, withBuildLock,
 } from '../lib/build-record.mjs'
-import { replayEvidence } from '../lib/evidence-publication.mjs'
+import { assertPublicationSources, readCompletedLedger, replayEvidence } from '../lib/evidence-publication.mjs'
 import { packArtifact } from '../lib/pack-artifact.mjs'
 export { packArtifact }
 import { runScript } from '../lib/cli-support.mjs'
@@ -978,15 +978,19 @@ export function verifyStagedEvidence(cwd, runId, previous, catalogSha256, publis
   const staged = source ?? readStagedEvidence(cwd, runId, previous)
   const { report } = staged
   const catalog = readJson(cwd, 'tests/acceptance/invariants.json')
-  const lanes = loadRecordLanes(cwd, runId, catalog, false, published)
+  const lanes = loadRecordLanes(cwd, runId, catalog, published)
   assertLaneIdentity(lanes, report)
   const release = readBuildReceipt(cwd, runId, 'release-build')
-  const identity = { ...report, ...buildEvidence(cwd, runId, lanes) }
+  const identity = {
+    ...buildEvidence(cwd, runId, lanes), headSha: gitHeadSha(cwd),
+    baseSha: report.baseSha, generatedAt: report.generatedAt,
+    ...worktreeIdentity(cwd, published), catalogSha256,
+    pluginVersion: readJson(cwd, 'package.json').version, nodeVersion: process.version,
+    dshVersion: latestVersion(lanes), artifactSha256: release.record.tarballSha256,
+  }
   const fresh = composeReport({ catalog, lanes, identity })
-  validateComposedReport(report, catalog, readJson(cwd, 'package.json').version)
-  if (catalogSha256 !== report.catalogSha256 || report.artifactSha256 !== release.record.tarballSha256
-      || gitHeadSha(cwd) !== report.headSha || !matchesWorktree(cwd, report, published)
-      || JSON.stringify(fresh) !== JSON.stringify(report)) {
+  validateComposedReport(report, catalog, identity.pluginVersion)
+  if (JSON.stringify(fresh) !== JSON.stringify(report)) {
     throw new Error('record inputs changed before evidence publication')
   }
   return staged
@@ -1000,20 +1004,26 @@ function assertLaneIdentity(lanes, report) {
   }
 }
 
-function matchesWorktree(cwd, report, published) {
-  const status = gitPorcelain(cwd)
-  if (!published) return status.length === 0 && gitDiffSha256(cwd) === report.diffSha256
-  if (!status.every(row => row === ' M ' + EVIDENCE_PATH || row === '?? ' + EVIDENCE_PATH)) return false
-  const diff = gitBytes(cwd, [...ARTIFACT_DIFF_FLAGS, 'HEAD', '--', '.', ':(exclude)' + EVIDENCE_PATH])
-  return report.diffSha256 === sha256(diff)
+function latestVersion(lanes) {
+  const latest = hostRows(lanes).find(row => row.role === 'latest')
+  if (!latest) throw new Error('missing latest host identity')
+  return latest.version
 }
 
-function loadRecordLanes(cwd, runId, parsedCatalog, checkRun, published = false) {
+function worktreeIdentity(cwd, published) {
+  const status = gitPorcelain(cwd)
+  if (!published) return { porcelain: status, diffSha256: gitDiffSha256(cwd) }
+  const porcelain = status.filter(row => row !== ' M ' + EVIDENCE_PATH && row !== '?? ' + EVIDENCE_PATH)
+  const diff = gitBytes(cwd, [...ARTIFACT_DIFF_FLAGS, 'HEAD', '--', '.', ':(exclude)' + EVIDENCE_PATH])
+  if (porcelain.length) throw new Error('record inputs changed after evidence publication')
+  return { porcelain, diffSha256: sha256(diff) }
+}
+
+function loadRecordLanes(cwd, runId, parsedCatalog, published = false) {
   const required = requiredLanes(parsedCatalog)
   const lanes = readLaneResults({ cwd, runId })
   const problems = laneRunProblems({ lanes, runId, required, cwd: published ? undefined : cwd })
   if (problems.length > 0) throw new Error(`run ${runId} is not composable:\n${problems.join('\n')}`)
-  if (checkRun) assertCompletedRecord(cwd, runId)
   return lanes
 }
 
@@ -1029,19 +1039,18 @@ function validateComposedReport(report, parsedCatalog, pluginVersion) {
   if (structure.length > 0) throw new Error(`the composed report is not valid:\n${structure.join('\n')}`)
 }
 
-async function tryReplay(cwd, runId, outPath, target, official, log) {
-  const ledgerPath = join(cwd, '.dsh-cowork/gates', runId + '.json')
-  const ledger = existsSync(ledgerPath) ? JSON.parse(readRegular(ledgerPath, MAX_EVIDENCE_BYTES)) : null
-  if (!ledger || (!ledger.publication && !official)) return null
-  assertCompletedRecord(cwd, runId)
+function exportEvidence(cwd, path, bytes) {
+  const target = outputPath(cwd, path)
+  mkdirSync(dirname(target), { recursive: true })
+  durableWrite(outputPath(cwd, path), bytes)
+}
+
+async function replay(cwd, runId, outPath, official, log, ledger) {
   const digest = await catalogDigestOf(cwd)
   return replayEvidence({
-    cwd, ledgerPath, ledger, log,
+    cwd, ledgerPath: join(cwd, '.dsh-cowork/gates', runId + '.json'), ledger, log,
     verify: (published, source) => verifyStagedEvidence(cwd, runId, ledger.publication?.previous?.sha256 ?? null, digest, published, source),
-    output: official ? null : bytes => {
-      mkdirSync(dirname(target), { recursive: true })
-      durableWrite(outputPath(cwd, outPath), bytes)
-    },
+    output: official ? null : bytes => exportEvidence(cwd, outPath, bytes),
   })
 }
 
@@ -1074,30 +1083,35 @@ export async function composeReleaseEvidence({
   log = (message) => console.log(message),
   checkRun = false,
 } = {}) {
-  const { target, previous, official, staging } = evidenceTarget(cwd, runId, outPath)
-  if (checkRun && !staging) {
-    const replayed = await tryReplay(cwd, runId, outPath, target, official, log)
-    if (replayed) return replayed
+  const { previous, official, staging } = evidenceTarget(cwd, runId, outPath)
+  if (official && !staging && !checkRun) throw new Error('official evidence requires a completed record run')
+  if (checkRun && !staging && !existsSync(join(cwd, '.dsh-cowork/gates', runId + '.json'))) {
+    loadRecordLanes(cwd, runId, catalog ?? readJson(cwd, 'tests/acceptance/invariants.json'))
+    throw new Error('evidence:compose needs a completed record run')
   }
+  const ledger = checkRun && !staging ? readCompletedLedger(cwd, runId) : null
+  if (ledger && (ledger.publication || official)) return replay(cwd, runId, outPath, official, log, ledger)
   const parsedCatalog = catalog ?? readJson(cwd, 'tests/acceptance/invariants.json')
-  const lanes = loadRecordLanes(cwd, runId, parsedCatalog, checkRun)
+  const lanes = loadRecordLanes(cwd, runId, parsedCatalog)
   const release = readBuildReceipt(cwd, runId, 'release-build')
   const identity = await releaseIdentity(cwd, {
     pack: () => pack(cwd, { packageRoot: release.packageRoot }), hostVersion, catalogDigest,
   })
   if (identity.artifactSha256 !== release.record.tarballSha256) throw new Error('release tarball does not match its build record')
+  if (identity.dshVersion !== latestVersion(lanes)) throw new Error('latest host version mismatch')
   Object.assign(identity, buildEvidence(cwd, runId, lanes))
   const report = composeReport({ catalog: parsedCatalog, lanes, identity })
   validateComposedReport(report, parsedCatalog, identity.pluginVersion)
   await withBuildLock(cwd, () => {
     const current = official ? evidenceSnapshot(cwd)?.sha256 ?? null : fileDigest(outputPath(cwd, outPath))
     if (current !== previous) throw new Error('evidence target changed')
-    if (checkRun) assertCompletedRecord(cwd, runId)
     assertCurrentInputs(cwd, runId, lanes, report)
     if (staging) return stageEvidence(cwd, report, previous)
-    mkdirSync(dirname(target), { recursive: true })
-    if (!official) outputPath(cwd, outPath)
-    durableWrite(target, JSON.stringify(report, null, 2) + '\n')
+    if (ledger) {
+      readCompletedLedger(cwd, runId, ledger)
+      assertPublicationSources(ledger, report)
+    }
+    exportEvidence(cwd, outPath, JSON.stringify(report, null, 2) + '\n')
   })
   log(staging ? `STAGED ${runId}` : `RECORDED ${outPath}`)
   log(`  head ${report.headSha}; ${String(report.checks.length)} checks, ${String(report.reproductions.length)} reproductions; summary ${JSON.stringify(report.summary.invariants)}`)
@@ -1115,26 +1129,11 @@ function assertCurrentInputs(cwd, runId, lanes, report) {
   }
 }
 
-function completedGates(ledger) {
-  const required = [...BUILD_CHECK_GATES, 'test-unit', 'coverage-layered', 'evidence-compose']
-  if (!Array.isArray(ledger.gates)) return false
-  const passed = ledger.gates.filter(gate => gate.exitCode === 0 && ['passed', 'reused'].includes(gate.state))
-  return required.every(id => passed.some(gate => gate.id === id))
-}
-
 function composingCurrentRun(runId) {
-  return process.env.DSH_GATE_MODE === 'record' && process.env.DSH_GATE_ID === 'evidence-compose'
-    && process.env.DSH_GATE_RUN === runId
-}
-
-function assertCompletedRecord(cwd, runId) {
-  if (composingCurrentRun(runId)) return
-  const path = join(buildDirectory(cwd, ['gates']), assertRunId(runId) + '.json')
-  const ledger = JSON.parse(readFileSync(path, 'utf8'))
-  if (ledger.mode !== 'record' || ledger.runId !== runId || ledger.identity?.headSha !== gitHeadSha(cwd)
-      || ledger.summary?.verdict !== 'passed' || !completedGates(ledger)) {
-    throw new Error('evidence:compose needs a completed record run')
-  }
+  const env = process.env
+  if (env.DSH_GATE_MODE !== 'record') return false
+  if (env.DSH_GATE_ID !== 'evidence-compose' || env.DSH_GATE_RUN !== runId) throw new Error('invalid record composition environment')
+  return true
 }
 
 async function main() {

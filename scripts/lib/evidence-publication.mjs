@@ -4,9 +4,9 @@ import { setImmediate } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { GRAPH } from '../../tools/gates/modes.mjs'
 import {
-  checkDeadline, durableWrite, evidenceFiles, evidenceSnapshot, EVIDENCE_PATH, sameArtifact, MAX_EVIDENCE_BYTES, readRegular, syncDirectory, withBuildLock,
+  assertRunId, buildDirectory, checkDeadline, durableWrite, evidenceFiles, evidenceSnapshot, EVIDENCE_PATH, sameArtifact, MAX_EVIDENCE_BYTES, readRegular, syncDirectory, withBuildLock,
 } from './build-record.mjs'
-import { binaryDiffSha, gitBytes, sha256 } from './identity.mjs'
+import { binaryDiffSha, gitBaseSha, gitBytes, gitHeadSha, sha256 } from './identity.mjs'
 
 export const BASE_EQUALS_HEAD_SKIP_REASON = 'no change scope (base equals HEAD)'
 
@@ -48,7 +48,7 @@ function assertLedgerDiff(cwd, identity) {
 
 export function assertRecordLedger(cwd, ledger) {
   const ids = GRAPH.modes.record
-  if (ledger.mode !== 'record' || ledger.summary?.verdict !== 'passed' || ledger.abortReason
+  if (ledger.formatVersion !== 1 || ledger.mode !== 'record' || ledger.summary?.verdict !== 'passed' || ledger.abortReason
       || !ledger.identity?.headSha || !ledger.identity.diffSha256 || ledger.identity.porcelain?.length !== 0
       || !Array.isArray(ledger.gates) || ledger.gates.length !== ids.length) {
     throw new Error('evidence needs a complete record ledger')
@@ -63,7 +63,7 @@ export function assertRecordLedger(cwd, ledger) {
   }
 }
 
-function assertPublicationSources(ledger, report) {
+export function assertPublicationSources(ledger, report) {
   if (ledger.runId !== report.runId || ledger.identity.headSha !== report.headSha) throw new Error('record evidence identity mismatch')
   const rows = new Map(ledger.gates.map(row => [row.id, row]))
   for (const item of [...report.buildChecks, ...report.commands]) checkSource(rows.get(item.gateId), item)
@@ -88,8 +88,30 @@ function assertPersistedLedger(path, ledger) {
   return sha256(bytes)
 }
 
+export function readCompletedLedger(cwd, runId, expected) {
+  const path = join(buildDirectory(cwd, ['gates']), assertRunId(runId) + '.json')
+  const ledger = expected ?? JSON.parse(readRegular(path, MAX_EVIDENCE_BYTES))
+  if (ledger.runId !== runId || ledger.identity?.headSha !== gitHeadSha(cwd)
+      || ledger.summary?.verdict !== 'passed' || !ledger.gates?.length) {
+    throw new Error('evidence:compose needs a completed record run')
+  }
+  assertRecordLedger(cwd, ledger)
+  assertPersistedLedger(path, ledger)
+  return ledger
+}
+
 function checkTarget(cwd, expected) {
   if (!isDeepStrictEqual(evidenceSnapshot(cwd), expected)) throw new Error('evidence target changed')
+}
+
+function assertGeneratedIdentity(cwd, ledger, report) {
+  const compose = ledger.gates.find(row => row.id === 'evidence-compose')
+  const time = Date.parse(report.generatedAt)
+  if (!Number.isFinite(time) || new Date(time).toISOString() !== report.generatedAt
+      || !(Date.parse(compose.startedAt) <= time && time <= Date.parse(compose.finishedAt))
+      || report.baseSha !== gitBaseSha(cwd)) {
+    throw new Error('record evidence generation identity mismatch')
+  }
 }
 
 /** The caller owns build.lock. Only the last rename changes the public file. */
@@ -97,6 +119,7 @@ export async function publishEvidence({ cwd, staged, previous, ledger, ledgerPat
   const { files, bytes, report, receipt } = staged
   assertRecordLedger(cwd, ledger)
   assertPublicationSources(ledger, report)
+  if (!ledger.publication) assertGeneratedIdentity(cwd, ledger, report)
   checkTarget(cwd, previous)
   if (existsSync(files.candidate)) throw new Error('evidence publication already attempted')
   mkdirSync(dirname(files.target), { recursive: true })

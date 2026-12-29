@@ -74,6 +74,18 @@ test('only the executable entry can cover a lane, even with a matching path suff
   assert.deepEqual(lanes.filter(lane => lane.passed).map(lane => lane.id), ['unit', 'browser'])
 })
 
+test('E2E mode options use the executable token, including equals syntax', () => {
+  const passed = args => laneCoverage([{ command: 'node scripts/lanes/e2e.mjs ' + args, exitCode: 0 }])
+    .lanes.filter(lane => lane.passed).map(lane => lane.id)
+  assert.deepEqual(passed('--mode=live --out /tmp/live.json'), ['live'])
+  assert.deepEqual(passed('--mode=keyless'), ['keyless-e2e'])
+  assert.deepEqual(passed('--mode keyless'), ['keyless-e2e'])
+  for (const args of ['--mode=bash', '--mode=unknown', '--mode=', '--mode', '--mode live --mode=keyless',
+    '--mode=live --mode=live', '--mode keyless --mode=bash', '--out x --mode=live']) {
+    assert.deepEqual(passed(args), [], args)
+  }
+})
+
 test('the release workflow runs the release aggregate after precheck and before publishing', () => {
   const workflow = read('.github/workflows/release.yml')
   const precheck = workflow.indexOf('scripts/ci/release-precheck.mjs')

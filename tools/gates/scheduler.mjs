@@ -294,6 +294,10 @@ function recordOutputPaths(ctx) {
   const ledger = join(ledgerDir, runId + '.json')
   const runDir = join(ledgerDir, runId)
   const internal = ledgerDir === defaultDir
+  const rawReports = join(defaultDir, runId)
+  for (const name of ['invariant-delta.json', 'budget.raw.json']) {
+    outputPath(cwd, join(rawReports, name), { internal: true })
+  }
   outputPath(cwd, ledgerDir, { directory: true, internal, reserved: [join(cwd, EVIDENCE_PATH)] })
   if (existsSync(ledger)) throw new Error('record output already exists')
   outputPath(cwd, runDir, { directory: true, internal: true })
@@ -302,7 +306,7 @@ function recordOutputPaths(ctx) {
     if (existsSync(log)) throw new Error('record log output already exists')
     outputPath(cwd, log, { internal: true })
   }
-  return [join(cwd, EVIDENCE_PATH), ledger, runDir]
+  return [join(cwd, EVIDENCE_PATH), ledger, runDir, rawReports]
 }
 
 function validateRecordOutputs(ctx) {
@@ -318,7 +322,7 @@ function validateRecordOutputs(ctx) {
   const dir = env.DSH_SUMMARY_DIR
     ? outputPath(cwd, ctx.summaryDir, { directory: true, reserved })
     : outputPath(cwd, ctx.summaryDir, { directory: true, internal: true })
-  for (const name of ['test-unit', 'fallow-health', 'fallow-gate', 'invariant-delta']) {
+  for (const name of ['test-unit', 'fallow-health', 'fallow-gate', 'invariant-delta', 'static-budget-warnings', 'unit-budget-warnings']) {
     outputPath(cwd, join(dir, name + '.json'), { internal: true })
   }
   if (env.DSH_SUMMARY_DIR) reserved.push(dir)

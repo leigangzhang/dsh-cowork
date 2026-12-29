@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { watch, closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, parse, relative, resolve, sep } from 'node:path'
-import { isDeepStrictEqual } from 'node:util'
+import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { acquireLock } from '../dev/heavy-lock.mjs'
 import { gitHeadSha, sha256 } from './identity.mjs'
 
@@ -517,6 +517,24 @@ const COMMAND_ENTRIES = new Map([
   ['tests/acceptance/reproductions/index.mjs', 'test-reproductions'],
 ])
 
+function e2eOwner(args) {
+  const options = {
+    mode: { type: 'string', default: 'keyless' }, out: { type: 'string' },
+    scenario: { type: 'string', multiple: true }, fault: { type: 'string' },
+    keep: { type: 'boolean' }, 'allow-untested-host': { type: 'boolean' },
+  }
+  let parsed
+  try {
+    parsed = parseArgs({ args, options, strict: true, tokens: true })
+  } catch {
+    return null
+  }
+  const modes = parsed.tokens.filter(token => token.name === 'mode')
+  if (modes.length > 1 || (modes.length && modes[0].index !== 0)) return null
+  if (parsed.values.mode === 'live') return 'test-e2e-live'
+  return parsed.values.mode === 'keyless' ? 'test-e2e' : null
+}
+
 export function commandOwner(command, runId) {
   if (command === 'npm run build') return 'build'
   if (runId && command === `npm run release:build -- --run ${runId}`) return 'release-build'
@@ -524,10 +542,7 @@ export function commandOwner(command, runId) {
   const entry = command.replace(/^DSH_BROWSER_STRICT=1 (?=node scripts\/lanes\/browser-panel\.mjs)/u, '')
   const [binary, script, ...args] = entry.split(' ')
   if (binary !== 'node') return null
-  if (script === 'scripts/lanes/e2e.mjs') {
-    if (args[0] === '--mode' && args[1] === 'live' && !args.slice(2).includes('--mode')) return 'test-e2e-live'
-    return args.includes('--mode') ? null : 'test-e2e'
-  }
+  if (script === 'scripts/lanes/e2e.mjs') return e2eOwner(args)
   return COMMAND_ENTRIES.get(script) ?? null
 }
 

@@ -510,7 +510,10 @@ test('a lane is never derived from a missing or failing command record', async (
 })
 
 async function summaryRun(cwd, options) {
-  const gate = { ...GATES.find(item => item.id === 'check-repo-rules'), command: process.execPath, args: ['-e', ''] }
+  const script = `import { reportBudgetWarnings } from '${new URL('../../scripts/lib/job-summary.mjs', import.meta.url)}'
+    reportBudgetWarnings('static', [])
+    reportBudgetWarnings('unit', [])`
+  const gate = { ...GATES.find(item => item.id === 'check-repo-rules'), command: process.execPath, args: ['--input-type=module', '-e', script] }
   return runGates({
     cwd, mode: 'record', runId: 'release', reuse: false,
     graph: { gates: [gate], modes: { record: [gate.id] }, resources: {}, releaseLanes: [] },
@@ -549,6 +552,48 @@ test('a reused lane retains the worktree digest when record has an earlier base'
   assert.equal(lane.reusedFrom.runId, 'first')
   assert.notEqual(second.ledger.identity.diffSha256, gitDiffSha256(cwd))
   assert.equal(lane.identity.diffSha256, gitDiffSha256(cwd))
+})
+
+test('record rejects budget fragment and raw report aliases before a child starts', async () => {
+  for (const name of ['static-budget-warnings.json', 'unit-budget-warnings.json', 'budget.raw.json', 'invariant-delta.json']) {
+    for (const present of [true, false]) {
+      const cwd = await mkdtemp(join(fixtures, 'budget-'))
+      fixtureInputs(cwd)
+      const target = join(cwd, 'tests/acceptance/evidence/release.json')
+      const summary = join(cwd, 'fragments')
+      const raw = name.endsWith('warnings.json') ? summary : join(cwd, '.dsh-cowork/gates/release')
+      await mkdir(dirname(target), { recursive: true })
+      await mkdir(raw, { recursive: true })
+      if (present) await writeFile(target, 'old')
+      symlinkSync(target, join(raw, name))
+      await assert.rejects(summaryRun(cwd, { env: { DSH_SUMMARY_DIR: summary }, ledgerDir: join(cwd, 'alternate') }), /output/)
+      assert.equal(existsSync(target), present)
+      if (present) assert.equal(await readFile(target, 'utf8'), 'old')
+    }
+  }
+})
+
+test('the budget child writes both fragments and rejects a link introduced after preflight', async () => {
+  for (const linked of [false, true]) {
+    const cwd = await mkdtemp(join(fixtures, 'budget-child-'))
+    fixtureInputs(cwd)
+    const target = join(cwd, 'tests/acceptance/evidence/release.json')
+    const summary = join(cwd, 'fragments')
+    await mkdir(summary)
+    const result = await summaryRun(cwd, {
+      env: { DSH_SUMMARY_DIR: summary },
+      onReady: () => {
+        if (linked) symlinkSync(target, join(summary, 'unit-budget-warnings.json'))
+      },
+    })
+    assert.equal(result.exitCode, linked ? 1 : 0, result.ledger.abortReason)
+    assert.equal(result.ledger.gates[0].state, linked ? 'failed' : 'passed')
+    assert.equal(existsSync(target), false)
+    for (const job of linked ? ['static'] : ['static', 'unit']) {
+      const bytes = await readFile(join(summary, job + '-budget-warnings.json'), 'utf8')
+      assert.deepEqual(JSON.parse(bytes), { job, budgetWarnings: [] })
+    }
+  }
 })
 
 test('record rejects output aliases before a summary or command list can replace evidence', async () => {
