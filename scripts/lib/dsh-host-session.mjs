@@ -22,7 +22,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -566,6 +566,76 @@ function packHostPackage(layout, hostEnv, packageDirectory) {
   const packed = JSON.parse(result.stdout)[0]
   if (typeof packed?.filename !== 'string' || packed.filename === '') throw new Error('npm pack returned no filename')
   return join(layout.tempRoot, packed.filename)
+}
+
+const USER_SOURCE_FIXTURE_PACKAGE = 'dsh-cowork-test-user-source'
+
+/** Package the browser lane’s synthetic source and legacy-host controls. */
+export function createUserSourceFixture(laneRoot) {
+  const directory = join(laneRoot, USER_SOURCE_FIXTURE_PACKAGE)
+  mkdirSync(directory)
+  const write = (name, content) => writeFileSync(join(directory, name), content)
+  write('package.json', JSON.stringify({
+    name: USER_SOURCE_FIXTURE_PACKAGE,
+    version: '0.0.0',
+    main: './index.cjs',
+    exports: { '.': './index.cjs', './client': './client.cjs', './package.json': './package.json' },
+    dsh: { client: { platform: 'web', inject: ['dsh-project-cowork'] }, bundle: { patch: './cordis.patch.yml' } },
+  }))
+  write('index.cjs', 'exports.apply = () => {}\n')
+  write('client.cjs', `
+window.__ModuleLoader__.load({
+  id: ${JSON.stringify(USER_SOURCE_FIXTURE_PACKAGE)},
+  factory: (require) => {
+    const React = require('react')
+    const h = React.createElement
+    const { createPortal } = require('react-dom')
+    let LegacyRow
+    const legacySlots = {
+      inject(name, callback) {
+        if (name === 'conversation.chat.node') return callback()
+      },
+      register(options, component) {
+        if (options.key === 'user') LegacyRow = component
+        return () => {}
+      },
+    }
+    const body = '旧版普通消息'
+    function LegacyRows({ close }) {
+      const ordinary = { data: { messageId: 'legacy-normal', time: 1700000000000, content: body } }
+      const fallback = { data: { messageId: 'legacy-fallback', content: body } }
+      const disclosure = { data: { messageId: 'legacy-annotation', content: '\\uE000cowork-annotation/v1\\uE001\\n旧版批注\\n\\n旧版正文' } }
+      return createPortal(h('section', { 'data-testid': 'fixture-legacy-rows',
+        style: { position: 'fixed', inset: '1rem 1rem auto', zIndex: 9999, background: 'white' } },
+        h('button', { type: 'button', 'data-testid': 'fixture-legacy-close', onClick: close }, '关闭兼容性夹具'),
+        h(LegacyRow, { node: ordinary, renderFactorySlot: () => h('span', null, body),
+          renderSlotChain: () => h('span', null, '旧版来源') }),
+        h(LegacyRow, { node: fallback }),
+        h(LegacyRow, { node: disclosure }),
+      ), document.body)
+    }
+    function SourceFixture() {
+      const [showLegacy, setShowLegacy] = React.useState(false)
+      return h('span', null,
+        h('button', { type: 'button', 'data-testid': 'fixture-user-source', onClick: () => setShowLegacy(value => !value) }, '消息来源夹具'),
+        showLegacy ? h(LegacyRows, { close: () => setShowLegacy(false) }) : null,
+      )
+    }
+    return {
+      inject: ['slots'],
+      apply(ctx) {
+        require('dsh-project-cowork').apply({ slots: legacySlots, inject() {} })
+        ctx.slots.inject('conversation.chat.user.before', () => ctx.slots.register({
+          name: 'conversation.chat.user.before',
+          select: (owner) => owner.kind === 'user' && owner.source?.kind === 'user' ? true : null,
+        }, SourceFixture))
+      },
+    }
+  },
+})
+`)
+  write('cordis.patch.yml', `- insert:\n    - id: ${USER_SOURCE_FIXTURE_PACKAGE}\n      name: ${USER_SOURCE_FIXTURE_PACKAGE}\n`)
+  return directory
 }
 
 /** Install the current package artifact into the temporary profile. */

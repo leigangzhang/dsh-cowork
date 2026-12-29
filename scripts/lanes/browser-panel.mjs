@@ -25,7 +25,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { installSignalCleanup, startDshHost } from '../lib/dsh-host-session.mjs'
+import { createUserSourceFixture, installSignalCleanup, startDshHost } from '../lib/dsh-host-session.mjs'
 import {
   clientCoverageFromEntries,
   clientCoverageLcov,
@@ -44,7 +44,7 @@ import {
   watchPage,
   writePageDiagnostics,
 } from '../lib/ui-capture-support.mjs'
-import { BROWSER_GREETING, seedBrowserProject, seedPlanProject, seedSecondaryProject } from '../../tests/browser/fixtures.mjs'
+import { BROWSER_GREETING, configurePlanRuntimeFixture, seedBrowserProject, seedPlanProject, seedSecondaryProject } from '../../tests/browser/fixtures.mjs'
 import { BROWSER_SCENARIO_RUNNERS, engageSession } from '../../tests/browser/scenarios.mjs'
 import { BROWSER_FAULTS } from '../../tests/browser/faults.mjs'
 import {
@@ -284,18 +284,9 @@ async function openBrowserPage(chromium, host, state, panelTestId) {
     pushBounded(state.network, row, MAX_NETWORK_ROWS)
     if (row.status >= 400) pushBounded(state.networkErrors, row, MAX_NETWORK_ROWS)
   })
+  if (panelTestId === 'plan-panel') await configurePlanRuntimeFixture(page)
   await page.coverage.startJSCoverage(COVERAGE_OPTIONS)
   return openHostPage(page, host, 15_000, panelTestId)
-}
-
-/** The plugin's bundle entries, section index, and served map URL. */
-function coverageSource(coverageEntries) {
-  const entries = pluginBundleEntries(coverageEntries)
-  const first = entries[0]
-  if (first === undefined) throw new Error('the plugin client bundle was not present in JSCoverage')
-  const sectionIndex = comboSectionIndex(first.url)
-  if (sectionIndex === null) throw new Error('the plugin package is missing from the combo URL')
-  return { entries, sectionIndex, servedMapUrl: comboSourceMapUrl(first.url) }
 }
 
 async function servedSourceMap(host, servedMapUrl) {
@@ -304,10 +295,11 @@ async function servedSourceMap(host, servedMapUrl) {
   return response.json()
 }
 
-function mappedCoverageReport({ entries, sectionIndex, sourceMapPayload }) {
+function mappedCoverageReport({ entries, sectionIndex, sourceMapPayload, sourceMaps }) {
   const report = clientCoverageFromEntries({
     entries,
     sourceMapPayload,
+    sourceMaps,
     repoRoot: root,
     mapDirectory: dirname(CLIENT_MAP_PATH),
     sectionIndex,
@@ -397,10 +389,22 @@ function reportCoverageResult(output, report, artifact, detail) {
   console.log(`  kept summary: ${target}`)
 }
 
-async function publishCoverage({ host, probe, entries, detail }) {
-  const { entries: bundleEntries, sectionIndex, servedMapUrl } = coverageSource(entries)
-  const sourceMapPayload = await servedSourceMap(host, servedMapUrl)
-  const report = mappedCoverageReport({ entries: bundleEntries, sectionIndex, sourceMapPayload })
+async function publishCoverage({ host, planHost, probe, entries, detail }) {
+  const bundleEntries = pluginBundleEntries(entries)
+  const first = bundleEntries[0]
+  if (first === undefined) throw new Error('the plugin client bundle was not present in JSCoverage')
+  const sourceMaps = new Map()
+  for (const url of new Set(bundleEntries.map((entry) => entry.url))) {
+    const origin = new URL(url).origin
+    const owner = [host, planHost].find((candidate) => candidate?.origin === origin)
+    const mapUrl = comboSourceMapUrl(url)
+    if (owner === undefined || mapUrl === null) throw new Error('browser coverage entry has no host combo source map')
+    sourceMaps.set(url, await servedSourceMap(owner, mapUrl))
+  }
+  const servedMapUrl = comboSourceMapUrl(first.url)
+  const sectionIndex = comboSectionIndex(first.url)
+  const sourceMapPayload = sourceMaps.get(first.url)
+  const report = mappedCoverageReport({ entries: bundleEntries, sectionIndex, sourceMapPayload, sourceMaps })
   const artifact = coverageArtifact({ host, probe, servedMapUrl })
   assertStrictEvidence(artifact)
   const output = coverageOutput(artifact, report)
@@ -744,41 +748,6 @@ function scriptedEntries(model) {
   ]
 }
 
-const USER_SOURCE_FIXTURE_PACKAGE = 'dsh-cowork-test-user-source'
-
-function createUserSourceFixture(laneRoot) {
-  const directory = join(laneRoot, USER_SOURCE_FIXTURE_PACKAGE)
-  mkdirSync(directory)
-  const write = (name, content) => writeFileSync(join(directory, name), content)
-  write('package.json', JSON.stringify({
-    name: USER_SOURCE_FIXTURE_PACKAGE,
-    version: '0.0.0',
-    main: './index.cjs',
-    exports: { '.': './index.cjs', './client': './client.cjs', './package.json': './package.json' },
-    dsh: { client: { platform: 'web' }, bundle: { patch: './cordis.patch.yml' } },
-  }))
-  write('index.cjs', 'exports.apply = () => {}\n')
-  write('client.cjs', `
-window.__ModuleLoader__.load({
-  id: ${JSON.stringify(USER_SOURCE_FIXTURE_PACKAGE)},
-  factory: (require) => {
-    const React = require('react')
-    return {
-      inject: ['slots'],
-      apply(ctx) {
-        ctx.slots.inject('conversation.chat.user.before', () => ctx.slots.register({
-          name: 'conversation.chat.user.before',
-          select: (owner) => owner.kind === 'user' && owner.source?.kind === 'user' ? true : null,
-        }, () => React.createElement('span', { 'data-testid': 'fixture-user-source' }, '消息来源夹具')))
-      },
-    }
-  },
-})
-`)
-  write('cordis.patch.yml', `- insert:\n    - id: ${USER_SOURCE_FIXTURE_PACKAGE}\n      name: ${USER_SOURCE_FIXTURE_PACKAGE}\n`)
-  return directory
-}
-
 /** Start the scripted model, temporary hosts, and Chromium pages. */
 async function startLane({ chromium, primaryRepo, secondaryRepo, emptyRepo, planRepo, planEmptyRepo, state, withPlan, resources, deps = {} }) {
   const startHost = deps.startHost ?? startDshHost
@@ -844,7 +813,7 @@ async function runPlanBeforeReload({ planEntries, planPage, planFixtures, ledger
   return { coverageEntries, failure: planResult.failure }
 }
 
-async function runFullLane({ page, planPage, fixtures, planFixtures, host, probe, manifest, ledger, state, options }) {
+async function runFullLane({ page, planPage, fixtures, planFixtures, host, planHost, probe, manifest, ledger, state, options }) {
   const guard = coverageNavigationGuard(page)
   const first = await runPhase(laneEntries(manifest, 'before-reload', 'legacy'), page, fixtures, ledger)
   const legacyFirstEntries = await page.coverage.stopJSCoverage()
@@ -859,6 +828,7 @@ async function runFullLane({ page, planPage, fixtures, planFixtures, host, probe
     page,
     fixtures,
     host,
+    planHost,
     probe,
     ledger,
     state,
@@ -894,7 +864,7 @@ async function runPhase(entries, page, fixtures, ledger) {
  *
  * @returns {Promise<{ scenarios: object[], coverageReport: object|undefined, failure: Error|null }>} The lane outcome.
  */
-async function runAfterReloadPhase({ page, fixtures, host, probe, ledger, state, guard, coverageEntries, scenarios, entries, detail }) {
+async function runAfterReloadPhase({ page, fixtures, host, planHost, probe, ledger, state, guard, coverageEntries, scenarios, entries, detail }) {
   await page.coverage.startJSCoverage(COVERAGE_OPTIONS)
   guard.enterSecond()
   const second = await runPhase(entries, page, fixtures, ledger)
@@ -903,7 +873,7 @@ async function runAfterReloadPhase({ page, fixtures, host, probe, ledger, state,
   const all = [...scenarios, ...second.scenarios]
   if (second.failure !== null) return { scenarios: all, coverageReport: undefined, failure: second.failure }
   if (state.pageErrors.length > 0) return { scenarios: all, coverageReport: undefined, failure: new Error(`page errors: ${state.pageErrors.join(' | ')}`) }
-  return { scenarios: all, coverageReport: await publishCoverage({ host, probe, entries: collected, detail }), failure: null }
+  return { scenarios: all, coverageReport: await publishCoverage({ host, planHost, probe, entries: collected, detail }), failure: null }
 }
 
 /** The manifest scenarios for one phase, paired with their executable runner. */

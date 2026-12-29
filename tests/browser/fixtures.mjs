@@ -10,6 +10,17 @@ const { buildActivityEvent, decisionProposedActivity } = await import('../../src
 /** First durable user message in the primary browser session. */
 export const BROWSER_GREETING = '浏览器 lane 开始会话'
 
+/** Give Plan a runtime sample before its first snapshot enrichment. */
+export async function configurePlanRuntimeFixture(page) {
+  await page.route('**/api/cowork/runtime*', async (route) => {
+    const response = await route.fetch()
+    const runtime = await response.json()
+    await route.fulfill({ response, json: {
+      ...runtime, maxContext: { topicId: 'fixture-observe-topic', tokens: 24_000, window: 32_000 },
+    } })
+  })
+}
+
 /** Stable ids and copy for the plan-panel browser scenarios. */
 export const BROWSER_PLAN = Object.freeze({
   planId: 'plan-browser',
