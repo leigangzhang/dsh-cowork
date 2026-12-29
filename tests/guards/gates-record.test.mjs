@@ -1,3 +1,5 @@
+import { recordCheckedClaims } from '../../scripts/lanes/transcripts.mjs'
+import { readBuildReceipt } from '../../scripts/lib/build-record.mjs'
 import { fixtureRecord } from './build-fixture.mjs'
 import { laneIdentity } from '../../scripts/lib/lane-result.mjs'
 import test, { after, before } from 'node:test'
@@ -435,6 +437,49 @@ test('the unit lane needs the coverage lane it derives from', async () => {
     () => deriveRecordLanes({ cwd, runId: RUN_ID, commands: parseGateCommands(gateCommands()) }),
     /invalid test-unit source identity/u,
   )
+})
+
+test('checked transcript captures publish actual claim results only for a passing catalog entry', async () => {
+  const cwd = await makeRun('checked-transcripts', { omitLane: 'check-transcripts' })
+  const build = readBuildReceipt(cwd, RUN_ID, 'build')
+  const options = { cwd, runId: RUN_ID, mode: 'record' }
+  const capture = { presets: {} }
+  const transcripts = join(cwd, 'tests/acceptance/transcripts')
+  await mkdir(transcripts, { recursive: true })
+  for (const file of ['snapshots.json', 'cowork-master.txt', 'cowork-topic.txt', 'cowork-reviewer.txt']) {
+    await writeFile(join(transcripts, file), 'fixture')
+  }
+  const catalog = join(cwd, 'tests/acceptance/invariants.json')
+  await recordCheckedClaims(build, capture, options)
+  assert.equal(readLaneResults({ cwd, runId: RUN_ID }).has('check-transcripts'), false)
+  await writeFile(catalog, JSON.stringify({ invariants: [{ checks: [{ lane: 'transcript', state: 'passing' }] }] }))
+  await recordCheckedClaims(build, capture, { ...options, mode: 'pr' })
+  assert.equal(readLaneResults({ cwd, runId: RUN_ID }).has('check-transcripts'), false)
+  await recordCheckedClaims(build, capture, options)
+  const lane = readLaneResults({ cwd, runId: RUN_ID }).get('check-transcripts')
+  assert.equal(lane.identity.generation, build.record.generation)
+  assert.ok(lane.results.claims.length > 0)
+  assert.ok(lane.results.claims.every(claim => claim.passed === false))
+})
+
+test('derived unit evidence rejects a malformed, failed or build-bound source', async () => {
+  const cwd = await makeRun('invalid-unit')
+  const path = join(cwd, '.dsh-cowork/lanes', RUN_ID, 'test-unit.json')
+  const unit = JSON.parse(await readFile(path, 'utf8'))
+  for (const mutate of [
+    row => { row.runId = 'other' },
+    row => { row.command.exitCode = 1 },
+    row => { row.results = null },
+    row => { row.identity.generation = 'other' },
+    row => { row.identity.artifactMode = 'measurement' },
+    row => { row.identity.artifactFileCount = 1 },
+    row => { delete row.identity.artifactDigestVersion },
+  ]) {
+    const row = structuredClone(unit)
+    mutate(row)
+    await writeFile(path, JSON.stringify(row))
+    assert.throws(() => deriveRecordLanes({ cwd, runId: RUN_ID, commands: parseGateCommands(gateCommands()) }))
+  }
 })
 
 test('the budget lane needs the budget gate report', async () => {

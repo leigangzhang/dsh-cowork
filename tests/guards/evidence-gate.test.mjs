@@ -1,4 +1,4 @@
-import { BUILD_CHECK_GATES, DIGEST_VERSION } from '../../scripts/lib/build-record.mjs'
+import { BUILD_CHECK_GATES, DIGEST_VERSION, HOST_CHECK_NAMES } from '../../scripts/lib/build-record.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -185,7 +185,7 @@ function fullProblems({ mutate = () => {}, ...freshness } = {}) {
       artifact: { ...(release ? report.buildArtifact : report.measurementArtifact) },
       ...(release ? { tarballSha256: report.artifactSha256 } : {}),
       ...(host ? { host: { role: host.role, version: host.version, binarySha256: host.binarySha256 } } : {}),
-      ...(gateId.startsWith('test-host-smoke') ? { installed: true, checks: [{ name: 'health', passed: true }] } : {}),
+      ...(gateId.startsWith('test-host-smoke') ? { installed: true, checks: HOST_CHECK_NAMES.map(name => ({ name, passed: true })) } : {}),
     }
   })
   const currentBuildArtifact = { ...report.buildArtifact }
@@ -238,6 +238,22 @@ test('v2 refuses disagreement between a producer, a consumer and the installed p
     report => { report.buildChecks.find(row => row.gateId === 'test-host-smoke').tarballSha256 = 'd'.repeat(64) },
   ]) assert.ok(fullProblems({ mutate }).length > 0)
   assert.ok(fullProblems({ mutate: report => { report.formatVersion = 1 } }).some(problem => problem.includes('requires formatVersion 2')))
+})
+
+test('v2 checks require complete smoke results and matching reuse provenance', () => {
+  const changes = [
+    report => { report.buildChecks.find(row => row.gateId === 'test-host-smoke').checks.pop() },
+    report => { report.buildChecks.find(row => row.gateId === 'test-host-smoke-floor').checks[0].name = 'unknown' },
+    report => { const checks = report.buildChecks.find(row => row.gateId === 'test-host-smoke').checks; checks[1] = checks[0] },
+    report => { report.buildChecks.find(row => row.gateId === 'test-host-smoke').checks[0].detail = '/tmp/rr3-path-sentinel' },
+    report => { report.commands[0].reusedFrom = { gateId: 'test-browser', runId: 'previous', headSha: 'a'.repeat(40) } },
+    report => { report.commands[0].reusedFrom = { gateId: 'test-e2e', runId: 'previous', headSha: 'a'.repeat(40) } },
+    report => { report.buildChecks.find(row => row.gateId === 'test-browser').reusedFrom = { gateId: 'test-browser', runId: 'previous', headSha: 'a'.repeat(40) } },
+    report => { report.buildChecks.find(row => row.gateId === 'test-budget').reusedFrom = { gateId: 'test-budget', runId: 'previous', headSha: 'a'.repeat(40) } },
+  ]
+  for (const mode of ['structure', 'full']) {
+    for (const mutate of changes) assert.ok(fullProblems({ mode, mutate }).some(message => message.includes('buildChecks')))
+  }
 })
 
 test('statuses are recomputed from the evidence rows', () => {

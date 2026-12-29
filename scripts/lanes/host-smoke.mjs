@@ -71,7 +71,7 @@ function recordSmoke({ role, host, checks, startedAt, finishedAt }) {
     cwd: root,
     gateId: laneIdFor(role),
     command: commandRecord({ cwd: root, startedAt, finishedAt }),
-    results: { tarballSha256: host.tarballSha256, installed: true, checks: checks.map(({ name, passed, detail }) => ({ name, passed, detail })) },
+    results: { tarballSha256: host.tarballSha256, installed: true, checks },
     inputsSha256: hashInputs(root, ['package.json']),
     host: host.host,
   }, host.build)
@@ -125,7 +125,7 @@ async function main() {
     })
     const failures = checks.filter((check) => !check.passed)
     if (failures.length > 0) {
-      throw new Error(`test-host-smoke checks failed: ${failures.map((entry) => `${entry.name}=${entry.detail}`).join(', ')}`)
+      throw new Error(`test-host-smoke checks failed: ${failures.map((entry) => entry.name).join(', ')}`)
     }
     await recordSmoke({ role, host, checks, startedAt, finishedAt: new Date().toISOString() })
     const matrixNote = matrix === null ? '' : ` (matrix floor ${matrix.floor.version}, latest ${matrix.latest.version})`

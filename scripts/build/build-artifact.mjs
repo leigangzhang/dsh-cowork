@@ -40,11 +40,36 @@ function removeFile(path) {
   unlinkSync(path)
 }
 
-function invalidate(paths, owner, limits) {
+function slotRecord(cwd, owner, paths) {
+  const modes = owner.runId ? ['release'] : ['measurement', 'release']
+  const present = modes.filter(mode => lstatSync(join(paths.slot, mode + '.json'), { throwIfNoEntry: false }))
+  if (present.length > 1) throw new Error('conflicting build records')
+  if (present.length === 0) return null
+  const mode = present[0]
+  const path = join(paths.slot, mode + '.json')
+  const record = readBuildRecord(path)
+  const expected = recordPaths(cwd, mode, owner.runId, record.generation)
+  const outDir = owner.runId ? relative(cwd, join(expected.packageRoot, 'lib')) : 'lib'
+  if (record.mode !== mode || record.worktreeSha256 !== sha256(cwd) || record.outDir !== outDir) {
+    throw new Error('invalid build record location')
+  }
+  const previous = { mode, generation: record.generation, recordSha256: sha256(JSON.stringify(record) + '\n') }
+  return { path, record, previous }
+}
+
+function matchesPrevious(owner, existing) {
+  return JSON.stringify(owner.previous) === JSON.stringify(existing?.previous ?? null)
+}
+
+async function invalidate(paths, owner, limits) {
   atomicJson(paths.marker, owner, limits)
   syncPath(paths.slot)
-  removeFile(paths.recordPath)
-  if (!owner.runId) removeFile(join(paths.slot, paths.recordPath.endsWith('measurement.json') ? 'release.json' : 'measurement.json'))
+  await limits.checkpoint?.('marked')
+  assertOwner(limits)
+  const existing = slotRecord(limits.cwd, owner, paths)
+  if (!matchesPrevious(owner, existing)) throw new Error('previous build record changed')
+  if (existing) removeFile(existing.path)
+  syncPath(paths.slot)
 }
 
 function compileHost(cwd, outDir, deadline, signal) {
@@ -147,6 +172,7 @@ function assertOwner({ paths, owner, cwd, deadline, signal }) {
 function publishPackage(request, digest) {
   const { cwd, paths, stage, lib, runId, deadline, signal } = request
   assertOwner(request)
+  if (slotRecord(cwd, request.owner, paths)) throw new Error('unexpected record during publication')
   if (JSON.stringify(directoryDigest(lib)) !== JSON.stringify(digest)) throw new Error('private build changed')
   if (!runId && JSON.stringify(directoryDigest(join(stage, 'next'))) !== JSON.stringify(digest)) {
     throw new Error('root build copy changed')
@@ -225,17 +251,42 @@ function ownerAlive(owner) {
   }
 }
 
-function recoverRecord(request, owner, paths) {
-  if (!lstatSync(paths.recordPath, { throwIfNoEntry: false })) return null
-  const record = readBuildRecord(paths.recordPath)
-  if (record.generation !== owner.generation) throw new Error('recovery found another build generation')
+function assertOutcomeIdentity(owner, outcome) {
+  if (outcome.version !== 1 || outcome.generation !== owner.generation || outcome.mode !== owner.mode
+      || outcome.inputsSha256 !== owner.inputsSha256) throw new Error('conflicting build outcome')
+}
+
+function checkedOutcome(owner, object) {
+  const outcome = readOutcome(object)
+  if (!outcome) return null
+  assertOutcomeIdentity(owner, outcome)
+  if (outcome.state === 'failed' && Object.keys(outcome).length === 5) return outcome
+  if (outcome.state !== 'passed' || Object.keys(outcome).length !== 6) throw new Error('invalid build outcome')
+  return outcome
+}
+
+function recoverCurrent(request, owner, existing, outcome) {
+  const { record } = existing
+  if (record.mode !== owner.mode || record.inputsSha256 !== owner.inputsSha256) throw new Error('recovery identity mismatch')
+  if (outcome?.state === 'failed') return null
+  if (outcome && !sameArtifact(outcome.artifact, artifactIdentity(record))) throw new Error('conflicting build outcome')
+  return verifyRecoverableRecord(request, owner, outcome)
+}
+
+function verifyRecoverableRecord(request, owner, outcome) {
   try {
     return verifyBuildRecord(request.cwd, owner.mode, owner.runId, owner.generation, owner.ownerToken)
   } catch (error) {
-    if (error.code && error.code !== 'ENOENT') throw error
-    removeFile(paths.recordPath)
+    if (outcome || (error.code && error.code !== 'ENOENT')) throw error
     return null
   }
+}
+
+function recoverRecord(request, owner, existing, outcome) {
+  if (existing?.record.generation === owner.generation) return recoverCurrent(request, owner, existing, outcome)
+  if (outcome?.state === 'passed') throw new Error('missing committed build record')
+  if (existing && !matchesPrevious(owner, existing)) throw new Error('recovery found another build generation or previous digest')
+  return null
 }
 
 function recoverOwner(request, owner) {
@@ -243,9 +294,12 @@ function recoverOwner(request, owner) {
   if (paths.slot !== request.paths.slot || owner.worktreeSha256 !== sha256(request.cwd)) {
     throw new Error('invalid build owner location')
   }
-  const recovered = recoverRecord(request, owner, paths)
+  const existing = slotRecord(request.cwd, owner, paths)
+  const outcome = checkedOutcome(owner, paths.object)
+  const recovered = recoverRecord(request, owner, existing, outcome)
   checkDeadline(request.deadline, request.signal)
-  if (!readOutcome(paths.object)) completeBuild(paths.object, owner, recovered?.record, request)
+  if (!recovered && existing) removeFile(existing.path)
+  if (!outcome) completeBuild(paths.object, owner, recovered?.record, request)
   removeFile(paths.marker)
   syncPath(paths.slot)
 }
@@ -268,19 +322,25 @@ function pendingOwner(request) {
   return current
 }
 
-function claim(request) {
+async function claim(request) {
   const { cwd, runId, gateRun, paths, owner, mode, reuse } = request
   if (runId && gateRun && runId !== gateRun) throw new Error('build run mismatch')
   const current = pendingOwner(request)
   if (current) return { current }
   const cached = reuse ? existingBuild(cwd, mode, runId) : null
   if (cached) return { cached: bindReceipt(request, cached) }
+  return claimProduction(request)
+}
+
+async function claimProduction(request) {
+  const { cwd, runId, owner, paths } = request
   checkDeadline(request.deadline, request.signal)
   mkdirSync(paths.object)
   if (runId) mkdirSync(request.stage)
   mkdirSync(request.packageRoot)
+  owner.previous = slotRecord(cwd, owner, paths)?.previous ?? null
   activeOwners.set(owner.ownerToken, new EventEmitter())
-  invalidate(paths, owner, request)
+  await invalidate(paths, owner, request)
   return { producer: true }
 }
 
@@ -325,7 +385,7 @@ function buildRequest(options, deadline) {
   const cwd = realpathSync(options.cwd)
   const generation = randomUUID()
   const owner = {
-    version: 1, generation, mode, clientOnly, worktreeSha256: sha256(cwd),
+    version: 2, generation, mode, clientOnly, worktreeSha256: sha256(cwd),
     inputsSha256: buildInputsDigest(cwd, mode), runId, pid: process.pid,
     processStart: readProcessStart(process.pid), ownerToken: INSTANCE + ':' + randomUUID(),
   }

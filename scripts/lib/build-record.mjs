@@ -184,18 +184,39 @@ function readState(path) {
   return value
 }
 
+function validPrevious(value, owner) {
+  if (value === null) return true
+  if (!value || Object.keys(value).join() !== 'mode,generation,recordSha256') return false
+  return ['measurement', 'release'].includes(value.mode) && GENERATION.test(value.generation)
+    && value.generation !== owner.generation && SHA.test(value.recordSha256)
+    && (!owner.runId || value.mode === 'release')
+}
+
+function ownerFields(owner) {
+  const fields = ['version', 'generation', 'mode', 'clientOnly', 'worktreeSha256', 'inputsSha256', 'runId', 'pid', 'processStart', 'ownerToken']
+  if (owner.version === 2) fields.push('previous')
+  return Object.keys(owner).join() === fields.join() && [1, 2].includes(owner.version)
+}
+
+function validOwnerIdentity(owner) {
+  return typeof owner.generation === 'string' && GENERATION.test(owner.generation)
+    && typeof owner.ownerToken === 'string' && OWNER.test(owner.ownerToken)
+    && ['measurement', 'release'].includes(owner.mode) && typeof owner.clientOnly === 'boolean'
+    && SHA.test(owner.worktreeSha256) && SHA.test(owner.inputsSha256)
+}
+
+function validOwnerProcess(owner) {
+  return Number.isSafeInteger(owner.pid) && owner.pid > 0
+    && (owner.processStart === null || (typeof owner.processStart === 'string' && owner.processStart.length > 0))
+    && (owner.runId === null || (typeof owner.runId === 'string' && RUN_ID.test(owner.runId)))
+}
+
 export function readOwner(path) {
   const owner = readState(path)
-  const fields = ['version', 'generation', 'mode', 'clientOnly', 'worktreeSha256', 'inputsSha256', 'runId', 'pid', 'processStart', 'ownerToken']
-  if (!owner || Object.keys(owner).join() !== fields.join() || owner.version !== 1
-      || !GENERATION.test(owner.generation) || !OWNER.test(owner.ownerToken)
-      || !['measurement', 'release'].includes(owner.mode) || typeof owner.clientOnly !== 'boolean'
-      || !SHA.test(owner.worktreeSha256) || !SHA.test(owner.inputsSha256)
-      || !Number.isSafeInteger(owner.pid) || owner.pid < 1
-      || (owner.processStart !== null && (typeof owner.processStart !== 'string' || !owner.processStart))
-      || (owner.runId !== null && !RUN_ID.test(owner.runId))) {
+  if (!owner || !ownerFields(owner) || !validOwnerIdentity(owner) || !validOwnerProcess(owner)) {
     throw new Error('invalid build owner')
   }
+  if (owner.version === 2 && !validPrevious(owner.previous, owner)) throw new Error('invalid previous build')
   return owner
 }
 
@@ -363,6 +384,54 @@ export function recheckBuild(cwd, build) {
   return verifyBuildRecord(cwd, build.record.mode, build.runId, build.record.generation)
 }
 
+export function requiresTranscriptClaims(catalog) {
+  return catalog.invariants.some(invariant => invariant.checks.some(check => check.state === 'passing' && check.lane === 'transcript'))
+}
+
+export const HOST_CHECK_NAMES = Object.freeze([
+  'health returns 200',
+  'health reports the installed plugin',
+  'health reports the package version',
+  'health reports the canonical repoPath',
+  'unauthenticated panel API is refused',
+  'unauthenticated plan API is refused',
+])
+
+function smokeCheck(row, name, index) {
+  const check = row.checks[index]
+  return check?.name === name && check.passed === true && Object.keys(check).length === 2
+}
+
+function completeSmoke(row) {
+  return row.installed === true && Array.isArray(row.checks) && row.checks.length === HOST_CHECK_NAMES.length
+    && HOST_CHECK_NAMES.every((name, index) => smokeCheck(row, name, index))
+}
+
+const REUSABLE_BUILD_CHECKS = new Set(['build', 'check-transcripts', 'test-browser', 'test-e2e-live', 'test-negative-controls', 'test-reproductions'])
+
+function sameSource(left, right) {
+  return left?.gateId === right?.gateId && left?.runId === right?.runId && left?.headSha === right?.headSha
+}
+
+function validSource(source, gateId) {
+  return source.gateId === gateId && typeof source.runId === 'string' && RUN_ID.test(source.runId)
+    && typeof source.headSha === 'string' && /^[a-f0-9]{40}$/u.test(source.headSha)
+}
+
+function forbiddenCommandReuse(command) {
+  const source = command?.reusedFrom
+  return source !== undefined && source?.gateId !== 'test-unit' && !REUSABLE_BUILD_CHECKS.has(source?.gateId)
+}
+
+function reuseMatches(report, row) {
+  const { gateId, reusedFrom } = row
+  const sources = report.commands?.filter?.(entry => entry?.reusedFrom?.gateId === gateId) ?? []
+  if (!reusedFrom) return sources.length === 0
+  if (!REUSABLE_BUILD_CHECKS.has(gateId) || !validSource(reusedFrom, gateId)) return false
+  if (sources.length === 0) return gateId === 'check-transcripts' && !report.commands?.some?.(entry => entry?.command?.includes?.('scripts/lanes/transcripts.mjs'))
+  return sources.every(entry => sameSource(entry.reusedFrom, reusedFrom))
+}
+
 export const BUILD_CHECK_GATES = [
   'build', 'check-transcripts', 'release-build', 'test-browser', 'test-budget', 'test-e2e',
   'test-e2e-floor', 'test-e2e-live', 'test-host-smoke', 'test-host-smoke-floor',
@@ -397,6 +466,7 @@ function checkHostEvidence(report, row) {
 
 export function buildEvidenceProblems(report) {
   const problems = []
+  if (report.commands?.some?.(forbiddenCommandReuse)) problems.push('buildChecks: forbidden command reuse')
   if (!validArtifact(report.measurementArtifact, 'measurement')) problems.push('invalid measurementArtifact')
   if (!validArtifact(report.buildArtifact, 'release')) problems.push('invalid buildArtifact')
   if (typeof report.runId !== 'string' || !RUN_ID.test(report.runId) || report.runId.toLowerCase() === 'objects') problems.push('invalid evidence runId')
@@ -418,14 +488,10 @@ export function buildEvidenceProblems(report) {
     if (gateId === 'test-e2e' || gateId === 'test-e2e-floor') permitted.push('host')
     if (!Object.keys(row).every(key => permitted.includes(key))) problems.push(`buildChecks: unexpected field for ${gateId}`)
     if (release && row.tarballSha256 !== report.artifactSha256) problems.push(`buildChecks: wrong tarball for ${gateId}`)
-    if (gateId.startsWith('test-host-smoke') && (row.installed !== true || !Array.isArray(row.checks)
-        || row.checks.length === 0 || row.checks.some(check => check?.passed !== true))) problems.push(`buildChecks: missing smoke proof for ${gateId}`)
+    if (gateId.startsWith('test-host-smoke') && !completeSmoke(row)) problems.push(`buildChecks: missing smoke proof for ${gateId}`)
     if ((gateId.startsWith('test-host-smoke') || gateId === 'test-e2e' || gateId === 'test-e2e-floor')
         && !checkHostEvidence(report, row)) problems.push(`buildChecks: invalid host source for ${gateId}`)
-    if (row.reusedFrom && !row.host && gateId !== 'check-transcripts' && !report.commands?.some?.(entry => entry?.reusedFrom?.gateId === gateId
-        && entry.reusedFrom.runId === row.reusedFrom.runId && entry.reusedFrom.headSha === row.reusedFrom.headSha)) {
-      problems.push(`buildChecks: invalid reuse source for ${gateId}`)
-    }
+    if (!row.host && !reuseMatches(report, row)) problems.push(`buildChecks: invalid reuse source for ${gateId}`)
   }
   return problems
 }

@@ -1,3 +1,4 @@
+import { HOST_CHECK_NAMES } from '../../scripts/lib/build-record.mjs'
 import { fixtureInputs, fixtureRecord } from './build-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -363,7 +364,7 @@ function writeHostLanes(fixture, floorBinary, latestBinary) {
     runId: fixture.runId,
     identity: gateId.startsWith('test-host-smoke') ? laneIdentity(fixture.dir, fixture.release.record) : fixture.identity,
     command: commandLine(`node scripts/lanes/${HOST_SCRIPTS[gateId]}.mjs`),
-    results: existing.get(gateId)?.results ?? { checks: [{ name: 'health', passed: true }], installed: true, tarballSha256: fixture.release.record.tarballSha256 },
+    results: existing.get(gateId)?.results ?? { checks: HOST_CHECK_NAMES.map(name => ({ name, passed: true })), installed: true, tarballSha256: fixture.release.record.tarballSha256 },
     host: { role, version: '0.2.1-rc.2', binarySha256: binary },
   })
   lane('test-e2e', 'latest', latestBinary)

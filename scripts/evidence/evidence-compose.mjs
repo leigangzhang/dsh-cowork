@@ -45,7 +45,7 @@ import { evidenceSummary, hostMatrixWarnings, releaseEvidenceProblems } from '..
 import { HOST_MATRIX_GATES, HOST_ROLES } from '../../tools/gates/graph.mjs'
 import { laneCoverage } from '../../tools/release-gate.mjs'
 import { catalogSha256 } from '../lib/catalog.mjs'
-import { artifactIdentity, assertRunId, atomicJson, buildDirectory, BUILD_CHECK_GATES, readBuildReceipt, withBuildLock } from '../lib/build-record.mjs'
+import { requiresTranscriptClaims, artifactIdentity, assertRunId, atomicJson, buildDirectory, BUILD_CHECK_GATES, readBuildReceipt, withBuildLock } from '../lib/build-record.mjs'
 import { packArtifact } from '../lib/pack-artifact.mjs'
 export { packArtifact }
 import { runScript } from '../lib/cli-support.mjs'
@@ -104,7 +104,7 @@ function passingChecks(catalog) {
  */
 export function requiredLanes(catalog) {
   const lanes = [...REQUIRED_LANES]
-  if (passingChecks(catalog).some(({ check }) => check.lane === 'transcript')) lanes.push(TRANSCRIPT_LANE)
+  if (requiresTranscriptClaims(catalog)) lanes.push(TRANSCRIPT_LANE)
   return lanes
 }
 

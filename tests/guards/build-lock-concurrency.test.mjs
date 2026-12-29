@@ -223,3 +223,54 @@ test('a failed receipt leaves a previously verified build intact', async (t) => 
   const next = await buildArtifact({ ...options, reuse: true })
   assert.equal(next.record.generation, record.record.generation)
 })
+
+test('an interrupted marker over an existing record allows only an owned recovery', async (t) => {
+  const options = fixture(t)
+  const first = await buildArtifact(options)
+  const original = readFileSync(first.recordPath)
+  await assert.rejects(buildArtifact({ ...options, checkpoint(phase) {
+    if (phase === 'marked') throw new Error('interrupted before invalidation')
+  } }), /interrupted before invalidation/)
+  assert.deepEqual(readFileSync(first.recordPath), original)
+  assert.throws(() => verifyBuildRecord(options.cwd, 'measurement'), /unfinished build/)
+  const next = await buildArtifact({ ...options, reuse: true })
+  assert.notEqual(first.record.generation, next.record.generation)
+})
+
+test('an altered previous record remains protected after a marker interruption', async (t) => {
+  const options = fixture(t)
+  const first = await buildArtifact(options)
+  await assert.rejects(buildArtifact({ ...options, checkpoint(phase) {
+    if (phase === 'marked') throw new Error('interrupted before invalidation')
+  } }), /interrupted before invalidation/)
+  const changed = { ...first.record, fileCount: first.record.fileCount + 1 }
+  writeFileSync(first.recordPath, JSON.stringify(changed) + '\n')
+  await assert.rejects(buildArtifact({ ...options, reuse: true }), /recovery|previous/)
+  assert.deepEqual(JSON.parse(readFileSync(first.recordPath, 'utf8')), changed)
+})
+
+test('an old generation remains protected when its replacement has a conflicting outcome', async (t) => {
+  const options = fixture(t)
+  const first = await buildArtifact(options)
+  await assert.rejects(buildArtifact({ ...options, checkpoint(phase) {
+    if (phase === 'marked') throw new Error('interrupted')
+  } }), /interrupted/)
+  const marker = JSON.parse(readFileSync(first.marker, 'utf8'))
+  const outcomePath = join(options.cwd, '.dsh-cowork/builds/objects', marker.generation, 'outcome.json')
+  const outcome = JSON.parse(readFileSync(outcomePath, 'utf8'))
+  writeFileSync(outcomePath, JSON.stringify({ ...outcome, generation: first.record.generation }) + '\n')
+  await assert.rejects(buildArtifact(options), /conflicting build outcome/)
+  assert.equal(JSON.parse(readFileSync(first.recordPath, 'utf8')).generation, first.record.generation)
+  assert.equal(existsSync(first.marker), true)
+})
+
+test('a mode switch cannot leave an old measurement record visible after interruption', async (t) => {
+  const options = fixture(t)
+  const first = await buildArtifact(options)
+  await assert.rejects(buildArtifact({ ...options, mode: 'release', checkpoint(phase) {
+    if (phase === 'marked') throw new Error('interrupted')
+  } }), /interrupted/)
+  assert.throws(() => verifyBuildRecord(options.cwd, 'measurement'), /unfinished build/)
+  const next = await buildArtifact({ ...options, reuse: true })
+  assert.notEqual(first.record.generation, next.record.generation)
+})

@@ -302,6 +302,20 @@ export function assertRequiredLanes({ cwd, runId, required }) {
   return required
 }
 
+function hasEmptyArtifact(identity) {
+  const fields = ['artifactSha256', 'artifactFileCount', 'artifactDigestVersion', 'artifactMode', 'generation']
+  return fields.every(key => identity[key] === null) && !Object.hasOwn(identity, 'originalGeneration')
+}
+
+function assertUnitSource(unit, runId, identity) {
+  if (!unit || laneResultProblems(unit, { runId, gateId: 'test-unit' }).length > 0 || unit.command.exitCode !== 0) {
+    throw new Error('record lanes: invalid test-unit source identity')
+  }
+  if (unit.identity.headSha !== identity.headSha || unit.identity.diffSha256 !== identity.diffSha256 || !hasEmptyArtifact(unit.identity)) {
+    throw new Error('record lanes: invalid test-unit source identity')
+  }
+}
+
 /**
  * Derive every missing record lane and prove the run is composable.
  *
@@ -318,9 +332,7 @@ export function deriveRecordLanes({ cwd, runId, commands, budgetReport = budgetR
   passingCommand(commands, 'build')
   passingCommand(commands, 'release-build')
   const identity = measurementIdentity(cwd, runId)
-  const unit = lanes.get('test-unit')
-  if (!unit || unit.identity.headSha !== identity.headSha || unit.identity.diffSha256 !== identity.diffSha256
-      || unit.identity.artifactSha256 !== null) throw new Error('record lanes: invalid test-unit source identity')
+  assertUnitSource(lanes.get('test-unit'), runId, identity)
   deriveBuildLane({ cwd, runId, lanes, commands })
   deriveUnitLane({ cwd, runId, lanes, commands })
   deriveBudgetLane({ cwd, runId, lanes, commands, budgetReport })
