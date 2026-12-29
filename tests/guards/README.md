@@ -77,7 +77,7 @@
 | [plan-check-integration.test.mjs](plan-check-integration.test.mjs) | Plan integration rules 22–25, sync rules 26–27, merge hints. |
 | [plan-check-hot-files.test.mjs](plan-check-hot-files.test.mjs) | Hot-file rules 28–29 and warnings. |
 | [plan-check-snapshot.test.mjs](plan-check-snapshot.test.mjs) | Snapshot PR rules 30–33, warnings, and snapshot branch wiring. |
-| [plan-itsaplan.test.mjs](plan-itsaplan.test.mjs), [plan-itsaplan-export.test.mjs](plan-itsaplan-export.test.mjs), [plan-finish.test.mjs](plan-finish.test.mjs), [plan-sync.test.mjs](plan-sync.test.mjs), [plan-sync-rules.test.mjs](plan-sync-rules.test.mjs), [plan-sync-apply.test.mjs](plan-sync-apply.test.mjs), [plan-sync-process.test.mjs](plan-sync-process.test.mjs), [plan-sync-model.test.mjs](plan-sync-model.test.mjs) | ItsaPlan mapping, parsing, approval, export, Finish, sync. |
+| [plan-itsaplan.test.mjs](plan-itsaplan.test.mjs), [plan-itsaplan-export.test.mjs](plan-itsaplan-export.test.mjs), [plan-finish.test.mjs](plan-finish.test.mjs), [plan-sync.test.mjs](plan-sync.test.mjs), [plan-sync-rules.test.mjs](plan-sync-rules.test.mjs), [plan-sync-apply.test.mjs](plan-sync-apply.test.mjs), [plan-sync-process.test.mjs](plan-sync-process.test.mjs), [plan-sync-model.test.mjs](plan-sync-model.test.mjs), [plan-inbox.test.mjs](plan-inbox.test.mjs) | ItsaPlan integration, Finish, sync, inbox. |
 | [plan-lease.test.mjs](plan-lease.test.mjs) | Lease lifecycle, fencing, snapshots. |
 |[plan-handoff.test.mjs](plan-handoff.test.mjs),[plan-handoff-cli.test.mjs](plan-handoff-cli.test.mjs)|Handoff|
 | [plan-merge.test.mjs](plan-merge.test.mjs) | Gates, merge, reopen. |

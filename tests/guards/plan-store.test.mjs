@@ -345,7 +345,7 @@ async function cleanupChildren(handles) {
 
 // --- schema, migrations, pragmas --------------------------------------------
 
-test('openStore sets WAL, busy_timeout, foreign_keys and migrates user_version to 6', () => {
+test('openStore sets WAL, busy_timeout, foreign_keys and migrates user_version to 7', () => {
   withTempDir((directory) => {
     const dbPath = join(directory, 'schema.db')
     const db = openStore(dbPath)
@@ -355,9 +355,9 @@ test('openStore sets WAL, busy_timeout, foreign_keys and migrates user_version t
       assert.equal(db.pragma('foreign_keys', { simple: true }), 1)
       assert.equal(db.pragma('user_version', { simple: true }), STORE_SCHEMA_VERSION)
       const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map((row) => row.name)
-      assert.deepEqual(tables, ['assignment_state', 'command_log', 'events', 'gates', 'leases', 'merge_intents', 'merges', 'meta', 'plan_state', 'reviews', 'submissions', 'sync_run', 'sync_state', 'task_state'])
+      assert.deepEqual(tables, ['assignment_state', 'command_log', 'events', 'gates', 'inbox_state', 'leases', 'merge_intents', 'merges', 'meta', 'plan_state', 'reviews', 'submissions', 'sync_run', 'sync_state', 'task_state'])
       const tableSql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all()
-      assert.equal(tableSql.length, 14)
+      assert.equal(tableSql.length, 15)
       assert.ok(tableSql.every((row) => row.sql.trimEnd().endsWith('STRICT')))
       assert.throws(
         () => db.prepare(`
@@ -383,13 +383,13 @@ test('openStore refuses a database whose user_version is newer than supported', 
   withTempDir((directory) => {
     const { dbPath } = createClosedStore(directory)
     withWritable(dbPath, (db) => {
-      db.pragma('user_version = 7')
+      db.pragma('user_version = 8')
     })
-    assert.throws(() => openStore(dbPath), /版本不支持: unsupported database schema version: 7/u)
+    assert.throws(() => openStore(dbPath), /版本不支持: unsupported database schema version: 8/u)
   })
 })
 
-test('v4 stores remain readable through read-only entries and openStore migrates them to v6 without data loss', () => {
+test('v4 stores remain readable through read-only entries and openStore migrates them to v7 without data loss', () => {
   withTempDir((directory) => {
     const { dbPath, snapshot } = createClosedStore(directory, { events: [createdEvent(1)] })
     withWritable(dbPath, (db) => {

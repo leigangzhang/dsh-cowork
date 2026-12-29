@@ -245,3 +245,15 @@ BEGIN
   SELECT RAISE(ABORT, 'merge binding required');
 END;
 `).join('')
+
+export const SCHEMA_V7 = `
+CREATE TABLE inbox_state (
+  plan_key TEXT PRIMARY KEY,
+  binding TEXT NOT NULL,
+  generation INTEGER NOT NULL CHECK (generation > 0),
+  confirmed TEXT NOT NULL CHECK (json_valid(confirmed)),
+  pending TEXT NOT NULL CHECK (json_valid(pending)),
+  issued TEXT,
+  acknowledged TEXT
+) STRICT;
+`
