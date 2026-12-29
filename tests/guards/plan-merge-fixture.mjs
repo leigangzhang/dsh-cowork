@@ -199,7 +199,9 @@ export async function leaveIntent(directory, clock) {
 
 // Build the old schema on a temporary database, including its original triggers.
 export function legacyStore(db, version) {
-  if (db.pragma('user_version', { simple: true }) === 6) {
+  const current = db.pragma('user_version', { simple: true })
+  if (current >= 7 && version < 7) db.exec('DROP TABLE inbox_state')
+  if (current >= 6 && version < 6) {
     for (const table of ['merge_intents', 'merges']) {
       db.exec(`DROP TRIGGER ${table}_require_binding; ALTER TABLE ${table} DROP COLUMN binding`)
     }

@@ -13,6 +13,8 @@ const DEFAULT_ISSUE_PAGE_SIZE = 500
 const MAX_ISSUE_PAGE_SIZE = 500
 const DEFAULT_FEED_PAGE_SIZE = 100
 const MAX_FEED_PAGE_SIZE = 100
+const MAX_INBOX_PAGES = 200
+const MAX_INBOX_FEED_ITEMS = 10_000
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 
 export class ItsaPlanError extends Error {
@@ -324,13 +326,16 @@ async function listIssues(projectKey, filters, context) {
   const limit = issuePageSize(context.issuePageSize)
   const issued = []
   let cursor = null
+  let pages = 0
   for (;;) {
+    checkPageBudget(context, ++pages)
     const query = queryWithoutEmpty({ ...filters, limit, ...(cursor === null ? {} : { startingAfter: cursor }) })
     const page = await getJson(`/projects/${project}/issues`, query, context)
     if (!Array.isArray(page)) {
       throw new ItsaPlanError('ItsaPlan issue 列表不是数组', { code: 'protocol' })
     }
     if (page.length === 0) break
+    checkPageBudget(context, pages, page.length, limit)
     issued.push(...page)
     if (page.length < limit) break
     const next = issueCursorId(page, '/projects/:projectKey/issues')
@@ -397,14 +402,14 @@ function parseFeedCursor(cursor) {
   }
 }
 
-function assertAdvancingFeedCursor(previous, next) {
+function assertAdvancingFeedCursor(previous, next, direction = 1) {
   const parsed = parseFeedCursor(next)
   if (previous === null) return parsed
   if (parsed.key === previous.key) {
     throw new ItsaPlanError('ItsaPlan 活动记录游标重复，拒绝继续分页', { code: 'pagination_cursor' })
   }
   const order = compareCursorTime(parsed.time, previous.time)
-  if (order < 0 || (order === 0 && parsed.id <= previous.id)) {
+  if (order * direction < 0 || (order === 0 && (parsed.id - previous.id) * direction <= 0)) {
     throw new ItsaPlanError('ItsaPlan 活动记录游标没有前进，拒绝继续分页', { code: 'pagination_cursor' })
   }
   return parsed
@@ -418,20 +423,64 @@ function feedPageQuery(cursor, limit) {
   }
 }
 
-async function listFeed(issueId, context) {
-  const id = checkId(issueId, 'issue')
+function checkPageBudget(context, pages, length = 0, limit = 0) {
+  if (context.inbox && (pages > MAX_INBOX_PAGES || length > limit)) throw incompletePage()
+}
+
+function incompletePage() {
+  return new ItsaPlanError('ItsaPlan 分页不完整', { code: 'protocol' })
+}
+
+// Issue pages append replies after the top-level cursor anchor. Initiative pages
+// are flat and run newest first. Cursor timestamps retain sub-millisecond digits.
+function checkFeedPage(page, limit, initiative, previous) {
+  const roots = initiative ? page.items : page.items.filter((item) => item?.replyToId === null)
+  if (roots.length > limit || (previous && roots.length === 0)) throw incompletePage()
+  checkFeedOrder(roots, previous, initiative ? -1 : 1)
+  // Only explicit null ends a page. Missing or malformed cursors fail anchor validation.
+  if (page.nextCursor !== null) checkFeedAnchor(page.nextCursor, roots, limit)
+}
+
+function checkFeedOrder(roots, previous, direction) {
+  let last = previous
+  for (const item of roots) {
+    last = assertAdvancingFeedCursor(last, { ts: item?.createdAt, id: item?.id }, direction)
+  }
+}
+
+function checkFeedAnchor(cursor, roots, limit) {
+  if (roots.length !== limit || cursor?.id !== roots.at(-1).id) throw incompletePage()
+  const parsed = parseFeedCursor(cursor)
+  const stamp = parseCursorTime(roots.at(-1).createdAt)
+  if (parsed.time.seconds !== stamp.seconds || parsed.time.fraction.slice(0, 3).padEnd(3, '0') !== stamp.fraction.slice(0, 3).padEnd(3, '0')) {
+    throw incompletePage()
+  }
+}
+
+async function fetchFeedPage(path, query, context) {
+  const page = await getJson(path, query, context)
+  if (page === null || typeof page !== 'object' || Array.isArray(page) || !Array.isArray(page.items)) {
+    throw new ItsaPlanError('ItsaPlan 活动记录响应格式无效', { code: 'protocol' })
+  }
+  return page
+}
+
+async function listFeed(path, context, initiative = false) {
   const limit = feedPageSize(context.feedPageSize)
   const items = []
   let previous = null
   let cursor = null
+  let pages = 0
   for (;;) {
-    const page = await getJson(`/issues/${id}/feed`, feedPageQuery(cursor, limit), context)
-    if (page === null || typeof page !== 'object' || Array.isArray(page) || !Array.isArray(page.items)) {
-      throw new ItsaPlanError('ItsaPlan 活动记录响应格式无效', { code: 'protocol' })
-    }
+    checkPageBudget(context, ++pages)
+    const query = feedPageQuery(cursor, limit)
+    if (initiative) delete query.order
+    const page = await fetchFeedPage(path, query, context)
+    if (context.inbox) checkFeedPage(page, limit, initiative, previous)
+    checkPageBudget(context, pages, items.length + page.items.length, MAX_INBOX_FEED_ITEMS)
     items.push(...page.items)
     if (page.nextCursor === null || page.nextCursor === undefined) break
-    const next = assertAdvancingFeedCursor(previous, page.nextCursor)
+    const next = assertAdvancingFeedCursor(previous, page.nextCursor, initiative ? -1 : 1)
     previous = next
     cursor = next.cursor
   }
@@ -453,6 +502,7 @@ function createClient(options, board) {
   const env = options.env ?? process.env
   const mapping = () => board ??= loadMapping()
   const context = {
+    inbox: options.inbox === true,
     beforeRead: options.beforeRead,
     singleAttempt: options.singleAttempt,
     baseUrl: baseUrlFromEnv(env),
@@ -470,6 +520,12 @@ function createClient(options, board) {
       const write = syncRequest(mapping(), issueId, field, value)
       return fetchOnce(requestUrl(context.baseUrl, write.path), write.path, context, write)
     },
+    getCurrentUser() {
+      return getJson('/me', {}, context)
+    },
+    getInitiativeFeed(initiativeId) {
+      return listFeed(`/initiatives/${checkId(initiativeId, 'initiative')}/feed`, context, true)
+    },
     getProject(projectKey) {
       return getJson(`/projects/${checkProjectKey(projectKey)}`, {}, context)
     },
@@ -480,7 +536,7 @@ function createClient(options, board) {
       return getJson(`/issues/${checkId(issueId, 'issue')}`, {}, context)
     },
     getIssueFeed(issueId) {
-      return listFeed(issueId, context)
+      return listFeed(`/issues/${checkId(issueId, 'issue')}/feed`, context)
     },
     getDocument(documentId) {
       return getJson(`/documents/${checkId(documentId, 'document')}`, {}, context)

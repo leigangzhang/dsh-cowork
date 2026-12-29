@@ -40,7 +40,7 @@ function targets(id, status) {
 
 function install(db, key, id) {
   db.prepare("INSERT INTO submissions VALUES (?,1,?, ?,?,'s',?,1)").run(key, key + '#1', head, base, at)
-  if (db.pragma('user_version', { simple: true }) === 6) legacyStore(db, 5)
+  if (db.pragma('user_version', { simple: true }) >= 6) legacyStore(db, 5)
   db.prepare("INSERT INTO merge_intents VALUES (?,'i',?,?,'m',?,'s',?,NULL)").run(key, id, head, at, at)
   db.prepare("INSERT INTO reviews VALUES (?,1,'pass','test','s',NULL,?,1)").run(key, at)
   db.prepare("INSERT INTO assignment_state (assignment_id,task_id,state,session_id,reserved_at) VALUES (?,?,'running',?,?)")

@@ -20,4 +20,5 @@ export const PLAN_COMMANDS = Object.freeze([
   'review',
   'snapshot',
   'sync',
+  'inbox',
 ])
