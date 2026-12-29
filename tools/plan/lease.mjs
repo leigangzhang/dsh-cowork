@@ -569,6 +569,29 @@ function checkReviewRows(reviews, issues, events, submissionMap, cutoff, reviewR
     pushLeaseError(issues, 'review_duplicate_submission', `reviews:${taskId}#${seq}`, `submission has ${count} review rows`)
   }
 }
+function matchesMergeLog(db, binding) {
+  if (!binding.key) return true
+  const log = db.prepare(`
+    SELECT command, request_hash FROM command_log WHERE idempotency_key = ?
+  `).get(binding.key)
+  return log?.command === binding.request.command && log.request_hash === binding.requestHash
+}
+
+function matchesMergeBinding(db, row, latestSubmissions) {
+  const binding = readBinding(row)
+  if (!binding) return false
+  if (row.intent_id) return latestSubmissions.get(row.task_id)?.seq === binding.seq
+  return matchesMergeLog(db, binding)
+}
+
+function checkMergeBindings(db, issues, rows, latestSubmissions) {
+  for (const row of rows) {
+    if (row.binding === undefined || row.binding === 'legacy') continue
+    if (!matchesMergeBinding(db, row, latestSubmissions)) {
+      pushLeaseError(issues, 'merge_binding_invalid', row.task_id, '合并目标或请求绑定无效')
+    }
+  }
+}
 function workflowTableIssues(db, issues) {
   const events = readEventRecords(db)
   const cutoff = rowsAfterSeq(db, issues, events, WORKFLOW_ROWS_AFTER_SEQ_KEY, WORKFLOW_BOUNDARY_CODES)
@@ -593,18 +616,7 @@ function workflowTableIssues(db, issues) {
   const latestSubmissions = latestSubmissionsOf(submissions)
   checkReviewRows(reviews, issues, events, submissionMap, cutoff, reviewRefs)
   for (const row of gates) gateRowIssues(row, issues, taskIds)
-  for (const row of [...merges, ...intents]) {
-    if (row.binding === undefined || row.binding === 'legacy') continue
-    const binding = readBinding(row)
-    const log = binding?.key && db.prepare(`
-      SELECT command, request_hash FROM command_log WHERE idempotency_key = ?
-    `).get(binding.key)
-    const logMismatch = binding?.key && !row.intent_id &&
-      (log?.command !== binding.request.command || log?.request_hash !== binding.requestHash)
-    if (!binding || logMismatch || (row.intent_id && latestSubmissions.get(row.task_id)?.seq !== binding.seq)) {
-      pushLeaseError(issues, 'merge_binding_invalid', row.task_id, '合并目标或请求绑定无效')
-    }
-  }
+  checkMergeBindings(db, issues, [...merges, ...intents], latestSubmissions)
   for (const row of merges) mergeRowIssues(row, issues, events, submissionMap, mergeCutoff, mergeRefs)
   for (const row of intents) mergeIntentRowIssues(row, issues, taskIds, taskStatuses, latestSubmissions)
   mergeIntentUniquenessIssues(db, intents, issues)

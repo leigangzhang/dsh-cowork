@@ -162,12 +162,16 @@ function checkOwner(options, row, submission, command) {
   if (command !== 'merge.abandon' && binding.key !== (options.idempotencyKey ?? null)) {
     reject('idempotency_conflict', '必须使用原始幂等键')
   }
-  if (binding.request.planGeneration !== options.planGeneration || binding.request.planSession !== options.planSession) {
+  verifyIdentity(binding.request, options, command)
+  return binding
+}
+
+function verifyIdentity(request, options, command) {
+  if (request.planGeneration !== options.planGeneration || request.planSession !== options.planSession) {
     reject('merge_generation_mismatch', '原始代次不符，缺少可信的独占恢复授权')
   }
-  if (binding.request.key !== options.planKey) reject('merge_state_mismatch', 'Plan 与原始绑定不符')
-  if (command === 'merge' && binding.request.command !== command) reject('idempotency_conflict', '登记键不能用于普通合并')
-  return binding
+  if (request.key !== options.planKey) reject('merge_state_mismatch', 'Plan 与原始绑定不符')
+  if (command === 'merge' && request.command !== command) reject('idempotency_conflict', '登记键不能用于普通合并')
 }
 
 function inspect(db, options, command, now, ownIntent = false) {
@@ -176,32 +180,53 @@ function inspect(db, options, command, now, ownIntent = false) {
   const task = readTaskRow(db, options.taskId)
   const intent = db.prepare('SELECT * FROM merge_intents WHERE task_id = ?').get(options.taskId)
   const merged = db.prepare('SELECT * FROM merges WHERE task_id = ?').get(options.taskId)
-  const key = options.idempotencyKey ?? null
-  const log = key && db.prepare('SELECT * FROM command_log WHERE idempotency_key = ?').get(key)
-  if (key && !intent) assertIdempotencyKeyNotReserved(db, key)
-  if (log && !merged && command !== 'merge.abandon') reject('idempotency_conflict', '已有日志缺少对应登记')
-  const submission = latestSubmission(db, options.taskId)
-  if (!merged && task.status !== 'merge_ready') throw taskNotMergeReady(options, task.status)
-  if (!submission) reject('review_not_pass', '缺少最新提交')
-  const review = db.prepare('SELECT * FROM reviews WHERE task_id = ? AND seq = ?').get(options.taskId, submission.seq)
-  if (review?.verdict !== 'pass') reject('review_not_pass', '最近提交没有 pass 评审')
-  const active = latestActiveAssignment(db, options.taskId)
-  if (merged && (intent || task.status !== 'done' || active)) reject('merge_state_mismatch', '已登记状态与意向或指派冲突')
-  if (!merged) {
-    assertNoOpenGates(db, options.taskId)
-    if (!active || active.assignment_id !== submission.assignment_id) reject('invalid_transition', '缺少原始指派')
-  }
-  if (intent && !ownIntent && (!isUtcTimestamp(intent.started_at) || !intentExpiredAt(now, intent))) {
-    if (!isUtcTimestamp(intent.started_at)) reject('merge_binding_invalid', '意向时间无效')
-    rejectActiveIntent(options, intent, now)
-  }
-  if (intent && log) reject('idempotency_conflict', '意向与命令日志冲突')
+  const log = inspectKey(db, options, command, intent, merged)
+  const { submission, review } = inspectReview(db, options, task, merged)
+  const active = inspectAssignment(db, options, task, intent, merged, submission)
+  if (intent && !ownIntent) checkAge(options, intent, now)
   const row = intent ?? merged
   const binding = row ? checkOwner(options, row, submission, command) : null
   if (binding && !same(binding.request, requestFor(options, binding.request.command, binding.target, submission))) {
     reject('merge_binding_invalid', '原请求摘要与当前身份不符')
   }
   return { intent, merged, submission, review, active, binding, log, task, lease: readLeaseRow(db, 'plan') }
+}
+
+function inspectKey(db, options, command, intent, merged) {
+  const key = options.idempotencyKey ?? null
+  const log = key && db.prepare('SELECT * FROM command_log WHERE idempotency_key = ?').get(key)
+  if (key && !intent) assertIdempotencyKeyNotReserved(db, key)
+  if (log) checkLogOwner(command, intent, merged)
+  return log
+}
+
+function checkLogOwner(command, intent, merged) {
+  if (intent) reject('idempotency_conflict', '意向与命令日志冲突')
+  if (!merged && command !== 'merge.abandon') reject('idempotency_conflict', '已有日志缺少对应登记')
+}
+
+function inspectReview(db, options, task, merged) {
+  const submission = latestSubmission(db, options.taskId)
+  if (!merged && task.status !== 'merge_ready') throw taskNotMergeReady(options, task.status)
+  if (!submission) reject('review_not_pass', '缺少最新提交')
+  const review = db.prepare('SELECT * FROM reviews WHERE task_id = ? AND seq = ?').get(options.taskId, submission.seq)
+  if (review?.verdict !== 'pass') reject('review_not_pass', '最近提交没有 pass 评审')
+  return { submission, review }
+}
+
+function inspectAssignment(db, options, task, intent, merged, submission) {
+  const active = latestActiveAssignment(db, options.taskId)
+  if (merged && (intent || task.status !== 'done' || active)) reject('merge_state_mismatch', '已登记状态与意向或指派冲突')
+  if (!merged) {
+    assertNoOpenGates(db, options.taskId)
+    if (!active || active.assignment_id !== submission.assignment_id) reject('invalid_transition', '缺少原始指派')
+  }
+  return active
+}
+
+function checkAge(options, intent, now) {
+  if (!isUtcTimestamp(intent.started_at)) reject('merge_binding_invalid', '意向时间无效')
+  if (!intentExpiredAt(now, intent)) rejectActiveIntent(options, intent, now)
 }
 
 function preflight(path, options, command) {
@@ -269,32 +294,52 @@ function replay(db, options, pre, current, info) {
   const { checksum, ...evidence } = binding
   if (!same(evidence, info.binding) || merged.merge_commit !== info.mergeCommit
     || (pre.merged && !same(pre.merged, merged))) reject('merge_state_mismatch', '登记结果与原请求不符')
-  const event = readPersistedEvents(db).find(item => item.seq === merged.merged_event_seq)
-  if (event?.type !== 'task.status_changed' || event.payload.taskId !== options.taskId
-    || event.payload.from !== 'merge_ready' || event.payload.to !== 'done' || event.payload.note !== merged.merge_commit) {
-    reject('merge_state_mismatch', 'done 事件不符')
-  }
+  verifyDone(db, options, merged)
   const result = mergeResult(options.planKey, merged)
   const cached = replayIdempotentResult(db, { command: binding.request.command, request: binding.request, idempotencyKey: binding.key })
   if (binding.key !== null && !same(cached, result)) reject('idempotency_conflict', '登记日志不符')
   return result
 }
 
-function register(path, options, command, pre, remote, ownIntent) {
+function verifyDone(db, options, merged) {
+  const event = readPersistedEvents(db).find(item => item.seq === merged.merged_event_seq)
+  if (event?.type !== 'task.status_changed' || event.payload.taskId !== options.taskId
+    || event.payload.from !== 'merge_ready' || event.payload.to !== 'done' || event.payload.note !== merged.merge_commit) {
+    reject('merge_state_mismatch', 'done 事件不符')
+  }
+}
+
+function originalEvidence(pre, view, options, head) {
+  if (pre.binding) return pre.binding
+  const evidence = assertPassingReview(view, options, head, Date.parse(view.mergedAt))
+  return { review: evidence.marker, submittedAt: evidence.submittedAt, intentId: null }
+}
+
+function registrationEvidence(options, command, pre, remote) {
   const { target, view, candidate } = remote
   if (view.state !== 'MERGED') reject('pr_not_merged', '只能登记已合并的 PR')
   const head = pre.submission.head
-  const evidence = pre.binding ?? assertPassingReview(view, options, head, Date.parse(view.mergedAt))
+  const evidence = originalEvidence(pre, view, options, head)
   const request = pre.binding?.request ?? requestFor(options, command, target, pre.submission)
   const binding = {
     request, requestHash: digest(request), target, seq: pre.submission.seq, key: options.idempotencyKey ?? null,
-    intentId: pre.intent?.intent_id ?? pre.binding?.intentId ?? null, review: evidence.review ?? evidence.marker,
+    intentId: evidence.intentId, review: evidence.review,
     submittedAt: evidence.submittedAt, mergedAt: view.mergedAt,
   }
-  if (!isUtcTimestamp(binding.submittedAt) || Date.parse(binding.submittedAt) > Date.parse(view.mergedAt)
+  validateEvidence(binding, head)
+  return { head, mergeCommit: candidate, binding }
+}
+
+function validateEvidence(binding, head) {
+  if (!isUtcTimestamp(binding.submittedAt) || Date.parse(binding.submittedAt) > Date.parse(binding.mergedAt)
     || !storedReviewMarker(canonicalJson(binding.review), head)) reject('merge_intent_invalid', '评审证据或时间无效')
-  confirmTarget(options, target)
-  const info = { head, mergeCommit: candidate, binding }
+}
+
+function register(path, options, command, pre, remote, ownIntent) {
+  const info = registrationEvidence(options, command, pre, remote)
+  const { binding } = info
+  const { request } = binding
+  confirmTarget(options, binding.target)
   return withMigratedTransaction(path, db => {
     const now = nowIso(options.clock)
     const current = inspect(db, options, command, now, ownIntent)
@@ -344,10 +389,13 @@ export function registerMerge(path, options) {
   return executeMerge(path, options, 'merge.register')
 }
 
-export function abandonMerge(path, options) {
-  requirePlanLeaseCredentials(options, path)
-  const reason = requireWriteText(options.reason, 'options.reason', 'reason')
-  const command = 'merge.abandon'
+function checkAbandonKey(options, original) {
+  if (options.idempotencyKey && options.idempotencyKey === original?.idempotency_key) {
+    reject('idempotency_conflict', '清理不能使用原合并键')
+  }
+}
+
+function readAbandonment(path, options) {
   const db = openCurrentReadOnlyStore(path)
   let intent, cached
   try {
@@ -359,8 +407,15 @@ export function abandonMerge(path, options) {
   } finally { db.close() }
   if (!intent && !cached) reject('merge_intent_not_found', '没有待清理意向')
   const original = intent ?? cached.original
-  if (options.idempotencyKey && options.idempotencyKey === original?.idempotency_key) reject('idempotency_conflict', '清理不能使用原合并键')
-  const binding = requireBinding(original)
+  checkAbandonKey(options, original)
+  return { intent, cached, original, binding: requireBinding(original) }
+}
+
+export function abandonMerge(path, options) {
+  requirePlanLeaseCredentials(options, path)
+  const reason = requireWriteText(options.reason, 'options.reason', 'reason')
+  const command = 'merge.abandon'
+  const { intent, cached, original, binding } = readAbandonment(path, options)
   const args = { ...options, pr: original.pr }
   const pre = preflight(path, args, command)
   checkOwner(args, original, pre.submission, command)

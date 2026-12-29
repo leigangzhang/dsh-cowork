@@ -218,19 +218,23 @@ export function fakeGit(args, head = T1) {
   return { status: 0, stdout: values[command] }
 }
 
+function fakePull(pr, repo, sha) {
+  return {
+    number: pr.number, state: pr.state === 'OPEN' ? 'open' : 'closed',
+    merged: pr.state === 'MERGED', merged_at: pr.mergedAt,
+    base: { repo, ref: pr.baseRefName }, head: { repo, ref: pr.headRefName, sha: pr.headRefOid },
+    merge_commit_sha: sha,
+  }
+}
+
 export function fakeApi(args, state) {
   const path = args.at(-1)
   const repo = { id: 42, full_name: 'test/project' }
   const pr = state.pr
-  const merged = pr.state === 'MERGED'
   const sha = state.restSha ?? pr.mergeCommit?.oid ?? null
   let data
   if (path === 'repos/test/project') data = repo
-  else if (path.includes('/pulls/')) data = {
-    number: pr.number, state: pr.state === 'OPEN' ? 'open' : 'closed', merged, merged_at: pr.mergedAt,
-    base: { repo, ref: pr.baseRefName }, head: { repo, ref: pr.headRefName, sha: pr.headRefOid },
-    merge_commit_sha: sha,
-  }
+  else if (path.includes('/pulls/')) data = fakePull(pr, repo, sha)
   else if (path.includes('/check-runs')) data = {
     total_count: 1, check_runs: [{ name: 'pr-gate', head_sha: pr.headRefOid, status: 'completed', conclusion: 'success', app: { slug: 'github-actions' } }],
   }
@@ -238,6 +242,13 @@ export function fakeApi(args, state) {
   else if (path.includes('/commits/')) data = { sha, parents: [{ sha: BASE }, { sha: pr.headRefOid }] }
   else throw new Error('unexpected API path')
   return { status: 0, stdout: JSON.stringify(data) }
+}
+
+async function assertIndexFailure(directory, clock, code, sql) {
+  tamper(runtimeDb(directory), sql)
+  const failed = assertStatus(await cli(directory, ['index', 'PT', '--json'], clock), 1)
+  const codes = new Set(jsonOf(failed).issues.map(issue => issue.code))
+  assert.ok(codes.has(code), `${code}: got ${[...codes].join(', ')}`)
 }
 
 export function indexCases(test) {
@@ -261,10 +272,7 @@ test('index rejects malformed gate rows for every gate check', async () => {
       writeSnapshot(directory, snapshotWith([snapshotTask('PT-1')]))
       await acquirePlan(directory, clock)
       assertStatus(await cli(directory, gateOpenArgs({ plan: { session: 'S1', generation: 1 } }), clock), 0)
-      tamper(runtimeDb(directory), sql)
-      const failed = assertStatus(await cli(directory, ['index', 'PT', '--json'], clock), 1)
-      const codes = new Set(JSON.parse(failed.stdout).issues.map((issue) => issue.code))
-      assert.ok(codes.has(code), `${code}: got ${[...codes].join(', ')}`)
+      await assertIndexFailure(directory, clock, code, sql)
     })
   }
 })
@@ -298,10 +306,7 @@ test('index rejects malformed merge rows and merge boundary metadata for every m
         const seq = stateOf(runtimeDb(directory)).merges[0].merged_event_seq
         actualSql = `UPDATE meta SET value = '${seq}' WHERE key = 'merge_rows_after_seq';`
       }
-      tamper(runtimeDb(directory), actualSql)
-      const failed = assertStatus(await cli(directory, ['index', 'PT', '--json'], clock), 1)
-      const codes = new Set(JSON.parse(failed.stdout).issues.map((issue) => issue.code))
-      assert.ok(codes.has(code), `${code}: got ${[...codes].join(', ')}`)
+      await assertIndexFailure(directory, clock, code, actualSql)
     })
   }
 })

@@ -11,29 +11,51 @@ export function bindingFor(row, data) {
   return canonicalJson({ ...data, checksum: digest([fields, data]) })
 }
 
+function validTarget(target) {
+  return target?.host === 'github.com' && Number.isSafeInteger(target.repoId) && target.repoId > 0
+    && /^[\w.-]+\/[\w.-]+$/u.test(target.repo) && typeof target.base === 'string' && typeof target.branch === 'string'
+}
+
+function validIdentity(request, row) {
+  return request && ['merge', 'merge.register'].includes(request.command) && typeof request.key === 'string'
+    && request.taskId === row.task_id && request.pr === row.pr && Number.isSafeInteger(request.planGeneration)
+    && request.planGeneration > 0 && typeof request.planSession === 'string' && request.planSession !== ''
+}
+
+function validSource(data) {
+  const { key, intentId, seq, request } = data
+  if (!Number.isSafeInteger(seq) || seq < 1) return false
+  if (key !== null && (typeof key !== 'string' || !key)) return false
+  return intentId === null || (typeof intentId === 'string' && intentId !== '' && request.command === 'merge')
+}
+
+function matchesRow(row, data) {
+  if (row.intent_id !== undefined) {
+    return data.intentId === row.intent_id && data.key === row.idempotency_key
+      && data.request.planSession === row.plan_session && data.submittedAt === row.review_submitted_at
+      && canonicalJson(data.review) === row.review_marker
+  }
+  return data.seq === row.submission_seq && isUtcTimestamp(data.mergedAt)
+    && Date.parse(data.submittedAt) <= Date.parse(data.mergedAt)
+}
+
+function validReview(row, data) {
+  return isLowerHexSha(row.head) && isUtcTimestamp(data.submittedAt)
+    && data.review?.verdict === 'pass' && data.review.headSha === row.head
+}
+
+function validBinding(row, data) {
+  return validTarget(data.target) && validIdentity(data.request, row) && validSource(data)
+    && validReview(row, data) && matchesRow(row, data)
+}
+
 export function readBinding(row) {
-  if (!row || row.binding === 'legacy' || row.binding === undefined) return null
-  let data
-  try { data = JSON.parse(row.binding) } catch { return null }
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return null
-  const { checksum, ...fields } = data
-  const { target, request, key, intentId, seq, review, submittedAt } = fields
-  if (!target || target.host !== 'github.com' || !Number.isSafeInteger(target.repoId) || target.repoId < 1
-    || !/^[\w.-]+\/[\w.-]+$/u.test(target.repo) || typeof target.base !== 'string' || typeof target.branch !== 'string'
-    || !request || !['merge', 'merge.register'].includes(request.command) || typeof request.key !== 'string'
-    || request.taskId !== row.task_id || request.pr !== row.pr || !Number.isSafeInteger(request.planGeneration)
-    || request.planGeneration < 1 || !request.planSession || !Number.isSafeInteger(seq) || seq < 1
-    || !isLowerHexSha(row.head) || !isUtcTimestamp(submittedAt) || !review || review.verdict !== 'pass'
-    || review.headSha !== row.head || (key !== null && (typeof key !== 'string' || !key))
-    || (intentId !== null && (typeof intentId !== 'string' || !intentId))
-    || (intentId !== null && request.command !== 'merge')) return null
-  if (row.intent_id !== undefined && (intentId !== row.intent_id || key !== row.idempotency_key
-    || request.planSession !== row.plan_session || submittedAt !== row.review_submitted_at
-    || canonicalJson(review) !== row.review_marker)) return null
-  if (row.submission_seq !== undefined && (seq !== row.submission_seq || !isUtcTimestamp(data.mergedAt)
-    || Date.parse(submittedAt) > Date.parse(data.mergedAt))) return null
+  if (!row || typeof row.binding !== 'string' || row.binding === 'legacy') return null
   try {
-    if (data.requestHash !== digest(request) || bindingFor(row, fields) !== row.binding) return null
+    const data = JSON.parse(row.binding)
+    if (!validBinding(row, data)) return null
+    const { checksum, ...fields } = data
+    if (data.requestHash !== digest(data.request) || bindingFor(row, fields) !== row.binding) return null
+    return data
   } catch { return null }
-  return data
 }
