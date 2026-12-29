@@ -163,6 +163,8 @@ export type SlotComponent = ComponentType<any>
 export interface SlotsService {
   register(options: SlotRegisterOptions, component: SlotComponent): () => void
   inject(name: string, callback: () => void | (() => void)): () => void
+  /** Current declaration of a slot, when the host exposes registry introspection. */
+  spec?(key: string): unknown
 }
 
 /**

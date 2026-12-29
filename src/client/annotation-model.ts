@@ -268,6 +268,42 @@ const ANNOTATION_NODE_OPTIONS: SlotRegisterOptions = Object.freeze({
   }),
 })
 
+const ANNOTATION_NODE_OPTIONS_WITHOUT_CHILDREN: SlotRegisterOptions = Object.freeze({
+  name: 'conversation.chat.node',
+  key: 'user',
+  priority: -1,
+})
+
+/**
+ * DSH 0.4 declares `conversation.chat.user.before` on its own `user` entry and
+ * rejects a second declaration. Its registry also exposes `spec`, unlike the
+ * 0.2 host. Register without the child table when introspection exists, then
+ * add it only if no host entry declared the slot in the same turn.
+ */
+function registerAnnotationEntry(
+  slots: SlotsService,
+  component: SlotComponent,
+  deps: AnnotationNodeBindingDeps,
+): () => void {
+  if (typeof slots.spec !== 'function') return slots.register(ANNOTATION_NODE_OPTIONS, component)
+  let cancelled = false
+  let disposeCurrent = slots.register(ANNOTATION_NODE_OPTIONS_WITHOUT_CHILDREN, component)
+  queueMicrotask(() => {
+    if (cancelled || slots.spec?.('conversation.chat.user.before') !== undefined) return
+    try {
+      disposeCurrent()
+      disposeCurrent = slots.register(ANNOTATION_NODE_OPTIONS, component)
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      deps.warn?.(`[dsh-cowork] annotation node renderer registration failed; keeping the host user renderer: ${detail}`)
+    }
+  })
+  return () => {
+    cancelled = true
+    disposeCurrent()
+  }
+}
+
 /**
  * Failure reporting hook for the registration seam. The host logger is
  * injected rather than imported, because `src/` must not log directly.
@@ -301,7 +337,7 @@ export function bindAnnotationNode(
 ): () => void {
   if (!slots || typeof slots.inject !== 'function' || typeof slots.register !== 'function') return noop
   try {
-    const dispose = slots.inject(ANNOTATION_NODE_OPTIONS.name, () => slots.register(ANNOTATION_NODE_OPTIONS, component))
+    const dispose = slots.inject(ANNOTATION_NODE_OPTIONS.name, () => registerAnnotationEntry(slots, component, deps))
     return typeof dispose === 'function' ? dispose : noop
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)

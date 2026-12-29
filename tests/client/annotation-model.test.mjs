@@ -263,6 +263,63 @@ test('the registration waits for the slot declaration instead of racing it', () 
   dispose()
 })
 
+test('a host with slot introspection keeps its message-source child declaration', async () => {
+  const { slots, state } = fakeSlots()
+  slots.spec = (key) => key === 'conversation.chat.user.before' ? { kind: 'chain', scope: 'session' } : undefined
+  const dispose = bindAnnotationNode(slots, View)
+
+  assert.equal(state.registrations.length, 1)
+  const [{ options }] = state.registrations
+  assert.equal(options.name, 'conversation.chat.node')
+  assert.equal(options.key, 'user')
+  assert.equal(options.priority, -1)
+  assert.equal(options.children, undefined)
+  await Promise.resolve()
+  assert.equal(state.registrations.length, 1)
+  dispose()
+})
+
+test('an introspective host without the child declaration falls back to declaring it', async () => {
+  const { slots, state } = fakeSlots()
+  slots.spec = () => undefined
+  const dispose = bindAnnotationNode(slots, View)
+
+  assert.equal(state.registrations.length, 1)
+  assert.equal(state.registrations[0].options.children, undefined)
+  await Promise.resolve()
+  assert.equal(state.registrations.length, 2)
+  assert.equal(state.registrations[0].disposed, true)
+  assert.deepEqual(state.registrations[1].options.children, {
+    'conversation.chat.user.before': { kind: 'chain', scope: 'session' },
+  })
+  dispose()
+})
+
+test('a rejected fallback declaration is reported through the injected logger', async () => {
+  let calls = 0
+  const slots = {
+    spec: () => undefined,
+    inject(name, callback) {
+      assert.equal(name, 'conversation.chat.node')
+      return callback()
+    },
+    register() {
+      calls += 1
+      if (calls > 1) throw new Error('declaration rejected')
+      return () => {}
+    },
+  }
+  const warnings = []
+  const dispose = bindAnnotationNode(slots, View, { warn: (message) => { warnings.push(message) } })
+  await Promise.resolve()
+
+  assert.equal(calls, 2)
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /keeping the host user renderer/)
+  assert.match(warnings[0], /declaration rejected/)
+  assert.doesNotThrow(() => dispose())
+})
+
 test('a host without the slot capability degrades to a no-op disposer', () => {
   const unusable = [
     undefined,
