@@ -212,7 +212,7 @@ git config --worktree --unset core.hooksPath
 - `tsc: not found`：依赖未安装，运行 `npm ci`。
 - `dsh: command not found`：`npm run build` 不需要 DSH，但 `dev:plugin-install`、host smoke 和 E2E 需要安装 DSH app/CLI。
 - npm peer 冲突：确认仓库根 `.npmrc` 的 `legacy-peer-deps=true` 生效后运行 `npm ci`；不要用 `--force` 绕过。
-- `lib/` 缺失或过期：运行 `npm run build`；`lib/` 不入 git。
+- `lib/` 缺失或过期：运行 `npm run build`；`lib/` 不入 git。门禁在 `.dsh-cowork/builds/` 中保存构建产物，宿主冒烟使用隔离发布包。独立单测只在临时目录构建压缩客户端。
 - 安装后仍加载旧代码：重启 DSH；当前 profile 是否支持 live 应用以宿主能力为准。
 
 ## 不在本仓库做的事

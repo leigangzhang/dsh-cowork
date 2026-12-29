@@ -16,19 +16,11 @@
  * - `test-budget`: built from the `test-budget` gate's `--json` report, because
  *   `budget.mjs` writes a report but no lane.
  *
- * Every derived lane takes the `test-unit` lane's identity: that lane was
- * written after the measurement build and before `release-build` replaced
- * `lib/`, which is the artifact the other lanes measured. After writing, the
- * module refuses to pass unless every lane `evidence-compose` requires (its
- * `REQUIRED_LANES`, plus a transcript lane when the catalog needs one) exists
- * for the run.
+ * Derived lanes bind the verified measurement receipt for this run. The unit
+ * source supplies test statuses and its Git identity, without a build digest.
+ * The isolated release build leaves the measurement artifact available.
  *
- * The scheduler runs `deriveRecordLanes` in-process before the `evidence-compose` gate
- * (the graph marks that gate with `prepare: 'record-lanes'`). The CLI exists for
- * re-deriving lanes out of process; it reads the same records from
- * `DSH_GATE_COMMANDS`:
- *
- *   node tools/gates/record-lanes.mjs --run <runId> [--budget-report <path>]
+ * The CLI derives lanes from DSH_GATE_COMMANDS for a completed run.
  *
  * This module also owns the record aggregate's channel-result reuse (PLAN-V0.4
  * §7 E6): the reuse key (gate id + input content hashes + build artifact hash +
@@ -42,7 +34,7 @@
 
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { patternMatches } from '../doc-gate-engine.mjs'
@@ -51,7 +43,8 @@ import { isEvidenceOnlyPath } from '../invariant-evidence.mjs'
 import { runScript } from '../../scripts/cli-entry.mjs'
 import { dshVersion, REQUIRED_LANES, requiredLanes } from '../../scripts/evidence/evidence-compose.mjs'
 import { sha256 } from '../../scripts/lib/identity.mjs'
-import { hashInputs, laneResultProblems, readLaneResults, reusedFromProblems, writeLaneResult } from '../../scripts/lib/lane-result.mjs'
+import { assertBrowserBuild, atomicJson, readBuildReceipt, sameArtifact } from '../../scripts/lib/build-record.mjs'
+import { hashInputs, laneIdentity, laneResultProblems, readLaneResults, reusedFromProblems, writeLaneResult } from '../../scripts/lib/lane-result.mjs'
 
 /** Lanes this module writes; every other required lane has its own writer. */
 export const DERIVED_LANES = Object.freeze(['build', 'unit', 'budget'])
@@ -179,24 +172,8 @@ function passingCommand(commands, gateId) {
   }
 }
 
-/**
- * The measurement build's identity: the one every lane wrote before the release
- * build replaced `lib/`.
- *
- * @param {Map<string, object>} lanes Lane results by gate id.
- * @returns {object} Lane identity.
- * @throws {Error} When the coverage lane, the only always-present pre-release lane, is missing.
- */
-export function measurementIdentity(lanes) {
-  const source = lanes.get('test-unit')
-  if (source === undefined) {
-    throw new Error('record lanes: the test-unit lane is missing, so no measured identity exists for the derived lanes')
-  }
-  const identity = source.identity
-  if (identity === null || typeof identity !== 'object' || identity.artifactSha256 === null) {
-    throw new Error('record lanes: the test-unit lane recorded no built artifact; run the build gate first')
-  }
-  return identity
+export function measurementIdentity(cwd, runId) {
+  return laneIdentity(cwd, readBuildReceipt(cwd, runId, 'build').record)
 }
 
 /**
@@ -251,7 +228,7 @@ export function deriveUnitLane({ cwd, runId, lanes, commands }) {
     cwd,
     gateId: 'unit',
     runId,
-    identity: measurementIdentity(lanes),
+    identity: measurementIdentity(cwd, runId),
     command: coverage,
     results: {
       tests: testFiles,
@@ -282,7 +259,7 @@ export function deriveBudgetLane({ cwd, runId, lanes, commands, budgetReport }) 
     cwd,
     gateId: 'budget',
     runId,
-    identity: measurementIdentity(lanes),
+    identity: measurementIdentity(cwd, runId),
     command,
     results: { budgets, commands: [command] },
     inputsSha256: hashInputs(cwd, ['package.json', 'tests/acceptance/invariants.json']),
@@ -302,7 +279,7 @@ export function deriveBuildLane({ cwd, runId, lanes, commands }) {
     cwd,
     gateId: 'build',
     runId,
-    identity: measurementIdentity(lanes),
+    identity: measurementIdentity(cwd, runId),
     command: release,
     results: { commands: [build, release] },
     inputsSha256: hashInputs(cwd, ['package.json', 'package-lock.json']),
@@ -325,6 +302,20 @@ export function assertRequiredLanes({ cwd, runId, required }) {
   return required
 }
 
+function hasEmptyArtifact(identity) {
+  const fields = ['artifactSha256', 'artifactFileCount', 'artifactDigestVersion', 'artifactMode', 'generation']
+  return fields.every(key => identity[key] === null) && !Object.hasOwn(identity, 'originalGeneration')
+}
+
+function assertUnitSource(unit, runId, identity) {
+  if (!unit || laneResultProblems(unit, { runId, gateId: 'test-unit' }).length > 0 || unit.command.exitCode !== 0) {
+    throw new Error('record lanes: invalid test-unit source identity')
+  }
+  if (unit.identity.headSha !== identity.headSha || unit.identity.diffSha256 !== identity.diffSha256 || !hasEmptyArtifact(unit.identity)) {
+    throw new Error('record lanes: invalid test-unit source identity')
+  }
+}
+
 /**
  * Derive every missing record lane and prove the run is composable.
  *
@@ -338,7 +329,10 @@ export function assertRequiredLanes({ cwd, runId, required }) {
  */
 export function deriveRecordLanes({ cwd, runId, commands, budgetReport = budgetReportPath(runId), required }) {
   const lanes = readLaneResults({ cwd, runId })
-  const identity = measurementIdentity(lanes)
+  passingCommand(commands, 'build')
+  passingCommand(commands, 'release-build')
+  const identity = measurementIdentity(cwd, runId)
+  assertUnitSource(lanes.get('test-unit'), runId, identity)
   deriveBuildLane({ cwd, runId, lanes, commands })
   deriveUnitLane({ cwd, runId, lanes, commands })
   deriveBudgetLane({ cwd, runId, lanes, commands, budgetReport })
@@ -395,6 +389,14 @@ const COVERAGE_SIDECARS = Object.freeze({
   'test-browser': Object.freeze({ path: 'coverage/client.json', nested: true }),
 })
 
+function bindBrowserSidecar({ gateId, build, artifact, rebound, sourceGeneration }) {
+  if (gateId === 'test-browser' && build) {
+    assertBrowserBuild(artifact, build, sourceGeneration)
+    rebound.originalGeneration = artifact.originalGeneration ?? sourceGeneration
+    rebound.build = { ...artifact.build, generation: build.record.generation }
+  }
+}
+
 /**
  * Re-point a reused coverage lane's sidecar at the current run.
  *
@@ -409,7 +411,7 @@ const COVERAGE_SIDECARS = Object.freeze({
  * @param {{cwd: string, gateId: string, headSha: string}} input Reused channel.
  * @returns {boolean} Whether a sidecar was rebound.
  */
-export function rebindReusedCoverageSidecar({ cwd, gateId, headSha }) {
+export function rebindReusedCoverageSidecar({ cwd, gateId, headSha, build, sourceGeneration }) {
   const spec = COVERAGE_SIDECARS[gateId]
   if (spec === undefined) return false
   const path = resolve(cwd, spec.path)
@@ -422,10 +424,11 @@ export function rebindReusedCoverageSidecar({ cwd, gateId, headSha }) {
   const artifact = parsed?.artifact
   if (artifact === null || typeof artifact !== 'object') return false
   const rebound = { ...artifact, head: headSha, dirty: false, gitStatus: [] }
+  bindBrowserSidecar({ gateId, build, artifact, rebound, sourceGeneration })
   if (spec.nested) delete rebound.gateArtifact
   parsed.artifact = rebound
   if (!spec.nested) delete parsed.gateArtifact
-  writeFileSync(path, `${JSON.stringify(parsed, null, 2)}\n`)
+  atomicJson(path, parsed)
   return true
 }
 
@@ -516,13 +519,15 @@ function inputDigestOf({ gate, cwd, digestCache = new Map(), files = null }) {
  * @param {{gate: object, cwd: string, artifactSha256?: string|null, versions?: object, digestCache?: Map<string, string>, files?: string[]|null}} input Inputs.
  * @returns {{key: string, files: number, inputs: string}} Key digest, input file count, input digest.
  */
-export function reuseKeyOf({ gate, cwd, artifactSha256 = null, versions = {}, digestCache = new Map(), files = null }) {
+export function reuseKeyOf({ gate, cwd, artifactSha256 = null, buildIdentity = null, versions = {}, digestCache = new Map(), files = null }) {
   const inputs = inputDigestOf({ gate, cwd, digestCache, files })
   const modelVersion = gate.id === 'test-e2e-live' ? versions.modelVersion ?? null : null
   const keyParts = {
     gate: gate.id,
     inputs: inputs.aggregate,
     artifactSha256: artifactSha256 ?? null,
+    buildRecordVersion: 1,
+    buildIdentity,
     dshVersion: versions.dshVersion ?? null,
     nodeVersion: versions.nodeVersion ?? null,
     modelVersion,
@@ -617,7 +622,7 @@ function artifactDependentGates(graph) {
     }
     return false
   }
-  return new Set(graph.gates.filter((gate) => dependsOnBuild(gate, new Set())).map((gate) => gate.id))
+  return new Set(graph.gates.filter((gate) => gate.id !== 'test-unit' && dependsOnBuild(gate, new Set())).map((gate) => gate.id))
 }
 
 /**
@@ -825,6 +830,18 @@ function unchangedSincePrior({ gate, context, priorHead }) {
   return true
 }
 
+function laneMatchesBuild(identity, context) {
+  if (!identity?.generation || !context.buildIdentity) return false
+  return sameArtifact({
+    mode: identity.artifactMode, digestVersion: identity.artifactDigestVersion,
+    fileCount: identity.artifactFileCount, sha256: identity.artifactSha256,
+  }, context.buildIdentity)
+}
+
+function recordMatchesBuild(record, context) {
+  return record.artifactSha256 === context.artifactSha256 && sameArtifact(record.buildIdentity, context.buildIdentity)
+}
+
 /**
  * The prior lane a reused channel copies, or undefined when a required lane is
  * missing or malformed.
@@ -837,7 +854,7 @@ function candidateLane({ context, prior, laneId, artifactDependent }) {
   const lane = priorLaneOf({ context, runId: prior.runId, laneId })
   if (lane === null) return undefined
   if (!isCommandRecord(lane.command) || lane.command.exitCode !== 0) return undefined
-  if (artifactDependent && lane.identity?.artifactSha256 !== context.artifactSha256) return undefined
+  if (artifactDependent && !laneMatchesBuild(lane.identity, context)) return undefined
   return { lane }
 }
 
@@ -870,7 +887,7 @@ function reuseCandidate({ gate, context, key, laneId, prior }) {
   const record = priorPassedRecord({ prior, gate, key })
   if (record === null) return null
   const artifactDependent = context.artifactDependent.has(gate.id)
-  if (artifactDependent && record.artifactSha256 !== context.artifactSha256) return null
+  if (artifactDependent && !recordMatchesBuild(record, context)) return null
   if (!unchangedSincePrior({ gate, context, priorHead })) return null
   const laneSelection = candidateLane({ context, prior, laneId, artifactDependent })
   if (laneSelection === undefined) return null
@@ -979,6 +996,7 @@ export function findReusedGate({ gate, context, key = null }) {
     gate,
     cwd: context.cwd,
     artifactSha256: artifactDependent ? context.artifactSha256 : null,
+    buildIdentity: artifactDependent ? context.buildIdentity : null,
     versions: context.versions ?? {},
     digestCache: context.digestCache,
     files: filesOf(context),
@@ -990,6 +1008,19 @@ export function findReusedGate({ gate, context, key = null }) {
     if (decision !== null) return decision
   }
   return denied('no prior passing run matches the reuse key')
+}
+
+function prepareReusedSidecar({ cwd, gateId, headSha, build, lane }) {
+  if (gateId !== 'test-browser' || !build) return false
+  const rebound = rebindReusedCoverageSidecar({ cwd, gateId, headSha, build, sourceGeneration: lane.identity.generation })
+  if (!rebound) throw new Error('missing browser coverage sidecar')
+  return true
+}
+
+function reusedIdentity({ lane, headSha, diffSha256, generation, gateId }) {
+  const identity = { ...lane.identity, headSha, diffSha256 }
+  if (!generation || gateId === 'test-unit') return identity
+  return { ...identity, generation, originalGeneration: lane.identity.generation }
 }
 
 /**
@@ -1013,15 +1044,16 @@ export function findReusedGate({ gate, context, key = null }) {
  * @param {string} input.diffSha256 Current worktree diff digest.
  * @returns {object|null} Written lane payload, or null for a gate with no lane.
  */
-export function writeReusedLane({ cwd, runId, gateId, reusedFrom, key, lane, headSha, diffSha256 }) {
+export function writeReusedLane({ cwd, runId, gateId, reusedFrom, key, lane, headSha, diffSha256, generation, build }) {
   const laneId = GATE_LANES[gateId]
   if (laneId === undefined) return null
   if (lane === null || lane === undefined) throw new Error(`record reuse: gate "${gateId}" has no lane to copy`)
+  const bound = prepareReusedSidecar({ cwd, gateId, headSha, build, lane })
   const written = writeLaneResult({
     cwd,
     gateId: laneId,
     runId,
-    identity: { ...lane.identity, headSha, diffSha256 },
+    identity: reusedIdentity({ lane, headSha, diffSha256, generation, gateId }),
     command: lane.command,
     results: lane.results,
     inputsSha256: lane.inputsSha256 ?? {},
@@ -1029,7 +1061,7 @@ export function writeReusedLane({ cwd, runId, gateId, reusedFrom, key, lane, hea
     reuse: { key: key.key, files: key.files },
     host: lane.host ?? null,
   }).result
-  rebindReusedCoverageSidecar({ cwd, gateId, headSha })
+  if (!bound) rebindReusedCoverageSidecar({ cwd, gateId, headSha })
   return written
 }
 

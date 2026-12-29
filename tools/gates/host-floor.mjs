@@ -17,9 +17,11 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { compareHostVersions, hostMatrixPreflight } from '../../scripts/lib/dsh-host-session.mjs'
 import { laneResultPath, writeLaneResult } from '../../scripts/lib/lane-result.mjs'
+import { withBuildLock } from '../../scripts/lib/build-record.mjs'
+import { verifyGateBuild } from './ledger.mjs'
 import { HOST_FLOOR_COVERING_GATE } from './graph.mjs'
 
-const REUSABLE_STATES = new Set(['passed', 'reused'])
+const REUSABLE_STATES = new Set(['passed'])
 
 /** Both binaries resolve to one real file, or their reported versions match. */
 function sameHostKind({ floor, latest, cwd }) {
@@ -72,7 +74,7 @@ function resolvedMatrix(preflight, environment, cwd) {
 /** Read and validate the latest lane from this run against the probed version. */
 function latestLaneMatching({ cwd, runId, latestGateId, latestVersion }) {
   const lane = latestLaneOf({ cwd, runId, latestGateId })
-  if (lane === null || lane.gateId !== latestGateId) return null
+  if (lane === null || lane.gateId !== latestGateId || lane.runId !== runId || lane.reusedFrom) return null
   if (lane.host?.role !== 'latest' || lane.host?.version !== latestVersion) return null
   return lane
 }
@@ -100,10 +102,10 @@ export function hostFloorReuse({ gate, latestGateId, latestRecord = null, contex
   const kind = sameHostKind({ floor: matrix.floor, latest: matrix.latest, cwd })
   if (kind === null) return null
   const lane = latestLaneMatching({ cwd, runId, latestGateId, latestVersion: matrix.latest.version })
-  if (lane === null) return null
+  if (lane === null || lane.identity.headSha !== headSha) return null
   return {
     reason: reuseReason({ kind, floor: matrix.floor, latest: matrix.latest, latestGateId }),
-    reusedFrom: latestRecord.reusedFrom ?? { runId, headSha, gateId: latestGateId },
+    reusedFrom: { runId, headSha, gateId: latestGateId },
     lane,
     latestVersion: matrix.latest.version,
   }
@@ -155,32 +157,32 @@ export function writeHostFloorLane({ cwd, runId, gateId, latestLane, reusedFrom 
  *   now: () => string, flushCommands: (ctx: object) => void}} hooks Runner seams.
  * @returns {void}
  */
-export function reuseHostFloorGates(ctx, { ready, participates, now, flushCommands }) {
-  for (const gate of [...ctx.pending]) {
-    if (gate.hostRole !== 'floor' || !ready(gate)) continue
+export async function reuseHostFloorGates(ctx, { ready, participates, now, flushCommands }) {
+  const floors = ctx.pending.filter(gate => gate.hostRole === 'floor')
+  if (floors.length === 0 || !floors.every(ready)) return
+  if (floors.length !== ctx.selection.gates.filter(gate => gate.hostRole === 'floor').length) return
+  const context = { environment: ctx.env, cwd: ctx.cwd, runId: ctx.runId, headSha: ctx.identity.headSha }
+  const matrix = resolvedMatrix(hostMatrixPreflight, ctx.env, ctx.cwd)
+  if (!matrix) return
+  const pairs = floors.map(gate => {
     const latestGateId = HOST_FLOOR_COVERING_GATE[gate.id]
-    if (latestGateId === undefined) continue
-    const latestRecord = ctx.records.get(latestGateId)
-    const decision = hostFloorReuse({
-      gate,
-      latestGateId,
-      latestRecord: participates(latestGateId) ? latestRecord : null,
-      context: {
-        environment: ctx.env,
-        cwd: ctx.cwd,
-        runId: ctx.runId,
-        headSha: ctx.identity.headSha,
-      },
-    })
-    if (decision === null) continue
-    try {
-      writeHostFloorLane({ cwd: ctx.cwd, runId: ctx.runId, gateId: gate.id, latestLane: decision.lane, reusedFrom: decision.reusedFrom })
-    } catch (error) {
-      ctx.log(`WARN host floor reuse ${gate.id} failed (${error.message}); running`)
-      continue
+    const latestRecord = participates(latestGateId) ? ctx.records.get(latestGateId) : null
+    const decision = hostFloorReuse({ gate, latestGateId, latestRecord, context, preflight: () => matrix })
+    return { gate, latestRecord, decision }
+  })
+  if (pairs.some(pair => !pair.decision)) return
+  await withBuildLock(ctx.cwd, () => {
+    for (const { gate, decision } of pairs) {
+      if (ctx.builds.size === 0) continue
+      const build = verifyGateBuild(ctx, gate)
+      if (decision.lane.identity.generation !== build.record.generation
+          || decision.lane.host.binarySha256 !== matrix.latest.binarySha256) throw new Error('stale latest host result')
     }
-    settleHostFloorReuse(ctx, gate, latestRecord, decision, now, flushCommands)
-  }
+    for (const { gate, latestRecord, decision } of pairs) {
+      writeHostFloorLane({ cwd: ctx.cwd, runId: ctx.runId, gateId: gate.id, latestLane: decision.lane, reusedFrom: decision.reusedFrom })
+      settleHostFloorReuse(ctx, gate, latestRecord, decision, now, flushCommands)
+    }
+  }, { signal: ctx.buildAbort.signal })
 }
 
 /** Apply one floor reuse decision to the ledger, commands, and command file. */
@@ -200,6 +202,7 @@ function settleHostFloorReuse(ctx, gate, latestRecord, decision, now, flushComma
     command,
     reuseKey: null,
     artifactSha256: latestRecord?.artifactSha256 ?? null,
+    buildIdentity: latestRecord?.buildIdentity ?? null,
   })
   ctx.pending.splice(ctx.pending.indexOf(gate), 1)
   ctx.gateCommands.set(gate.id, { id: gate.id, ...command, reusedFrom: decision.reusedFrom })
@@ -222,23 +225,4 @@ function commandRecordForReuse(latestRecord, finishedAt) {
     }
   }
   return { command: 'reused host gate', exitCode: 0, signal: null, startedAt: finishedAt, finishedAt }
-}
-
-/**
- * One command-result row, keeping reuse state, reason, and provenance when the
- * gate was reused.
- *
- * @param {{id: string, exitCode: number, signal: string|null, record: object|undefined}} input Row inputs.
- * @returns {object} JSON-serializable row.
- */
-export function commandResultRow({ id, exitCode, signal, record }) {
-  const row = { name: id, exitCode, signal }
-  if (record?.state !== 'reused') return row
-  const reason = typeof record.skipReason === 'string' && record.skipReason !== '' ? record.skipReason : 'reused'
-  return {
-    ...row,
-    state: 'reused',
-    reason,
-    ...(record.reusedFrom == null ? {} : { reusedFrom: record.reusedFrom }),
-  }
 }

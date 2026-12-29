@@ -1,3 +1,5 @@
+import { fixtureInputs } from './build-fixture.mjs'
+import { laneIdentity } from '../../scripts/lib/lane-result.mjs'
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -308,8 +310,9 @@ appendFileSync(process.env.FIXTURE_LOG, \`end \${id} \${Date.now()}\\n\`)
   await mkdir(baselineDir, { recursive: true })
   await writeFile(join(baselineDir, 'dummy.png'), '')
   try {
+    fixtureInputs(repo)
     const graph = graphOf([
-      gate('build', { args: ['-e', ''] }),
+      fixtureBuildGate('build'),
       gate('test-visual', { ...visual, command: node, args: [script, 'test-visual', 'peer'], env: { FIXTURE_LOG: log } }),
       gate('peer', { needs: ['build'], args: [script, 'peer', 'test-visual'], env: { FIXTURE_LOG: log } }),
     ], { quick: ['build', 'test-visual', 'peer'] })
@@ -765,9 +768,14 @@ const PREPARE_IDENTITY = Object.freeze({ headSha: 'a'.repeat(40), diffSha256: 'b
 async function prepareFixture(name, { budgetReport = true } = {}) {
   const cwd = await mkdtemp(join(tmpdir(), `gates-${name}-`))
   await mkdir(join(cwd, 'tests/acceptance'), { recursive: true })
-  await writeFile(join(cwd, 'package.json'), '{"name":"fixture"}\n')
+  await writeFile(join(cwd, 'package.json'), '{"name":"fixture","version":"1.0.0"}\n')
   await writeFile(join(cwd, 'package-lock.json'), '{"lockfileVersion":3}\n')
   await writeFile(join(cwd, 'tests/acceptance/invariants.json'), JSON.stringify({ formatVersion: 2, invariants: [] }))
+  await writeFile(join(cwd, '.gitignore'), '.dsh-cowork/\nlib/\nnode_modules/\n')
+  await exec('git', ['init', '-q', '-b', 'main'], { cwd })
+  fixtureInputs(cwd)
+  await exec('git', ['add', '.'], { cwd })
+  await exec('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'base'], { cwd })
   const lanes = {
     'test-unit': { testFiles: { 'tests/tools/route.test.mjs': { 'a route test works': true } } },
     'test-e2e': {},
@@ -782,7 +790,7 @@ async function prepareFixture(name, { budgetReport = true } = {}) {
       cwd,
       gateId,
       runId: PREPARE_RUN,
-      identity: PREPARE_IDENTITY,
+      identity: gateId === 'test-unit' ? laneIdentity(cwd) : PREPARE_IDENTITY,
       command: { command: `node ${gateId}.mjs`, exitCode: 0, ...PREPARE_TIMES },
       results,
     })
@@ -791,27 +799,41 @@ async function prepareFixture(name, { budgetReport = true } = {}) {
     await mkdir(join(cwd, '.dsh-cowork/gates', PREPARE_RUN), { recursive: true })
     await writeFile(join(cwd, '.dsh-cowork/gates', PREPARE_RUN, 'budget.raw.json'), '{"metrics":{}}\n')
   }
-  await exec('git', ['init', '-q', '-b', 'main'], { cwd })
-  await exec('git', ['add', '.'], { cwd })
-  await exec('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'base'], { cwd })
   return cwd
 }
 
 /** The record graph up to compose, with a synthetic preparation target. */
+function fixtureBuildGate(id, spec = {}) {
+  const mode = id === 'build' ? 'measurement' : 'release'
+  const source = `import { fixtureBuild } from '${new URL('./build-fixture.mjs', import.meta.url)}'; await fixtureBuild(process.cwd(), process.env.DSH_GATE_RUN, '${mode}')`
+  return gate(id, { args: ['--input-type=module', '-e', source], ...spec })
+}
+
 function prepareGraph() {
   return graphOf([
-    gate('build'),
+    fixtureBuildGate('build'),
     gate('test-unit'),
     gate('test-budget'),
-    gate('release-build', { needs: ['build', 'test-unit', 'test-budget'] }),
-    gate('evidence-compose', { needs: ['release-build'], prepare: 'record-lanes' }),
+    fixtureBuildGate('release-build', { needs: ['build', 'test-unit', 'test-budget'] }),
+    gate('evidence-compose', {
+      needs: ['release-build'], prepare: 'record-lanes',
+      args: ['--input-type=module', '-e', `
+        import { mkdirSync, writeFileSync } from 'node:fs'
+        import { sha256 } from '${new URL('../../scripts/lib/identity.mjs', import.meta.url)}'
+        const runId = process.env.DSH_GATE_RUN
+        const bytes = JSON.stringify({runId: runId})
+        mkdirSync('tests/acceptance/evidence')
+        writeFileSync('tests/acceptance/evidence/release.json', bytes)
+        writeFileSync('.dsh-cowork/builds/' + runId + '/evidence.json', JSON.stringify({runId, sha256: sha256(bytes)}))
+      `],
+    }),
   ], { record: ['build', 'test-unit', 'test-budget', 'release-build', 'evidence-compose'] })
 }
 
 test('record mode prepares the compose lanes from the finished run', async () => {
   const cwd = await prepareFixture('prepare')
   const result = await run(prepareGraph(), 'record', { cwd, runId: PREPARE_RUN, env: cleanEnv() })
-  assert.equal(result.exitCode, 0)
+  assert.equal(result.exitCode, 0, JSON.stringify(result.ledger.gates.map(gate => [gate.id, gate.skipReason])))
   assert.equal(result.ledger.gates.find((entry) => entry.id === 'evidence-compose').state, 'passed')
   for (const gateId of ['build', 'unit', 'budget']) {
     assert.ok(existsSync(join(cwd, '.dsh-cowork/lanes', PREPARE_RUN, `${gateId}.json`)), `${gateId} lane was not derived`)

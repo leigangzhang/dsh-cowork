@@ -414,7 +414,6 @@ function rule7Problems({ lockSource, browserSource, timeoutTestSource, heavyRunD
 // Rule 8: module boundaries.
 // Known pending for R4: the live violations below must match exactly; fixing or adding one reddens this guard.
 const KNOWN_R8_VIOLATIONS = Object.freeze([
-  "scripts/evidence/verification-report.mjs: imports tests/acceptance/support/cli.mjs",
   "scripts/lanes/browser-panel.mjs: imports tests/browser/faults.mjs",
   "scripts/lanes/browser-panel.mjs: imports tests/browser/fixtures.mjs",
   "scripts/lanes/browser-panel.mjs: imports tests/browser/scenarios.mjs",

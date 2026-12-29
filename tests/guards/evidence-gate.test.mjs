@@ -1,3 +1,4 @@
+import { BUILD_CHECK_GATES, DIGEST_VERSION, HOST_CHECK_NAMES } from '../../scripts/lib/build-record.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -172,12 +173,41 @@ function structureProblems(mutate = () => {}) {
  */
 function fullProblems({ mutate = () => {}, ...freshness } = {}) {
   const report = structuredClone(REPORT)
+  report.formatVersion = 2
+  report.runId = 'run-fixture'
+  report.measurementArtifact = { mode: 'measurement', digestVersion: DIGEST_VERSION, sha256: 'a'.repeat(64), fileCount: 5 }
+  report.buildArtifact = { mode: 'release', digestVersion: DIGEST_VERSION, sha256: 'b'.repeat(64), fileCount: 4 }
+  report.buildChecks = BUILD_CHECK_GATES.map(gateId => {
+    const release = gateId === 'release-build' || gateId.startsWith('test-host-smoke')
+    const host = report.hosts.find(row => row.gates.includes(gateId))
+    return {
+      runId: report.runId, headSha: report.headSha, gateId,
+      artifact: { ...(release ? report.buildArtifact : report.measurementArtifact) },
+      ...(release ? { tarballSha256: report.artifactSha256 } : {}),
+      ...(host ? { host: { role: host.role, version: host.version, binarySha256: host.binarySha256 } } : {}),
+      ...(gateId.startsWith('test-host-smoke') ? { installed: true, checks: HOST_CHECK_NAMES.map(name => ({ name, passed: true })) } : {}),
+    }
+  })
+  report.commands = [
+    ['build', 'npm run build'],
+    ['test-unit', 'node --test tests/a.test.mjs'],
+    ['test-unit', 'node --test tests/b.test.mjs'],
+    ['test-e2e', 'node scripts/lanes/e2e.mjs'],
+    ['test-browser', 'node scripts/lanes/browser-panel.mjs'],
+    ['test-e2e-live', 'node scripts/lanes/e2e.mjs --mode live'],
+    ['test-budget', 'node scripts/lanes/budget.mjs --json <tmp>/budget.json'],
+    ['test-negative-controls', 'node scripts/lanes/negative-controls.mjs'],
+    ['test-reproductions', 'node tests/acceptance/reproductions/index.mjs'],
+    ['release-build', 'npm run release:build -- --run run-fixture'],
+  ].map(([gateId, command]) => ({ ...REPORT.commands[0], command, gateId }))
+  const currentBuildArtifact = { ...report.buildArtifact }
   mutate(report)
   return releaseEvidenceProblems({
     report,
     catalog: SYNTHETIC_CATALOG,
     packageVersion: '1.0.0',
     mode: 'full',
+    currentBuildArtifact,
     headSha: 'a'.repeat(40),
     headAncestor: true,
     changedPathsSinceHead: [],
@@ -210,6 +240,108 @@ test('full verification requires both host roles while structure accepts the pre
     .some((problem) => /binarySha256 must be a binary-path SHA-256/u.test(problem)))
 })
 
+test('v2 refuses disagreement between a producer, a consumer and the installed package', () => {
+  for (const mutate of [
+    report => { report.measurementArtifact.sha256 = 'd'.repeat(64) },
+    report => { report.measurementArtifact.fileCount += 1 },
+    report => { report.buildArtifact.sha256 = report.measurementArtifact.sha256 },
+    report => { report.buildChecks.pop() },
+    report => { report.buildChecks[0].runId = 'other' },
+    report => { report.buildChecks.find(row => row.gateId === 'test-host-smoke').tarballSha256 = 'd'.repeat(64) },
+  ]) assert.ok(fullProblems({ mutate }).length > 0)
+  assert.ok(fullProblems({ mutate: report => { report.formatVersion = 1 } }).some(problem => problem.includes('requires formatVersion 2')))
+})
+
+test('v2 checks require complete smoke results and matching reuse provenance', () => {
+  const changes = [
+    report => { report.buildChecks.find(row => row.gateId === 'test-host-smoke').checks.pop() },
+    report => { report.buildChecks.find(row => row.gateId === 'test-host-smoke-floor').checks[0].name = 'unknown' },
+    report => { const checks = report.buildChecks.find(row => row.gateId === 'test-host-smoke').checks; checks[1] = checks[0] },
+    report => { report.buildChecks.find(row => row.gateId === 'test-host-smoke').checks[0].detail = '/tmp/rr3-path-sentinel' },
+    report => { report.commands[0].reusedFrom = { gateId: 'test-browser', runId: 'previous', headSha: 'a'.repeat(40) } },
+    report => { report.commands[0].reusedFrom = { gateId: 'test-e2e', runId: 'previous', headSha: 'a'.repeat(40) } },
+    report => { report.buildChecks.find(row => row.gateId === 'test-browser').reusedFrom = { gateId: 'test-browser', runId: 'previous', headSha: 'a'.repeat(40) } },
+    report => { report.buildChecks.find(row => row.gateId === 'test-budget').reusedFrom = { gateId: 'test-budget', runId: 'previous', headSha: 'a'.repeat(40) } },
+  ]
+  for (const mode of ['structure', 'full']) {
+    for (const mutate of changes) assert.ok(fullProblems({ mode, mutate }).some(message => message.includes('buildChecks')))
+  }
+})
+
+function reuseGate(report, gateId) {
+  const source = { gateId, runId: 'previous', headSha: report.headSha }
+  const row = report.buildChecks.find(item => item.gateId === gateId)
+  if (row) row.reusedFrom = source
+  for (const command of report.commands) {
+    if (command.gateId === gateId) command.reusedFrom = source
+  }
+  return source
+}
+
+test('v2 provenance is bound to every command and its gate in both verification modes', () => {
+  const changes = [
+    ['browser claims unit reuse', report => {
+      report.commands.find(row => row.gateId === 'test-browser').reusedFrom = reuseGate(report, 'test-unit')
+    }],
+    ['one unit command omits reuse', report => {
+      reuseGate(report, 'test-unit')
+      delete report.commands.find(row => row.gateId === 'test-unit').reusedFrom
+    }],
+    ['one browser command omits reuse', report => {
+      reuseGate(report, 'test-browser')
+      const command = report.commands.find(row => row.gateId === 'test-browser')
+      report.commands.push({ ...command, reusedFrom: undefined })
+    }],
+    ['release claims measurement reuse', report => {
+      report.commands.at(-1).reusedFrom = reuseGate(report, 'build')
+    }],
+    ['browser renames its gate', report => {
+      const browser = report.commands.find(row => row.gateId === 'test-browser')
+      browser.gateId = 'test-unit'
+      reuseGate(report, 'test-unit')
+    }],
+    ['browser has no command', report => {
+      report.commands = report.commands.filter(row => row.gateId !== 'test-browser')
+    }],
+    ['browser has a different source run', report => {
+      const source = reuseGate(report, 'test-browser')
+      report.commands.find(row => row.gateId === 'test-browser').reusedFrom = { ...source, runId: 'other' }
+    }],
+    ['live changes to keyless mode', report => {
+      report.commands.find(row => row.gateId === 'test-e2e-live').command = 'node scripts/lanes/e2e.mjs'
+    }],
+    ['measurement and release swap gates', report => {
+      report.commands[0].gateId = 'release-build'
+      report.commands.at(-1).gateId = 'build'
+    }],
+    ...['test-e2e', 'test-budget', 'release-build'].map(gateId => [gateId, report => reuseGate(report, gateId)]),
+  ]
+  const accepted = []
+  for (const mode of ['structure', 'full']) {
+    for (const [name, mutate] of changes) {
+      if (!fullProblems({ mode, mutate }).some(message => message.includes('buildChecks'))) accepted.push(mode + ' ' + name)
+    }
+  }
+  assert.deepEqual(accepted, [])
+})
+
+test('v2 accepts matching unit and measurement reuse and same-run floor provenance', () => {
+  for (const mode of ['structure', 'full']) {
+    const mutate = report => {
+      for (const gateId of ['test-unit', 'build', 'test-browser']) reuseGate(report, gateId)
+      const [floor, latest] = report.hosts
+      floor.binarySha256 = latest.binarySha256
+      floor.reusedFrom = latest.gates.map(gateId => ({ gateId, runId: report.runId, headSha: report.headSha }))
+      for (const source of floor.reusedFrom) {
+        const row = report.buildChecks.find(item => item.gateId === source.gateId + '-floor')
+        row.host.binarySha256 = floor.binarySha256
+        row.reusedFrom = source
+      }
+    }
+    assert.deepEqual(fullProblems({ mode, mutate }), [])
+  }
+})
+
 test('statuses are recomputed from the evidence rows', () => {
   assert.equal(computedInvariantStatus(SYNTHETIC_CATALOG.invariants[0], REPORT), 'holds')
   assert.equal(computedInvariantStatus(SYNTHETIC_CATALOG.invariants[1], REPORT), 'violated')
@@ -221,7 +353,7 @@ test('statuses are recomputed from the evidence rows', () => {
 })
 
 test('structure rejects every malformed identity and row shape', () => {
-  assert.ok(structureProblems((report) => { report.formatVersion = 2 }).some((problem) => problem.includes('formatVersion must be 1')))
+  assert.ok(structureProblems((report) => { report.formatVersion = 3 }).some((problem) => problem.includes('formatVersion must be 1')))
   assert.ok(structureProblems((report) => { report.headSha = 'short' }).some((problem) => problem.includes('headSha must be a full commit SHA')))
   assert.ok(structureProblems((report) => { report.commands = [] }).some((problem) => problem.includes('commands must be a non-empty array')))
   assert.ok(structureProblems((report) => { report.checks = [] }).some((problem) => problem.includes('has no measured row')))

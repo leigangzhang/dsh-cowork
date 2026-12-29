@@ -1,3 +1,7 @@
+import { recordCheckedClaims } from '../../scripts/lanes/transcripts.mjs'
+import { readBuildReceipt } from '../../scripts/lib/build-record.mjs'
+import { fixtureRecord } from './build-fixture.mjs'
+import { laneIdentity } from '../../scripts/lib/lane-result.mjs'
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -68,7 +72,7 @@ function command(commandLine) {
 function gateCommands({ buildExit = 0, omit = [] } = {}) {
   const entries = [
     { id: 'build', command: 'npm run build', exitCode: buildExit, ...TIMES },
-    { id: 'release-build', command: 'DSH_COWORK_SOURCEMAP=0 npm run build', exitCode: 0, ...TIMES },
+    { id: 'release-build', command: 'npm run release:build -- --run run-2026-12-03-fixture', exitCode: 0, ...TIMES },
     { id: 'test-unit', command: 'npm run test:unit', exitCode: 0, ...TIMES },
     { id: 'test-budget', command: `npm run test:budget -- --json ${budgetReportPath(RUN_ID)}`, exitCode: 0, ...TIMES },
   ]
@@ -85,9 +89,10 @@ async function makeRun(name = 'run', options = {}) {
   const cwd = join(fixtures, name)
   await mkdir(join(cwd, 'tests/acceptance'), { recursive: true })
   await mkdir(join(cwd, '.dsh-cowork/gates', RUN_ID), { recursive: true })
-  await writeFile(join(cwd, 'package.json'), '{"name":"fixture"}\n')
+  await writeFile(join(cwd, 'package.json'), '{"name":"fixture","version":"1.0.0"}\n')
   await writeFile(join(cwd, 'package-lock.json'), '{"lockfileVersion":3}\n')
   await writeFile(join(cwd, 'tests/acceptance/invariants.json'), JSON.stringify({ formatVersion: 2, invariants: [] }))
+  const { measurement } = await fixtureRecord(cwd, RUN_ID)
   const lanes = [
     lane('test-unit', 'node scripts/lanes/test-coverage.mjs', {
       jobs: 2,
@@ -109,7 +114,7 @@ async function makeRun(name = 'run', options = {}) {
   ]
   for (const entry of lanes) {
     if (options.omitLane === entry.gateId) continue
-    writeLaneResult({ cwd, gateId: entry.gateId, runId: RUN_ID, identity: IDENTITY, command: entry.command, results: entry.results })
+    writeLaneResult({ cwd, gateId: entry.gateId, runId: RUN_ID, identity: laneIdentity(cwd, entry.gateId === 'test-unit' ? null : measurement.record), command: entry.command, results: entry.results })
   }
   if (options.omitBudgetReport !== true) {
     await writeFile(join(cwd, budgetReportPath(RUN_ID)), JSON.stringify({ metrics: { 'budget-check': { passed: true, samples: 3 } } }))
@@ -204,7 +209,7 @@ test('the reuse decision refuses machine gates, missing versions, a dirty tree, 
     /no prior passing run/u,
   )
   const dependentGraph = {
-    gates: [GATES.find((gate) => gate.id === 'build'), GATES.find((gate) => gate.id === 'test-e2e')],
+    gates: [GATES.find((gate) => gate.id === 'build'), GATES.find((gate) => gate.id === 'test-browser')],
     modes: {},
     resources: {},
     releaseLanes: [],
@@ -219,7 +224,7 @@ test('the reuse decision refuses machine gates, missing versions, a dirty tree, 
     graph: dependentGraph,
   })
   assert.match(
-    findReusedGate({ gate: GATES.find((gate) => gate.id === 'test-e2e'), context: missingArtifact }).reason,
+    findReusedGate({ gate: GATES.find((gate) => gate.id === 'test-browser'), context: missingArtifact }).reason,
     /build artifact hash is missing/u,
     'a gate that depends on build must not reuse without the artifact digest',
   )
@@ -251,7 +256,7 @@ test('a reused channel contributes its provenance to the derived unit lane', asy
     cwd,
     gateId: 'test-unit',
     runId: RUN_ID,
-    identity: IDENTITY,
+    identity: laneIdentity(cwd),
     command: command('node scripts/lanes/test-coverage.mjs'),
     results: { testFiles: { 'tests/tools/route.test.mjs': { 'layer 1 reuses the focus topic': true } } },
     reusedFrom: REUSED,
@@ -376,7 +381,7 @@ test('the record graph derives the three lanes no channel script writes', async 
   const cwd = await makeRun('complete')
   const result = deriveRecordLanes({ cwd, runId: RUN_ID, commands: parseGateCommands(gateCommands()) })
   assert.deepEqual(result.lanes, [...REQUIRED_LANES])
-  assert.deepEqual(result.identity, IDENTITY)
+  assert.ok(result.identity.artifactSha256)
 
   const lanes = readLaneResults({ cwd, runId: RUN_ID })
   const unit = lanes.get('unit')
@@ -395,11 +400,11 @@ test('the record graph derives the three lanes no channel script writes', async 
   })
   assert.match(unit.results.derivedFrom.command, /npm run test:unit/u)
   assert.equal(unit.command.command, 'npm run test:unit')
-  assert.deepEqual(unit.identity, IDENTITY)
+  assert.deepEqual(unit.identity, result.identity)
 
   const build = lanes.get('build')
-  assert.deepEqual(build.results.commands.map((row) => row.command), ['npm run build', 'DSH_COWORK_SOURCEMAP=0 npm run build'])
-  assert.equal(build.command.command, 'DSH_COWORK_SOURCEMAP=0 npm run build')
+  assert.deepEqual(build.results.commands.map((row) => row.command), ['npm run build', 'npm run release:build -- --run run-2026-12-03-fixture'])
+  assert.equal(build.command.command, 'npm run release:build -- --run run-2026-12-03-fixture')
 
   const budget = lanes.get('budget')
   assert.deepEqual(budget.results.budgets, { metrics: { 'budget-check': { passed: true, samples: 3 } } })
@@ -430,8 +435,51 @@ test('the unit lane needs the coverage lane it derives from', async () => {
   const cwd = await makeRun('missing-coverage', { omitLane: 'test-unit' })
   assert.throws(
     () => deriveRecordLanes({ cwd, runId: RUN_ID, commands: parseGateCommands(gateCommands()) }),
-    /test-unit lane is missing.*no measured identity/u,
+    /invalid test-unit source identity/u,
   )
+})
+
+test('checked transcript captures publish actual claim results only for a passing catalog entry', async () => {
+  const cwd = await makeRun('checked-transcripts', { omitLane: 'check-transcripts' })
+  const build = readBuildReceipt(cwd, RUN_ID, 'build')
+  const options = { cwd, runId: RUN_ID, mode: 'record' }
+  const capture = { presets: {} }
+  const transcripts = join(cwd, 'tests/acceptance/transcripts')
+  await mkdir(transcripts, { recursive: true })
+  for (const file of ['snapshots.json', 'cowork-master.txt', 'cowork-topic.txt', 'cowork-reviewer.txt']) {
+    await writeFile(join(transcripts, file), 'fixture')
+  }
+  const catalog = join(cwd, 'tests/acceptance/invariants.json')
+  await recordCheckedClaims(build, capture, options)
+  assert.equal(readLaneResults({ cwd, runId: RUN_ID }).has('check-transcripts'), false)
+  await writeFile(catalog, JSON.stringify({ invariants: [{ checks: [{ lane: 'transcript', state: 'passing' }] }] }))
+  await recordCheckedClaims(build, capture, { ...options, mode: 'pr' })
+  assert.equal(readLaneResults({ cwd, runId: RUN_ID }).has('check-transcripts'), false)
+  await recordCheckedClaims(build, capture, options)
+  const lane = readLaneResults({ cwd, runId: RUN_ID }).get('check-transcripts')
+  assert.equal(lane.identity.generation, build.record.generation)
+  assert.ok(lane.results.claims.length > 0)
+  assert.ok(lane.results.claims.every(claim => claim.passed === false))
+})
+
+test('derived unit evidence rejects a malformed, failed or build-bound source', async () => {
+  const cwd = await makeRun('invalid-unit')
+  const path = join(cwd, '.dsh-cowork/lanes', RUN_ID, 'test-unit.json')
+  const unit = JSON.parse(await readFile(path, 'utf8'))
+  for (const mutate of [
+    row => { row.runId = 'other' },
+    row => { row.command.exitCode = 1 },
+    row => { row.results = null },
+    row => { row.identity.generation = 'other' },
+    row => { row.identity.artifactMode = 'measurement' },
+    row => { row.identity.artifactFileCount = 1 },
+    row => { delete row.identity.artifactDigestVersion },
+  ]) {
+    const row = structuredClone(unit)
+    mutate(row)
+    await writeFile(path, JSON.stringify(row))
+    assert.throws(() => deriveRecordLanes({ cwd, runId: RUN_ID, commands: parseGateCommands(gateCommands()) }))
+  }
 })
 
 test('the budget lane needs the budget gate report', async () => {
@@ -475,7 +523,7 @@ test('every required lane keeps a writer in the record graph', () => {
   }
   const compose = GATES.find((gate) => gate.id === 'evidence-compose')
   assert.equal(compose.prepare, 'record-lanes', 'compose must prepare the derived lanes first')
-  assert.deepEqual(compose.needs, ['release-build'])
+  assert.deepEqual(compose.needs, ['build', 'test-unit', 'test-host-smoke', 'test-host-smoke-floor', 'test-e2e', 'test-e2e-floor', 'check-transcripts', 'test-browser', 'test-e2e-live', 'test-budget', 'test-negative-controls', 'test-reproductions', 'coverage-layered', 'release-build'])
   assert.ok(recordGates.has('release-build'), 'release-build must still run before compose')
 })
 

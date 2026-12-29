@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { consumerBuild } from '../../../scripts/build/build-artifact.mjs'
 /**
  * The visual harness server (test-only).
  *
@@ -39,7 +40,8 @@ import {
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../../..')
-const CLIENT_BUNDLE = join(ROOT, 'lib', 'client.js')
+const measurement = await consumerBuild(ROOT)
+const CLIENT_BUNDLE = join(measurement.packageRoot, 'lib', 'client.js')
 const HARNESS_BUNDLE = join(ROOT, '.dsh-cowork', 'visual', 'harness.js')
 const PORT = Number(process.env.VISUAL_HARNESS_PORT ?? 4174)
 const HOST = '127.0.0.1'
@@ -593,7 +595,7 @@ async function handleRead(request, response, url) {
   if (CLIENT_CHUNK_PATTERN.test(url.pathname)) {
     await sendFile(response, {
       kind: 'file',
-      path: join(ROOT, 'lib', url.pathname.slice(1)),
+      path: join(measurement.packageRoot, 'lib', url.pathname.slice(1)),
       type: 'text/javascript; charset=utf-8',
     })
     return

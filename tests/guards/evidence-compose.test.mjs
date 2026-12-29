@@ -1,3 +1,5 @@
+import { HOST_CHECK_NAMES } from '../../scripts/lib/build-record.mjs'
+import { fixtureInputs, fixtureRecord } from './build-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -98,15 +100,16 @@ function commandLine(command) {
  * `results.commands`; the runner-written lanes carry their single command at the
  * lane top level, exactly as the real runners write them.
  *
+ * @param {string} runId Release build run.
  * @returns {Record<string, {top: object, results: object}>} Lane payloads.
  */
-function lanePayloads() {
-  const unitCommand = commandLine('node --test --test-reporter=tap tests/a.test.mjs')
+function lanePayloads(runId) {
+  const unitCommand = commandLine('node --test tests/a.test.mjs')
   const budgetCommand = commandLine('node scripts/lanes/budget.mjs --json <tmp>/budget.json')
   return {
     build: {
-      top: commandLine('npm run build'),
-      results: { commands: [commandLine('npm run build'), commandLine('npm run build')] },
+      top: commandLine(`npm run release:build -- --run ${runId}`),
+      results: { commands: [commandLine('npm run build'), commandLine(`npm run release:build -- --run ${runId}`)] },
     },
     unit: {
       top: unitCommand,
@@ -153,21 +156,23 @@ function git(dir, args) {
 }
 
 /** A committed fixture repository with one synthetic catalog and lane result set. */
-function fixtureRepo({ runId = 'run-fixture' } = {}) {
+async function fixtureRepo({ runId = 'run-fixture', withLiveHost = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'cowork-compose-'))
   git(dir, ['init', '-q', '-b', 'main'])
   git(dir, ['config', 'user.email', 'compose@example.invalid'])
   git(dir, ['config', 'user.name', 'compose'])
-  writeFileSync(join(dir, '.gitignore'), '.dsh-cowork/\ncoverage/\n')
+  writeFileSync(join(dir, '.gitignore'), '.dsh-cowork/\ncoverage/\nlib/\nnode_modules/\n')
   writeFileSync(join(dir, 'package.json'), '{"name":"compose-fixture","version":"1.0.0"}\n')
   mkdirSync(join(dir, 'tests/acceptance'), { recursive: true })
   writeFileSync(join(dir, 'tests/acceptance/invariants.json'), `${JSON.stringify(CATALOG, null, 2)}\n`)
   mkdirSync(join(dir, 'lib'), { recursive: true })
   writeFileSync(join(dir, 'lib/index.js'), 'export const built = 1\n')
+  fixtureInputs(dir)
   git(dir, ['add', '-A'])
   git(dir, ['commit', '-qm', 'fixture'])
-  const identity = laneIdentity(dir)
-  for (const [gateId, payload] of Object.entries(lanePayloads())) {
+  const { measurement, release } = await fixtureRecord(dir, runId)
+  const identity = laneIdentity(dir, measurement.record)
+  for (const [gateId, payload] of Object.entries(lanePayloads(runId))) {
     writeLaneResult({
       cwd: dir,
       gateId,
@@ -175,37 +180,45 @@ function fixtureRepo({ runId = 'run-fixture' } = {}) {
       identity,
       command: payload.top,
       results: payload.results,
+      ...(withLiveHost && gateId === 'test-e2e-live' ? { host: { role: 'latest', version: '1.0.0', binarySha256: 'b'.repeat(64) } } : {}),
       inputsSha256: {},
     })
   }
-  return { dir, runId, identity, cleanup: () => rmSync(dir, { recursive: true, force: true }) }
+  return { dir, runId, identity, release, cleanup: () => rmSync(dir, { recursive: true, force: true }) }
 }
 
-test('compose rebuilds the legacy release.json shape from lane results', async () => {
-  const fixture = fixtureRepo()
+test('compose binds both builds and the installed host package to release.json', async () => {
+  const fixture = await fixtureRepo({ withLiveHost: true })
   try {
+    writeHostLanes(fixture, 'a'.repeat(64), 'b'.repeat(64))
     const report = await composeReleaseEvidence({
       cwd: fixture.dir,
       runId: fixture.runId,
       outPath: 'tests/acceptance/evidence/release.json',
-      pack: () => ({ artifactSha256: 'c'.repeat(64) }),
+      pack: () => ({ artifactSha256: fixture.release.record.tarballSha256 }),
       hostVersion: () => 'dsh-fixture',
       catalogDigest: async () => 'd'.repeat(64),
       log: () => {},
     })
     assert.deepEqual(releaseEvidenceProblems({ report, catalog: CATALOG, packageVersion: '1.0.0' }), [])
     assert.deepEqual(Object.keys(report).sort(), [
-      'artifactSha256', 'baseSha', 'budgets', 'catalogSha256', 'checks', 'command', 'commands',
+      'measurementArtifact', 'buildArtifact', 'buildChecks', 'runId', 'artifactSha256', 'baseSha', 'budgets', 'catalogSha256', 'checks', 'command', 'commands',
       'diffSha256', 'dshVersion', 'formatVersion', 'generatedAt', 'headSha', 'hosts', 'live',
       'nodeVersion', 'notRun', 'pluginVersion', 'porcelain', 'reproductions', 'summary',
     ].sort())
-    assert.deepEqual(report.hosts, [], 'a run without host lanes writes no host rows')
+    assert.equal(report.hosts.length, 2)
+    assert.equal(report.measurementArtifact.sha256, fixture.identity.artifactSha256)
+    assert.equal(report.buildArtifact.sha256, fixture.release.record.artifactSha256)
     assert.deepEqual(Object.keys(report.checks[0]).sort(), ['env', 'evidence', 'id', 'invariant', 'lane', 'negativeControl', 'status'])
     assert.equal(report.command, 'npm run evidence:record')
     assert.deepEqual(report.checks.map((check) => check.id), ['unit-check', 'e2e-check', 'browser-check', 'live-check'])
     assert.equal(report.commands.length, 9, 'build(2) + unit + five runner lanes + budget(1) + release build')
     assert.equal(report.commands[0].command, 'npm run build')
-    assert.equal(report.commands.at(-1).command, 'npm run build')
+    assert.equal(report.commands.at(-1).command, `npm run release:build -- --run ${fixture.runId}`)
+    assert.deepEqual(report.commands.map(row => row.gateId), [
+      'build', 'test-unit', 'test-e2e', 'test-browser', 'test-e2e-live', 'test-budget',
+      'test-negative-controls', 'test-reproductions', 'release-build',
+    ])
     assert.deepEqual(laneCoverage(report.commands).problems, [], 'every blocking lane has a recorded command')
     for (const marker of ['scripts/lanes/e2e.mjs', 'scripts/lanes/browser-panel.mjs', 'scripts/lanes/e2e.mjs --mode live', 'scripts/lanes/negative-controls.mjs', 'tests/acceptance/reproductions/index.mjs']) {
       assert.ok(report.commands.some((row) => row.command.includes(marker)), `missing runner command: ${marker}`)
@@ -223,7 +236,7 @@ test('compose rebuilds the legacy release.json shape from lane results', async (
 })
 
 test('a live trace JSON beside a lane result never replaces the lane', async () => {
-  const fixture = fixtureRepo()
+  const fixture = await fixtureRepo()
   try {
     const laneDir = join(fixture.dir, '.dsh-cowork', 'lanes', fixture.runId)
     writeFileSync(join(laneDir, 'test-e2e-live.trace.json'), `${JSON.stringify({
@@ -235,11 +248,12 @@ test('a live trace JSON beside a lane result never replaces the lane', async () 
     const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
     assert.equal(lanes.get('test-e2e-live').identity.headSha, fixture.identity.headSha)
     assert.deepEqual(laneRunProblems({ lanes, runId: fixture.runId, required: REQUIRED_LANES, cwd: fixture.dir }), [])
+    writeHostLanes(fixture, 'a'.repeat(64), 'b'.repeat(64))
     const report = await composeReleaseEvidence({
       cwd: fixture.dir,
       runId: fixture.runId,
       outPath: 'tests/acceptance/evidence/release.json',
-      pack: () => ({ artifactSha256: 'c'.repeat(64) }),
+      pack: () => ({ artifactSha256: fixture.release.record.tarballSha256 }),
       hostVersion: () => 'dsh-fixture',
       catalogDigest: async () => 'd'.repeat(64),
       log: () => {},
@@ -250,8 +264,8 @@ test('a live trace JSON beside a lane result never replaces the lane', async () 
   }
 })
 
-test('a failed or mismatched lane is refused before composition', () => {
-  const fixture = fixtureRepo()
+test('a failed or mismatched lane is refused before composition', async () => {
+  const fixture = await fixtureRepo()
   try {
     const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
     assert.deepEqual(laneRunProblems({ lanes, runId: fixture.runId, required: REQUIRED_LANES, cwd: fixture.dir }), [])
@@ -272,8 +286,8 @@ test('a failed or mismatched lane is refused before composition', () => {
   }
 })
 
-test('host lanes compose one row per role and refuse a missing or disagreeing host', () => {
-  const fixture = fixtureRepo()
+test('host lanes compose one row per role and refuse a missing or disagreeing host', async () => {
+  const fixture = await fixtureRepo()
   try {
     const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
     const HOST = (role, binary) => ({ role, version: '0.2.1-rc.2', binarySha256: binary })
@@ -301,8 +315,8 @@ test('host lanes compose one row per role and refuse a missing or disagreeing ho
   }
 })
 
-test('a floor host row reused from the latest lanes carries its provenance annotation', () => {
-  const fixture = fixtureRepo()
+test('a floor host row reused from the latest lanes carries its provenance annotation', async () => {
+  const fixture = await fixtureRepo()
   try {
     const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
     const HOST = (role, binary) => ({ role, version: '0.2.1-rc.2', binarySha256: binary })
@@ -353,9 +367,9 @@ function writeHostLanes(fixture, floorBinary, latestBinary) {
     cwd: fixture.dir,
     gateId,
     runId: fixture.runId,
-    identity: fixture.identity,
+    identity: gateId.startsWith('test-host-smoke') ? laneIdentity(fixture.dir, fixture.release.record) : fixture.identity,
     command: commandLine(`node scripts/lanes/${HOST_SCRIPTS[gateId]}.mjs`),
-    results: existing.get(gateId)?.results ?? { checks: [] },
+    results: existing.get(gateId)?.results ?? { checks: HOST_CHECK_NAMES.map(name => ({ name, passed: true })), installed: true, tarballSha256: fixture.release.record.tarballSha256 },
     host: { role, version: '0.2.1-rc.2', binarySha256: binary },
   })
   lane('test-e2e', 'latest', latestBinary)
@@ -371,7 +385,7 @@ async function composeLogs(fixture) {
     cwd: fixture.dir,
     runId: fixture.runId,
     outPath: 'tests/acceptance/evidence/release.json',
-    pack: () => ({ artifactSha256: 'c'.repeat(64) }),
+    pack: () => ({ artifactSha256: fixture.release.record.tarballSha256 }),
     hostVersion: () => 'dsh-fixture',
     catalogDigest: async () => 'd'.repeat(64),
     log: (message) => logs.push(message),
@@ -380,7 +394,7 @@ async function composeLogs(fixture) {
 }
 
 test('compose warns when both roles recorded the same binary', async () => {
-  const fixture = fixtureRepo()
+  const fixture = await fixtureRepo()
   try {
     writeHostLanes(fixture, 'a'.repeat(64), 'a'.repeat(64))
     const logs = await composeLogs(fixture)
@@ -395,7 +409,7 @@ test('compose warns when both roles recorded the same binary', async () => {
 })
 
 test('compose stays quiet when the roles recorded different binaries', async () => {
-  const fixture = fixtureRepo()
+  const fixture = await fixtureRepo()
   try {
     writeHostLanes(fixture, 'a'.repeat(64), 'b'.repeat(64))
     const logs = await composeLogs(fixture)
@@ -428,8 +442,8 @@ const REUSED = Object.freeze({
   gateId: 'test-e2e',
 })
 
-test('compose writes reusedFrom on every command row of a reused lane', () => {
-  const fixture = fixtureRepo()
+test('compose writes reusedFrom on every command row of a reused lane', async () => {
+  const fixture = await fixtureRepo()
   try {
     const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
     lanes.set('test-e2e', { ...lanes.get('test-e2e'), reusedFrom: REUSED })
@@ -446,8 +460,8 @@ test('compose writes reusedFrom on every command row of a reused lane', () => {
   }
 })
 
-test('a lane-level reuse record reaches the derived unit rows through their own record', () => {
-  const fixture = fixtureRepo()
+test('a lane-level reuse record reaches the derived unit rows through their own record', async () => {
+  const fixture = await fixtureRepo()
   try {
     const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
     const reused = { runId: 'run-2026-12-03-origin', headSha: 'e'.repeat(40), gateId: 'test-unit' }
@@ -469,7 +483,7 @@ test('a lane-level reuse record reaches the derived unit rows through their own 
 })
 
 test('an incomplete reuse record is refused before composing', async () => {
-  const fixture = fixtureRepo()
+  const fixture = await fixtureRepo()
   try {
     const lanePath = join(fixture.dir, '.dsh-cowork', 'lanes', fixture.runId, 'test-e2e.json')
     const lane = JSON.parse(readFileSync(lanePath, 'utf8'))
@@ -480,7 +494,7 @@ test('an incomplete reuse record is refused before composing', async () => {
         cwd: fixture.dir,
         runId: fixture.runId,
         outPath: 'tests/acceptance/evidence/release.json',
-        pack: () => ({ artifactSha256: 'c'.repeat(64) }),
+        pack: () => ({ artifactSha256: fixture.release.record.tarballSha256 }),
         hostVersion: () => 'dsh-fixture',
         catalogDigest: async () => 'd'.repeat(64),
         log: () => {},
@@ -496,8 +510,8 @@ test('an incomplete reuse record is refused before composing', async () => {
   }
 })
 
-test('an invalid nested command reuse record is refused', () => {
-  const fixture = fixtureRepo()
+test('an invalid nested command reuse record is refused', async () => {
+  const fixture = await fixtureRepo()
   try {
     const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
     const unit = lanes.get('unit')
@@ -553,8 +567,8 @@ function transcriptsLane(fixture) {
   }
 }
 
-test('an incidental transcripts lane adds no command when the catalog does not require it', () => {
-  const fixture = fixtureRepo()
+test('an incidental transcripts lane adds no command when the catalog does not require it', async () => {
+  const fixture = await fixtureRepo()
   try {
     const lanes = readLaneResults({ cwd: fixture.dir, runId: fixture.runId })
     lanes.set('check-transcripts', transcriptsLane(fixture))
@@ -566,8 +580,8 @@ test('an incidental transcripts lane adds no command when the catalog does not r
   }
 })
 
-test('a required transcripts lane contributes exactly one command in order', () => {
-  const fixture = fixtureRepo()
+test('a required transcripts lane contributes exactly one command in order', async () => {
+  const fixture = await fixtureRepo()
   try {
     const catalog = structuredClone(CATALOG)
     catalog.invariants[0].checks.push({
@@ -587,7 +601,7 @@ test('a required transcripts lane contributes exactly one command in order', () 
     assert.equal(transcriptCommands.length, 1)
     assert.deepEqual(report.commands.map((row) => row.command), [
       'npm run build',
-      'node --test --test-reporter=tap tests/a.test.mjs',
+      'node --test tests/a.test.mjs',
       'node scripts/lanes/e2e.mjs --out <tmp>/e2e.json',
       'node scripts/lanes/transcripts.mjs --json <tmp>/transcripts.json',
       'DSH_BROWSER_STRICT=1 node scripts/lanes/browser-panel.mjs --json <tmp>/browser.json',
@@ -595,7 +609,7 @@ test('a required transcripts lane contributes exactly one command in order', () 
       'node scripts/lanes/budget.mjs --json <tmp>/budget.json',
       'node scripts/lanes/negative-controls.mjs --json <tmp>/negative.json',
       'node tests/acceptance/reproductions/index.mjs --json <tmp>/reproduce.json',
-      'npm run build',
+      `npm run release:build -- --run ${fixture.runId}`,
     ])
     assert.ok(report.checks.some((row) => row.id === 'transcript-check' && row.status === 'passing'))
     assert.deepEqual(laneCoverage(report.commands).problems, [])
@@ -605,8 +619,9 @@ test('a required transcripts lane contributes exactly one command in order', () 
 })
 
 test('compose refuses commands that do not cover every blocking lane and writes no report', async () => {
-  const fixture = fixtureRepo()
+  const fixture = await fixtureRepo()
   try {
+    writeHostLanes(fixture, 'a'.repeat(64), 'b'.repeat(64))
     const lanePath = join(fixture.dir, '.dsh-cowork', 'lanes', fixture.runId, 'test-e2e.json')
     const lane = JSON.parse(readFileSync(lanePath, 'utf8'))
     lane.command = commandLine('node scripts/lanes/transcripts.mjs --json <tmp>/wrong.json')
@@ -616,7 +631,7 @@ test('compose refuses commands that do not cover every blocking lane and writes 
         cwd: fixture.dir,
         runId: fixture.runId,
         outPath: 'tests/acceptance/evidence/release.json',
-        pack: () => ({ artifactSha256: 'c'.repeat(64) }),
+        pack: () => ({ artifactSha256: fixture.release.record.tarballSha256 }),
         hostVersion: () => 'dsh-fixture',
         catalogDigest: async () => 'd'.repeat(64),
         log: () => {},
@@ -624,6 +639,25 @@ test('compose refuses commands that do not cover every blocking lane and writes 
       /do not cover every blocking lane[\s\S]*keyless-e2e has no recorded command/,
     )
     assert.equal(existsSync(join(fixture.dir, 'tests/acceptance/evidence/release.json')), false, 'the refusal writes no report')
+  } finally {
+    fixture.cleanup()
+  }
+})
+
+test('direct composition rejects an incomplete record run even with completed lanes', async () => {
+  const fixture = await fixtureRepo()
+  try {
+    writeHostLanes(fixture, 'a'.repeat(64), 'b'.repeat(64))
+    const ledgerDir = join(fixture.dir, '.dsh-cowork/gates')
+    mkdirSync(ledgerDir, { recursive: true })
+    writeFileSync(join(ledgerDir, fixture.runId + '.json'), JSON.stringify({
+      mode: 'record', runId: fixture.runId, identity: fixture.identity,
+      summary: { verdict: 'passed' }, gates: [],
+    }))
+    await assert.rejects(composeReleaseEvidence({
+      cwd: fixture.dir, runId: fixture.runId, checkRun: true,
+    }), /needs a completed record run/)
+    assert.equal(existsSync(join(fixture.dir, 'tests/acceptance/evidence/release.json')), false)
   } finally {
     fixture.cleanup()
   }

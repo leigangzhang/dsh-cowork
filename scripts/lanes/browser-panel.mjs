@@ -56,14 +56,15 @@ import {
   scenarioCheckLedger,
 } from '../../tests/browser/support/checks.mjs'
 import { sanitizeEvidenceText } from '../lib/evidence-sanitize.mjs'
-import { commandRecord, hashInputs, writeLaneResult } from '../lib/lane-result.mjs'
+import { artifactIdentity } from '../lib/build-record.mjs'
+import { consumerBuild } from '../build/build-artifact.mjs'
+import { commandRecord, hashInputs, publishLaneResult } from '../lib/lane-result.mjs'
 import { startScriptedModel, text } from '../lib/scripted-model.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
 const MANIFEST_PATH = resolve(root, 'tests/browser/manifest.json')
-const CLIENT_BUNDLE_PATH = resolve(root, 'lib/client.js')
-const CLIENT_MAP_PATH = resolve(root, 'lib/client.js.map')
+let measurementBuild
 const COVERAGE_OPTIONS = Object.freeze({ resetOnNavigation: false, reportAnonymousScripts: false })
 const STRICT = process.env.DSH_BROWSER_STRICT === '1'
 const KEEP = process.env.DSH_BROWSER_KEEP === '1'
@@ -301,7 +302,7 @@ function mappedCoverageReport({ entries, sectionIndex, sourceMapPayload, sourceM
     sourceMapPayload,
     sourceMaps,
     repoRoot: root,
-    mapDirectory: dirname(CLIENT_MAP_PATH),
+    mapDirectory: resolve(measurementBuild.packageRoot, 'lib'),
     sectionIndex,
   })
   const completeness = coverageCompletenessFailures(report)
@@ -329,9 +330,10 @@ function coverageArtifact({ host, probe, servedMapUrl }) {
     pluginVersion: host.packageJson.version,
     playwrightVersion: host.packageJson.devDependencies?.playwright ?? 'unknown',
     dshVersion: probe.stdout.trim(),
-    clientSha256: sha256(CLIENT_BUNDLE_PATH),
-    mapSha256: sha256(CLIENT_MAP_PATH),
+    clientSha256: sha256(resolve(measurementBuild.packageRoot, 'lib/client.js')),
+    mapSha256: sha256(resolve(measurementBuild.packageRoot, 'lib/client.js.map')),
     servedMapUrl,
+    build: { ...artifactIdentity(measurementBuild.record), generation: measurementBuild.record.generation },
   }
 }
 
@@ -756,6 +758,7 @@ async function startLane({ chromium, primaryRepo, secondaryRepo, emptyRepo, plan
   model.setHandler(({ prompt }) => text(`收到：${prompt}`))
   resources.model = model
   const host = await startHost({
+    build: measurementBuild,
     patchRepoPath: primaryRepo,
     cwd: primaryRepo,
     profileName: 'cowork-browser',
@@ -770,6 +773,7 @@ async function startLane({ chromium, primaryRepo, secondaryRepo, emptyRepo, plan
   let planFixtures
   if (withPlan) {
     planHost = await startHost({
+      build: measurementBuild,
       patchRepoPath: planRepo,
       cwd: planRepo,
       profileName: 'cowork-browser-plan',
@@ -924,13 +928,13 @@ function emptyState() {
  * @returns {void}
  */
 function writeFullLaneResult(summary) {
-  writeLaneResult({
+  return publishLaneResult({
     cwd: root,
     gateId: 'test-browser',
     command: commandRecord({ cwd: root, envPrefix: STRICT ? ['DSH_BROWSER_STRICT=1'] : [] }),
     results: summary,
     inputsSha256: hashInputs(root, ['package.json', 'tests/browser/manifest.json']),
-  })
+  }, measurementBuild)
 }
 
 /** The compact scenario/check counts one full or targeted run reports. */
@@ -963,7 +967,7 @@ async function reportFullOutcome({ started, probe, options, outcome, state }) {
     await reportLaneFailure({ page: started.page, error: outcome.failure, ...state, coverage: [], host: started.host, planHost: started.planHost })
     return
   }
-  writeFullLaneResult(summary)
+  await writeFullLaneResult(summary)
   printSummaryPath(options.detail, summaryPath)
 }
 
@@ -1175,31 +1179,10 @@ async function laneTools() {
 }
 
 /** Validate the manifest, then run the full or targeted lane. */
-/**
- * Build the client measurement bundle for the coverage lane.
- *
- * The lane maps the served bundle through `lib/client.js.map`, and V8 line
- * ranges need an unminified main bundle to map back to every source line;
- * chunks stay minified and are excluded from the map. Rebuilding here keeps a
- * standalone `test:browser` from measuring a release build's missing or
- * minified client.
- */
-function ensureClientMeasurementMap() {
-  const result = spawnSync(process.execPath, [resolve(root, 'scripts', 'build', 'build-client.mjs')], {
-    cwd: root,
-    env: { ...process.env, DSH_COWORK_SOURCEMAP: '1', DSH_COWORK_COVERAGE: '1' },
-    encoding: 'utf8',
-  })
-  if (result.error !== undefined) throw result.error
-  if (result.status !== 0) {
-    throw new Error(`the client measurement bundle failed:\n${result.stdout}\n${result.stderr}`)
-  }
-}
-
 async function runLane(manifest, options) {
   const contract = laneContract(manifest)
   if (!contractAccepted(contract)) return
-  ensureClientMeasurementMap()
+  measurementBuild = await consumerBuild(root)
   const tools = await laneTools()
   if (tools === null) return
   await runBrowserLane({ ...tools, manifest, ledger: contract.ledger, options })

@@ -45,7 +45,8 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { runScript } from '../cli-entry.mjs'
-import { installSignalCleanup, startDshHost } from '../lib/dsh-host-session.mjs'
+import { consumerBuild } from '../build/build-artifact.mjs'
+import { hostIdentityFor, installSignalCleanup, startDshHost } from '../lib/dsh-host-session.mjs'
 import { createScenarioContext } from '../lib/context.mjs'
 import { createDefaultFixture } from '../lib/fixture.mjs'
 import { instructionJson, startScriptedModel, text, tool } from '../lib/scripted-model.mjs'
@@ -340,6 +341,7 @@ async function panelApiLatencyMetric({ samples, warmup, fault }) {
       return text('Done.')
     })
     host = await startDshHost({
+      build: await consumerBuild(root),
       patchRepoPath: fixture.path,
       profileName: 'cowork-budget-latency',
       prefix: 'cowork-budget-latency-',
@@ -478,6 +480,7 @@ async function progressRowsMetric(fault = null) {
     const fixture = await createDefaultFixture(runRoot)
     model.setHandler(progressHandler)
     host = await startDshHost({
+      build: await consumerBuild(root),
       patchRepoPath: fixture.path,
       profileName: 'cowork-budget-progress',
       prefix: 'cowork-budget-progress-',
@@ -788,6 +791,10 @@ async function dispatchBudget(values) {
     printBlockedEnvironment(load.status)
     process.exitCode = BLOCKED_ENV_EXIT_CODE
     return
+  }
+  // Resolve a missing host before starting a standalone build or metric resources.
+  if (!process.env.DSH_GATE_MODE && !process.env.DSH_BUILD_GENERATION) {
+    hostIdentityFor({ role: 'latest', packageJson: JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) })
   }
   return recordBudget(values)
 }

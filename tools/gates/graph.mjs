@@ -237,11 +237,16 @@ const EVIDENCE_LIBRARY = Object.freeze([
   'scripts/lib/file-walk.mjs',
   'scripts/lib/identity.mjs',
   'scripts/lib/lane-result.mjs',
+  'scripts/lib/build-record.mjs',
+  'scripts/build/build-artifact.mjs',
+  'scripts/build/build-client.mjs',
+  'scripts/dev/heavy-lock.mjs',
 ])
 
 /** The host-session, version-parser, and machine-lock helpers host lanes import. */
 const HOST_LIBRARY = Object.freeze([
-  'scripts/dev/heavy-lock.mjs',
+  'scripts/lib/pack-artifact.mjs',
+  'scripts/build/checkout-paths.mjs',
   'scripts/lib/dsh-host-session.mjs',
   'scripts/lib/versions.mjs',
 ])
@@ -384,7 +389,7 @@ const GATE_DECLARATIONS = [
     args: ['run', 'build'],
     base: 'none',
     timeoutMs: 60_000,
-    inputs: ['src/**', 'scripts/build/**', 'tsconfig.json', 'tsconfig.client.json', 'cordis.patch.yml', 'package.json', 'package-lock.json'],
+    inputs: ['src/**', 'scripts/build/**', 'scripts/lib/build-record.mjs', 'scripts/lib/pack-artifact.mjs', 'README.md', 'LICENSE', 'tsconfig.json', 'tsconfig.client.json', 'cordis.patch.yml', 'package.json', 'package-lock.json'],
     reuse: 'inputs',
     releaseLane: 'build',
   }),
@@ -393,12 +398,12 @@ const GATE_DECLARATIONS = [
     base: 'none',
     timeoutMs: 120_000,
     env: { DSH_HOST_SMOKE_STRICT: '1' },
-    needs: ['build'],
+    needs: ['build', 'release-build'],
     resource: 'host',
     reach: ['cross-process'],
     roles: ['latest', 'floor'],
     inputs: ['scripts/lanes/host-smoke.mjs', 'scripts/cli-entry.mjs', ...EVIDENCE_LIBRARY, ...HOST_LIBRARY, 'cordis.patch.yml', 'src/**', 'package.json'],
-    reuse: 'inputs',
+    reuse: 'never',
     requiresBuild: true,
     testGate: true,
   }),
@@ -415,7 +420,7 @@ const GATE_DECLARATIONS = [
       ...EVIDENCE_LIBRARY, ...HOST_LIBRARY, ...SUPPORT_LIBRARY, ...E2E_SUPPORT_LIBRARY,
       'tests/acceptance/invariants.json', 'tests/acceptance/journeys.json', 'cordis.patch.yml', 'package.json',
     ],
-    reuse: 'inputs',
+    reuse: 'never',
     requiresBuild: true,
     testGate: true,
     releaseLane: 'keyless-e2e',
@@ -532,7 +537,7 @@ const GATE_DECLARATIONS = [
   gate('test-negative-controls', '变异负向控制', {
     args: ['run', 'test:negative-controls'],
     base: 'none',
-    after: ['build'],
+    needs: ['build'],
     resource: 'host',
     shards: 2,
     // The runner refuses to reuse this lane after any `tests/**` change, not
@@ -555,7 +560,7 @@ const GATE_DECLARATIONS = [
   gate('test-reproductions', '缺陷复现运行器', {
     args: ['run', 'test:reproductions'],
     base: 'none',
-    after: ['build'],
+    needs: ['build'],
     resource: 'host',
     inputs: [
       'tests/acceptance/reproductions/**', 'tests/acceptance/dispositions.json', 'tests/browser/**',
@@ -567,14 +572,11 @@ const GATE_DECLARATIONS = [
     testGate: true,
     releaseLane: 'reproduction',
   }),
-  // `release-build` rebuilds `lib/` in release mode, so it always runs; the
-  // measurement build it reuses is keyed by the artifact it measured.
   gate('release-build', '发布构建（去 sourcemap）', {
-    args: ['run', 'release:build'],
+    args: ['run', 'release:build', '--', '--run', '{runId}'],
     base: 'none',
-    env: { DSH_COWORK_SOURCEMAP: '0' },
-    needs: ['build', 'test-host-smoke', 'test-e2e', 'check-transcripts', 'test-browser', 'test-e2e-live', 'test-budget', 'test-negative-controls', 'test-reproductions'],
-    exclusive: true,
+    timeoutMs: 60_000,
+    needs: ['build'],
     reuse: 'never',
   }),
   // `coverage-layered` merges the coverage sidecars of the `test-unit` and `test-browser`
@@ -598,7 +600,11 @@ const GATE_DECLARATIONS = [
   gate('evidence-compose', '证据组装', {
     args: ['run', 'evidence:compose', '--', '--run', '{runId}'],
     base: 'identity-only',
-    needs: ['release-build'],
+    needs: [
+      'build', 'test-unit', 'test-host-smoke', 'test-host-smoke-floor', 'test-e2e', 'test-e2e-floor',
+      'check-transcripts', 'test-browser', 'test-e2e-live', 'test-budget', 'test-negative-controls',
+      'test-reproductions', 'coverage-layered', 'release-build',
+    ],
     prepare: 'record-lanes',
     requiresBuild: true,
   }),
@@ -643,7 +649,7 @@ const GATE_DECLARATIONS = [
     base: 'none',
     timeoutMs: 90_000,
     // The scenario boots the built host and fails without `lib/` from `build`.
-    after: ['build'],
+    needs: ['build'],
     allowFailure: true,
     resource: 'host',
     inputs: ['tests/e2e/**'],
@@ -704,6 +710,14 @@ export const HOST_MATRIX_GATES = Object.freeze({
  * version in the current run.
  */
 export const HOST_FLOOR_COVERING_GATE = EXPANDED_HOST_GATES.covering
+
+/** A single gate prepares only the artifact it consumes. */
+export function singleGateIds(gate) {
+  if (gate.id === 'evidence-compose') throw new Error('evidence-compose needs a record run')
+  if (gate.needs.includes('release-build')) return ['release-build', gate.id]
+  if (gate.requiresBuild && gate.testGate && gate.needs.includes('build')) return ['build', gate.id]
+  return [gate.id]
+}
 
 /**
  * Gates that no aggregate schedules because their step runs outside a gate run.

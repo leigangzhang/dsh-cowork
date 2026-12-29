@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -86,8 +86,16 @@ test('npm pack ships only the runtime files, never sources, tests, docs or artif
   // repository's packaging result.
   const cache = mkdtempSync(join(tmpdir(), 'cowork-npm-cache-'))
   try {
+    const fixture = join(cache, 'package')
+    mkdirSync(join(fixture, 'lib'), { recursive: true })
+    for (const name of ['package.json', 'cordis.patch.yml', 'README.md', 'LICENSE']) {
+      copyFileSync(join(root, name), join(fixture, name))
+    }
+    for (const name of ['lib/index.js', 'lib/client.js', 'lib/client.js.map', 'fixture.tsbuildinfo']) {
+      writeFileSync(join(fixture, name), 'fixture')
+    }
     const raw = execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
-      cwd: root,
+      cwd: fixture,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 60_000,

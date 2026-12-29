@@ -22,10 +22,12 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { packArtifact } from './pack-artifact.mjs'
+import { HOST_CHECK_NAMES, recheckBuild } from './build-record.mjs'
 import { parseHostVersion } from './versions.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -289,38 +291,15 @@ export function profilePatch(repoPath, options = {}) {
 
 /** Pure facts checked after the host answers; tests pin the failure shape. */
 export function hostChecks({ healthStatus, health, unauthApiStatus, unauthPlanApiStatus, expectedPlugin, expectedVersion, expectedRepoPath }) {
-  return [
-    {
-      name: 'health returns 200',
-      passed: healthStatus === 200,
-      detail: String(healthStatus),
-    },
-    {
-      name: 'health reports the installed plugin',
-      passed: health?.plugin === expectedPlugin,
-      detail: String(health?.plugin),
-    },
-    {
-      name: 'health reports the package version',
-      passed: health?.version === expectedVersion,
-      detail: String(health?.version),
-    },
-    {
-      name: 'health reports the canonical repoPath',
-      passed: health?.repoPath === expectedRepoPath,
-      detail: String(health?.repoPath),
-    },
-    {
-      name: 'unauthenticated panel API is refused',
-      passed: unauthApiStatus === 401 || unauthApiStatus === 403,
-      detail: String(unauthApiStatus),
-    },
-    {
-      name: 'unauthenticated plan API is refused',
-      passed: unauthPlanApiStatus === 401 || unauthPlanApiStatus === 403,
-      detail: String(unauthPlanApiStatus),
-    },
+  const passed = [
+    healthStatus === 200,
+    health?.plugin === expectedPlugin,
+    health?.version === expectedVersion,
+    health?.repoPath === expectedRepoPath,
+    unauthApiStatus === 401 || unauthApiStatus === 403,
+    unauthPlanApiStatus === 401 || unauthPlanApiStatus === 403,
   ]
+  return HOST_CHECK_NAMES.map((name, index) => ({ name, passed: passed[index] }))
 }
 
 function runCommand(command, args, options) {
@@ -639,9 +618,60 @@ window.__ModuleLoader__.load({
 }
 
 /** Install the current package artifact into the temporary profile. */
-function installHostPackage({ layout, hostEnv, dsh, fixturePackageRoot }) {
+function installedFiles(root) {
+  const files = []
+  function visit(path) {
+    const target = join(root, path)
+    const stat = lstatSync(target)
+    if (stat.isDirectory()) {
+      for (const name of readdirSync(target)) visit(path ? join(path, name) : name)
+    } else if (stat.isFile() && stat.nlink === 1) files.push(path)
+    else throw new Error('unsupported installed package entry')
+  }
+  visit('')
+  return files.sort()
+}
+
+function packageManifest(tarball) {
+  const { stdout, status } = spawnSync('tar', ['-tzf', tarball], {
+    encoding: 'utf8', timeout: COMMAND_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024,
+  })
+  if (status !== 0) throw new Error('cannot read package manifest')
+  return stdout.trim().split('\n').map(entry => {
+    if (!entry.startsWith('package/') || entry.split('/').some(part => !part || part === '.' || part === '..')) {
+      throw new Error('invalid package manifest entry')
+    }
+    return entry.slice('package/'.length)
+  })
+}
+
+function assertInstalledFile(root, installed, path) {
+  const source = join(root, path)
+  const target = join(installed, path)
+  const sourceMode = lstatSync(source).mode & 0o111
+  const targetMode = lstatSync(target).mode & 0o111
+  if (sourceMode !== targetMode || !readFileSync(source).equals(readFileSync(target))) {
+    throw new Error('installed package mismatch')
+  }
+}
+
+export function verifyInstalledPackage(root, installed, manifest) {
+  if (JSON.stringify(installedFiles(installed)) !== JSON.stringify([...manifest].sort())) {
+    throw new Error('installed package file set mismatch')
+  }
+  for (const path of manifest) assertInstalledFile(root, installed, path)
+}
+
+function installHostPackage({ layout, hostEnv, dsh, fixturePackageRoot, build }) {
   const manifest = JSON.parse(readFileSync(resolve(layout.root, 'package.json'), 'utf8'))
-  const tarball = packHostPackage(layout, hostEnv, layout.root)
+  const tarball = build ? join(layout.tempRoot, 'package.tgz') : packHostPackage(layout, hostEnv, layout.root)
+  let tarballSha256 = null
+  if (build) {
+    if (build.record.mode === 'release') copyFileSync(build.tarball, tarball)
+    else packArtifact(build.cwd, { packageRoot: layout.root, destination: tarball })
+    tarballSha256 = createHash('sha256').update(readFileSync(tarball)).digest('hex')
+    if (build.record.tarballSha256 !== null && tarballSha256 !== build.record.tarballSha256) throw new Error('host tarball mismatch')
+  }
   runCommand(dsh, ['--profile', layout.profileName, '--from-default-profile', 'web', '--dump-config'], {
     cwd: layout.cwd,
     env: hostEnv,
@@ -667,8 +697,15 @@ function installHostPackage({ layout, hostEnv, dsh, fixturePackageRoot }) {
     'lib',
     'client.js.map',
   )
-  if (existsSync(localMap)) copyFileSync(localMap, installedMap)
-  return { manifest, tarball }
+  if (build) {
+    verifyInstalledPackage(layout.root, dirname(dirname(installedMap)), packageManifest(tarball))
+    recheckBuild(build.cwd, build)
+  }
+  if (existsSync(localMap)) {
+    copyFileSync(localMap, installedMap)
+    if (build) assertInstalledFile(layout.root, dirname(dirname(installedMap)), 'lib/client.js.map')
+  }
+  return { manifest, tarball, tarballSha256 }
 }
 
 /** Spawn the host process and attach its bounded output. */
@@ -724,7 +761,8 @@ async function authenticateHost({ output }) {
  * @returns {Promise<{packageJson: object, host: {role: string, version: string, binarySha256: string}, tarball: string, tempRoot: string, dshHome: string, npmCache: string, origin: string, authenticatedUrl: string, cookie: string, child: import('node:child_process').ChildProcess|null, logTail: () => string, restart: () => Promise<object>, stop: () => Promise<void>}>}
  */
 export async function startDshHost(options = {}) {
-  const root = options.packageRoot ?? packageRoot
+  const root = options.build?.packageRoot ?? options.packageRoot ?? packageRoot
+  if (options.build) recheckBuild(options.build.cwd, options.build)
   const role = options.role ?? 'latest'
   assertArtifact(root)
   const layout = hostLayout(options, root)
@@ -803,10 +841,12 @@ export async function startDshHost(options = {}) {
     stop,
   }
   try {
-    const installed = installHostPackage({ layout, hostEnv, dsh, fixturePackageRoot: options.fixturePackageRoot })
+    const installed = installHostPackage({ layout, hostEnv, dsh, fixturePackageRoot: options.fixturePackageRoot, build: options.build })
     writeFileSync(layout.patchPath, profilePatch(layout.patchRepoPath, options.patchOptions), 'utf8')
     host.packageJson = installed.manifest
     host.tarball = installed.tarball
+    host.tarballSha256 = installed.tarballSha256
+    host.build = options.build
     await startHost()
     return host
   } catch (error) {

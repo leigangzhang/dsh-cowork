@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { runCoverageCheck } from './coverage-check.mjs'
 import { runScript } from './cli-support.mjs'
+import { assertBrowserBuild, verifyBuildRecord } from './build-record.mjs'
 import { gitState } from './identity.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -35,7 +36,7 @@ export const REPO_ROOT = resolve(here, '../..')
 export const LAYERED_REPORT = 'coverage/layered.json'
 
 /** The build step the layered runner owns; recorded in the report for context. */
-export const BUILD = Object.freeze({ command: 'bash scripts/build/build.sh' })
+export const BUILD = Object.freeze({ command: 'npm run build' })
 
 /** The four report files the merge reads. */
 export const COVERAGE_INPUTS = Object.freeze({
@@ -304,6 +305,11 @@ export function mergeCoverage({ cwd = REPO_ROOT, expectedArtifact = null, curren
   const browserClient = readSidecar(cwd, COVERAGE_INPUTS.browserClient, failures)
   if (failures.length > 0) return { ok: false, failures, check: null, report: null }
   failures.push(...laneIdentityProblems({ unitMeta, browserClient, expectedArtifact }))
+  try {
+    assertBrowserBuild(browserClient.artifact, verifyBuildRecord(cwd, 'measurement'))
+  } catch (error) {
+    failures.push(`coverage/client.json: ${error.message}`)
+  }
   const current = currentWorktree ?? gitState(cwd)
   failures.push(...browserFreshnessProblems(browserClient, current))
   if (failures.length > 0) return { ok: false, failures, check: null, report: null }

@@ -7,6 +7,8 @@ Guards reject invalid fixtures and accept the live tree. List each once. `index-
 | [architecture.test.mjs](architecture.test.mjs) | Relative imports resolve and respect layers. |
 | [base-recheck.test.mjs](base-recheck.test.mjs) | Main advances refresh recheck on open non-draft PRs. |
 | [budget-lane.test.mjs](budget-lane.test.mjs) | Budget percentiles and failure summaries. |
+| [build-lock-concurrency.test.mjs](build-lock-concurrency.test.mjs) | Concurrent builds, cancellation, failed publication and generation changes. |
+| [build-record.test.mjs](build-record.test.mjs) | Build records reject tampered outputs, links and invalid receipts. |
 | [browser-cleanup.test.mjs](browser-cleanup.test.mjs) | Browser-panel failures and signals close browser and host groups. |
 | [change-scope.test.mjs](change-scope.test.mjs) | Scope separates path states and rejects unknown bases. |
 | [checks-rules.test.mjs](checks-rules.test.mjs) | Check-system rules and pending-violation ratchets. |

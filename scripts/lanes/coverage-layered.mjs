@@ -29,6 +29,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
+import { consumerBuild } from '../build/build-artifact.mjs'
 import { collectGateArtifact } from '../review/gate-artifact.mjs'
 import { runScript, failureTail } from '../lib/cli-support.mjs'
 import { buildLayeredReport, mergeCoverage, printLayeredSummary, writeLayeredReport } from '../lib/coverage-merge.mjs'
@@ -114,23 +115,6 @@ function requireBase(values) {
     throw new Error('missing required --base <verified-base>')
   }
   return values.base
-}
-
-/** Rebuild `lib/` so the browser lane measures the current source, not a stale artifact. */
-function runBuild() {
-  const result = spawnSync('bash', ['scripts/build/build.sh'], {
-    cwd: REPO_ROOT,
-    encoding: 'utf8',
-    timeout: BUILD_TIMEOUT_MS,
-    maxBuffer: MAX_BUFFER,
-    // The browser lane maps its coverage through lib/client.js.map; the default
-    // build omits source maps unless this measurement build asks for them.
-    env: { ...process.env, DSH_COWORK_SOURCEMAP: '1', DSH_COWORK_COVERAGE: '1' },
-  })
-  if (result.error !== undefined) throw result.error
-  if (result.status !== 0) {
-    throw new Error(`build failed (exit ${String(result.status)})\n${failureTail(result, 30)}`)
-  }
 }
 
 function runBrowserLane(artifact) {
@@ -228,7 +212,8 @@ function mergeOnlyLanes(base) {
 async function runLanes(base) {
   const artifact = collectGateArtifact(['--base', base], REPO_ROOT)
   process.env.COVERAGE_GATE_ARTIFACT = JSON.stringify(artifact)
-  runBuild()
+  const build = await consumerBuild(REPO_ROOT)
+  process.env.DSH_BUILD_GENERATION = build.record.generation
   const unitGate = await runUnitGate(artifact)
   runBrowserGate(artifact, unitGate.unit, unitGate.check)
   mergeLayered(artifact)
