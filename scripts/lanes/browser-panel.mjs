@@ -261,7 +261,7 @@ async function preparePlanFixtures(host, planRepo, planEmptyRepo) {
   }
 }
 
-async function openBrowserPage(chromium, host, state) {
+async function openBrowserPage(chromium, host, state, panelTestId) {
   const context = await chromium.newContext({
     locale: 'zh-CN',
     viewport: { width: 1440, height: 1000 },
@@ -285,7 +285,7 @@ async function openBrowserPage(chromium, host, state) {
     if (row.status >= 400) pushBounded(state.networkErrors, row, MAX_NETWORK_ROWS)
   })
   await page.coverage.startJSCoverage(COVERAGE_OPTIONS)
-  return openHostPage(page, host, 15_000)
+  return openHostPage(page, host, 15_000, panelTestId)
 }
 
 /** The plugin's bundle entries, section index, and served map URL. */
@@ -783,7 +783,7 @@ async function startLane({ chromium, primaryRepo, secondaryRepo, emptyRepo, plan
   await engageSession(page, '浏览器 lane 开始会话')
   let planPage
   if (withPlan) {
-    planPage = await openBrowserPage(browser, planHost, state)
+    planPage = await openBrowserPage(browser, planHost, state, 'plan-panel')
     await engageSession(planPage, '计划浏览器 lane 开始会话')
   }
   return { model, host, planHost, browser, page, planPage, fixtures, planFixtures }
