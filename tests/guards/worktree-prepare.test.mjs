@@ -11,10 +11,12 @@ import {
   readdirSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
+  writeSync,
 } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -82,7 +84,7 @@ function fixture(t, { mainName = 'main', worktreeName = 'wt', prepare = true } =
   const main = join(root, mainName)
   const worktree = join(root, worktreeName)
   cpSync(templateMain(), main, { recursive: true })
-  git(['worktree', 'add', '--quiet', '-b', 'task-fixture', worktree], main)
+  git(['worktree', 'add', '--quiet', '--detach', worktree], main)
   if (prepare) {
     mkdirSync(join(main, 'node_modules'), { recursive: true })
     const baselines = join(main, 'tests', 'visual', '__screenshots__')
@@ -152,22 +154,25 @@ async function freeDualStackPort() {
   throw new Error('could not allocate one free dual-stack loopback port')
 }
 
-function syntheticProcessRunner(rows, overrides = {}) {
-  const table = rows.map((row) => `${row.pid} ${row.ppid} ${row.comm}`).join('\n')
-  const argumentsText = rows.map((row) => `${row.pid} ${row.args ?? ''}`).join('\n')
-  const cwds = rows.filter((row) => row.cwd !== undefined).map((row) => `p${row.pid}\nfcwd\nn${row.cwd}`).join('\n')
-  const response = (error, stdout) =>
-    error === undefined
-      ? { status: 0, stdout: `${stdout}\n`, stderr: '' }
-      : { status: null, stdout: '', stderr: '', error }
-  return (command, args) => {
-    if (command === 'ps' && args.includes('pid=,ppid=,comm=')) return response(overrides.psTableError, table)
-    if (command === 'ps' && args.includes('pid=,args=')) return response(overrides.psArgsError, argumentsText)
-    if (command === 'lsof') {
-      if (overrides.lsofError !== undefined) return response(overrides.lsofError, '')
-      return overrides.lsofEmpty ? { status: 0, stdout: '', stderr: '' } : response(undefined, cwds)
-    }
-    throw new Error(`unexpected command: ${command}`)
+function processFixture(t) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'cowork-wt-process-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const worktree = join(root, '工作 tree')
+  mkdirSync(worktree)
+  return { worktree }
+}
+
+function syntheticProcesses(rows, overrides = {}) {
+  const rowFor = (pid) => rows.find((row) => row.pid === pid)
+  const snapshot = () => rows.map(({ pid, ppid, comm, start }) => ({ pid, ppid, comm, start: start ?? String(pid) }))
+  return {
+    snapshot: overrides.snapshot ?? snapshot,
+    cwd: overrides.cwd ?? ((pid) => rowFor(pid).cwd),
+    read: overrides.read ?? ((pid) => {
+      const args = rowFor(pid).args
+      if (args === undefined) return undefined
+      return Buffer.from((Array.isArray(args) ? args : [args]).join('\0') + '\0')
+    }),
   }
 }
 
@@ -204,6 +209,217 @@ describe('worktree-prepare', { concurrency: true }, () => {
       [0, 0, 1, 0],
     )
     assert.equal(lstatSync(linkPath).isSymbolicLink(), true)
+  })
+
+
+  test('retains an existing temporary file when exclusive creation fails', async (t) => {
+    const f = fixture(t)
+    const dir = join(f.worktree, 'tests', 'visual', '__screenshots__')
+    mkdirSync(dir, { recursive: true })
+    const name = `${process.pid}-0`
+    const occupied = join(dir, `.worktree-prepare-${name}.tmp`)
+    writeFileSync(occupied, 'keep')
+    const before = statSync(occupied)
+    const result = await prepareWorktree(optionsFor(f, { temporaryId: () => name }))
+    assertFailure(result, 'screenshots', 'screenshots-write-failed')
+    assert.equal(readFileSync(occupied, 'utf8'), 'keep')
+    assert.equal(statSync(occupied).ino, before.ino)
+    assert.equal(statSync(occupied).mode, before.mode)
+    assert.equal(pathExists(join(dir, 'shell.png')), false)
+  })
+
+  for (const parent of ['tests', 'tests/visual']) {
+    test(`rejects linked source parent ${parent} before copying`, async (t) => {
+      const f = fixture(t)
+      const source = join(f.main, parent)
+      const outside = join(f.root, 'outside')
+      renameSync(source, outside)
+      symlinkSync(outside, source, 'dir')
+      const result = await prepareWorktree(optionsFor(f))
+      assertFailure(result, 'screenshots', 'screenshots-source-symlink')
+      assert.equal(pathExists(join(f.worktree, 'tests')), false)
+      const original = join(f.main, 'tests', 'visual', '__screenshots__', 'shell.png')
+      assert.equal(readFileSync(original, 'utf8'), 'baseline-v1')
+    })
+  }
+
+  test('verifies independent dependencies without a main installation', async (t) => {
+    const f = fixture(t)
+    renameSync(join(f.main, 'node_modules'), join(f.worktree, 'node_modules'))
+    const options = optionsFor(f, { runNpmLs: undefined })
+    const installed = await prepareWorktree(options)
+    assert.equal(installed.ok, true)
+    assert.equal(installed.steps.dependencies.action, 'kept-directory')
+    assert.equal(installed.steps.dependencies.target, undefined)
+    writeFileSync(join(f.worktree, 'package.json'), JSON.stringify({ dependencies: { absent: '1.0.0' } }))
+    const missing = await prepareWorktree(options)
+    assertFailure(missing, 'dependencies', 'dependencies-problems')
+    assert.deepEqual(missing.steps.dependencies.missing, ['absent'])
+    assert.equal(missing.steps.screenshots, undefined)
+  })
+
+  test('rejects an independent npm error even with extra packages', () => {
+    const extra = { dependencies: { extra: { extraneous: true } } }
+    const error = { code: 'EIO', summary: 'diagnostic-sentinel' }
+    const result = parseNpmLsOutput({ status: 1, stdout: JSON.stringify({ ...extra, error }) })
+    assert.equal(result.ok, false)
+    assert.doesNotMatch(JSON.stringify(result), /diagnostic-sentinel/)
+    for (const raw of [
+      { status: 1, stdout: JSON.stringify({ ...extra, error: { code: 'ELSPROBLEMS', summary: 'diagnostic-sentinel' } }) },
+      { status: 0, signal: 'SIGTERM', stdout: JSON.stringify(extra) },
+      { status: 2, stdout: JSON.stringify(extra) },
+      { status: 0, stdout: JSON.stringify({ problems: ['diagnostic-sentinel'] }) },
+      { status: 0, stdout: JSON.stringify({ dependencies: [] }) },
+      { status: 1, stdout: 'invalid', stderr: 'diagnostic-sentinel' },
+    ]) {
+      const failure = parseNpmLsOutput(raw)
+      assert.equal(failure.ok, false)
+      assert.doesNotMatch(JSON.stringify(failure), /diagnostic-sentinel/)
+    }
+  })
+
+  test('rejects incomplete inspection results', async (t) => {
+    const f = fixture(t)
+    const row = { pid: 2, name: 'node' }
+    const bad = { ok: false, checked: true, error: { code: 'residual-process' }, stray: [row, row] }
+    for (const result of [{}, { ok: true }, { ok: true, checked: true }, { ok: true, checked: true, stray: [row] }, bad]) {
+      const failure = await prepareWorktree(optionsFor(f, { inspectProcesses: () => result }))
+      assertFailure(failure, 'portsAndProcesses', 'process-check-unavailable')
+    }
+  })
+
+
+  test('stops after the first process table failure', (t) => {
+    const f = processFixture(t)
+    const calls = []
+    const fail = () => {
+      calls.push('table')
+      throw new Error('diagnostic-sentinel')
+    }
+    const result = findResidualProcesses({
+      worktree: f.worktree, currentPid: 1,
+      source: { snapshot: fail, cwd: fail, match: fail },
+    })
+    assert.equal(result.checked, false)
+    assert.equal(calls.length, 1)
+    assert.doesNotMatch(JSON.stringify(result), /diagnostic-sentinel/)
+  })
+
+  test('requires complete evidence for every active candidate', (t) => {
+    const f = processFixture(t)
+    const rows = [
+      { pid: 1, ppid: 0, comm: 'init', cwd: '/', args: 'init' },
+      { pid: 2, ppid: 1, comm: 'node', cwd: '/', args: 'node' },
+      { pid: 3, ppid: 1, comm: 'worker' },
+    ]
+    const result = findResidualProcesses({
+      worktree: f.worktree, currentPid: 2,
+      source: syntheticProcesses(rows),
+    })
+    assert.equal(result.checked, false)
+    assert.equal(result.error.code, 'process-check-unavailable')
+  })
+
+  test('distinguishes sibling paths with spaces and Chinese suffixes', (t) => {
+    const f = processFixture(t)
+    const rows = [
+      { pid: 1, ppid: 0, comm: 'init', cwd: '/', args: 'init' },
+      { pid: 2, ppid: 1, comm: 'node', cwd: '/', args: 'node' },
+      { pid: 3, ppid: 1, comm: 'node', cwd: '/', args: ['node', `${f.worktree}中文`] },
+      { pid: 4, ppid: 1, comm: 'node', cwd: '/', args: ['node', `${f.worktree} other`] },
+      { pid: 5, ppid: 1, comm: 'node', cwd: '/', args: ['node', `${f.worktree}/file`] },
+    ]
+    const result = findResidualProcesses({ worktree: f.worktree, currentPid: 2, source: syntheticProcesses(rows) })
+    assert.deepEqual(result.stray, [{ pid: 5, name: 'node' }])
+  })
+
+  test('cleans only a temporary file owned by the interrupted write', async (t) => {
+    const f = fixture(t)
+    const dir = join(f.worktree, 'tests', 'visual', '__screenshots__')
+    mkdirSync(dir, { recursive: true })
+    const target = join(dir, 'shell.png')
+    const temp = join(dir, '.worktree-prepare-interrupted.tmp')
+    writeFileSync(target, 'old')
+    const old = statSync(target)
+    for (const replace of [false, true]) {
+      const result = await prepareWorktree(optionsFor(f, {
+        temporaryId: () => 'interrupted',
+        writeBaseline(fd) {
+          writeSync(fd, 'partial')
+          if (replace) {
+            renameSync(temp, join(dir, 'displaced'))
+            writeFileSync(temp, 'unrelated')
+          }
+          throw new Error('interrupted write')
+        },
+      }))
+      assertFailure(result, 'screenshots', 'screenshots-write-failed')
+      assert.equal(statSync(target).ino, old.ino)
+      assert.equal(readFileSync(target, 'utf8'), 'old')
+      assert.equal(pathExists(temp), replace)
+      if (replace) {
+        assert.equal(readFileSync(temp, 'utf8'), 'unrelated')
+        assert.match(result.failure.message, /cleanup failed/)
+      }
+    }
+  })
+
+  test('limits matching to the candidates and returns only the matched program', (t) => {
+    const f = processFixture(t)
+    const rows = [
+      { pid: 1, ppid: 0, comm: 'init', cwd: f.worktree },
+      { pid: 2, ppid: 1, comm: 'node', cwd: f.worktree },
+      { pid: 3, ppid: 1, comm: 'worker', cwd: '/' },
+    ]
+    const candidates = []
+    const source = syntheticProcesses(rows, {
+      read(pid) {
+        candidates.push(pid)
+        return Buffer.from('worker\0--root=' + f.worktree + '/child\0diagnostic-sentinel\0')
+      },
+    })
+    const result = findResidualProcesses({ worktree: f.worktree, currentPid: 2, source })
+    assert.deepEqual(candidates, [3])
+    assert.deepEqual(result.stray, [{ pid: 3, name: 'worker' }])
+    assert.doesNotMatch(JSON.stringify(result), /diagnostic-sentinel/)
+  })
+
+  test('matches exact paths and rejects ambiguous flattened text', (t) => {
+    const f = processFixture(t)
+    const scan = (value) => findResidualProcesses({
+      worktree: f.worktree, currentPid: 1,
+      source: syntheticProcesses([
+        { pid: 1, ppid: 0, comm: 'init' },
+        { pid: 2, ppid: 1, comm: 'node', cwd: '/', args: ['node', value] },
+      ]),
+    })
+    for (const value of [f.worktree, f.worktree + '/file', '--root=' + f.worktree]) {
+      assert.equal(scan(value).error.code, 'residual-process')
+    }
+    for (const value of [f.worktree + '中文', f.worktree + ' other', f.worktree + '/../other']) {
+      assert.equal(scan(value).ok, true)
+    }
+    assert.equal(scan('node ' + f.worktree + ' other').error.code, 'process-check-unavailable')
+  })
+
+  test('rechecks unknown candidates and rejects changing identities', (t) => {
+    const f = processFixture(t)
+    const self = { pid: 1, ppid: 0, comm: 'init', start: '1' }
+    const worker = { pid: 2, ppid: 1, comm: 'worker', start: '2', cwd: '/' }
+    const observe = (...snapshots) => {
+      const source = syntheticProcesses([self, worker], { snapshot: () => snapshots.shift() })
+      const result = findResidualProcesses({ worktree: f.worktree, currentPid: 1, source })
+      assert.equal(snapshots.length, 0)
+      return result
+    }
+    const rows = [self, worker]
+    assert.equal(observe(rows, [self]).ok, true)
+    assert.equal(observe(rows, rows).checked, false)
+    const reused = [self, { ...worker, start: '3' }]
+    assert.equal(observe(rows, reused, reused, rows).checked, false)
+    assert.equal(observe([self], rows, rows, rows).checked, false)
+    const changed = [self, { ...worker, ppid: 0 }]
+    assert.equal(observe(rows, changed, changed, rows).checked, false)
   })
 
   test('synchronizes baselines atomically and keeps extras', async (t) => {
@@ -320,8 +536,8 @@ describe('worktree-prepare', { concurrency: true }, () => {
       }), 'dependencies-problems', /missing \(1\): alpha.*invalid \(1\): gamma/],
       [raw({ problems: ['extraneous: extra@1.0.0 /tmp/extra'], dependencies: { extra: { extraneous: true } } }), null, /^$/],
       [capped, 'dependencies-problems', /\(\+10 more\)/],
-      [{ status: null, stdout: '', stderr: '', error: { message: 'spawn npm ENOENT' } }, 'dependencies-unverified', /spawn npm ENOENT/],
-      [{ status: 1, stdout: 'not json', stderr: 'npm failed' }, 'dependencies-unverified', /npm failed/],
+      [{ status: null, stdout: '', stderr: '', error: { message: 'spawn npm ENOENT' } }, 'dependencies-unverified', /could not run/],
+      [{ status: 1, stdout: 'not json', stderr: 'npm failed' }, 'dependencies-unverified', /did not return JSON/],
       [{ status: 0, stdout: '{"name":"x"}', stderr: '' }, null, /^$/],
       [{ status: 0, stdout: 'not json', stderr: '' }, 'dependencies-unverified', /did not return JSON/],
     ]
@@ -345,7 +561,7 @@ describe('worktree-prepare', { concurrency: true }, () => {
     const crashed = await prepareWorktree(optionsFor(f, { runNpmLs: () => { throw new Error('spawn npm ENOENT') } }))
     assertFailure(crashed, 'dependencies', 'dependencies-unverified')
     assert.match(crashed.failure.message, /无法检查/)
-    assert.match(crashed.failure.message, /spawn npm ENOENT/)
+    assert.doesNotMatch(crashed.failure.message, /spawn npm ENOENT/)
     const pkg = join(f.worktree, 'package.json')
     writeFileSync(pkg, `${JSON.stringify({ name: 'fixture', private: true, dependencies: { 'missing-dep': '^1.0.0' } })}\n`)
     const realMissing = await prepareWorktree(optionsFor(f, { runNpmLs: undefined }))
@@ -472,11 +688,9 @@ describe('worktree-prepare', { concurrency: true }, () => {
   })
 
   test('detects stray processes and reports inspection failures', async (t) => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'cowork-wt-process-')))
-    t.after(() => rmSync(root, { recursive: true, force: true }))
-    const worktree = join(root, 'wt')
+    const { worktree } = processFixture(t)
+    const root = dirname(worktree)
     const sibling = join(root, 'wt-other')
-    mkdirSync(worktree)
     mkdirSync(sibling)
     const rows = [
       { pid: 1, ppid: 0, comm: '/sbin/init', args: '/sbin/init', cwd: '/' },
@@ -489,7 +703,7 @@ describe('worktree-prepare', { concurrency: true }, () => {
       { pid: 400, ppid: 1, comm: '/usr/bin/node', args: 'node server', cwd: sibling },
       { pid: 500, ppid: 1, comm: '/usr/bin/ps', args: 'ps -axo pid=,ppid=,comm=', cwd: '/' },
     ]
-    const detected = findResidualProcesses({ worktree, currentPid: 200, runCommand: syntheticProcessRunner(rows) })
+    const detected = findResidualProcesses({ worktree, currentPid: 200, source: syntheticProcesses(rows) })
     assert.equal(detected.ok, false)
     assert.equal(detected.error.code, 'residual-process')
     assert.deepEqual(detected.stray, [{ pid: 300, name: 'node' }, { pid: 301, name: 'sh' }])
@@ -497,24 +711,29 @@ describe('worktree-prepare', { concurrency: true }, () => {
     assert.equal(`${detected.error.message} ${detected.error.hint}`.includes('secret-token'), false)
     assert.equal(detected.checked, true)
     const ignoredRows = rows.map((row) => ({ ...row, cwd: row.cwd === worktree || row.cwd === join(worktree, 'sub') ? sibling : row.cwd }))
-    const ignored = findResidualProcesses({ worktree, currentPid: 999999, runCommand: syntheticProcessRunner(ignoredRows) })
+    const ignored = findResidualProcesses({ worktree, currentPid: 200, source: syntheticProcesses(ignoredRows) })
     assert.equal(ignored.ok, true)
     assert.deepEqual(ignored.stray, [])
-    const baseRows = [{ pid: 1, ppid: 0, comm: '/sbin/init', args: '/sbin/init', cwd: '/' }]
-    const processFailures = [
-      [{ psTableError: new Error('spawnSync ps EPERM') }, /ps/],
-      [{ psArgsError: new Error('spawnSync ps EPERM') }, /ps/],
-      [{ lsofError: new Error('spawnSync lsof EPERM') }, /lsof/],
-      [{ lsofEmpty: true }, /无法检查/],
-    ]
-    for (const [overrides, pattern] of processFailures) {
-      const result = findResidualProcesses({ worktree: root, currentPid: 999999, runCommand: syntheticProcessRunner(baseRows, overrides) })
+    const baseRows = rows.slice(0, 4).map((row) => ({ ...row, cwd: '/' }))
+    const unavailable = (source) => {
+      const result = findResidualProcesses({ worktree, currentPid: 200, source })
       assert.equal(result.ok, false)
       assert.equal(result.checked, false)
       assert.equal(result.error.code, 'process-check-unavailable')
       assert.match(result.error.message, /无法检查/)
-      assert.match(result.error.message, pattern)
+      assert.doesNotMatch(JSON.stringify(result), /diagnostic-sentinel/)
     }
+    const denied = () => { throw new Error('diagnostic-sentinel') }
+    for (const overrides of [
+      { snapshot: denied }, { cwd: denied }, { read: denied }, { cwd: () => undefined },
+      { read: () => Buffer.from('truncated') }, { read: () => Buffer.alloc(0) },
+      { read: () => Buffer.from([255, 0]) }, { read: () => Buffer.from('ok\0'), cwd: () => undefined },
+    ]) unavailable(syntheticProcesses(baseRows, overrides))
+    unavailable(syntheticProcesses(baseRows.filter((row) => row.pid !== 200)))
+    unavailable(syntheticProcesses(baseRows, { snapshot: () => [{ pid: 1 }] }))
+    unavailable(syntheticProcesses(baseRows.filter((row) => row.pid !== 100)))
+    unavailable(syntheticProcesses([...baseRows, baseRows[0]]))
+    unavailable(syntheticProcesses(baseRows.map((row) => row.pid === 100 ? { ...row, ppid: 200 } : row)))
     const f = fixture(t)
     const failed = await prepareWorktree(optionsFor(f, {
       inspectProcesses: async () => ({
@@ -530,24 +749,26 @@ describe('worktree-prepare', { concurrency: true }, () => {
     const thrown = await prepareWorktree(optionsFor(f, { inspectProcesses: async () => { throw new Error('process table unavailable') } }))
     assertFailure(thrown, 'portsAndProcesses', 'process-check-unavailable')
     assert.equal(thrown.failure.component, 'processes')
-    assert.match(thrown.failure.message, /process table unavailable/)
-    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cwd: f.worktree, stdio: 'ignore' })
+    assert.doesNotMatch(thrown.failure.message, /process table unavailable/)
+    const child = spawn(process.execPath, ['-e', 'process.stdin.resume()'], { cwd: f.worktree, stdio: ['pipe', 'ignore', 'ignore'] })
     try {
       await once(child, 'spawn')
       const pid = child.pid
       assert.equal(typeof pid, 'number')
       const liveRows = [
         { pid: 1, ppid: 0, comm: '/sbin/init', args: '/sbin/init', cwd: '/' },
+        { pid: 999999, ppid: 1, comm: 'tester', cwd: '/' },
         { pid, ppid: 1, comm: process.execPath, args: `${process.execPath} -e setInterval`, cwd: f.worktree },
       ]
-      const live = findResidualProcesses({ worktree: f.worktree, currentPid: 999999, runCommand: syntheticProcessRunner(liveRows) })
+      const live = findResidualProcesses({ worktree: f.worktree, currentPid: 999999, source: syntheticProcesses(liveRows) })
       assert.equal(live.ok, false)
       assert.deepEqual(live.stray, [{ pid, name: basename(process.execPath) }])
       assert.doesNotThrow(() => process.kill(pid, 0))
     } finally {
       if (child.exitCode === null && child.signalCode === null) {
-        child.kill('SIGKILL')
-        await once(child, 'exit')
+        const exited = once(child, 'exit')
+        child.stdin.end()
+        await exited
       }
     }
   })
