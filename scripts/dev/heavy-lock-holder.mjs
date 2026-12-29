@@ -62,11 +62,17 @@ function writeStderrLine(line) {
 
 function ignoreStreamError() {}
 
+/** Only IPC test children report state. A lost observer never closes the lock input. */
+function report(event) {
+  if (!process.connected || !process.send) return
+  process.send({ ...event, pid: process.pid }, ignoreStreamError)
+}
+
 function announceLocked(closeInput) {
   try {
     process.stdout.write('LOCKED\n')
   } catch {
-    closeInput()
+    closeInput('stdout')
   }
 }
 
@@ -84,6 +90,7 @@ async function main() {
   let timer = null
   let buffer = ''
   let finishing = false
+  let waitingReported = false
 
   const clearTimer = () => {
     if (timer !== null) {
@@ -126,16 +133,20 @@ async function main() {
     timer = setInterval(prune, LOCK_POLL_MS)
   }
   const cancelBeforeAcquire = (code) => {
-    if (cancelCode === null) cancelCode = code
+    if (cancelCode !== null) return
+    cancelCode = code
     controller.abort()
+    report({ type: 'cancelled', code })
   }
-  const closeInput = () => {
+  const closeInput = (reason) => {
     stdinClosed = true
     if (!acquired) {
       cancelBeforeAcquire(0)
       return
     }
     prune()
+    if (targets.size > 0) report({ type: 'retained', reason })
+    if (reason === 'stdout') report({ type: 'stdout-error' })
   }
   const onSignal = (signal) => {
     if (finishing) return
@@ -144,7 +155,7 @@ async function main() {
       cancelBeforeAcquire(code)
       return
     }
-    closeInput()
+    closeInput(signal)
   }
   for (const signal of Object.keys(SIGNAL_EXIT_CODES)) {
     const handler = () => onSignal(signal)
@@ -163,16 +174,22 @@ async function main() {
       if (target === null) continue
       targets.set(`${target.kind}:${String(target.id)}`, target)
       ensureTimer()
+      report({ type: 'registered', target })
     }
   })
-  process.stdin.on('end', closeInput)
-  process.stdin.on('error', closeInput)
-  process.stdout.on('error', closeInput)
+  process.stdin.on('end', () => closeInput('eof'))
+  process.stdin.on('error', () => closeInput('stdin'))
+  process.stdout.on('error', () => closeInput('stdout'))
   process.stdin.resume()
 
   let held
   try {
-    held = await acquireLock(lockPath, ['heavy-lock-holder'], { waitSeconds, signal: controller.signal })
+    const checkpoint = process.connected ? (name, { holderPid }) => {
+      if (name !== 'busy' || waitingReported || !Number.isSafeInteger(holderPid)) return
+      waitingReported = true
+      report({ type: 'waiting', holderPid })
+    } : undefined
+    held = await acquireLock(lockPath, ['heavy-lock-holder'], { waitSeconds, signal: controller.signal, checkpoint })
   } catch (error) {
     clearTimer()
     cleanupSignals()

@@ -142,11 +142,60 @@ export function readPidFile(path) {
   return assertSafePid(Number(readFileSync(path, 'utf8').trim()), 'fixture PID')
 }
 
+/** Cache events so a fast child can finish before the parent awaits its result. */
+export function observeChild(child) {
+  const events = []
+  const wake = new Set()
+  let failure
+  let exited
+  let closed
+  const notify = () => {
+    for (const check of wake) check()
+  }
+  child.on('message', (event) => {
+    events.push(event)
+    notify()
+  })
+  child.on('error', (error) => {
+    failure = error
+    notify()
+  })
+  child.once('exit', (code, signal) => {
+    exited = { code, signal }
+    notify()
+  })
+  child.once('close', (code, signal) => {
+    closed = { code, signal }
+    notify()
+  })
+  const wait = (predicate, label, timeoutMs = 5_000) => new Promise((resolveWait, rejectWait) => {
+    const finish = (callback, value) => {
+      clearTimeout(timer)
+      wake.delete(check)
+      callback(value)
+    }
+    const check = () => {
+      const value = predicate()
+      if (value !== undefined) finish(resolveWait, value)
+      else if (failure || closed) finish(rejectWait, failure ?? new Error(`child closed before ${label}`))
+    }
+    const timer = setTimeout(() => finish(rejectWait, new Error(`timed out waiting for ${label}`)), timeoutMs)
+    wake.add(check)
+    check()
+  })
+  return {
+    child, events,
+    event: (type) => wait(() => events.find((event) => event?.type === type), type),
+    exit: (timeoutMs) => wait(() => exited, 'child exit', timeoutMs),
+    close: (timeoutMs) => wait(() => closed, 'child close', timeoutMs),
+  }
+}
+
 export function killSpawned(child) {
   if (child === undefined || child.pid === undefined) return
-  const pid = assertSafePid(child.pid, 'spawned child PID')
-  if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-  try { process.kill(pid, 'SIGKILL') } catch { /* process already exited */ }
+  if (child.exitCode !== null || child.signalCode !== null) return
+  assertSafePid(child.pid, 'spawned child PID')
+  child.kill('SIGKILL')
 }
 
 export async function killFixture(pid) {
@@ -203,6 +252,7 @@ const waitForFile = (file) => new Promise((resolve) => {
   }, 10)
 })
 const checkpoint = async (name, detail) => {
+  if (name === 'busy' && marker !== '') writeFileSync(marker + '.busy', String(process.pid))
   if (!pauseAt.includes(name) || (detail?.depth ?? 0) !== pauseDepth) return
   writeFileSync(marker + '.' + name, String(process.pid))
   await waitForFile(resumeFile + '.' + name)
@@ -220,24 +270,29 @@ process.exit(0)
 
 export function contenderSource() {
   return `
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, existsSync, writeFileSync } from 'node:fs'
 import { acquireLock } from ${JSON.stringify(lockUrl)}
 const lockPath = process.env.LOCK_PATH
 const out = process.env.OUT
 const rounds = Number(process.env.ROUNDS)
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const resume = process.env.RESUME
+async function pause(event) {
+  const barrier = resume + '.' + event
+  if (existsSync(barrier)) return
+  writeFileSync(out + '.' + event, String(process.pid))
+  while (!existsSync(barrier)) await new Promise((resolve) => setTimeout(resolve, 10))
+}
 for (let round = 0; round < rounds; round += 1) {
   const lock = await acquireLock(lockPath, ['contender', String(process.pid)], {
     waitSeconds: 15,
     checkpoint: async (name) => {
-      if (name === 'claim-acquired') await delay(Number(process.env.CLAIM_HOLD_MS ?? '0'))
+      if (name === 'claim-acquired') await pause('claim')
     },
   })
   appendFileSync(out, 'ENTER ' + lock.token + ' ' + String(process.pid) + '\\n')
   let lost = false
-  const started = Date.now()
-  while (Date.now() - started < 30) {
-    await delay(5)
+  await pause('held')
+  for (let sample = 0; sample < 6; sample += 1) {
     let token = null
     try {
       token = JSON.parse(readFileSync(lockPath, 'utf8')).token
@@ -299,8 +354,11 @@ const timer = setInterval(() => {
 `
 }
 
-export function runnerSource() {
+export function runnerSource(observeLock = false) {
+  const ready = "() => process.send?.('ready')"
+  const observer = observeLock ? `withLockObserver(${ready}, (event) => process.send(event))` : ready
   return `
+import { withLockObserver } from ${JSON.stringify(new URL('../../tools/gates/lock.mjs', import.meta.url).href)}
 import { runGates } from ${JSON.stringify(schedulerUrl)}
 const gate = {
   id: 'g', label: 'g', command: process.execPath, args: [process.env.GATE_SCRIPT],
@@ -322,7 +380,7 @@ const result = await runGates({
   killProcess: noKill,
   processTreeOptions: { pollMs: 20, enumerate: async () => [], enumerateSync: () => [], killProcess: noKill },
   env, log: (line) => console.error(line), errorLog: (line) => console.error(line),
-  onReady: () => process.send?.('ready'),
+  onReady: ${observer},
 })
 process.exitCode = result.exitCode
 `
