@@ -15,6 +15,7 @@ const taskId = 'PT-4'
 const branch = 'task/PT-4-example'
 const planRef = 'refs/remotes/origin/plan/PT-example'
 const operationId = 'operation'
+const deletionId = 'delete-D'
 const repository = 'repo-1'
 const commonDir = main + '/.git'
 const session = 'original'
@@ -171,9 +172,11 @@ function removal(failed = false) {
       hiddenIndex: false, inProgress: false }, leases: [], assignments: [], intents: [], operations: [],
     merge: { head, commit, planKey, taskId, branch, creationId: record.creationId, onPlanHistory: true },
     initialization: { operationId, failed: true, ended: true } }
-  const approval = { ...record, id: 'approval', purpose: failed ? 'remove_failed_initialization' : 'remove_terminal',
+  const request = { repository, planKey, taskId, creationId: record.creationId, root: record.root, operationId: deletionId }
+  const approval = { ...record, ...request, creationOperationId: record.operationId,
+    id: 'approval', purpose: failed ? 'remove_failed_initialization' : 'remove_terminal',
     session, generation, head: observed.head, sequence: observed.sequence, inventoryDigest, expiresAt, consumed: false }
-  return { target, registration: record, observed, approval }
+  return { target, registration: record, observed, request, approval }
 }
 
 test('removal checks registration first and distinguishes terminal from failed initialization', () => {
@@ -187,6 +190,24 @@ test('removal checks registration first and distinguishes terminal from failed i
   const failed = removal(true)
   failed.observed.initialization.ended = false
   reject(checkRemoval, failed, 'stage')
+})
+
+test('removal keeps creation C and binds the new deletion D to its own approval', () => {
+  const facts = removal()
+  const { value } = evaluate(checkRemoval, facts)
+  assert.equal(value.operationId, deletionId)
+  assert.equal(value.creationOperationId, operationId)
+  assert.ok(facts.observed.inventory.items.every((entry) => entry.operation === operationId))
+  facts.request.operationId = 'delete-D2'
+  reject(checkRemoval, facts, 'approval')
+})
+
+test('a fresh request cannot reuse an older deletion authorization', () => {
+  const facts = removal()
+  facts.request.operationId = 'delete-D2'
+  reject(checkRemoval, facts, 'approval')
+  delete facts.request
+  reject(checkRemoval, facts, 'request')
 })
 
 test('removal refuses replacement, active operations, hidden state, unknown files and replay', () => {
@@ -220,20 +241,21 @@ function mergeIntent(key) {
 }
 
 function operationFixture(kind) {
-  if (kind === 'merge') return { original: mergeIntent(null) }
+  if (kind === 'merge') return { original: mergeIntent(null), operationId }
   const original = { kind, operationId, key: null, generation, session, planKey, taskId, branch, head, creationId: 'created' }
   if (kind === 'create') {
     Object.assign(original, { head: baseSha, reservationId: 'reserved' })
     const reservation = { id: original.reservationId, creationId: original.creationId, operationId, session,
       generation, taskId, root: target.root, baseSha, assignmentId: null, delivered: false, taskLease: null }
-    return { original, reservation }
+    return { original, reservation, operationId }
   }
   const prior = removal()
   const approval = { ...prior.approval, consumed: true }
-  Object.assign(original, { approvalId: approval.id, inventoryDigest: approval.inventoryDigest })
-  const receipt = { operationId, creationId: original.creationId, approvalId: approval.id, approvalDigest: digest(approval),
+  Object.assign(original, { operationId: deletionId, approvalId: approval.id, inventoryDigest: approval.inventoryDigest })
+  const receipt = { operationId: deletionId, creationId: original.creationId, creationOperationId: operationId,
+    approvalId: approval.id, approvalDigest: digest(approval),
     inventoryDigest: approval.inventoryDigest, head, consumedAt: prior.observed.now }
-  return { original, removal: { ...prior, approval, receipt } }
+  return { original, operationId: deletionId, removal: { ...prior, approval, receipt } }
 }
 
 function reviewEvidence(original) {
@@ -252,7 +274,8 @@ function recoverySource(mode, kind) {
     host: 'github.com', repoId: 11, repo: 'demo/example' }
   const source = { ...identity, ...evidence, identity, repositoryBinding, repository, commonDir, planKey, taskId,
     branch, root: target.root, head: git.head, creationId: identity?.creationId ?? null,
-    operationId, session, generation, intentDigest: digest(original), mode, origin: mode, frozen: true,
+    creationOperationId: identity?.operationId ?? null,
+    session, generation, intentDigest: digest(original), mode, origin: mode, frozen: true,
     stage: identity?.stage ?? 'merge_ready', assignmentId: kind === 'create' ? null : 'assignment',
     managedHistory: mode === 'managed', git, sequence: 5,
     previousDigest: digest('previous'), registrationDigest: digest('registration') }
@@ -275,7 +298,7 @@ function recovery(stage = 'pending', mode = 'ordinary', kind = 'merge') {
   const registered = ['registered', 'complete'].includes(stage)
   const { original, source } = recoverySource(mode, kind)
   const { repositoryBinding, identity, intentDigest, creationId } = source
-  const scope = { repository, commonDir, root: target.root, creationId, mode, operationId, session, generation,
+  const scope = { repository, commonDir, root: target.root, creationId, mode, operationId: source.operationId, session, generation,
     planKey, taskId, branch, head: source.head, purpose: 'recover_' + kind, recoveryId: 'recovery', successor: 'next',
     nextGeneration: generation + 1, intentDigest, previousSequence: 7, sequence: 8, approvalId: 'approval',
     repositoryDigest: digest(repositoryBinding), sourceDigest: digest(source) }
@@ -308,10 +331,11 @@ function recoveryRecords(scope, original, observed, stage, committed, confirmed,
 function recoveryObservation(scope, source, identity, latest, original, registered) {
   const inventory = original.kind === 'remove' ? source.removal.observed.inventory : preparation().inventory
   scope.inventoryDigest = digest(inventory.items)
-  const observed = { repository, commonDir, operationId, identity, registration: identity, unique: true,
+  const observed = { repository, commonDir, operationId: scope.operationId, identity, registration: identity, unique: true,
     repositoryBinding: { ...source.repositoryBinding }, head: source.head, branch, root: target.root,
     managedHistory: source.managedHistory,
-    current: { stage: source.stage, assignmentId: original.kind === 'merge' ? source.assignmentId : null, creationId: scope.creationId, operationId,
+    current: { stage: source.stage, assignmentId: original.kind === 'merge' ? source.assignmentId : null,
+      creationId: scope.creationId, operationId: scope.operationId,
       reservationId: original.reservationId, delivered: false, taskLease: null },
     frozen: true, sequence: latest.sequence, registrationDigest: latest.digest, now, window: { ...window },
     request: { recoveryId: scope.recoveryId, session: scope.successor, generation: scope.nextGeneration,
@@ -332,7 +356,7 @@ function addMergeEvidence(observed, original) {
 }
 
 function addResult(observed, record) {
-  const fields = { operationId, taskId, intentDigest: record.intentDigest, recoveryId: record.recoveryId }
+  const fields = { operationId: record.operationId, taskId, intentDigest: record.intentDigest, recoveryId: record.recoveryId }
   const kind = record.original.kind
   const stage = { merge: 'done', remove: 'removed', create: 'preparation_recorded' }[kind]
   const from = observed.current.stage
@@ -495,6 +519,16 @@ test('a registered operation cannot retain its pre-registration state', () => {
   reject(checkRecovery, stale, 'observed', 'recovery_mismatch')
 })
 
+test('registered and complete merges require an explicit null Task lease', () => {
+  for (const stage of ['registered', 'complete']) {
+    const facts = recovery(stage, 'managed', 'merge')
+    facts.observed.current.taskLease = { session: 'old', generation: 3 }
+    reject(checkRecovery, facts, 'observed', 'recovery_mismatch')
+    delete facts.observed.current.taskLease
+    reject(checkRecovery, facts, 'observed', 'recovery_mismatch')
+  }
+})
+
 test('submission, local verdict and remote marker carry independent evidence', () => {
   for (const change of [
     (f) => { f.observed.localReview.verdict = 'needs_revision' },
@@ -535,6 +569,10 @@ test('recovery refuses a wrong creation start, assigned reservation or substitut
     ['create', (f) => { f.ownership.source.reservation.assignmentId = 'assigned' }],
     ['remove', (f) => { f.ownership.source.removal.approval.consumed = false }],
     ['remove', (f) => { f.ownership.source.removal.receipt.creationId = 'replacement' }],
+    ['remove', (f) => { f.ownership.source.removal.receipt.operationId = 'delete-D2' }],
+    ['remove', (f) => { f.ownership.source.removal.request.operationId = 'delete-D2' }],
+    ['remove', (f) => { f.ownership.source.removal.approval.operationId = 'delete-D2' }],
+    ['remove', (f) => { f.ownership.source.removal.receipt.creationOperationId = 'other' }],
     ['remove', (f) => { f.ownership.source.removal.observed.inventory.items[0].current = digest('changed') }],
   ]) {
     const facts = recovery('confirmed', 'managed', kind)

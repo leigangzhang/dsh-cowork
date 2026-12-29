@@ -316,12 +316,22 @@ function removalEvidence(target, registration, observed) {
   return error ?? ok({ ...id.value, purpose })
 }
 
-export function checkRemoval({ target, registration, observed, approval } = {}) {
+function deletionScope(evidence, request, observed, inventoryDigest) {
+  const { operationId: creationOperationId, ...identity } = evidence
+  if (!text(request?.operationId) || request.operationId === creationOperationId) return null
+  const { repository, planKey, taskId, creationId, root } = identity
+  if (!matches(request, { repository, planKey, taskId, creationId, root })) return null
+  return { ...identity, creationOperationId, operationId: request.operationId,
+    head: observed.head, inventoryDigest, sequence: observed.sequence }
+}
+
+export function checkRemoval({ target, registration, observed, approval, request } = {}) {
   const evidence = removalEvidence(target, registration, observed)
   if (!evidence.ok) return evidence
   const list = manifest(observed.inventory)
   if (!list || !list.items.every((item) => removable(item, registration, target.main))) return fail('inventory')
-  const expected = { ...evidence.value, head: observed.head, inventoryDigest: list.digest, sequence: observed.sequence }
+  const expected = deletionScope(evidence.value, request, observed, list.digest)
+  if (!expected) return fail('request')
   if (!boundApproval(approval, expected, observed.now) || approval.consumed !== false) return fail('approval')
   if (!matches(observed.authority, { session: approval.session, generation: approval.generation })) return fail('authority')
   return ok({ ...expected, approvalId: approval.id })
@@ -406,6 +416,7 @@ function ordinaryOwner(source, original, observed) {
 
 function creationOrigin(source, original) {
   const { reservation, creationId, operationId, session, generation, taskId, root, baseSha } = source
+  if (operationId !== source.creationOperationId) return false
   if (!['bound', 'prepared'].includes(source.stage) || source.assignmentId !== null) return false
   if (original.head !== baseSha || original.creationId !== creationId || !text(original.reservationId)) return false
   return matches(reservation, { id: original.reservationId, creationId, operationId, session, generation,
@@ -416,25 +427,27 @@ function removalOrigin(source, original, target) {
   const { removal, creationId, operationId, session, generation } = source
   if (source.stage !== 'deleting' || original.creationId !== creationId || !removal) return false
   const { approval, registration, observed, receipt } = removal
-  if (!matches(approval, { id: original.approvalId, consumed: true, session, generation })) return false
+  if (!matches(approval, { id: original.approvalId, operationId, consumed: true, session, generation })) return false
   if (!matches(observed, { head: original.head }) || !sameRegistration(registration, source)) return false
   return removalReceipt(target, original, removal, operationId, creationId)
 }
 
-function removalReceipt(target, original, { approval, registration, observed, receipt }, operationId, creationId) {
-  const prior = checkRemoval({ target, registration, observed, approval: { ...approval, consumed: false } })
+function removalReceipt(target, original, { approval, registration, observed, request, receipt }, operationId, creationId) {
+  const prior = checkRemoval({ target, registration, observed, request, approval: { ...approval, consumed: false } })
   if (!prior.ok || prior.value.inventoryDigest !== original.inventoryDigest) return false
-  return matches(receipt, { operationId, creationId, approvalId: approval.id, approvalDigest: digest(approval),
+  return matches(receipt, { operationId, creationId, creationOperationId: registration.operationId,
+    approvalId: approval.id, approvalDigest: digest(approval),
     inventoryDigest: original.inventoryDigest, head: original.head, consumedAt: observed.now })
 }
 
 function sameRegistration(registration, source) {
-  return identityFields.every((key) => key === 'stage' || registration?.[key] === source[key])
+  const archived = { ...source, operationId: source.creationOperationId }
+  return identityFields.every((key) => key === 'stage' || registration?.[key] === archived[key])
 }
 
 function managedOwner(source, target, observed, original) {
   if (!matches(source, { mode: 'managed', origin: 'managed', frozen: true })) return false
-  const id = identity(source, target)
+  const id = identity({ ...source, operationId: source.creationOperationId }, target)
   if (!id || !matches(observed.registration, id) || observed.unique !== true) return false
   if (!matches(observed.identity, id)) return false
   if (original.kind === 'create') return creationOrigin(source, original)
@@ -495,10 +508,15 @@ function currentOperation(original, source, observed, registered) {
   const stage = registered ? terminal[kind] : source.stage
   const assignmentId = registered || kind !== 'merge' ? null : source.assignmentId
   if (!matches(observed.current, { stage, assignmentId, creationId: source.creationId, operationId: source.operationId })) return false
-  if (kind === 'merge') return mergeEvidence(original, source, observed)
+  if (kind === 'merge') return currentMerge(original, source, observed, registered)
   if (kind === 'create') return matches(observed, { disk: true, gitListed: true, bound: true, stepVerified: true })
     && matches(observed.current, { reservationId: original.reservationId, delivered: false, taskLease: null })
   return matches(observed, { disk: false, gitListed: false })
+}
+
+function currentMerge(original, source, observed, registered) {
+  if (registered && observed.current.taskLease !== null) return false
+  return mergeEvidence(original, source, observed)
 }
 
 const stages = {
