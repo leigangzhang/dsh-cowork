@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { check } from '../support/checks.mjs'
 import {
   BROWSER_ARTIFACT,
+  BROWSER_GREETING,
   BROWSER_SPEC,
   BROWSER_SPEC_PATH,
   BROWSER_TOPICS,
@@ -208,10 +209,11 @@ async function scenarioWorkItemChain(page) {
   await userRow.getByTestId('fixture-user-source').waitFor({ timeout: 10_000 })
   const copyButton = userRow.locator('[data-clock="start"] button').first()
   assert.equal(await copyButton.getAttribute('aria-label'), '复制')
-  const rowText = await userRow.innerText()
+  assert.equal(await userRow.getByText(BROWSER_GREETING, { exact: true }).count(), 1)
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], {
     origin: new URL(page.url()).origin,
   })
+  await page.evaluate(() => navigator.clipboard.writeText('复制检查初值'))
   await userRow.hover()
   const copyControl = await copyButton.elementHandle()
   assert.notEqual(copyControl, null)
@@ -222,10 +224,7 @@ async function scenarioWorkItemChain(page) {
     copyButton.click(),
   ])
   const copied = await page.evaluate(() => navigator.clipboard.readText())
-  assert.ok(
-    copied.length > 0 && rowText.includes(copied),
-    `the copy affordance must write the message text, got ${copied}`,
-  )
+  assert.equal(copied, BROWSER_GREETING, 'the copy affordance must write only the message text')
   await page.waitForFunction((button) => button.getAttribute('aria-label') === '复制', copyControl, { timeout: 10_000 })
   await coworkTab(page).click()
   await viewer.waitFor({ timeout: 10_000 })

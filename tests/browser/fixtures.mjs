@@ -7,6 +7,9 @@ import { makeSeedProject, makeSeedRequest, makeTopicFixture } from '../support/i
 
 const { buildActivityEvent, decisionProposedActivity } = await import('../../src/store/activity.ts')
 
+/** First durable user message in the primary browser session. */
+export const BROWSER_GREETING = '浏览器 lane 开始会话'
+
 /** Stable ids and copy for the plan-panel browser scenarios. */
 export const BROWSER_PLAN = Object.freeze({
   planId: 'plan-browser',

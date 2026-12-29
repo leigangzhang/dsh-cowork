@@ -44,7 +44,7 @@ import {
   watchPage,
   writePageDiagnostics,
 } from '../lib/ui-capture-support.mjs'
-import { seedBrowserProject, seedPlanProject, seedSecondaryProject } from '../../tests/browser/fixtures.mjs'
+import { BROWSER_GREETING, seedBrowserProject, seedPlanProject, seedSecondaryProject } from '../../tests/browser/fixtures.mjs'
 import { BROWSER_SCENARIO_RUNNERS, engageSession } from '../../tests/browser/scenarios.mjs'
 import { BROWSER_FAULTS } from '../../tests/browser/faults.mjs'
 import {
@@ -816,7 +816,7 @@ async function startLane({ chromium, primaryRepo, secondaryRepo, emptyRepo, plan
   const page = await openBrowserPage(browser, host, state)
   // A blank Session renders no conversation views (and no view tabs); the
   // lane starts the primary Session once so the work-item tab has a home.
-  await engageSession(page, '浏览器 lane 开始会话')
+  await engageSession(page, BROWSER_GREETING)
   let planPage
   if (withPlan) {
     planPage = await openBrowserPage(browser, planHost, state, 'plan-panel')
