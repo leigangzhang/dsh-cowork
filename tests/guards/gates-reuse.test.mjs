@@ -1,7 +1,7 @@
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -9,6 +9,9 @@ import { promisify } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runGates } from '../../tools/gates/scheduler.mjs'
 import { tryReuseGate } from '../../tools/gates/ledger.mjs'
+import { publishLaneResult, laneResultPath } from '../../scripts/lib/lane-result.mjs'
+import { withBuildLock } from '../../scripts/lib/build-record.mjs'
+import { prepareLiveEndpoint } from '../../scripts/lib/live-runner.mjs'
 import { startGate } from '../../tools/gates/process.mjs'
 import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'
 
@@ -438,6 +441,52 @@ test('a prior HEAD that is not an ancestor is never reused', async () => {
   }
 })
 
+test('the production live entry refuses a zero exit without a handshake', async (t) => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  await writeFile(join(repo.cwd, 'package.json'), JSON.stringify({ scripts: { 'test:e2e:live': 'node -e ""' } }))
+  const live = gate('test-e2e-live', { command: 'npm', args: ['run', 'test:e2e:live'] })
+  const result = await runReuse(graphOf([live], { record: [live.id] }), 'record', repo)
+  assert.equal(states(result.ledger)[live.id], 'failed')
+})
+
+test('the production live entry requires confirmation and reuses only a completed run', async (t) => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const protocol = pathToFileURL(resolve(root, 'scripts/lib/live-runner.mjs')).href
+  await writeFile(join(repo.cwd, 'package.json'), JSON.stringify({ scripts: { 'test:e2e:live': 'node lane.mjs' } }))
+  await writeFile(join(repo.cwd, 'lane.mjs'), `
+    import { connectLiveRunner } from '${protocol}'
+    import { appendFileSync } from 'node:fs'
+    import { writeLaneResult } from '${pathToFileURL(resolve(root, 'scripts/lib/lane-result.mjs')).href}'
+    const control = new AbortController()
+    const peer = await connectLiveRunner(control.signal, () => control.abort())
+    appendFileSync(process.env.FIXTURE_LOG, 'started\\n')
+    writeLaneResult({
+      gateId: 'test-e2e-live',
+      command: { command: 'node lane.mjs', exitCode: 0, startedAt: new Date().toISOString(), finishedAt: new Date().toISOString() },
+      results: { marker: 'simulation' },
+    })
+    if (process.env.SKIP_CONFIRM === '1') process.exit(0)
+    await peer.finish()
+  `)
+  await gitIn(repo.cwd, ['add', 'package.json', 'lane.mjs'])
+  await gitIn(repo.cwd, ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'fixture'])
+  const live = gate('test-e2e-live', {
+    command: 'npm', args: ['run', 'test:e2e:live'], inputs: ['lane.mjs'], reuse: 'inputs',
+    resource: 'live', testGate: true,
+  })
+  const graph = graphOf([live], { record: [live.id] })
+  const versions = { ...REUSE_VERSIONS, modelVersion: 'fixture/v1' }
+  const first = await runReuse(graph, 'record', repo, { env: cleanEnv({ ...repo.env, SKIP_CONFIRM: '1' }), versions })
+  assert.equal(states(first.ledger)[live.id], 'failed')
+  const second = await runReuse(graph, 'record', repo, { versions })
+  assert.equal(states(second.ledger)[live.id], 'passed')
+  const third = await runReuse(graph, 'record', repo, { versions })
+  assert.equal(states(third.ledger)[live.id], 'reused')
+  assert.deepEqual(await channelRuns(repo), ['started', 'started'])
+})
+
 test('live reuses only while the model version is unchanged', async () => {
   const repo = await reuseRepo()
   try {
@@ -597,4 +646,56 @@ test('an expired reuse attempt cannot start a fresh child on a later scheduling 
   assert.equal(ctx.reuseDeadlines.get('build'), deadline)
   assert.throws(() => startGate(ctx, build), /deadline/)
   assert.deepEqual(await channelRuns(repo), [])
+})
+
+test('a live startup deadline elapsed during synchronous preparation prevents spawn', async t => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const live = gate('test-e2e-live', { command: 'npm', args: ['run', 'test:e2e:live'] })
+  const ctx = {
+    cwd: repo.cwd, env: cleanEnv(repo.env), mode: 'record', base: 'HEAD', runId: 'expired',
+    reuseDeadlines: new Map(), readyAt: new Map(), records: new Map([[live.id, { attempts: 0 }]]),
+    lock: { held: false }, buildAbort: new AbortController(), ledgerDir: join(repo.cwd, '.dsh-cowork/gates'),
+    running: new Map(), pending: [live], terminations: new Set(),
+  }
+  const endpoint = await prepareLiveEndpoint(ctx.buildAbort.signal)
+  const path = endpoint.environment.DSH_LIVE_RUNNER_SOCKET
+  const expire = () => t.mock.method(performance, 'now', () => Number.MAX_SAFE_INTEGER)
+  try {
+    assert.throws(() => startGate(ctx, live, expire, endpoint), /deadline/)
+    assert.equal(ctx.running.size, 0)
+  } finally {
+    t.mock.restoreAll()
+    await endpoint.close()
+    const entry = ctx.running.get(live.id)
+    if (entry) {
+      entry.child.kill('SIGKILL')
+    }
+  }
+  assert.equal(existsSync(path), false)
+})
+
+test('live publication cancels both during lock contention and just before rename', async t => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const input = {
+    cwd: repo.cwd, runId: 'publication', gateId: 'test-e2e-live', results: { marker: 'fixture' },
+    command: { command: 'node lane.mjs', exitCode: 0, startedAt: new Date().toISOString(), finishedAt: new Date().toISOString() },
+  }
+  const path = laneResultPath(repo.cwd, input.runId, input.gateId)
+  const controller = new AbortController()
+  await withBuildLock(repo.cwd, async () => {
+    const publishing = publishLaneResult(input, {}, controller.signal)
+    controller.abort()
+    await assert.rejects(publishing, /cancelled|aborted/)
+  })
+  assert.equal(existsSync(path), false)
+  const { writeLaneResult } = await import('../../scripts/lib/lane-result.mjs')
+  const guard = {
+    throwIfAborted() {
+      if (readdirSync(dirname(path)).some(file => file.includes('.tmp-'))) throw new Error('cancel before rename')
+    },
+  }
+  assert.throws(() => writeLaneResult({ ...input, signal: guard }), /cancel before rename/)
+  assert.deepEqual(readdirSync(dirname(path)), [])
 })

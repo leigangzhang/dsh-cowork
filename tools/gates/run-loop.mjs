@@ -6,6 +6,7 @@
 import { reuseHostFloorGates } from './host-floor.mjs'
 import { budgetReportPath, deriveRecordLanes } from './record-lanes.mjs'
 import { acceptBuildResult, nowIso, recordGateCommand, reuseKeyFor, tryReuseGate, writeCommandResults } from './ledger.mjs'
+import { isLiveEntry, prepareLiveEndpoint } from '../../scripts/lib/live-runner.mjs'
 import { cancelAndJoinLockAcquisition, cancelLockAcquisition, releaseMachineLock, requestLock } from './lock.mjs'
 import { reportPersistenceFailure, writeRunLedger } from './finalize.mjs'
 import { withBuildLock } from '../../scripts/lib/build-record.mjs'
@@ -66,7 +67,7 @@ export async function runGateLoop(ctx) {
         flushCommands: writeCommandResults,
       })
       await reuseReadyGates(ctx)
-      startReadyGates(ctx)
+      await startReadyGates(ctx)
       await signalReadyWhenStarted(ctx)
       assertSchedulingProgress({ pendingCount: ctx.pending.length, runningCount: ctx.running.size, acquiring: ctx.lock.acquiring !== null })
       await nextSettle(ctx, abortWait)
@@ -297,17 +298,17 @@ async function reuseReadyGates(ctx) {
 }
 
 /** Start every startable gate up to the concurrency and resource caps. */
-function startReadyGate(ctx, gate) {
+function startReadyGate(ctx, gate, endpoint) {
   const record = ctx.records.get(gate.id)
   record.startedAt ??= nowIso()
   startGate(ctx, gate, () => {
     if (ctx.reuseContext === null || gate.reuse !== 'inputs') return
     record.reuseKey = reuseKeyFor(ctx, gate)?.key ?? null
     record.artifactSha256 = ctx.reuseContext.artifactDependent.has(gate.id) ? ctx.reuseContext.artifactSha256 : null
-  })
+  }, endpoint)
 }
 
-function startReadyGates(ctx) {
+async function startReadyGates(ctx) {
   for (const gate of [...ctx.pending]) {
     if (ctx.running.size >= ctx.max) return
     const barrier = gateStartBarrier(ctx, gate)
@@ -315,7 +316,26 @@ function startReadyGates(ctx) {
       requestLock(ctx)
       continue
     }
-    if (barrier === null) startReadyGate(ctx, gate)
+    if (barrier !== null) continue
+    if (isLiveEntry(gate)) await startLiveGate(ctx, gate)
+    else startReadyGate(ctx, gate)
+  }
+}
+
+async function startLiveGate(ctx, gate) {
+  let endpoint
+  try {
+    endpoint = await prepareLiveEndpoint(ctx.buildAbort.signal, ctx.reuseDeadlines.get(gate.id))
+    if (ctx.stopReason !== null || ctx.abortError !== null || gateStartBarrier(ctx, gate) !== null) {
+      await endpoint.close()
+      return
+    }
+    startReadyGate(ctx, gate, endpoint)
+  } catch (error) {
+    await endpoint?.close()
+    if (ctx.stopReason !== null) return
+    error.gateId = gate.id
+    throw error
   }
 }
 

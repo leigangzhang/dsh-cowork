@@ -29,7 +29,7 @@
  * partial result; rewriting the same payload is idempotent.
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { HOST_ROLES } from './dsh-host-session.mjs'
@@ -407,11 +407,12 @@ export function serializableTests(tests, cwd) {
  *   caller passes both `runId` and `identity` from different runs.
  */
 /** Publish a consumer result under the same lock that protects its input. */
-export async function publishLaneResult(input, build) {
+export async function publishLaneResult(input, build, signal) {
   return withBuildLock(input.cwd, () => {
+    signal?.throwIfAborted()
     const current = verifyBuildRecord(input.cwd, build.record.mode, build.runId, build.record.generation)
-    return writeLaneResult({ ...input, identity: laneIdentity(input.cwd, current.record) })
-  })
+    return writeLaneResult({ ...input, signal, identity: laneIdentity(input.cwd, current.record) })
+  }, { signal })
 }
 
 export function writeLaneResult({
@@ -425,6 +426,7 @@ export function writeLaneResult({
   reusedFrom = null,
   reuse = null,
   host = null,
+  signal,
 }) {
   if (command === undefined || command === null) throw new Error(`${gateId}: a lane result needs a command record`)
   if (command.exitCode !== 0) throw new Error(`${gateId}: refusing to write a lane result for exit code ${String(command.exitCode)}`)
@@ -445,8 +447,15 @@ export function writeLaneResult({
   const path = laneResultPath(cwd, runId, gateId)
   mkdirSync(dirname(path), { recursive: true })
   const temporary = `${path}.tmp-${randomUUID()}`
+  signal?.throwIfAborted()
   writeFileSync(temporary, `${JSON.stringify(result, null, 2)}\n`, { flag: 'wx' })
-  renameSync(temporary, path)
+  try {
+    signal?.throwIfAborted()
+    renameSync(temporary, path)
+  } catch (error) {
+    unlinkSync(temporary)
+    throw error
+  }
   return { path, result }
 }
 
