@@ -13,6 +13,7 @@
 import { spawn } from 'node:child_process'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
+import { checkDeadline, deadlineValue } from '../../scripts/lib/build-record.mjs'
 
 /**
  * Margin added on top of a gate's declared cleanup budget before the group
@@ -190,6 +191,8 @@ export function flushGateOutput(ctx, entry, footer, failed) {
  */
 export function startGate(ctx, gate, beforeSpawn = () => {}) {
   const record = ctx.records.get(gate.id)
+  const deadline = ctx.reuseDeadlines.get(gate.id) ?? (gate.timeoutMs == null ? Infinity : performance.now() + gate.timeoutMs)
+  ctx.reuseDeadlines.delete(gate.id)
   record.attempts += 1
   const startedAtMs = Date.now()
   const readyAtMs = ctx.readyAt.get(gate.id)
@@ -201,6 +204,7 @@ export function startGate(ctx, gate, beforeSpawn = () => {}) {
   childEnv.DSH_GATE_MODE = ctx.mode
   childEnv.DSH_GATE_ID = gate.id
   delete childEnv.GITHUB_STEP_SUMMARY
+  delete childEnv.DSH_BUILD_DEADLINE_NS
   if (ctx.lock.held) childEnv.DSH_HEAVY_LOCK_HELD = '1'
   beforeSpawn()
   const logPath = join(ctx.ledgerDir, ctx.runId, `${gate.id}.log`)
@@ -210,6 +214,10 @@ export function startGate(ctx, gate, beforeSpawn = () => {}) {
     if (typeof ctx.reportRunError === 'function') ctx.reportRunError(failure)
     else throw failure
   })
+  checkDeadline(deadline, ctx.buildAbort.signal)
+  if (Number.isFinite(deadline) && (gate.id === 'build' || gate.id === 'release-build')) {
+    childEnv.DSH_BUILD_DEADLINE_NS = deadlineValue(deadline)
+  }
   const child = spawn(gate.command, args, {
     cwd: ctx.cwd,
     env: childEnv,
@@ -220,7 +228,7 @@ export function startGate(ctx, gate, beforeSpawn = () => {}) {
   child.stderr.on('data', capture.append)
   const entry = {
     gate, child, startedAtMs, commandLine, interrupted: false, timedOut: false,
-    deadline: gate.timeoutMs == null ? Infinity : performance.now() + gate.timeoutMs,
+    deadline,
     terminationStarted: false, terminationEscalated: false, cleanupStarted: false,
     cleanupComplete: false, cleanupFailed: false, groupActive: true, exitCheckPending: false,
     enumerationFailed: false, enumerationWarned: false, residualCount: 0, closeInfo: undefined,
@@ -664,7 +672,7 @@ function armGateTimeout(ctx, entry) {
     entry.timedOut = true
     ctx.log(`TIMEOUT ${entry.gate.id} after ${String(timeoutMs)}ms`)
     beginTermination(ctx, entry)
-  }, timeoutMs)
+  }, Math.max(0, Math.floor(entry.deadline - performance.now())))
 }
 
 /** Signal number for a termination signal name. */

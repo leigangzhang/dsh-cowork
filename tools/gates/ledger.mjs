@@ -200,8 +200,10 @@ export function reuseKeyFor(ctx, gate) {
  */
 export async function tryReuseGate(ctx, gate) {
   if (!ctx.reuseEnabled || ctx.reuseContext === null || gate.reuse !== 'inputs') return false
-  if (!ctx.reuseContext.artifactDependent.has(gate.id)) return applyReuse(ctx, gate)
+  if (ctx.reuseDeadlines.has(gate.id)) return false
   const deadline = gate.timeoutMs == null ? Infinity : performance.now() + gate.timeoutMs
+  ctx.reuseDeadlines.set(gate.id, deadline)
+  if (!ctx.reuseContext.artifactDependent.has(gate.id)) return applyReuse(ctx, gate)
   return withBuildLock(ctx.cwd, () => {
     if (gate.id === 'build') {
       let build
@@ -224,10 +226,13 @@ function applyReuse(ctx, gate) {
   if (!ctx.reuseEnabled || ctx.reuseContext === null || gate.reuse !== 'inputs') return false
   const decision = findReusedGate({ gate, context: ctx.reuseContext, key: reuseKeyFor(ctx, gate) })
   if (!decision.reused) return false
-  if (gate.id === 'build') writeBuildReceipt(ctx.cwd, ctx.runId, gate.id, ctx.builds.get('build'))
+  const limits = { deadline: ctx.reuseDeadlines.get(gate.id), signal: ctx.buildAbort.signal }
+  checkDeadline(limits.deadline, limits.signal)
+  if (gate.id === 'build') writeBuildReceipt(ctx.cwd, ctx.runId, gate.id, ctx.builds.get('build'), limits)
   const lane = copyReuse(ctx, gate, decision)
   if (lane === undefined) return false
-  settleReuse(ctx, gate, decision, lane)
+  checkDeadline(limits.deadline, limits.signal)
+  settleReuse(ctx, gate, decision, lane, limits)
   return true
 }
 
@@ -253,7 +258,7 @@ function copyReuse(ctx, gate, decision) {
   return lane
 }
 
-function settleReuse(ctx, gate, decision, lane) {
+function settleReuse(ctx, gate, decision, lane, limits) {
   const finishedAt = nowIso()
   const artifactDependent = ctx.reuseContext.artifactDependent.has(gate.id)
   const record = ctx.records.get(gate.id)
@@ -270,12 +275,14 @@ function settleReuse(ctx, gate, decision, lane) {
     artifactSha256: artifactDependent ? ctx.reuseContext.artifactSha256 : null,
     buildIdentity: artifactDependent ? ctx.reuseContext.buildIdentity : null,
   })
-  if (gate.id === 'check-transcripts') writeBuildReceipt(ctx.cwd, ctx.runId, gate.id, verifyGateBuild(ctx, gate))
+  if (gate.id === 'check-transcripts') writeBuildReceipt(ctx.cwd, ctx.runId, gate.id, verifyGateBuild(ctx, gate), limits)
+  checkDeadline(limits.deadline, limits.signal)
   ctx.pending.splice(ctx.pending.indexOf(gate), 1)
   ctx.gateCommands.set(gate.id, { id: gate.id, ...decision.command, reusedFrom: decision.reusedFrom })
   ctx.commandResults.set(gate.id, 0)
   ctx.commandSignals.set(gate.id, null)
-  writeCommandResults(ctx)
+  writeCommandResults(ctx, limits)
+  checkDeadline(limits.deadline, limits.signal)
   ctx.log(`REUSE ${gate.id} (${decision.reusedFrom.runId} at ${decision.reusedFrom.headSha.slice(0, 8)})${lane === null ? '' : ` lane ${lane.gateId}`}`)
 }
 
@@ -347,7 +354,7 @@ export function acceptBuildResult(ctx, gate, deadline) {
     record.artifactSha256 = build.record.artifactSha256
   }
   if (gate.id === 'check-transcripts' || gate.id === 'test-budget') {
-    writeBuildReceipt(ctx.cwd, ctx.runId, gate.id, verifyGateBuild(ctx, gate))
+    writeBuildReceipt(ctx.cwd, ctx.runId, gate.id, verifyGateBuild(ctx, gate), { deadline, signal: ctx.buildAbort.signal })
   }
   checkDeadline(deadline, ctx.buildAbort.signal)
 }
@@ -372,7 +379,7 @@ function commandResultRow({ id, exitCode, signal, record }) {
 }
 
 /** Rewrite `--commands-file` from the completed gates, in aggregate order. */
-export function writeCommandResults(ctx) {
+export function writeCommandResults(ctx, limits = {}) {
   if (ctx.commandsPath === null) return
   mkdirSync(dirname(ctx.commandsPath), { recursive: true })
   const rows = ctx.modeGateIds
@@ -385,5 +392,6 @@ export function writeCommandResults(ctx) {
     })))
   const temporary = ctx.commandsPath + '.' + ctx.runId
   writeFileSync(temporary, rows.length === 0 ? '' : `${rows.join('\n')}\n`)
+  checkDeadline(limits.deadline, limits.signal)
   renameSync(temporary, ctx.commandsPath)
 }

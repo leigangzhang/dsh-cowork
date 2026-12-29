@@ -6,7 +6,7 @@ List scripts called by `package.json`, workflows or scripts with purpose and cal
 
 | File | Responsibility | Called by |
 |---|---|---|
-| [build/build-artifact.mjs](build/build-artifact.mjs) | Publishes verified build records. | build.sh and standalone consumers |
+| [build/build-artifact.mjs](build/build-artifact.mjs) | Claims one producer, compiles privately and publishes verified records. | build.sh and standalone consumers |
 | [build/build.sh](build/build.sh) | Host build; `--no-emit` is typecheck. | `npm run build`, `npm run check:typescript` |
 | [build/build-client.mjs](build/build-client.mjs) | Builds the browser bundle. | `npm run dev:build-client`; [build/build.sh](build/build.sh) |
 | [build/checkout-paths.mjs](build/checkout-paths.mjs) | Detects checkout-dependent output paths. | imported by build-client and evidence-compose |
@@ -86,7 +86,7 @@ List scripts called by `package.json`, workflows or scripts with purpose and cal
 
 | File | Responsibility | Called by |
 |---|---|---|
-| [lib/build-record.mjs](lib/build-record.mjs) | Validates immutable outputs, run bindings and locks. | build, gates and evidence |
+| [lib/build-record.mjs](lib/build-record.mjs) | Validates immutable outputs, generation completion and run bindings. | build, gates and evidence |
 | [lib/browser-evidence.mjs](lib/browser-evidence.mjs) | Bounded, sanitized browser failure evidence. | [browser-panel.mjs](lanes/browser-panel.mjs) |
 | [lib/catalog.mjs](lib/catalog.mjs) | Content identity of the E2E catalog. | evidence-compose, verification-report |
 | [lib/checks.mjs](lib/checks.mjs) | Static check-name ledger for E2E scenarios. | e2e lane, invariants |

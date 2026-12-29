@@ -46,9 +46,11 @@ Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits 
 
 `coverage:layered` verifies the measurement build and binds both gates to one gate artifact, rejecting missing results, mismatched identities, incomplete surfaces, floor violations, and undeclared navigation; standalone `test:browser` is diagnostic. `evidence:coverage-merge` applies the same checks to existing reports without rerunning a gate or rebuilding `lib/`. `pr`, `record`, `heavy`, and `nightly` set `DSH_COVERAGE_MERGE_ONLY=1`; their layered gate merges the `test-unit` and `test-browser` gates without rerunning.
 
+Matching cold builds share one private compilation. Waiters verify the committed generation under the worktree lock. Each acquisition has a ten-second limit within the build deadline.
+
 ## Commands
 
-`npm run gates -- <mode>` schedules the modes in [tools/gates/modes.mjs](../tools/gates/modes.mjs) over gates declared in [tools/gates/graph.mjs](../tools/gates/graph.mjs); `npm run check:repo-rules` rejects an aggregate or `gates:<mode>` marker the modes lack, so no workflow or document copies the list. `npm run gates -- run <gate>` runs one gate through the same runner lock, timeout, and ledger; a `base: 'required'` gate records skipped when base equals HEAD instead of an empty run.
+`npm run gates -- <mode>` reads [modes](../tools/gates/modes.mjs) and the [graph](../tools/gates/graph.mjs). `check:repo-rules` rejects unknown modes. `npm run gates -- run <gate>` uses the same lock, timeout and ledger. A gate requiring a base skips when base equals HEAD.
 
 | Aggregate | Command | Runs | When |
 |---|---|---|---|

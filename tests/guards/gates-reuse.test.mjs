@@ -8,6 +8,8 @@ import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runGates } from '../../tools/gates/scheduler.mjs'
+import { tryReuseGate } from '../../tools/gates/ledger.mjs'
+import { startGate } from '../../tools/gates/process.mjs'
 import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'
 
 /**
@@ -578,4 +580,21 @@ test('startGate samples queue time before the reuse key is hashed', () => {
   assert.ok(startedAt >= 0 && startedAt < queueAt, 'startedAtMs must be sampled before queueMs')
   assert.ok(queueAt < beforeSpawn && beforeSpawn < spawn, 'queueMs must be sampled before beforeSpawn and spawn')
   assert.ok(startReady.indexOf('reuseKeyFor(') > startReady.indexOf('startGate('), 'reuseKeyFor must run in the before-spawn callback')
+})
+
+test('an expired reuse attempt cannot start a fresh child on a later scheduling pass', async (t) => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const build = channelGate(repo, 'build', { timeoutMs: 60_000, reuse: 'inputs' })
+  const deadline = performance.now() - 1
+  const ctx = {
+    cwd: repo.cwd, env: cleanEnv(repo.env), mode: 'record', base: 'HEAD', runId: 'expired',
+    reuseEnabled: true, reuseContext: { artifactDependent: new Set(['build']) },
+    reuseDeadlines: new Map([['build', deadline]]), readyAt: new Map(), records: new Map([['build', { attempts: 0 }]]),
+    lock: { held: false }, buildAbort: new AbortController(), ledgerDir: join(repo.cwd, '.dsh-cowork/gates'),
+  }
+  assert.equal(await tryReuseGate(ctx, build), false)
+  assert.equal(ctx.reuseDeadlines.get('build'), deadline)
+  assert.throws(() => startGate(ctx, build), /deadline/)
+  assert.deepEqual(await channelRuns(repo), [])
 })

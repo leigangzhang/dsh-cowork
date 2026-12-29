@@ -8,7 +8,8 @@ import { sha256 } from './identity.mjs'
 const PACK_TIMEOUT_MS = 300_000
 const MAX_BUFFER = 64 * 1024 * 1024
 
-function packTimeout(deadline) {
+function packTimeout(deadline, signal) {
+  if (signal?.aborted) throw new Error('build operation cancelled')
   const remaining = Math.floor(deadline - performance.now())
   if (remaining <= 0) throw new Error('build deadline exceeded before npm pack')
   return Math.min(remaining, PACK_TIMEOUT_MS)
@@ -21,7 +22,7 @@ function packTimeout(deadline) {
  * @param {string} directory Pack destination, also the private npm cache.
  * @returns {string} Tarball file name.
  */
-function packTarball(cwd, directory, deadline) {
+function packTarball(cwd, directory, deadline, signal) {
   const result = spawnSync('npm', [
     'pack',
     '--ignore-scripts',
@@ -32,9 +33,10 @@ function packTarball(cwd, directory, deadline) {
   ], {
     cwd,
     encoding: 'utf8',
-    timeout: packTimeout(deadline),
+    timeout: packTimeout(deadline, signal),
     maxBuffer: MAX_BUFFER,
   })
+  packTimeout(deadline, signal)
   if (result.status !== 0) throw new Error(`npm pack failed: ${String(result.stderr).slice(-2000)}`)
   const name = result.stdout.trim().split('\n').filter(Boolean).pop()
   if (name === undefined || name !== basename(name)) throw new Error('npm pack printed no tarball name')
@@ -51,7 +53,7 @@ function packTarball(cwd, directory, deadline) {
  * @param {string} directory Pack destination, also the private npm cache.
  * @returns {string[]} Published paths relative to `cwd`.
  */
-function publishedFiles(cwd, directory, deadline) {
+function publishedFiles(cwd, directory, deadline, signal) {
   const result = spawnSync('npm', [
     'pack',
     '--dry-run',
@@ -62,9 +64,10 @@ function publishedFiles(cwd, directory, deadline) {
   ], {
     cwd,
     encoding: 'utf8',
-    timeout: packTimeout(deadline),
+    timeout: packTimeout(deadline, signal),
     maxBuffer: MAX_BUFFER,
   })
+  packTimeout(deadline, signal)
   if (result.status !== 0) throw new Error(`npm pack --dry-run failed: ${String(result.stderr).slice(-2000)}`)
   let manifest
   try {
@@ -137,18 +140,18 @@ function assertPathIndependent(files, cwd, stageDir) {
  * @param {string} cwd Repository root.
  * @returns {{ artifactSha256: string, tarball: string }} Packed artifact identity.
  */
-export function packArtifact(cwd, { packageRoot = cwd, destination, deadline = Infinity } = {}) {
+export function packArtifact(cwd, { packageRoot = cwd, destination, deadline = Infinity, signal } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'cowork-pack-'))
   try {
     const stageDir = join(directory, 'publish')
     mkdirSync(stageDir)
-    const files = publishedFiles(packageRoot, directory, deadline)
+    const files = publishedFiles(packageRoot, directory, deadline, signal)
     for (const required of ['lib/index.js', 'lib/client.js']) {
       if (!files.includes(required)) throw new Error(`${required} is missing from the packed artifact`)
     }
     stagePublishedFiles(packageRoot, files, stageDir)
     assertPathIndependent(files, cwd, stageDir)
-    const name = packTarball(stageDir, directory, deadline)
+    const name = packTarball(stageDir, directory, deadline, signal)
     if (destination !== undefined) copyFileSync(join(directory, name), destination, constants.COPYFILE_EXCL)
     return { artifactSha256: sha256(readFileSync(join(directory, name))), tarball: name }
   } finally {

@@ -8,6 +8,8 @@ import {
   CLIENT_BUNDLE_LIMIT_BYTES,
   CLIENT_CHUNKS,
   buildClient,
+  bundleClient,
+  bundleChunk,
   chunkBuildArgs,
   clientBuildArgs,
   clientBundleSizeProblems,
@@ -50,6 +52,16 @@ test('the first-screen client bundle stays within the 4 MiB guard', (t) => {
     assert.equal(existsSync(outfile + '.map'), false)
   }
   assert.equal(existsSync(mainFile + '.map'), false)
+})
+
+test('bundle and chunk creation share the caller deadline and cancellation', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-client-deadline-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const outfile = join(dir, 'client.js')
+  const signal = AbortSignal.abort()
+  assert.throws(() => bundleClient({ outfile, signal }), /cancelled/)
+  assert.throws(() => bundleChunk({ outfile, chunk: CLIENT_CHUNKS[0], deadline: 0 }), /deadline/)
+  assert.equal(existsSync(outfile), false)
 })
 
 test('the size guard rejects an oversized synthetic bundle', () => {

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { watch, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { acquireLock } from '../dev/heavy-lock.mjs'
@@ -12,6 +12,8 @@ const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u
 const GENERATION = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u
 const SHA = /^[a-f0-9]{64}$/u
 const LOCK_WAIT_SECONDS = 10
+const BUILD_TIMEOUT_MS = 60_000
+const OWNER = /^[a-f0-9-]{36}:[a-f0-9-]{36}$/u
 const RECORD_KEYS = ['version', 'mode', 'outDir', 'generation', 'worktreeSha256', 'inputsSha256', 'headSha', 'digestVersion', 'artifactSha256', 'fileCount', 'tarballSha256']
 
 export function assertRunId(runId) {
@@ -54,14 +56,36 @@ export function checkDeadline(deadline, signal) {
 
 export async function withBuildLock(cwd, operation, { deadline = Infinity, signal } = {}) {
   const path = join(buildDirectory(cwd, ['locks'], true), 'build.lock')
-  const waitSeconds = Math.min(LOCK_WAIT_SECONDS, Math.max(0, (deadline - performance.now()) / 1000))
+  const now = performance.now()
+  const lockDeadline = Math.min(deadline, now + LOCK_WAIT_SECONDS * 1000)
+  const waitSeconds = Math.max(0, (lockDeadline - now) / 1000)
   const lock = await acquireLock(path, ['build'], { waitSeconds, signal })
   try {
-    checkDeadline(deadline, signal)
+    checkDeadline(lockDeadline, signal)
     return await operation()
   } finally {
     await lock.release()
   }
+}
+
+export function buildDeadline(value = null) {
+  const now = performance.now()
+  if (value === null) return now + BUILD_TIMEOUT_MS
+  if (!/^\d{1,20}$/u.test(value)) throw new Error('invalid build deadline')
+  const remaining = Number(BigInt(value) - process.hrtime.bigint()) / 1e6
+  return now + Math.min(BUILD_TIMEOUT_MS, remaining)
+}
+
+export function deadlineValue(deadline) {
+  const remaining = Math.floor((deadline - performance.now()) * 1e6)
+  return String(process.hrtime.bigint() + BigInt(remaining))
+}
+
+export function remainingTime(deadline, signal) {
+  checkDeadline(deadline, signal)
+  const remaining = Math.floor(deadline - performance.now())
+  if (remaining < 1) throw new Error('build deadline exceeded')
+  return Math.min(BUILD_TIMEOUT_MS, remaining)
 }
 
 function readRegular(path, limit = Infinity) {
@@ -147,9 +171,93 @@ export function recordPaths(cwd, mode, runId, generation) {
   if (!GENERATION.test(generation)) throw new Error('invalid build generation')
   if (runId && mode !== 'release') throw new Error('only release builds are isolated by run')
   const slot = runId ? buildDirectory(cwd, ['builds', assertRunId(runId)]) : buildDirectory(cwd, ['build'])
-  const base = runId ? join(slot, 'release') : join(buildDirectory(cwd, ['builds', 'objects']), generation)
+  const object = join(buildDirectory(cwd, ['builds', 'objects']), generation)
+  const base = runId ? join(slot, 'release') : object
   const packageRoot = join(base, 'package')
-  return { slot, base, packageRoot, recordPath: join(slot, mode + '.json'), marker: join(slot, '.building'), tarball: join(base, 'package.tgz') }
+  return { slot, object, base, packageRoot, recordPath: join(slot, mode + '.json'), marker: join(slot, '.building'), tarball: join(base, 'package.tgz') }
+}
+
+function readState(path) {
+  const data = readRegular(path, RECORD_LIMIT).toString('utf8')
+  const value = JSON.parse(data)
+  if (JSON.stringify(value) + '\n' !== data) throw new Error('invalid build state')
+  return value
+}
+
+export function readOwner(path) {
+  const owner = readState(path)
+  const fields = ['version', 'generation', 'mode', 'clientOnly', 'worktreeSha256', 'inputsSha256', 'runId', 'pid', 'processStart', 'ownerToken']
+  if (!owner || Object.keys(owner).join() !== fields.join() || owner.version !== 1
+      || !GENERATION.test(owner.generation) || !OWNER.test(owner.ownerToken)
+      || !['measurement', 'release'].includes(owner.mode) || typeof owner.clientOnly !== 'boolean'
+      || !SHA.test(owner.worktreeSha256) || !SHA.test(owner.inputsSha256)
+      || !Number.isSafeInteger(owner.pid) || owner.pid < 1
+      || (owner.processStart !== null && (typeof owner.processStart !== 'string' || !owner.processStart))
+      || (owner.runId !== null && !RUN_ID.test(owner.runId))) {
+    throw new Error('invalid build owner')
+  }
+  return owner
+}
+
+function outcomePath(object) {
+  return join(object, 'outcome.json')
+}
+
+export function completeBuild(object, owner, record, limits) {
+  const path = outcomePath(object)
+  if (lstatSync(path, { throwIfNoEntry: false })) throw new Error('build already completed')
+  const { generation, mode, inputsSha256 } = owner
+  const outcome = { version: 1, generation, mode, inputsSha256, state: record ? 'passed' : 'failed' }
+  if (record) outcome.artifact = artifactIdentity(record)
+  atomicJson(path, outcome, limits)
+}
+
+export function readOutcome(object) {
+  const path = outcomePath(object)
+  if (!lstatSync(path, { throwIfNoEntry: false })) return null
+  return readState(path)
+}
+
+export function waitForBuild(object, { deadline, signal, checkpoint, events }) {
+  return new Promise((resolve, reject) => {
+    let watcher
+    let timer
+    function finish(error, outcome) {
+      clearTimeout(timer)
+      watcher?.close()
+      events?.off('finished', inspect)
+      signal?.removeEventListener('abort', cancel)
+      if (error) reject(error)
+      else resolve(outcome)
+    }
+    function cancel() {
+      finish(new Error('build operation cancelled'))
+    }
+    function inspect() {
+      try {
+        checkDeadline(deadline, signal)
+        const outcome = readOutcome(object)
+        if (outcome) finish(null, outcome)
+      } catch (error) {
+        finish(error)
+      }
+    }
+    try {
+      const timeout = remainingTime(deadline, signal)
+      if (events) events.once('finished', inspect)
+      else {
+        watcher = watch(object, (_, filename) => {
+          if (!filename || filename === 'outcome.json') inspect()
+        })
+        watcher.on('error', finish)
+      }
+      signal?.addEventListener('abort', cancel, { once: true })
+      timer = setTimeout(() => finish(new Error('build deadline exceeded')), timeout)
+      Promise.resolve(checkpoint?.('waiting')).then(inspect, finish)
+    } catch (error) {
+      finish(error)
+    }
+  })
 }
 
 export function readBuildRecord(path) {
@@ -176,11 +284,14 @@ function verifyDirectory(path, record) {
   }
 }
 
-export function verifyBuildRecord(cwd, mode, runId = null, generation = null) {
+export function verifyBuildRecord(cwd, mode, runId = null, generation = null, recovering = null) {
   if (!['measurement', 'release'].includes(mode)) throw new Error('invalid build mode')
   const root = realpathSync(cwd)
   const slot = runId ? buildDirectory(root, ['builds', assertRunId(runId)]) : buildDirectory(root, ['build'])
-  if (lstatSync(join(slot, '.building'), { throwIfNoEntry: false })) throw new Error('unfinished build')
+  const marker = join(slot, '.building')
+  if (lstatSync(marker, { throwIfNoEntry: false }) && (!recovering || readOwner(marker).ownerToken !== recovering)) {
+    throw new Error('unfinished build')
+  }
   const record = readBuildRecord(join(slot, mode + '.json'))
   if (generation !== null && record.generation !== generation) throw new Error('build generation changed')
   const paths = recordPaths(root, mode, runId, record.generation)
@@ -218,17 +329,19 @@ export function assertBrowserBuild(artifact, build, generation = build.record.ge
   }
 }
 
-export function atomicJson(path, value) {
+export function atomicJson(path, value, { deadline = Infinity, signal } = {}) {
   const temporary = path + '.' + randomUUID()
   writeFileSync(temporary, JSON.stringify(value) + '\n', { flag: 'wx', flush: true })
+  checkDeadline(deadline, signal)
   renameSync(temporary, path)
+  checkDeadline(deadline, signal)
 }
 
-export function writeBuildReceipt(cwd, runId, gateId, build) {
+export function writeBuildReceipt(cwd, runId, gateId, build, limits) {
   if (!['build', 'release-build', 'check-transcripts', 'test-budget'].includes(gateId)) throw new Error('invalid build gate')
   const path = join(buildDirectory(cwd, ['builds', assertRunId(runId)]), gateId + '.json')
   const receipt = { runId, gateId, headSha: gitHeadSha(cwd), generation: build.record.generation, artifact: artifactIdentity(build.record), tarballSha256: build.record.tarballSha256 }
-  atomicJson(path, receipt)
+  atomicJson(path, receipt, limits)
   return receipt
 }
 

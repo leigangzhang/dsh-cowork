@@ -209,6 +209,7 @@ function buildRunContext({ options, graph, mode, modeGateIds, run, selection, id
     startedAt: new Date(startedMs).toISOString(),
     reuseContext,
     reuseKeys: new Map(),
+    reuseDeadlines: new Map(),
     builds: new Map(),
     buildAbort: new AbortController(),
     selectedIds: new Set(selection.gates.map((gate) => gate.id)),
