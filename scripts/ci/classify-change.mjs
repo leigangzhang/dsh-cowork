@@ -18,11 +18,10 @@
  * they can reach the host, so they take the full source lane.
  * Docs-only remains a separate, narrower category with the same heavy exemption.
  *
- * The same command decides whether the heavy job is required and whether it
- * should run: docs-only always skips it; core-only skips it unless the PR carries
- * the `heavy` label; a run happens only for same-repository PRs when the label is
- * present or `HEAVY_AUTO` is not false on an `agent/**`, `task/**`, or `plan/**`
- * head branch.
+ * Docs-only always skips heavy. Core-only changes and same-repository PRs
+ * targeting `plan/**` skip it unless labeled `heavy`. Other code changes
+ * require heavy. Only same-repository PRs can run it, either by label or
+ * automatically on eligible heads when `HEAVY_AUTO` is not false.
  */
 import { spawnSync } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
@@ -32,6 +31,7 @@ import { parseArgs } from 'node:util'
 import { renderJobSummary, shortSha, writeJobSummary } from '../lib/job-summary.mjs'
 
 const PREVIEW_PATH_LIMIT = 10
+const PLAN_BASE_PREFIX = 'plan/'
 
 /** Head branch prefixes whose same-repository PRs run heavy automatically. */
 const HEAVY_AUTO_HEAD_PREFIXES = Object.freeze(['agent/', 'task/', 'plan/'])
@@ -117,6 +117,9 @@ function heavySkipReason(input, heavyLabel) {
   if (input.eventName !== 'pull_request') return 'event is not pull_request'
   if (input.docsOnly === true) return 'docs-only change'
   if (input.coreOnly === true && !heavyLabel) return 'core-only change without heavy label'
+  if (!heavyLabel && isTrue(input.sameRepo) && input.baseRef?.startsWith(PLAN_BASE_PREFIX)) {
+    return 'plan target without heavy label'
+  }
   return null
 }
 
@@ -169,11 +172,11 @@ function heavyRunDetail(input, heavy, heavyLabel) {
  * `eventName` is the GitHub event name. Only `pull_request` can require a heavy
  * run; a `push` (base recheck) always skips it. `heavy` is `required` or `skip`;
  * `heavy_run` is true only for a same-repository PR that still requires heavy
- * and either carries the `heavy` label or is an `agent/**`, `task/**`, or
- * `plan/**` branch with automation enabled.
+ * and either carries the `heavy` label or has an eligible head with automation
+ * enabled. The target branch comes from `baseRef`, separate from the base SHA.
  *
  * @param {{ eventName?: string, docsOnly?: boolean, coreOnly?: boolean,
- *   headRef?: string, sameRepo?: boolean | string, heavyAuto?: boolean | string,
+ *   baseRef?: string, headRef?: string, sameRepo?: boolean | string, heavyAuto?: boolean | string,
  *   heavyLabel?: boolean | string }} input Event, classification, and PR facts.
  * @returns {{ heavy: 'required' | 'skip', heavyRun: boolean,
  *   heavyReason: string, heavyRunReason: string }} Decision and reasons.
@@ -268,10 +271,11 @@ function pathPreviewLines(paths) {
  * @param {{ base: string, head: string, result: { paths: string[] }, decision: object }} input Report inputs.
  * @returns {string} Multi-line report with reasons and a path preview.
  */
-export function formatScopeReport({ base, head, result, decision }) {
+export function formatScopeReport({ base, head, result, decision, inputs = {} }) {
   return [
     `base=${base}`,
     `head=${head}`,
+    ...scopeOptionalInputs(inputs).map(({ label, value }) => `${label}=${value}`),
     `docs_only=${String(result.docsOnly)} (${docsOnlyDetail(result)})`,
     `core_only=${String(result.coreOnly)} (${coreOnlyDetail(result)})`,
     `heavy=${decision.heavy} (${decision.heavyReason})`,
@@ -282,6 +286,7 @@ export function formatScopeReport({ base, head, result, decision }) {
 
 function scopeOptionalInputs(inputs) {
   const optional = [
+    ['base_ref', inputs.baseRef, (value) => value !== undefined && value !== '', (value) => String(value)],
     ['head_ref', inputs.headRef, (value) => value !== undefined && value !== '', (value) => String(value)],
     ['same_repo', inputs.sameRepo, (value) => value !== undefined, (value) => String(value)],
     ['heavy_auto', inputs.heavyAuto, (value) => value !== undefined, (value) => value === '' ? 'unset' : String(value)],
@@ -338,6 +343,7 @@ function parseOptions(args) {
       head: { type: 'string', default: 'HEAD' },
       'github-output': { type: 'boolean', default: false },
       'event-name': { type: 'string' },
+      'base-ref': { type: 'string' },
       'head-ref': { type: 'string' },
       'same-repo': { type: 'string' },
       'heavy-auto': { type: 'string' },
@@ -352,6 +358,7 @@ function parseOptions(args) {
     githubOutput: values['github-output'],
     flags: {
       eventName: values['event-name'],
+      baseRef: values['base-ref'],
       headRef: values['head-ref'],
       sameRepo: values['same-repo'],
       heavyAuto: values['heavy-auto'],
@@ -382,6 +389,7 @@ function heavyInputFor(result, options, env) {
     eventName: flagOr(options.flags.eventName, env, 'EVENT_NAME', 'pull_request'),
     docsOnly: result.docsOnly,
     coreOnly: result.coreOnly,
+    baseRef: flagOr(options.flags.baseRef, env, 'BASE_REF', ''),
     headRef: flagOr(options.flags.headRef, env, 'HEAD_REF', ''),
     sameRepo: flagOr(options.flags.sameRepo, env, 'SAME_REPO', undefined),
     heavyAuto: flagOr(options.flags.heavyAuto, env, 'HEAVY_AUTO', ''),
@@ -419,7 +427,8 @@ function runClassifierWithReport(args, environment = {}) {
   const options = parseOptions(args)
   const env = environment.env ?? process.env
   const scope = readScope(options, environment)
-  const decision = explainHeavy(heavyInputFor(scope.result, options, env))
+  const inputs = heavyInputFor(scope.result, options, env)
+  const decision = explainHeavy(inputs)
   maybeWriteOutput(options, scope.result, decision, environment, env)
   const summaryFile = stepSummaryFileFor(environment, env)
   if (summaryFile !== undefined && summaryFile !== '') {
@@ -429,10 +438,10 @@ function runClassifierWithReport(args, environment = {}) {
       result: scope.result,
       decision,
       reasons: { docsOnly: docsOnlyDetail(scope.result), coreOnly: coreOnlyDetail(scope.result) },
-      inputs: heavyInputFor(scope.result, options, env),
+      inputs,
     }), { path: summaryFile })
   }
-  const report = formatScopeReport({ ...scope, decision })
+  const report = formatScopeReport({ ...scope, decision, inputs })
   return {
     ...scope.result,
     heavy: decision.heavy,
@@ -445,7 +454,7 @@ function runClassifierWithReport(args, environment = {}) {
  * Run the classifier and optionally publish GitHub Actions step outputs.
  *
  * The heavy inputs come from flags or the workflow's environment variables
- * (`EVENT_NAME`, `HEAD_REF`, `SAME_REPO`, `HEAVY_AUTO`, `HEAVY_LABEL`). The
+ * (`EVENT_NAME`, `BASE_REF`, `HEAD_REF`, `SAME_REPO`, `HEAVY_AUTO`, `HEAVY_LABEL`). The
  * text report goes to stdout in the CLI entry point; the full path list goes to
  * `GITHUB_STEP_SUMMARY` when Actions provides it.
  *

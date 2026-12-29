@@ -234,6 +234,8 @@ test('the unit checkout fetches full history for fallow hotspot analysis', () =>
 test('scope and pr-gate call the batch 2 scripts and lanes call gates', () => {
   function assertScripts(source) {
     const scope = jobSection(source, 'scope')
+    const classify = stepBlock(scope, 'Run scope mode')
+    assert.match(classify, /^          BASE_REF: \$\{\{ github\.base_ref \}\}$/m)
     assert.match(scope, /run: \|\n(?:[\s\S]*?)node scripts\/ci\/classify-change\.mjs --base "\$base" --head "\$head" --github-output/)
     for (const env of [
       'EVENT_NAME: ${{ github.event_name }}',
@@ -279,6 +281,7 @@ test('scope and pr-gate call the batch 2 scripts and lanes call gates', () => {
 
     const prGate = jobSection(source, 'pr-gate')
     assert.match(prGate, /run: node scripts\/ci\/require-jobs\.mjs/)
+    assert.match(prGate, /^          HEAVY_REQUIRED: \$\{\{ needs\.scope\.outputs\.heavy \}\}$/m)
     for (const env of ['SCOPE', 'STATIC', 'UNIT', 'HEAVY', 'DOCS_ONLY', 'HEAVY_REQUIRED', 'BASE_SHA', 'HEAD_SHA']) {
       assert.match(prGate, new RegExp(`^          ${env}: `, 'm'), `pr-gate env ${env}`)
     }
@@ -291,6 +294,11 @@ test('scope and pr-gate call the batch 2 scripts and lanes call gates', () => {
     assert.match(base, /^          HEAD_SHA: \$\{\{ github\.sha \}\}$/m)
   }
   assertScripts(workflow)
+  for (const replacement of ['', 'BASE_REF: main', 'BASE_REF: ${{ github.head_ref }}']) {
+    const mutated = workflow.replace('BASE_REF: ${{ github.base_ref }}', replacement)
+    assert.throws(() => assertScripts(mutated), /BASE_REF/u)
+  }
+  assert.throws(() => assertScripts(workflow.replace('outputs.heavy }}\n          BASE_SHA:', 'outputs.heavy_run }}\n          BASE_SHA:')), /HEAVY_REQUIRED/u)
   assert.throws(
     () => assertScripts(workflow.replace('run: node scripts/ci/require-jobs.mjs', 'run: |\n          fail=0\n          exit "$fail"')),
     /require-jobs/u,

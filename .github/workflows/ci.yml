@@ -8,7 +8,7 @@
 # main. PR updates and every labeled
 # event trigger a full rerun; a skipped required check counts as passing, so
 # labels must never reuse a partial run. Repository variables: HEAVY_AUTO
-# enables automatic heavy runs on agent/**, task/**, and plan/** PRs,
+# enables automatic heavy runs from agent/**, task/**, and plan/** into main,
 # HEAVY_REPO_PATH points at the self-hosted clone, and CODE_HEALTH=off disables
 # the code-health step. Secret: RECHECK_LABEL_TOKEN is the PAT used by
 # base-recheck.
@@ -72,6 +72,7 @@ jobs:
         id: scope
         env:
           EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
           HEAD_REF: ${{ github.head_ref }}
           SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
           HEAVY_AUTO: ${{ vars.HEAVY_AUTO }}
@@ -198,8 +199,8 @@ jobs:
         run: node scripts/lib/job-summary.mjs write-unit
 
   # Heavy runs on a self-hosted heavy runner for same-repository PRs; scope
-  # never sets heavy_run for forks, and core-only PRs opt in with the heavy
-  # label. Its checkout stays inline because it runs before any repository
+  # never sets heavy_run for forks. Core-only PRs and PRs targeting plan/**
+  # opt in with the heavy label. Checkout stays inline before any repository
   # script exists.
   heavy:
     name: Run host checks on the heavy runner
