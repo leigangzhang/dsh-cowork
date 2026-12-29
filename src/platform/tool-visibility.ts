@@ -144,13 +144,18 @@ type VisibleToolsRead =
   | { readonly ok: true; readonly tools: RestrictableTools; readonly names: string[] }
   | { readonly ok: false; readonly skip: string }
 
+type VisibleToolReader = (agent: ToolVisibilityAgent) => readonly { readonly name?: unknown }[] | undefined
+
+function visibleToolReader(agent: ToolVisibilityAgent, options: ToolVisibilityOptions): VisibleToolReader | undefined {
+  const tools = agent.ctx?.tools
+  if (typeof tools?.schemas === 'function') return tools.schemas.bind(tools)
+  if (typeof tools?.getAll === 'function') return tools.getAll.bind(tools)
+  return options.schemas ?? options.getAll
+}
+
 function readVisibleTools(agent: ToolVisibilityAgent, options: ToolVisibilityOptions): VisibleToolsRead {
   const tools = agent.ctx?.tools
-  const read = typeof tools?.schemas === 'function'
-    ? tools.schemas.bind(tools)
-    : typeof tools?.getAll === 'function'
-      ? tools.getAll.bind(tools)
-      : options.schemas ?? options.getAll
+  const read = visibleToolReader(agent, options)
   if (tools === undefined || typeof tools.restrict !== 'function' || read === undefined) {
     return { ok: false, skip: 'was not installed: the host exposes no scoped tools.schemas/getAll/restrict' }
   }
