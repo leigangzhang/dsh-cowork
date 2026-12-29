@@ -284,7 +284,7 @@ function settleLiveEndpoint(entry) {
   }, () => {
     entry.cleanupFailed = true
   }).finally(() => {
-    entry.endpointClosed = true
+    entry.endpoint = undefined
     maybeSettleEntry(entry)
   })
 }
@@ -292,7 +292,11 @@ function settleLiveEndpoint(entry) {
 /** Resolve the settlement promise once both status and cleanup requirements hold. */
 function maybeSettleEntry(entry) {
   if (entry.result !== undefined) return
-  if (entry.endpoint && !entry.endpointClosed) return settleLiveEndpoint(entry)
+  if (entry.endpoint) return settleLiveEndpoint(entry)
+  settleClosedEntry(entry)
+}
+
+function settleClosedEntry(entry) {
   if (entry.errorResult !== undefined) {
     entry.result = entry.errorResult
     entry.cleanupComplete = true
