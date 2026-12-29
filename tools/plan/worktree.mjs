@@ -130,6 +130,20 @@ function manifest(inventory) {
   return { items, digest: digest(items) }
 }
 
+function screenshotOrigin(item) {
+  if (!item.path.startsWith(SCREENSHOTS + '/') || item.type !== 'file') return false
+  if (item.source === 'extra') return item.before === item.after && item.operation === null
+  return item.source === 'screenshots'
+}
+
+function inventoryOrigin(item, main) {
+  if (item.source === 'tracked') return !item.ignored && item.before === item.after && item.operation === null
+  if (item.source === 'dependencies') {
+    return item.path === 'node_modules' && item.type === 'link' && item.target === posix.join(main, 'node_modules')
+  }
+  return screenshotOrigin(item)
+}
+
 function dependencyStep(target, step, items, operation) {
   const link = items.find((item) => item.path === 'node_modules')
   const dest = posix.join(target.main, 'node_modules')
@@ -191,14 +205,19 @@ function preparationFailure(result) {
 
 function stepFailure(steps) {
   for (const name of ['dependencies', 'screenshots', 'portsAndProcesses']) {
-    if (steps?.[name]?.ok !== true) return fail(name)
+    if (!successful(steps?.[name])) return fail(name)
   }
   if (Object.keys(steps).length !== 3) return fail('steps')
   return portAndProcessFailure(steps.portsAndProcesses)
 }
 
+function successful(step) {
+  return step?.ok === true && step.error == null && step.failure == null
+}
+
 function portAndProcessFailure({ port, processes }) {
-  if (!freePort(port)) return fail('portsAndProcesses.port')
+  if (!successful(port) || !freePort(port)) return fail('portsAndProcesses.port')
+  if (!successful(processes)) return fail('portsAndProcesses.processes')
   if (!matches(processes, { ok: true, checked: true }) || !empty(processes.stray) || processes.skipped) {
     return fail('portsAndProcesses.processes')
   }
@@ -216,7 +235,7 @@ export function checkPreparation({ target, main, result, inventory } = {}) {
   const error = preparationTarget(target, main, result)
   if (error) return error
   const list = manifest(inventory)
-  if (!list || !text(inventory.operation)) return fail('inventory')
+  if (!list || !text(inventory.operation) || !list.items.every((item) => inventoryOrigin(item, main))) return fail('inventory')
   const { dependencies, screenshots } = result.steps
   if (!dependencyStep(target, dependencies, list.items, inventory.operation)) return fail('dependencies')
   if (!screenshotStep(target, screenshots, list.items, inventory.operation)) return fail('screenshots')
@@ -265,9 +284,9 @@ function removalPurpose(registration, observed) {
   return sha(merge.commit) && merge.commit !== head && merge.onPlanHistory === true ? 'remove_terminal' : null
 }
 
-function removable(item, registration) {
-  if (item.current !== item.after) return false
-  if (item.source === 'tracked') return !item.ignored && item.before === item.after && item.operation === null
+function removable(item, registration, main) {
+  if (item.current !== item.after || !inventoryOrigin(item, main)) return false
+  if (item.source === 'tracked') return true
   if (!['dependencies', 'screenshots'].includes(item.source) || item.before !== null) return false
   return item.operation === registration.operationId
 }
@@ -301,7 +320,7 @@ export function checkRemoval({ target, registration, observed, approval } = {}) 
   const evidence = removalEvidence(target, registration, observed)
   if (!evidence.ok) return evidence
   const list = manifest(observed.inventory)
-  if (!list || !list.items.every((item) => removable(item, registration))) return fail('inventory')
+  if (!list || !list.items.every((item) => removable(item, registration, target.main))) return fail('inventory')
   const expected = { ...evidence.value, head: observed.head, inventoryDigest: list.digest, sequence: observed.sequence }
   if (!boundApproval(approval, expected, observed.now) || approval.consumed !== false) return fail('approval')
   if (!matches(observed.authority, { session: approval.session, generation: approval.generation })) return fail('authority')
@@ -358,11 +377,21 @@ function sameRepository(source, observed) {
   return matches(observed, { repository: source.repository, commonDir: source.commonDir, operationId: source.operationId })
 }
 
+function repositoryMatches(original, ownership, observed) {
+  const { source, repositoryBinding: binding, target } = ownership
+  if (!matches(binding, { repository: source.repository, commonDir: source.commonDir, main: target.main,
+    root: source.root, branch: source.branch, head: source.head })) return false
+  if (!same(source.repositoryBinding, binding) || !same(observed.repositoryBinding, binding)) return false
+  if (original.kind !== 'merge') return true
+  const { host, repoId, repo } = original.binding.target
+  return matches(binding, { host, repoId, repo })
+}
+
 function verifiedOwner(original, row, ownership, observed) {
   const { source, history, target } = ownership ?? {}
   if (!validTarget(target) || !source) return false
   if (!sourceMatchesIntent(original, row, source, target) || !sameRepository(source, observed)) return false
-  if (!verifiedHistory(history, source, observed)) return false
+  if (!verifiedHistory(history, source, observed) || !repositoryMatches(original, ownership, observed)) return false
   if (source.mode === 'ordinary') return ordinaryOwner(source, original, observed)
   return managedOwner(source, target, observed, original)
 }
@@ -370,27 +399,63 @@ function verifiedOwner(original, row, ownership, observed) {
 function ordinaryOwner(source, original, observed) {
   if (original.kind !== 'merge' || source.creationId !== null || !text(source.assignmentId)) return false
   if (!matches(source, { stage: 'merge_ready', frozen: true, origin: 'ordinary', managedHistory: false })) return false
-  return matches(observed, { managedHistory: false, registration: null, assignmentId: source.assignmentId, frozen: true })
+  return matches(observed, { managedHistory: false, registration: null, frozen: true })
     && same(source.git, observed.git) && matches(source.git, { complete: true, unique: true,
       branch: source.branch, root: source.root, head: source.head })
 }
 
-function managedAssignment(source, original, observed) {
-  if (original.kind === 'merge' && (source.stage !== 'merge_ready' || !text(source.assignmentId))) return false
-  if (source.assignmentId === null && !text(source.reservationId)) return false
-  return matches(observed, { assignmentId: source.assignmentId, frozen: true, reservationId: source.reservationId })
+function creationOrigin(source, original) {
+  const { reservation, creationId, operationId, session, generation, taskId, root, baseSha } = source
+  if (!['bound', 'prepared'].includes(source.stage) || source.assignmentId !== null) return false
+  if (original.head !== baseSha || original.creationId !== creationId || !text(original.reservationId)) return false
+  return matches(reservation, { id: original.reservationId, creationId, operationId, session, generation,
+    taskId, root, baseSha, assignmentId: null, delivered: false, taskLease: null })
+}
+
+function removalOrigin(source, original, target) {
+  const { removal, creationId, operationId, session, generation } = source
+  if (source.stage !== 'deleting' || original.creationId !== creationId || !removal) return false
+  const { approval, registration, observed, receipt } = removal
+  if (!matches(approval, { id: original.approvalId, consumed: true, session, generation })) return false
+  if (!matches(observed, { head: original.head }) || !sameRegistration(registration, source)) return false
+  return removalReceipt(target, original, removal, operationId, creationId)
+}
+
+function removalReceipt(target, original, { approval, registration, observed, receipt }, operationId, creationId) {
+  const prior = checkRemoval({ target, registration, observed, approval: { ...approval, consumed: false } })
+  if (!prior.ok || prior.value.inventoryDigest !== original.inventoryDigest) return false
+  return matches(receipt, { operationId, creationId, approvalId: approval.id, approvalDigest: digest(approval),
+    inventoryDigest: original.inventoryDigest, head: original.head, consumedAt: observed.now })
+}
+
+function sameRegistration(registration, source) {
+  return identityFields.every((key) => key === 'stage' || registration?.[key] === source[key])
 }
 
 function managedOwner(source, target, observed, original) {
   if (!matches(source, { mode: 'managed', origin: 'managed', frozen: true })) return false
   const id = identity(source, target)
   if (!id || !matches(observed.registration, id) || observed.unique !== true) return false
-  return managedAssignment(source, original, observed) && matches(observed.identity, id)
+  if (!matches(observed.identity, id)) return false
+  if (original.kind === 'create') return creationOrigin(source, original)
+  if (original.kind === 'remove') return removalOrigin(source, original, target)
+  return source.stage === 'merge_ready' && text(source.assignmentId)
 }
 
-function currentReview(binding, head, { submission, openGates }) {
-  if (!matches(submission, { seq: binding.seq, head, state: 'merge_ready', submittedAt: binding.submittedAt })) return false
-  return same(submission.review, binding.review) && empty(openGates)
+function reviewTimes(submission, review, markerTime) {
+  const times = [submission.submittedAt, review.reviewedAt, markerTime]
+  if (!times.every(isUtcTimestamp)) return false
+  return Date.parse(times[0]) <= Date.parse(times[1]) && Date.parse(times[1]) <= Date.parse(times[2])
+}
+
+function currentReview(binding, head, source, observed) {
+  const { submission, localReview, marker, openGates } = observed
+  const { taskId, assignmentId } = source
+  if (!matches(submission, { taskId, seq: binding.seq, head, assignmentId })) return false
+  if (!matches(localReview, { taskId, seq: binding.seq, verdict: 'pass' })) return false
+  if (!matches(marker, { submittedAt: binding.submittedAt }) || !same(marker.review, binding.review)) return false
+  if (!reviewTimes(submission, localReview, marker.submittedAt) || !empty(openGates)) return false
+  return source.reviewDigest === digest([submission, localReview, marker])
 }
 
 function remoteCommit(binding, head, remote) {
@@ -413,8 +478,8 @@ function matchingParents({ parents, localParents }, head, commit) {
   return parents[1] === head && parents[0] !== head && parents[0] !== commit
 }
 
-function mergeEvidence({ binding, head }, observed) {
-  if (!currentReview(binding, head, observed)) return false
+function mergeEvidence({ binding, head }, source, observed) {
+  if (!currentReview(binding, head, source, observed)) return false
   const { remote } = observed
   const commit = remoteCommit(binding, head, remote)
   if (!commit || !matches(remote, { commit, complete: true, shallow: false })) return false
@@ -424,11 +489,16 @@ function mergeEvidence({ binding, head }, observed) {
     && new Set(chain).size === chain.length && chain.includes(commit)
 }
 
-function operationEvidence(original, observed) {
-  if (original.kind === 'merge') return observed.head === original.head && mergeEvidence(original, observed)
-  if (original.kind === 'create') return matches(observed, { disk: true, gitListed: true, bound: true,
-    head: original.head, stepVerified: true }) && ['bound', 'prepared'].includes(observed.identity.stage)
-  return matches(observed, { disk: false, gitListed: false }) && observed.identity.stage === 'deleting'
+function currentOperation(original, source, observed, registered) {
+  const { kind } = original
+  const terminal = { merge: 'done', create: 'preparation_recorded', remove: 'removed' }
+  const stage = registered ? terminal[kind] : source.stage
+  const assignmentId = registered || kind !== 'merge' ? null : source.assignmentId
+  if (!matches(observed.current, { stage, assignmentId, creationId: source.creationId, operationId: source.operationId })) return false
+  if (kind === 'merge') return mergeEvidence(original, source, observed)
+  if (kind === 'create') return matches(observed, { disk: true, gitListed: true, bound: true, stepVerified: true })
+    && matches(observed.current, { reservationId: original.reservationId, delivered: false, taskLease: null })
+  return matches(observed, { disk: false, gitListed: false })
 }
 
 const stages = {
@@ -445,6 +515,7 @@ function recoveryScope(original, ownership, observed, approval, checkpoint) {
   const { operationId, session, generation, planKey, taskId, branch, head, kind } = original
   const { recoveryId, successor, previousSequence, sequence } = checkpoint.record
   return { repository, commonDir, creationId, root, mode, operationId, session, generation, planKey, taskId,
+    repositoryDigest: digest(ownership.repositoryBinding), sourceDigest: digest(source),
     branch, head, purpose: 'recover_' + kind, recoveryId, successor, nextGeneration: generation + 1,
     intentDigest: source.intentDigest, inventoryDigest: observed.inventoryDigest, previousSequence, sequence,
     approvalId: approval.id }
@@ -505,11 +576,19 @@ function verifiedResult(original, observed, checkpoint) {
   const pair = matchingResult(original, observed, checkpoint)
   if (!pair) return false
   const { result, event } = pair
-  if (original.kind === 'merge') {
-    return matches(result, { head: original.head, commit: observed.remote.commit, submissionSeq: original.binding.seq })
-      && event.type === 'done' && observed.assignmentReleased === true && observed.taskLeaseReleased === true
-  }
-  return event.type === (original.kind === 'remove' ? 'removed' : 'preparation_recorded')
+  const { current } = observed
+  if (!matches(result, { creationId: current.creationId, head: original.head, stage: current.stage })) return false
+  if (!matches(event, { type: current.stage, to: current.stage, creationId: current.creationId })) return false
+  if (original.kind !== 'merge') return event.from === (original.kind === 'remove' ? 'deleting' : observed.identity.stage)
+  return verifiedMergeResult(original, observed, result, event)
+}
+
+function verifiedMergeResult(original, observed, result, event) {
+  const { binding } = original
+  if (!matches(result, { commit: observed.remote.commit, submissionSeq: binding.seq, pr: binding.request.pr })) return false
+  if (!matches(event, { from: 'merge_ready', commit: result.commit })) return false
+  return matches(observed, { assignmentReleased: true, taskLeaseReleased: true,
+    releasedAssignmentId: observed.submission.assignmentId })
 }
 
 function consistentRows(intent, original, observed, checkpoint, stage) {
@@ -546,11 +625,12 @@ function recoveryOrigin({ intent, checkpoint, observed, ownership }) {
   return ok({ original, record, stage })
 }
 
-function recoveryScene({ observed }, { original, record }) {
+function recoveryScene({ observed, ownership }, { original, record, stage }) {
   if (!stopped(observed) || observed.exclusiveRecoveryId !== record.recoveryId) return mismatch('window')
-  if (!operationEvidence(original, observed)) return mismatch('observed')
+  if (!currentOperation(original, ownership.source, observed, stage.registered)) return mismatch('observed')
   const list = manifest(observed.inventory)
   if (!list || list.digest !== observed.inventoryDigest) return mismatch('inventory')
+  if (original.kind === 'remove' && list.digest !== original.inventoryDigest) return mismatch('inventory')
   return ok({ identity: observed.identity, git: observed.git, inventoryDigest: list.digest,
     head: observed.head, remote: observed.remote, disk: observed.disk, gitListed: observed.gitListed })
 }
