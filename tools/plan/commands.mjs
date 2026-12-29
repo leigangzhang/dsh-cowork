@@ -8,6 +8,7 @@
 export const PLAN_COMMANDS = Object.freeze([
   'validate',
   'show',
+  'render',
   'index',
   'lease',
   'gate',

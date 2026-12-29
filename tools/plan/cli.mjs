@@ -6,18 +6,20 @@
  * runtime SQLite store under `.dsh-cowork/plan/<KEY>.db`:
  *   validate [KEY|file]  schemaVersion, structure, checksum, validatePlanDraft
  *   show <KEY|file> [--json]  validated tasks, dependencies, completion, runtime status
+ *   render <KEY|file>  static HTML with an embedded dependency graph
  *   index <KEY|file> [--db file] [--json]  compare events, state tables and snapshot
  *
  * Write commands (`lease`, `dispatch`, `done`, `review`, `gate`, `merge`, `reopen`) are parsed and run by
  * `cli-write.mjs` and `cli-gate.mjs`; `snapshot --write` is the only command that writes a snapshot. A bare KEY always resolves to `.plan/<KEY>.lock.json`; an
  * argument is a file path only when it contains `/` or `\`, or ends with `.json`.
  * Exit codes: 0 pass, 1 validation or consistency failure, 2 usage or IO error.
- * Other commands never write a snapshot; `index` and `show` never create,
+ * Other commands never write a snapshot; `index`, `show` and `render` never create,
  * migrate, or modify the database main file or any table, but SQLite may create
  * `-wal` and `-shm` sidecars when opening a WAL-mode store read-only.
  */
 import { existsSync, readdirSync, realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { printRender, render } from './cli-render.mjs'
 import { fileURLToPath } from 'node:url'
 import { boardColumn } from './board.mjs'
 import {
@@ -166,6 +168,7 @@ function sync(rest) {
 }
 
 const COMMAND_PARSER_FUNCTIONS = Object.freeze([
+  render,
   validate, show, index, lease, gate, merge, reopen, dispatch, done, review, snapshot, sync,
   handoff,
 ])
@@ -397,8 +400,8 @@ async function loadShowRuntime(root, snapshot, io) {
   return loadStoreRuntime(dbPath)
 }
 
-async function runShow(root, target, json, io) {
-  const checked = checkTarget(root, target, io)
+async function runView(root, parsed, io) {
+  const checked = checkTarget(root, parsed.target, io)
   if (checked === null) return EXIT_USAGE
   const { errors, warnings } = issueView(checked.result.issues)
   if (errors.length > 0) {
@@ -411,7 +414,8 @@ async function runShow(root, target, json, io) {
     io.stderr.write(`dev:plan: ${runtime.message}\n`)
     return EXIT_USAGE
   }
-  printShow(checked.parsed, json, runtime, io.stdout)
+  if (parsed.command === 'render') await printRender(checked.parsed, runtime, io.stdout)
+  else printShow(checked.parsed, parsed.json, runtime, io.stdout)
   return EXIT_OK
 }
 
@@ -484,7 +488,8 @@ async function runIndex(root, parsed, io) {
 
 const COMMAND_RUNNERS = new Map([
   ['validate', (root, parsed, io) => runValidate(root, parsed.target, io)],
-  ['show', (root, parsed, io) => runShow(root, parsed.target, parsed.json, io)],
+  ['show', runView],
+  ['render', runView],
   ['index', runIndex],
   ['lease', runLease],
   ['gate', runGateCli],
@@ -541,7 +546,7 @@ export async function runCli(argv, options = {}) {
   try {
     parsed = parseCommand(argv)
   } catch (error) {
-    io.stderr.write(`dev:plan: ${error.message}\n${USAGE}\n`)
+    io.stderr.write(`dev:plan: ${error.message}\n${USAGE}\n用法: npm run dev:plan -- render <KEY|文件>\n`)
     reportWriteParseError(argv, error, io)
     return EXIT_USAGE
   }

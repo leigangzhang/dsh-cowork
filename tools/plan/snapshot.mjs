@@ -589,7 +589,7 @@ function draftFeature(task) {
   }
 }
 
-function snapshotToPlanDraft(snapshot) {
+export function snapshotToPlanDraft(snapshot) {
   return {
     goal: snapshot.goal,
     features: snapshot.tasks.map(draftFeature),
