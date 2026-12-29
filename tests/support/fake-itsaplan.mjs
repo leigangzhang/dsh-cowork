@@ -81,6 +81,7 @@ function issueSummary(issue) {
     typeId: issue.typeId ?? null,
     assigneeUserId: issue.assigneeUserId ?? null,
     archived: issue.archived === true,
+    createdAt: issue.createdAt,
     updatedAt: issue.updatedAt ?? null,
     initiativeId: issue.initiativeId ?? null,
   }
@@ -143,14 +144,40 @@ function feedPage(state, issueId, query) {
   const ascending = query.order === 'asc'
   const cursor = parseCursor(query.cursor)
   const items = state.activity.filter((item) => item.issueId === issueId)
-  const ordered = sortFeed(items, ascending)
+  const ordered = sortFeed(items.filter((item) => item.replyToId == null), ascending)
   const afterCursor = cursor === null ? ordered : ordered.filter((item) => pastCursor(item, cursor, ascending))
   const page = afterCursor.slice(0, limit)
   const hasMore = afterCursor.length > limit
   const last = page[page.length - 1]
   return {
-    items: clone(page),
+    items: clone([...page, ...replies(items, page)]),
     nextCursor: hasMore && last ? { ts: last.createdAt, id: last.id } : null,
+  }
+}
+function replies(items, roots) {
+  const result = []
+  let parents = roots
+  while (parents.length) {
+    const ids = new Set(parents.map((item) => item.id))
+    parents = items.filter((item) => ids.has(item.replyToId))
+    result.push(...parents)
+  }
+  return result
+}
+
+function initiativePage(state, id, query) {
+  const limit = parseLimit(query.limit, FEED_DEFAULT_LIMIT, FEED_MAX_LIMIT)
+  const cursor = parseCursor(query.cursor)
+  const linked = new Set(state.issues.filter((item) => item.initiativeId === id).map((item) => item.id))
+  const items = state.activity.filter((item) => item.initiativeId === id || linked.has(item.issueId))
+  const ordered = sortFeed(items, false).filter((item) => !cursor || pastCursor(item, cursor, false))
+  const page = ordered.slice(0, limit)
+  const last = page.at(-1)
+  return {
+    items: page.map(({ editedAt, replyToId, ...item }) => ({
+      ...item, source: item.initiativeId === id ? 'initiative' : 'issue',
+    })),
+    nextCursor: ordered.length > limit ? { ts: last.createdAt, id: last.id } : null,
   }
 }
 function setIssueField(issue, fieldId, body) {
@@ -269,6 +296,12 @@ function routeIssuePatch(state, issueId, body) {
   return { status: 200, body: clone(issue) }
 }
 const ROUTES = [
+  { method: 'GET', pattern: /^\/me$/u, handle: (state) => ({ status: 200, body: state.currentUser }) },
+  {
+    method: 'GET',
+    pattern: /^\/initiatives\/([^/]+)\/feed$/u,
+    handle: (state, query, body, match) => ({ status: 200, body: initiativePage(state, Number(match[1]), query) }),
+  },
   {
     method: 'GET',
     pattern: /^\/projects\/([^/]+)$/u,
@@ -323,6 +356,7 @@ function routeRequest(state, method, pathname, query, body) {
 }
 function buildState(options) {
   return {
+    currentUser: clone(options.currentUser ?? { authenticated: false }),
     setup: clone(options.setup ?? null),
     issues: clone(options.issues ?? []),
     initiatives: clone(options.initiatives ?? {}),

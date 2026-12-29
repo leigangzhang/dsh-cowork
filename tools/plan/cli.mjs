@@ -34,7 +34,7 @@ import { handoff, runHandoff } from './cli-handoff.mjs'
 import { PLAN_COMMANDS } from './commands.mjs'
 import { parseSnapshotArgs } from './snapshot-args.mjs'
 
-const USAGE = '用法: npm run dev:plan -- <validate [KEY|文件] | show <KEY|文件> [--json] | index <KEY|文件> [--db 文件] [--json] | sync <KEY> [--force] [--apply --plan-session <会话> --plan-generation <代次>] [--json] | snapshot <KEY> [--finish <TASK> --by <名称>] [--write] [--json] | lease <acquire|renew|release|revoke|show> ... | dispatch|done|review <KEY> ... | gate <open|answer|list> ... | merge <KEY> ... | merge register <KEY> --task <TASK> --pr <PR> --plan-session <SESSION> --plan-generation <N> [--key <KEY>] [--json] | merge abandon <KEY> ... | reopen <KEY> ...>'
+const USAGE = '用法: npm run dev:plan -- <validate [KEY|文件] | show <KEY|文件> [--json] | index <KEY|文件> [--db 文件] [--json] | inbox <KEY> [--ack <游标>] [--all] [--json] | sync <KEY> [--force] [--apply --plan-session <会话> --plan-generation <代次>] [--json] | snapshot <KEY> [--finish <TASK> --by <名称>] [--write] [--json] | lease <acquire|renew|release|revoke|show> ... | dispatch|done|review <KEY> ... | gate <open|answer|list> ... | merge <KEY> ... | merge register <KEY> --task <TASK> --pr <PR> --plan-session <SESSION> --plan-generation <N> [--key <KEY>] [--json] | merge abandon <KEY> ... | reopen <KEY> ...>'
 
 function isFilePathArgument(target) {
   return target.includes('/') || target.includes('\\') || target.endsWith('.json')
@@ -175,7 +175,21 @@ function sync(rest) {
   return { command: 'sync', key, apply, force: rest.includes('--force'), ...options, json: rest.includes('--json') }
 }
 
+function inbox(rest) {
+  const [key, ...args] = rest
+  const invalid = 'inbox 需要一个 KEY 和可选的 --ack、--all、--json\n' +
+    'Initiative 直接评论缺少回复或编辑信息时无法签发游标。--all 只读展示并标记信息未知。'
+  if (!PLAN_KEY_PATTERN.test(key)) throw new Error(invalid)
+  const flags = new Set(args.filter((arg) => arg === '--json' || arg === '--all'))
+  const remaining = args.filter((arg) => !flags.has(arg))
+  const ack = remaining.length === 2 && remaining[0] === '--ack' && /^[a-f0-9]{64}$/u.test(remaining[1])
+  if (args.length !== flags.size + remaining.length || (remaining.length && !ack)) throw new Error(invalid)
+  if (ack && flags.has('--all')) throw new Error(invalid)
+  return { command: 'inbox', key, all: flags.has('--all'), json: flags.has('--json'), ack: remaining[1] }
+}
+
 const COMMAND_PARSER_FUNCTIONS = Object.freeze([
+  inbox,
   render,
   validate, show, index, lease, gate, merge, reopen, dispatch, done, review, snapshot, sync,
   handoff,
@@ -510,6 +524,10 @@ const COMMAND_RUNNERS = new Map([
   ['done', runWorkflowCli],
   ['review', runWorkflowCli],
   ['snapshot', runSnapshotCommand],
+  ['inbox', async (root, parsed, io) => {
+    const { runInboxCli } = await import('../itsaplan/inbox.mjs')
+    return runInboxCli(root, parsed, io)
+  }],
   ['sync', async (root, parsed, io) => {
     const { runSync } = await import('../itsaplan/sync.mjs')
     return runSync(root, parsed, io)
