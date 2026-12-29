@@ -1334,6 +1334,40 @@ function scenarioInputs(values, manifest, mode, modeFilter) {
   return { activeFault, selected, hasLive, live, priceBasis, fixtures, ledgers }
 }
 
+async function disposeRunRoot(runRoot, keep) {
+  if (!keep) return rm(runRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  if (output(process.stdout)) console.log(`kept run root ${runRoot}`)
+}
+
+function createRunLifecycle(hasLive, cleanup) {
+  const signal = hasLive ? liveController?.signal : undefined
+  let connection
+  let stopping
+  const stop = () => {
+    stopping ??= cleanup()
+    return stopping
+  }
+  const uninstall = installSignalCleanup(stop, { signal, onCancel: cancelLive, canLog: () => output(process.stderr) })
+  return {
+    signal,
+    stop,
+    async open(live) {
+      if (signal) connection = await connectLiveRunner(signal, cancelLive)
+      signal?.throwIfAborted()
+      const budget = await openLiveBudget(live)
+      if (signal?.aborted) {
+        await closeLiveBudget(budget)
+        signal.throwIfAborted()
+      }
+      return budget
+    },
+    async finish() {
+      await connection?.finish()
+      uninstall()
+    },
+  }
+}
+
 async function runScenarios(values, manifest, mode, modeFilter) {
   const { activeFault, selected, hasLive, live, priceBasis, fixtures, ledgers } = scenarioInputs(values, manifest, mode, modeFilter)
   const role = runRole(hasLive)
@@ -1350,25 +1384,11 @@ async function runScenarios(values, manifest, mode, modeFilter) {
   let host = null
   let artifact = null
   let runDir = null
-  const controller = hasLive && process.env.DSH_GATE_ID === 'test-e2e-live' ? liveController : null
-  const signal = controller?.signal
-  const cancel = () => controller.abort()
+  const lifecycle = createRunLifecycle(hasLive, () => stopE2eResources({ host, model, budget }))
+  const { signal } = lifecycle
   let budget = null
-  let connection
-  let stopping
-  const stop = () => {
-    stopping ??= stopE2eResources({ host, model, budget })
-    return stopping
-  }
-  const uninstall = installSignalCleanup(stop, { signal, onCancel: controller ? cancel : undefined, canLog: () => output(process.stderr) })
   try {
-    if (controller) connection = await connectLiveRunner(signal, cancel)
-    signal?.throwIfAborted()
-    budget = await openLiveBudget(live)
-    if (signal?.aborted) {
-      await closeLiveBudget(budget)
-      signal.throwIfAborted()
-    }
+    budget = await lifecycle.open(live)
     model = hasLive ? liveModelStub() : await startScriptedModel()
     mkdirSync(join(root, '.dsh-cowork/e2e'), { recursive: true })
     runDir = join(root, '.dsh-cowork/e2e', startedAt.replace(/[:.]/gu, '-'))
@@ -1377,10 +1397,9 @@ async function runScenarios(values, manifest, mode, modeFilter) {
     artifact = artifactIdentity(host.tarball)
     await runEntries({ selected, runRoot, host, fixtures, model, ledgers, live, priceBasis, values, budget, activeFault, results, runDir, signal })
   } finally {
-    await stop()
+    await lifecycle.stop()
     writeLiveBudgetTrace(budget)
-    if (values.keep && output(process.stdout)) console.log(`kept run root ${runRoot}`)
-    else if (!values.keep) await rm(runRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    await disposeRunRoot(runRoot, values.keep)
   }
 
   signal?.throwIfAborted()
@@ -1389,21 +1408,21 @@ async function runScenarios(values, manifest, mode, modeFilter) {
   writeRunSummary({ runDir, out: values.out, summary })
   finishRun({ results, mode, activeFault, liveSection: summary.live, packageJson, dshVersion, role })
   await writeEvidenceLane({ mode, role, host, values, activeFault, summary, signal })
-  await connection?.finish()
-  uninstall()
+  await lifecycle.finish()
 }
 
-const liveController = new AbortController()
-const output = process.env.DSH_GATE_ID === 'test-e2e-live'
-  ? watchLiveOutput(() => liveController.abort())
-  : () => true
+const liveController = process.env.DSH_GATE_ID === 'test-e2e-live' ? new AbortController() : null
+const cancelLive = () => liveController?.abort()
+const output = liveController ? watchLiveOutput(cancelLive) : () => true
 
-main().catch((error) => {
-  if (process.env.DSH_GATE_ID === 'test-e2e-live') liveController.abort()
+function reportFailure(error) {
+  cancelLive()
   const message = liveGuardFailureMessage(error)
   if (output(process.stderr)) console.error(`FAIL e2e: ${message}`)
   if (message.includes('hit the live budget:') || message.includes('请为 CI 账号充值')) {
     appendLiveFailureSummary(process.env.GITHUB_STEP_SUMMARY, message)
   }
   process.exitCode = 1
-})
+}
+
+main().catch(reportFailure)
