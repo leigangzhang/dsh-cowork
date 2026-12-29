@@ -431,6 +431,24 @@ test('real filesystem NFC/NFD names fold to the same key', (t) => {
   assert.equal(parseRequestPaths(root, ['A'])[0].pathKey, parseRequestPaths(root, ['a'])[0].pathKey)
 })
 
+test('NFD symlink prefixes are rejected before and after a lease is recorded', (t) => {
+  const { root, base } = makeRepo(t, 'pl-nfd-prefix-')
+  const nfd = 'Cafe\u0301'
+  const nfc = nfd.normalize('NFC')
+  const lease = parseRequestPaths(root, [`${nfd}/file`])
+  symlinkSync('src', join(root, nfd))
+  const requests = [`${nfd}/file`, `${nfd}/dir/`]
+  for (const path of requests) {
+    assertCode(() => parseRequestPaths(root, [path]), 'symlink_in_path')
+  }
+  if (!existsSync(join(root, nfc))) {
+    mkdirSync(join(root, nfc))
+    assertCode(() => parseRequestPaths(root, [requests[0]]), 'symlink_in_path')
+  }
+  const findings = checkSymlinkFindings(root, lease, readChangesForCheck(root, base))
+  assert.ok(findings.some((path) => path.normalize('NFC') === nfc))
+})
+
 test('directory checks fail on tracked symlinks, local symlinks, and scan errors', (t) => {
   const localRepo = makeRepo(t, 'pl-local-symlink-')
   mkdirSync(join(localRepo.root, 'src'), { recursive: true })

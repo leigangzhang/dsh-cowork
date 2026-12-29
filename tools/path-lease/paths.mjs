@@ -326,10 +326,9 @@ function parseEntry(entry) {
   }
   const directory = entry.endsWith('/**') || entry.endsWith('/')
   const body = directory ? entry.replace(/(?:\/\*\*|\/)$/u, '') : entry
-  const normalized = body.normalize('NFC')
   return {
     pathKey: foldPath(body),
-    display: `${normalized}${directory ? '/' : ''}`,
+    display: `${body.normalize('NFC')}${directory ? '/' : ''}`,
     kind: directory ? 'dir' : 'file',
   }
 }
@@ -400,9 +399,35 @@ function prefixStats(root, segments) {
   let current = root
   for (const segment of segments) {
     current = join(current, segment)
-    stats.push(lstatOrNull(current))
+    const entry = lstatOrNull(current)
+    stats.push(entry)
+    if (!entry?.isDirectory()) break
   }
   return stats
+}
+
+// Old leases store NFC only. Resolve each segment independently because a
+// worktree can mix normalization forms even within one path.
+function diskSpelling(root, literalPath) {
+  if (literalPath.normalize('NFD') === literalPath.normalize('NFC')) return literalPath
+  const segments = literalPath.split('/')
+  let parent = root
+  for (let index = 0; index < segments.length; index += 1) {
+    const segment = segments[index]
+    if (segment.normalize('NFD') !== segment.normalize('NFC')) {
+      const normalized = segment.normalize('NFC')
+      const matches = readdirSync(parent).filter((name) => name.normalize('NFC') === normalized)
+      if (matches.length > 1) {
+        const link = matches.find((name) => lstatOrNull(join(parent, name))?.isSymbolicLink())
+        if (link !== undefined) return [...segments.slice(0, index), link].join('/')
+        throw new PathLeaseError('invalid_path', `路径拼写有歧义：${sanitizeText(literalPath)}`, null, 2)
+      }
+      segments[index] = matches[0] ?? segment
+    }
+    parent = join(parent, segments[index])
+    if (!lstatOrNull(parent)?.isDirectory()) break
+  }
+  return segments.join('/')
 }
 
 /** Return the first symlink prefix of a repo path, or null when none exists. */
@@ -541,7 +566,14 @@ export function parseRequestPaths(root, paths) {
   }
   const byKey = new Map()
   for (const raw of paths) {
-    const parsed = checkPathOnDisk(root, parseEntry(raw))
+    const parsed = parseEntry(raw)
+    // The filesystem may distinguish the requested spelling from the stored NFC name.
+    const original = raw.replace(/\/\*\*$/u, '/')
+    checkPathOnDisk(root, { ...parsed, display: original })
+    const literalPath = leaseDisplayPath(parsed)
+    const diskPath = diskSpelling(root, literalPath)
+    const display = parsed.kind === 'dir' ? `${diskPath}/` : diskPath
+    if (display !== original) checkPathOnDisk(root, { ...parsed, display })
     const previous = byKey.get(parsed.pathKey)
     if (previous !== undefined && previous.kind !== parsed.kind) {
       throw new PathLeaseError(
@@ -749,9 +781,8 @@ function treeSymlinkFindings(leasePath, changes) {
   return findings
 }
 
-function leaseDirectorySymlinks(root, leasePath, changes) {
+function leaseDirectorySymlinks(root, leasePath, changes, literalPath) {
   const findings = treeSymlinkFindings(leasePath, changes)
-  const literalPath = leaseDisplayPath(leasePath)
   const symlinkPrefix = detectSymlinkPrefix(root, literalPath)
   if (symlinkPrefix !== null) findings.push(symlinkPrefix)
   if (symlinkPrefix === null) {
@@ -767,10 +798,11 @@ function leaseDirectorySymlinks(root, leasePath, changes) {
 function symlinkFindingsForChanges(root, leasePaths, changes) {
   const findings = changedSymlinkFindings(root, changes)
   for (const leasePath of leasePaths) {
+    const literalPath = diskSpelling(root, leaseDisplayPath(leasePath))
     if (leasePath.kind !== 'dir') {
       const prefix = detectSymlinkPrefix(
         root,
-        leaseDisplayPath(leasePath),
+        literalPath,
       )
       if (prefix !== null) findings.add(prefix)
       for (const path of treeSymlinkFindings(leasePath, changes)) {
@@ -782,6 +814,7 @@ function symlinkFindingsForChanges(root, leasePaths, changes) {
       root,
       leasePath,
       changes,
+      literalPath,
     )) {
       findings.add(path)
     }

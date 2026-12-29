@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
+import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import {
   existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
   rmSync, symlinkSync, writeFileSync,
@@ -323,6 +325,49 @@ test('real temp filesystem folds NFC/NFD names and case variants to one lease ke
     rmSync(root, { recursive: true, force: true })
   }
 })
+test('NFD prefixes in requests and stored leases cannot bypass symlink checks', (t) => {
+  const root = makeRepo(t)
+  const base = git(root, ['rev-parse', 'HEAD']).trim()
+  const nfd = 'Cafe\u0301'
+  const nfc = nfd.normalize('NFC')
+  const paths = [`${nfd}/file`, `${nfd}/dir/`]
+  const input = leaseInput(root, { paths })
+  acquireLease(input)
+  const link = join(root, 'link')
+  symlinkSync('seed.txt', link)
+  const originalStat = fs.lstatSync
+  const originalRead = fs.readdirSync
+  let hasDirectory = false
+  let hasSymlink = true
+  // Model a filesystem that distinguishes the two spellings even on macOS.
+  t.mock.method(fs, 'lstatSync', (path, ...args) => {
+    if (path === join(root, nfd)) return originalStat(hasSymlink ? link : root, ...args)
+    if (path === join(root, nfc) && hasDirectory) return originalStat(root, ...args)
+    return originalStat(path, ...args)
+  })
+  t.mock.method(fs, 'readdirSync', (path, ...args) => {
+    const entries = originalRead(path, ...args)
+    if (path !== root || args.length) return entries
+    return [...entries, nfd, ...(hasDirectory ? [nfc] : [])]
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  })
+  for (hasDirectory of [false, true]) {
+    for (const path of paths) {
+      const request = { ...input, paths: [path] }
+      assertCode(() => acquireLease(request), 'symlink_in_path', 2)
+      assertCode(() => updateLease({ ...request, generation: 1 }), 'symlink_in_path', 2)
+    }
+    assertCode(() => checkLease({ ...input, base, generation: 1 }), 'symlink_in_lease')
+  }
+  hasSymlink = false
+  assertCode(() => acquireLease(input), 'invalid_path', 2)
+  assertCode(() => checkLease({ ...input, base, generation: 1 }), 'invalid_path', 2)
+})
+
 test('leased directory rejects symlinks, including tracked symlinks', () => {
   const plain = mkdtempSync(join(tmpdir(), 'pl-sym-'))
   try {
