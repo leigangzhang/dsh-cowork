@@ -23,7 +23,15 @@ const startupDiagnostics = new WeakMap()
 
 /** Message of an unknown thrown value, without leaking its stack into output. */
 export function errorMessage(error) {
-  return startupDiagnostics.get(error) ?? (error instanceof Error ? error.message : String(error))
+  return startupDiagnostics.get(error) ?? (error instanceof Error ? error.message : 'non-Error rejection')
+}
+
+/** Fault controls consume failures before the CLI catch, so both paths use this reporter. */
+export function reportCliFailure(label, error) {
+  const diagnostic = startupDiagnostics.has(error) || !(error instanceof Error)
+  const prefix = process.env.GITHUB_ACTIONS === 'true' && diagnostic ? '::error::' : ''
+  console.error(`${prefix}FAIL ${label}: ${errorMessage(error)}`)
+  process.exitCode = 1
 }
 
 /** Whether the module at `importMetaUrl` was started directly with `node`. */
@@ -42,12 +50,7 @@ export function isEntryPoint(importMetaUrl) {
  */
 export function runCli(importMetaUrl, main, label) {
   if (isEntryPoint(importMetaUrl) !== true) return
-  main().catch((error) => {
-    const annotation = process.env.GITHUB_ACTIONS === 'true' && startupDiagnostics.has(error)
-    const prefix = annotation ? '::error::' : ''
-    console.error(`${prefix}FAIL ${label}: ${errorMessage(error)}`)
-    process.exitCode = 1
-  })
+  main().catch((error) => reportCliFailure(label, error))
 }
 
 /**
