@@ -93,6 +93,7 @@ Guards reject invalid fixtures and accept the live tree. List each once. `index-
 | [plan-store-write.test.mjs](plan-store-write.test.mjs) | Write validation, types, rollback, parity. |
 | [plan-workflow.test.mjs](plan-workflow.test.mjs) | Dispatch, done, review, submissions, reviews. |
 |[plan-pipeline.test.mjs](plan-pipeline.test.mjs)|Templates, policy permissions, retries, circuit breakers, gates, lease expiry.|
+|[plan-worktree.test.mjs](plan-worktree.test.mjs)|Worktrees|
 | [public-surface.test.mjs](public-surface.test.mjs) | Public tool, route, preset, export surface keeps size and ownership. |
 | [recon-guard.test.mjs](recon-guard.test.mjs) | Recon findings have one home; only parsed table rows count. |
 | [release-gate.test.mjs](release-gate.test.mjs) | Release self-tests cover rules and report blockers. |

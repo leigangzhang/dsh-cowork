@@ -72,7 +72,7 @@ Index tools used by checks, gates, evidence or CI by role and caller. Exclude te
 | [gates/lock.mjs](gates/lock.mjs) | Machine-wide heavy lock. | run-loop, guards |
 | [gates/modes.mjs](gates/modes.mjs) | Bases, modes, graph and fail-fast. | gate, CI, and evidence scripts |
 | [gates/graph-validation.mjs](gates/graph-validation.mjs) | Gate-graph declaration validation. | [scheduler.mjs](gates/scheduler.mjs) |
-| [gates/ledger.mjs](gates/ledger.mjs) | Run ledgers and result reuse. | [scheduler.mjs](gates/scheduler.mjs), [finalize.mjs](gates/finalize.mjs), [cli.mjs](gates/cli.mjs) |
+| [gates/ledger.mjs](gates/ledger.mjs) | Run ledgers, result reuse. | [scheduler.mjs](gates/scheduler.mjs), [finalize.mjs](gates/finalize.mjs), [cli.mjs](gates/cli.mjs) |
 | [gates/finalize.mjs](gates/finalize.mjs) | Verdicts, ledgers and summaries. | [scheduler.mjs](gates/scheduler.mjs) |
 | [gates/summary.mjs](gates/summary.mjs) | Runner GITHUB_STEP_SUMMARY assembly. | [finalize.mjs](gates/finalize.mjs), guards |
 | [gates/scheduler.mjs](gates/scheduler.mjs) | Scheduling, ledgers and verdicts. | [cli.mjs](gates/cli.mjs), [self-test.mjs](gates/self-test.mjs) |
@@ -96,3 +96,4 @@ Index tools used by checks, gates, evidence or CI by role and caller. Exclude te
 | [kinds.json](kinds.json) | Markdown file kind assignments. | [doc-gate-engine.mjs](doc-gate-engine.mjs) |
 | [publish.json](publish.json) | Markdown visibility. | [doc-gate-engine.mjs](doc-gate-engine.mjs), [check-invariants.mjs](check-invariants.mjs) |
 |[plan/render.mjs](plan/render.mjs), [plan/cli-render.mjs](plan/cli-render.mjs)|Static DAG| `dev:plan` |
+|[plan/worktree.mjs](plan/worktree.mjs)|Worktrees|[plan-worktree.test.mjs](../tests/guards/plan-worktree.test.mjs)|
