@@ -100,15 +100,16 @@ function commandLine(command) {
  * `results.commands`; the runner-written lanes carry their single command at the
  * lane top level, exactly as the real runners write them.
  *
+ * @param {string} runId Release build run.
  * @returns {Record<string, {top: object, results: object}>} Lane payloads.
  */
-function lanePayloads() {
-  const unitCommand = commandLine('node --test --test-reporter=tap tests/a.test.mjs')
+function lanePayloads(runId) {
+  const unitCommand = commandLine('node --test tests/a.test.mjs')
   const budgetCommand = commandLine('node scripts/lanes/budget.mjs --json <tmp>/budget.json')
   return {
     build: {
-      top: commandLine('npm run build'),
-      results: { commands: [commandLine('npm run build'), commandLine('npm run build')] },
+      top: commandLine(`npm run release:build -- --run ${runId}`),
+      results: { commands: [commandLine('npm run build'), commandLine(`npm run release:build -- --run ${runId}`)] },
     },
     unit: {
       top: unitCommand,
@@ -171,7 +172,7 @@ async function fixtureRepo({ runId = 'run-fixture', withLiveHost = false } = {})
   git(dir, ['commit', '-qm', 'fixture'])
   const { measurement, release } = await fixtureRecord(dir, runId)
   const identity = laneIdentity(dir, measurement.record)
-  for (const [gateId, payload] of Object.entries(lanePayloads())) {
+  for (const [gateId, payload] of Object.entries(lanePayloads(runId))) {
     writeLaneResult({
       cwd: dir,
       gateId,
@@ -213,7 +214,11 @@ test('compose binds both builds and the installed host package to release.json',
     assert.deepEqual(report.checks.map((check) => check.id), ['unit-check', 'e2e-check', 'browser-check', 'live-check'])
     assert.equal(report.commands.length, 9, 'build(2) + unit + five runner lanes + budget(1) + release build')
     assert.equal(report.commands[0].command, 'npm run build')
-    assert.equal(report.commands.at(-1).command, 'npm run build')
+    assert.equal(report.commands.at(-1).command, `npm run release:build -- --run ${fixture.runId}`)
+    assert.deepEqual(report.commands.map(row => row.gateId), [
+      'build', 'test-unit', 'test-e2e', 'test-browser', 'test-e2e-live', 'test-budget',
+      'test-negative-controls', 'test-reproductions', 'release-build',
+    ])
     assert.deepEqual(laneCoverage(report.commands).problems, [], 'every blocking lane has a recorded command')
     for (const marker of ['scripts/lanes/e2e.mjs', 'scripts/lanes/browser-panel.mjs', 'scripts/lanes/e2e.mjs --mode live', 'scripts/lanes/negative-controls.mjs', 'tests/acceptance/reproductions/index.mjs']) {
       assert.ok(report.commands.some((row) => row.command.includes(marker)), `missing runner command: ${marker}`)
@@ -596,7 +601,7 @@ test('a required transcripts lane contributes exactly one command in order', asy
     assert.equal(transcriptCommands.length, 1)
     assert.deepEqual(report.commands.map((row) => row.command), [
       'npm run build',
-      'node --test --test-reporter=tap tests/a.test.mjs',
+      'node --test tests/a.test.mjs',
       'node scripts/lanes/e2e.mjs --out <tmp>/e2e.json',
       'node scripts/lanes/transcripts.mjs --json <tmp>/transcripts.json',
       'DSH_BROWSER_STRICT=1 node scripts/lanes/browser-panel.mjs --json <tmp>/browser.json',
@@ -604,7 +609,7 @@ test('a required transcripts lane contributes exactly one command in order', asy
       'node scripts/lanes/budget.mjs --json <tmp>/budget.json',
       'node scripts/lanes/negative-controls.mjs --json <tmp>/negative.json',
       'node tests/acceptance/reproductions/index.mjs --json <tmp>/reproduce.json',
-      'npm run build',
+      `npm run release:build -- --run ${fixture.runId}`,
     ])
     assert.ok(report.checks.some((row) => row.id === 'transcript-check' && row.status === 'passing'))
     assert.deepEqual(laneCoverage(report.commands).problems, [])

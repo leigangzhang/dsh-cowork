@@ -774,7 +774,7 @@ function commandsFromLanes(lanes, transcriptsRequired) {
     ...group('budget'),
     ...group('test-negative-controls'),
     ...group('test-reproductions'),
-    { gateId: 'build', command: build[1] },
+    { gateId: 'release-build', command: build[1] },
   ]
 }
 
@@ -788,12 +788,16 @@ function commandsFromLanes(lanes, transcriptsRequired) {
  *
  * @param {Array<{gateId: string, command: object}>} rows Rows and their lane ids.
  * @param {Map<string, object>} lanes Lane results by gate id.
+ * @param {boolean} versioned Whether the report records the actual gate of each command.
  * @returns {object[]} Command rows.
  */
-function commandsWithReuse(rows, lanes) {
+function commandsWithReuse(rows, lanes, versioned) {
   return rows.map(({ gateId, command }) => {
     const reusedFrom = command.reusedFrom ?? lanes.get(gateId)?.reusedFrom ?? null
-    return reusedFrom === null ? command : { ...command, reusedFrom }
+    const recorded = reusedFrom === null ? command : { ...command, reusedFrom }
+    if (!versioned) return recorded
+    const owner = gateId === 'unit' ? 'test-unit' : gateId === 'budget' ? 'test-budget' : gateId
+    return { ...recorded, gateId: owner }
   })
 }
 
@@ -864,7 +868,7 @@ export function composeReport({ catalog, lanes, identity }) {
     dshVersion: identity.dshVersion,
     hosts: hostRows(lanes),
     nodeVersion: identity.nodeVersion,
-    commands: commandsWithReuse(commandsFromLanes(lanes, transcriptsRequired), lanes),
+    commands: commandsWithReuse(commandsFromLanes(lanes, transcriptsRequired), lanes, Boolean(identity.buildChecks)),
     checks,
     reproductions: reproductionRows,
     live: lane('test-e2e-live').results.live,

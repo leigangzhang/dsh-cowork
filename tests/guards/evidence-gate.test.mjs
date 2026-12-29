@@ -188,6 +188,18 @@ function fullProblems({ mutate = () => {}, ...freshness } = {}) {
       ...(gateId.startsWith('test-host-smoke') ? { installed: true, checks: HOST_CHECK_NAMES.map(name => ({ name, passed: true })) } : {}),
     }
   })
+  report.commands = [
+    ['build', 'npm run build'],
+    ['test-unit', 'node --test tests/a.test.mjs'],
+    ['test-unit', 'node --test tests/b.test.mjs'],
+    ['test-e2e', 'node scripts/lanes/e2e.mjs'],
+    ['test-browser', 'node scripts/lanes/browser-panel.mjs'],
+    ['test-e2e-live', 'node scripts/lanes/e2e.mjs --mode live'],
+    ['test-budget', 'node scripts/lanes/budget.mjs --json <tmp>/budget.json'],
+    ['test-negative-controls', 'node scripts/lanes/negative-controls.mjs'],
+    ['test-reproductions', 'node tests/acceptance/reproductions/index.mjs'],
+    ['release-build', 'npm run release:build -- --run run-fixture'],
+  ].map(([gateId, command]) => ({ ...REPORT.commands[0], command, gateId }))
   const currentBuildArtifact = { ...report.buildArtifact }
   mutate(report)
   return releaseEvidenceProblems({
@@ -253,6 +265,80 @@ test('v2 checks require complete smoke results and matching reuse provenance', (
   ]
   for (const mode of ['structure', 'full']) {
     for (const mutate of changes) assert.ok(fullProblems({ mode, mutate }).some(message => message.includes('buildChecks')))
+  }
+})
+
+function reuseGate(report, gateId) {
+  const source = { gateId, runId: 'previous', headSha: report.headSha }
+  const row = report.buildChecks.find(item => item.gateId === gateId)
+  if (row) row.reusedFrom = source
+  for (const command of report.commands) {
+    if (command.gateId === gateId) command.reusedFrom = source
+  }
+  return source
+}
+
+test('v2 provenance is bound to every command and its gate in both verification modes', () => {
+  const changes = [
+    ['browser claims unit reuse', report => {
+      report.commands.find(row => row.gateId === 'test-browser').reusedFrom = reuseGate(report, 'test-unit')
+    }],
+    ['one unit command omits reuse', report => {
+      reuseGate(report, 'test-unit')
+      delete report.commands.find(row => row.gateId === 'test-unit').reusedFrom
+    }],
+    ['one browser command omits reuse', report => {
+      reuseGate(report, 'test-browser')
+      const command = report.commands.find(row => row.gateId === 'test-browser')
+      report.commands.push({ ...command, reusedFrom: undefined })
+    }],
+    ['release claims measurement reuse', report => {
+      report.commands.at(-1).reusedFrom = reuseGate(report, 'build')
+    }],
+    ['browser renames its gate', report => {
+      const browser = report.commands.find(row => row.gateId === 'test-browser')
+      browser.gateId = 'test-unit'
+      reuseGate(report, 'test-unit')
+    }],
+    ['browser has no command', report => {
+      report.commands = report.commands.filter(row => row.gateId !== 'test-browser')
+    }],
+    ['browser has a different source run', report => {
+      const source = reuseGate(report, 'test-browser')
+      report.commands.find(row => row.gateId === 'test-browser').reusedFrom = { ...source, runId: 'other' }
+    }],
+    ['live changes to keyless mode', report => {
+      report.commands.find(row => row.gateId === 'test-e2e-live').command = 'node scripts/lanes/e2e.mjs'
+    }],
+    ['measurement and release swap gates', report => {
+      report.commands[0].gateId = 'release-build'
+      report.commands.at(-1).gateId = 'build'
+    }],
+    ...['test-e2e', 'test-budget', 'release-build'].map(gateId => [gateId, report => reuseGate(report, gateId)]),
+  ]
+  const accepted = []
+  for (const mode of ['structure', 'full']) {
+    for (const [name, mutate] of changes) {
+      if (!fullProblems({ mode, mutate }).some(message => message.includes('buildChecks'))) accepted.push(mode + ' ' + name)
+    }
+  }
+  assert.deepEqual(accepted, [])
+})
+
+test('v2 accepts matching unit and measurement reuse and same-run floor provenance', () => {
+  for (const mode of ['structure', 'full']) {
+    const mutate = report => {
+      for (const gateId of ['test-unit', 'build', 'test-browser']) reuseGate(report, gateId)
+      const [floor, latest] = report.hosts
+      floor.binarySha256 = latest.binarySha256
+      floor.reusedFrom = latest.gates.map(gateId => ({ gateId, runId: report.runId, headSha: report.headSha }))
+      for (const source of floor.reusedFrom) {
+        const row = report.buildChecks.find(item => item.gateId === source.gateId + '-floor')
+        row.host.binarySha256 = floor.binarySha256
+        row.reusedFrom = source
+      }
+    }
+    assert.deepEqual(fullProblems({ mode, mutate }), [])
   }
 })
 

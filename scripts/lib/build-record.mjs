@@ -418,18 +418,59 @@ function validSource(source, gateId) {
     && typeof source.headSha === 'string' && /^[a-f0-9]{40}$/u.test(source.headSha)
 }
 
-function forbiddenCommandReuse(command) {
-  const source = command?.reusedFrom
-  return source !== undefined && source?.gateId !== 'test-unit' && !REUSABLE_BUILD_CHECKS.has(source?.gateId)
+// Match the recorded entry point independently of the claimed reuse source.
+const COMMAND_ENTRIES = new Map([
+  ['scripts/lanes/transcripts.mjs', 'check-transcripts'],
+  ['scripts/lanes/browser-panel.mjs', 'test-browser'],
+  ['scripts/lanes/budget.mjs', 'test-budget'],
+  ['scripts/lanes/negative-controls.mjs', 'test-negative-controls'],
+  ['tests/acceptance/reproductions/index.mjs', 'test-reproductions'],
+])
+
+function commandOwner(command, runId) {
+  if (command === 'npm run build') return 'build'
+  if (command === `npm run release:build -- --run ${runId}`) return 'release-build'
+  if (/^node --test tests\/[^\s]+\.test\.mjs$/u.test(command)) return 'test-unit'
+  const entry = command.replace(/^DSH_BROWSER_STRICT=1 (?=node scripts\/lanes\/browser-panel\.mjs)/u, '')
+  const [binary, script, ...args] = entry.split(' ')
+  if (binary !== 'node') return null
+  if (script === 'scripts/lanes/e2e.mjs') {
+    if (args[0] === '--mode' && args[1] === 'live') return 'test-e2e-live'
+    return args.includes('--mode') ? null : 'test-e2e'
+  }
+  return COMMAND_ENTRIES.get(script) ?? null
+}
+
+function commandProblems(report) {
+  const problems = []
+  const commands = Array.isArray(report.commands) ? report.commands : []
+  const unit = commands.find(command => command?.gateId === 'test-unit')
+  if (!unit) problems.push('buildChecks: missing test-unit commands')
+  for (const [index, command] of commands.entries()) {
+    const owner = typeof command?.command === 'string' ? commandOwner(command.command, report.runId) : null
+    if (!owner || owner !== command.gateId) {
+      problems.push(`buildChecks: invalid command owner at index ${index}`)
+      continue
+    }
+    const source = command.reusedFrom
+    if (source !== undefined && (!source || !validSource(source, owner)
+        || (owner !== 'test-unit' && !REUSABLE_BUILD_CHECKS.has(owner)))) {
+      problems.push(`buildChecks: forbidden command reuse for ${owner}`)
+    }
+    if (owner === 'test-unit' && !sameSource(source, unit.reusedFrom)) {
+      problems.push('buildChecks: inconsistent test-unit reuse')
+    }
+  }
+  return problems
 }
 
 function reuseMatches(report, row) {
   const { gateId, reusedFrom } = row
-  const sources = report.commands?.filter?.(entry => entry?.reusedFrom?.gateId === gateId) ?? []
-  if (!reusedFrom) return sources.length === 0
-  if (!REUSABLE_BUILD_CHECKS.has(gateId) || !validSource(reusedFrom, gateId)) return false
-  if (sources.length === 0) return gateId === 'check-transcripts' && !report.commands?.some?.(entry => entry?.command?.includes?.('scripts/lanes/transcripts.mjs'))
-  return sources.every(entry => sameSource(entry.reusedFrom, reusedFrom))
+  const commands = report.commands?.filter?.(entry => entry?.gateId === gateId) ?? []
+  if (reusedFrom !== undefined && (!REUSABLE_BUILD_CHECKS.has(gateId) || !reusedFrom || !validSource(reusedFrom, gateId))) return false
+  if (commands.length === 0) return gateId === 'check-transcripts'
+  if ((gateId === 'build' || gateId === 'release-build') && commands.length !== 1) return false
+  return commands.every(entry => sameSource(entry.reusedFrom, reusedFrom))
 }
 
 export const BUILD_CHECK_GATES = [
@@ -465,8 +506,7 @@ function checkHostEvidence(report, row) {
 }
 
 export function buildEvidenceProblems(report) {
-  const problems = []
-  if (report.commands?.some?.(forbiddenCommandReuse)) problems.push('buildChecks: forbidden command reuse')
+  const problems = commandProblems(report)
   if (!validArtifact(report.measurementArtifact, 'measurement')) problems.push('invalid measurementArtifact')
   if (!validArtifact(report.buildArtifact, 'release')) problems.push('invalid buildArtifact')
   if (typeof report.runId !== 'string' || !RUN_ID.test(report.runId) || report.runId.toLowerCase() === 'objects') problems.push('invalid evidence runId')
@@ -491,7 +531,7 @@ export function buildEvidenceProblems(report) {
     if (gateId.startsWith('test-host-smoke') && !completeSmoke(row)) problems.push(`buildChecks: missing smoke proof for ${gateId}`)
     if ((gateId.startsWith('test-host-smoke') || gateId === 'test-e2e' || gateId === 'test-e2e-floor')
         && !checkHostEvidence(report, row)) problems.push(`buildChecks: invalid host source for ${gateId}`)
-    if (!row.host && !reuseMatches(report, row)) problems.push(`buildChecks: invalid reuse source for ${gateId}`)
+    if ((!row.host || gateId === 'test-e2e') && !reuseMatches(report, row)) problems.push(`buildChecks: invalid reuse source for ${gateId}`)
   }
   return problems
 }
