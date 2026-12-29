@@ -883,12 +883,18 @@ function receiptCheck(cwd, runId, gateId, lane) {
   return row
 }
 
+function assertConsumerLane(lane, gateId, runId) {
+  if (!lane || lane.runId !== runId || lane.gateId !== gateId || lane.command.exitCode !== 0) {
+    throw new Error(`missing or failed lane: ${gateId}`)
+  }
+}
+
 function buildCheck(cwd, runId, gateId, lanes) {
   const lane = lanes.get(gateId)
   if (['build', 'release-build', 'check-transcripts', 'test-budget'].includes(gateId)) {
     return receiptCheck(cwd, runId, gateId, lane)
   }
-  if (!lane || lane.runId !== runId || lane.gateId !== gateId || lane.command.exitCode !== 0) throw new Error(`missing or failed lane: ${gateId}`)
+  assertConsumerLane(lane, gateId, runId)
   const identity = lane.identity
   const build = readBuildReceipt(cwd, runId, gateId.startsWith('test-host-smoke') ? 'release-build' : 'build')
   if (identity.generation !== build.record.generation) throw new Error(`stale build generation: ${gateId}`)
@@ -980,13 +986,7 @@ export async function composeReleaseEvidence({
     const current = existsSync(target) ? sha256(readFileSync(target)) : null
     if (current !== previous) throw new Error('evidence target changed')
     if (checkRun) assertCompletedRecord(cwd, runId)
-    const freshLanes = readLaneResults({ cwd, runId })
-    const fresh = buildEvidence(cwd, runId, freshLanes)
-    if (JSON.stringify(fresh.buildChecks) !== JSON.stringify(report.buildChecks)
-        || JSON.stringify([...freshLanes]) !== JSON.stringify([...lanes])
-        || gitHeadSha(cwd) !== report.headSha || gitDiffSha256(cwd) !== report.diffSha256 || gitPorcelain(cwd).length > 0) {
-      throw new Error('record inputs changed before evidence publication')
-    }
+    assertCurrentInputs(cwd, runId, lanes, report)
     writeFileSync(temporary, `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' })
     renameSync(temporary, target)
     if (process.env.DSH_GATE_MODE === 'record') {
@@ -1000,15 +1000,34 @@ export async function composeReleaseEvidence({
   return report
 }
 
+function assertCurrentInputs(cwd, runId, lanes, report) {
+  const freshLanes = readLaneResults({ cwd, runId })
+  const fresh = buildEvidence(cwd, runId, freshLanes)
+  if (JSON.stringify(fresh.buildChecks) !== JSON.stringify(report.buildChecks)
+      || JSON.stringify([...freshLanes]) !== JSON.stringify([...lanes])
+      || gitHeadSha(cwd) !== report.headSha || gitDiffSha256(cwd) !== report.diffSha256 || gitPorcelain(cwd).length > 0) {
+    throw new Error('record inputs changed before evidence publication')
+  }
+}
+
+function completedGates(ledger) {
+  const required = [...BUILD_CHECK_GATES, 'test-unit', 'coverage-layered', 'evidence-compose']
+  if (!Array.isArray(ledger.gates)) return false
+  const passed = ledger.gates.filter(gate => gate.exitCode === 0 && ['passed', 'reused'].includes(gate.state))
+  return required.every(id => passed.some(gate => gate.id === id))
+}
+
+function composingCurrentRun(runId) {
+  return process.env.DSH_GATE_MODE === 'record' && process.env.DSH_GATE_ID === 'evidence-compose'
+    && process.env.DSH_GATE_RUN === runId
+}
+
 function assertCompletedRecord(cwd, runId) {
-  if (process.env.DSH_GATE_MODE === 'record' && process.env.DSH_GATE_ID === 'evidence-compose'
-      && process.env.DSH_GATE_RUN === runId) return
+  if (composingCurrentRun(runId)) return
   const path = join(buildDirectory(cwd, ['gates']), assertRunId(runId) + '.json')
   const ledger = JSON.parse(readFileSync(path, 'utf8'))
-  const required = [...BUILD_CHECK_GATES, 'test-unit', 'coverage-layered', 'evidence-compose']
   if (ledger.mode !== 'record' || ledger.runId !== runId || ledger.identity?.headSha !== gitHeadSha(cwd)
-      || ledger.summary?.verdict !== 'passed' || !Array.isArray(ledger.gates)
-      || !required.every(id => ledger.gates.some(gate => gate.id === id && gate.exitCode === 0 && ['passed', 'reused'].includes(gate.state)))) {
+      || ledger.summary?.verdict !== 'passed' || !completedGates(ledger)) {
     throw new Error('evidence:compose needs a completed record run')
   }
 }

@@ -225,8 +225,13 @@ function applyReuse(ctx, gate) {
   const decision = findReusedGate({ gate, context: ctx.reuseContext, key: reuseKeyFor(ctx, gate) })
   if (!decision.reused) return false
   if (gate.id === 'build') writeBuildReceipt(ctx.cwd, ctx.runId, gate.id, ctx.builds.get('build'))
-  const finishedAt = nowIso()
-  const artifactDependent = ctx.reuseContext.artifactDependent.has(gate.id)
+  const lane = copyReuse(ctx, gate, decision)
+  if (lane === undefined) return false
+  settleReuse(ctx, gate, decision, lane)
+  return true
+}
+
+function copyReuse(ctx, gate, decision) {
   let lane = null
   try {
     lane = writeReusedLane({
@@ -243,8 +248,14 @@ function applyReuse(ctx, gate) {
     })
   } catch (error) {
     ctx.log(`WARN reuse ${gate.id} failed (${error.message}); rerunning`)
-    return false
+    return undefined
   }
+  return lane
+}
+
+function settleReuse(ctx, gate, decision, lane) {
+  const finishedAt = nowIso()
+  const artifactDependent = ctx.reuseContext.artifactDependent.has(gate.id)
   const record = ctx.records.get(gate.id)
   Object.assign(record, {
     state: 'reused',
@@ -266,7 +277,6 @@ function applyReuse(ctx, gate) {
   ctx.commandSignals.set(gate.id, null)
   writeCommandResults(ctx)
   ctx.log(`REUSE ${gate.id} (${decision.reusedFrom.runId} at ${decision.reusedFrom.headSha.slice(0, 8)})${lane === null ? '' : ` lane ${lane.gateId}`}`)
-  return true
 }
 
 function exitCodeOf(result) {

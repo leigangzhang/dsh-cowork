@@ -43,7 +43,7 @@ import { isEvidenceOnlyPath } from '../invariant-evidence.mjs'
 import { runScript } from '../../scripts/cli-entry.mjs'
 import { dshVersion, REQUIRED_LANES, requiredLanes } from '../../scripts/evidence/evidence-compose.mjs'
 import { sha256 } from '../../scripts/lib/identity.mjs'
-import { assertBrowserBuild, atomicJson, readBuildReceipt } from '../../scripts/lib/build-record.mjs'
+import { assertBrowserBuild, atomicJson, readBuildReceipt, sameArtifact } from '../../scripts/lib/build-record.mjs'
 import { hashInputs, laneIdentity, laneResultProblems, readLaneResults, reusedFromProblems, writeLaneResult } from '../../scripts/lib/lane-result.mjs'
 
 /** Lanes this module writes; every other required lane has its own writer. */
@@ -814,6 +814,18 @@ function unchangedSincePrior({ gate, context, priorHead }) {
   return true
 }
 
+function laneMatchesBuild(identity, context) {
+  if (!identity?.generation || !context.buildIdentity) return false
+  return sameArtifact({
+    mode: identity.artifactMode, digestVersion: identity.artifactDigestVersion,
+    fileCount: identity.artifactFileCount, sha256: identity.artifactSha256,
+  }, context.buildIdentity)
+}
+
+function recordMatchesBuild(record, context) {
+  return record.artifactSha256 === context.artifactSha256 && sameArtifact(record.buildIdentity, context.buildIdentity)
+}
+
 /**
  * The prior lane a reused channel copies, or undefined when a required lane is
  * missing or malformed.
@@ -826,10 +838,7 @@ function candidateLane({ context, prior, laneId, artifactDependent }) {
   const lane = priorLaneOf({ context, runId: prior.runId, laneId })
   if (lane === null) return undefined
   if (!isCommandRecord(lane.command) || lane.command.exitCode !== 0) return undefined
-  if (artifactDependent && (lane.identity?.artifactSha256 !== context.artifactSha256
-      || lane.identity.artifactDigestVersion !== context.buildIdentity?.digestVersion
-      || lane.identity.artifactFileCount !== context.buildIdentity?.fileCount
-      || lane.identity.artifactMode !== context.buildIdentity?.mode)) return undefined
+  if (artifactDependent && !laneMatchesBuild(lane.identity, context)) return undefined
   return { lane }
 }
 
@@ -862,10 +871,7 @@ function reuseCandidate({ gate, context, key, laneId, prior }) {
   const record = priorPassedRecord({ prior, gate, key })
   if (record === null) return null
   const artifactDependent = context.artifactDependent.has(gate.id)
-  if (artifactDependent && (record.artifactSha256 !== context.artifactSha256
-      || record.buildIdentity?.digestVersion !== context.buildIdentity?.digestVersion
-      || record.buildIdentity?.fileCount !== context.buildIdentity?.fileCount
-      || record.buildIdentity?.mode !== context.buildIdentity?.mode)) return null
+  if (artifactDependent && !recordMatchesBuild(record, context)) return null
   if (!unchangedSincePrior({ gate, context, priorHead })) return null
   const laneSelection = candidateLane({ context, prior, laneId, artifactDependent })
   if (laneSelection === undefined) return null

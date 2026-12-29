@@ -319,11 +319,19 @@ function startReadyGates(ctx) {
   }
 }
 
+function latestHostPending(ctx) {
+  return ctx.pending.some(item => item.hostRole === 'latest')
+    || [...ctx.running.values()].some(item => item.gate.hostRole === 'latest')
+}
+
 /** Why a ready gate cannot start yet, or null when it can start now. */
 function gateStartBarrier(ctx, gate) {
   if (!needsSatisfied(ctx, gate) || !afterSettled(ctx, gate)) return 'not-ready'
-  if (gate.hostRole === 'floor' && ctx.pending.some(item => item.hostRole === 'latest')) return 'not-ready'
-  if (gate.hostRole === 'floor' && [...ctx.running.values()].some(item => item.gate.hostRole === 'latest')) return 'not-ready'
+  if (gate.hostRole === 'floor' && latestHostPending(ctx)) return 'not-ready'
+  return resourceBarrier(ctx, gate)
+}
+
+function resourceBarrier(ctx, gate) {
   if (gate.exclusive && ctx.running.size > 0) return 'exclusive-waits'
   if (hasRunningExclusive(ctx)) return 'exclusive-running'
   if (!resourceFree(ctx, gate)) return 'resource-busy'
@@ -452,10 +460,15 @@ function settleCompletedGate(ctx, entry, record) {
   failGate(ctx, entry, record)
 }
 
+function successfulBuildGate(entry) {
+  const { gate } = entry
+  const success = entry.result.code === 0 && !entry.interrupted && !entry.timedOut && !entry.cleanupFailed
+  return success && (gate.requiresBuild || gate.id === 'build' || gate.id === 'release-build')
+}
+
 async function completeGate(ctx, entry) {
   const gate = entry.gate
-  const success = entry.result.code === 0 && !entry.interrupted && !entry.timedOut && !entry.cleanupFailed
-  if (!success || !(gate.requiresBuild || gate.id === 'build' || gate.id === 'release-build')) {
+  if (!successfulBuildGate(entry)) {
     finishGate(ctx, entry)
     return
   }

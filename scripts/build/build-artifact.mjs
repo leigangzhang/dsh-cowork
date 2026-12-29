@@ -98,19 +98,7 @@ function copyMetadata(cwd, packageRoot) {
   for (const file of PACKAGE_FILES) copyFileSync(join(cwd, file), join(packageRoot, file))
 }
 
-async function produce({ cwd, mode, runId, clientOnly, deadline, compile, checkpoint }) {
-  const generation = randomUUID()
-  const paths = recordPaths(cwd, mode, runId, generation)
-  const stage = join(buildDirectory(cwd, ['builds', 'objects']), generation)
-  const packageRoot = join(stage, 'package')
-  const lib = join(packageRoot, 'lib')
-  const measurement = mode === 'measurement'
-  const inputsSha256 = buildInputsDigest(cwd, mode)
-  mkdirSync(stage)
-  mkdirSync(packageRoot)
-  invalidate(paths, Boolean(runId))
-  await checkpoint?.('invalidated')
-  copyMetadata(cwd, packageRoot)
+async function compilePackage({ cwd, lib, mode, measurement, clientOnly, compile, deadline }) {
   if (clientOnly) {
     const previous = join(cwd, 'lib')
     if (lstatSync(previous, { throwIfNoEntry: false })) {
@@ -123,12 +111,9 @@ async function produce({ cwd, mode, runId, clientOnly, deadline, compile, checkp
     compileHost(cwd, lib, deadline)
   }
   if (!compile) buildClient({ root: cwd, outDir: lib, sourcemap: measurement, minify: !measurement })
-  if (clientOnly) {
-    replaceRoot(cwd, stage, lib)
-    unlinkSync(paths.marker)
-    return null
-  }
-  assertOutputs(lib, measurement)
+}
+
+async function publishPackage({ cwd, stage, packageRoot, lib, mode, runId, paths, measurement, deadline, inputsSha256, checkpoint }) {
   const digest = directoryDigest(lib)
   await checkpoint?.('hashed')
   const tarballSha256 = measurement ? null : packArtifact(cwd, {
@@ -142,6 +127,30 @@ async function produce({ cwd, mode, runId, clientOnly, deadline, compile, checkp
   }
   else replaceRoot(cwd, stage, lib)
   syncPath(dirname(paths.base))
+  return { digest, tarballSha256 }
+}
+
+async function produce({ cwd, mode, runId, clientOnly, deadline, compile, checkpoint }) {
+  const generation = randomUUID()
+  const paths = recordPaths(cwd, mode, runId, generation)
+  const stage = join(buildDirectory(cwd, ['builds', 'objects']), generation)
+  const packageRoot = join(stage, 'package')
+  const lib = join(packageRoot, 'lib')
+  const measurement = mode === 'measurement'
+  const inputsSha256 = buildInputsDigest(cwd, mode)
+  mkdirSync(stage)
+  mkdirSync(packageRoot)
+  invalidate(paths, Boolean(runId))
+  await checkpoint?.('invalidated')
+  copyMetadata(cwd, packageRoot)
+  await compilePackage({ cwd, lib, mode, measurement, clientOnly, compile, deadline })
+  if (clientOnly) {
+    replaceRoot(cwd, stage, lib)
+    unlinkSync(paths.marker)
+    return null
+  }
+  assertOutputs(lib, measurement)
+  const { digest, tarballSha256 } = await publishPackage({ cwd, stage, packageRoot, lib, mode, runId, paths, measurement, deadline, inputsSha256, checkpoint })
   const record = {
     version: 1, mode, outDir: runId ? relative(cwd, join(paths.packageRoot, 'lib')) : 'lib',
     generation, worktreeSha256: sha256(cwd), inputsSha256, headSha: gitHeadSha(cwd),
@@ -170,14 +179,19 @@ function existingBuild(cwd, mode, runId) {
   }
 }
 
+function prepareBuild(root, runId, gateRun) {
+  buildDirectory(root, ['builds', 'objects'], true)
+  buildDirectory(root, ['build'], true)
+  if (!runId) return
+  if (!gateRun) createBuildRun(root, runId)
+  else if (runId !== gateRun) throw new Error('build run mismatch')
+}
+
 export async function buildArtifact({ cwd, mode = 'release', runId = null, gateRun = null, clientOnly = false, reuse = false, signal, compile, checkpoint }) {
   const deadline = performance.now() + BUILD_TIMEOUT_MS
   const root = realpathSync(cwd)
   return withBuildLock(root, async () => {
-    buildDirectory(root, ['builds', 'objects'], true)
-    buildDirectory(root, ['build'], true)
-    if (runId && !gateRun) createBuildRun(root, runId)
-    if (runId && gateRun !== null && runId !== gateRun) throw new Error('build run mismatch')
+    prepareBuild(root, runId, gateRun)
     const current = reuse ? existingBuild(root, mode, runId) : null
     const build = current ?? await produce({ cwd: root, mode, runId, clientOnly, deadline, compile, checkpoint })
     if (gateRun) writeBuildReceipt(root, gateRun, runId ? 'release-build' : 'build', build)
@@ -206,14 +220,18 @@ function buildMode({ gateMode, release, clientOnly }) {
   return 'release'
 }
 
+function assertBuildRequest({ clientOnly, gateRun, gateMode, release, runId }) {
+  if (runId && (!release || runId !== gateRun)) throw new Error('release build needs the current run id')
+  if (clientOnly && (gateMode || gateRun || release || runId)) throw new Error('client-only builds cannot run inside a gate')
+}
+
 async function main() {
   const { values } = parseArgs({ options: { release: { type: 'boolean' }, run: { type: 'string' }, 'client-only': { type: 'boolean' } }, strict: true })
   const gateRun = process.env.DSH_GATE_RUN ?? null
   const gateMode = process.env.DSH_GATE_MODE
   const runId = values.run ?? null
-  if (runId && (!values.release || runId !== gateRun)) throw new Error('release build needs the current run id')
   const clientOnly = values['client-only']
-  if (clientOnly && (gateMode || gateRun || values.release || runId)) throw new Error('client-only builds cannot run inside a gate')
+  assertBuildRequest({ clientOnly, gateRun, gateMode, release: values.release, runId })
   const mode = buildMode({ gateMode, release: values.release, clientOnly })
   await buildArtifact({ cwd: process.cwd(), mode, runId, gateRun, clientOnly, reuse: mode === 'measurement' && !clientOnly })
 }

@@ -27,7 +27,7 @@
  * `--out <path>` writes the machine-readable run summary without model calls.
  */
 
-import { spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -75,14 +75,10 @@ function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
-function gitOutput(args, options = {}) {
-  const result = spawnSync('git', ['-C', root, ...args], {
-    encoding: options.encoding ?? 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
+function gitOutput(args) {
+  return execFileSync('git', ['-C', root, ...args], {
+    encoding: 'utf8', timeout: 10_000, maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
   })
-  if (result.error !== undefined) throw result.error
-  if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr?.toString().trim() ?? ''}`)
-  return result.stdout
 }
 
 function artifactIdentity(tarball) {
@@ -863,10 +859,15 @@ function writeLiveBudgetTrace(budget) {
   renameSync(temporary, path)
 }
 
+function buildModeFor(hasLive) {
+  if (process.env.DSH_GATE_MODE || process.env.DSH_BUILD_GENERATION) return 'measurement'
+  return hasLive ? 'release' : 'measurement'
+}
+
 /** Boot the one host a run uses, with the provider patch the lane needs. */
 async function startRunHost({ hasLive, live, model, pluginProject, keep, role, budget }) {
   return startDshHost({
-    build: await consumerBuild(root, !process.env.DSH_GATE_MODE && !process.env.DSH_BUILD_GENERATION && hasLive ? 'release' : 'measurement'),
+    build: await consumerBuild(root, buildModeFor(hasLive)),
     role,
     patchRepoPath: pluginProject,
     profileName: 'cowork-e2e',
@@ -1265,6 +1266,10 @@ async function main() {
     return
   }
 
+  await runSelectedMode(values)
+}
+
+async function runSelectedMode(values) {
   const manifest = readJson(manifestPath, 'the E2E manifest')
   const mode = values.mode
   const MODE_FILTER = { keyless: 'keyless', live: 'live-model', bash: 'host-bash' }
@@ -1274,6 +1279,43 @@ async function main() {
     return
   }
   await runScenarios(values, manifest, mode, MODE_FILTER)
+}
+
+async function runEntries({ selected, runRoot, host, fixtures, model, ledgers, live, priceBasis, values, budget, activeFault, results, runDir }) {
+  for (const entry of selected) {
+    const scenario = loadScenario(entry)
+    const outcome = entry.mode === 'live-model'
+      ? {
+          timedOut: false,
+          result: await runLiveScenario({
+            entry,
+            scenario,
+            runRoot,
+            host,
+            fixture: fixtures.get(entry.id),
+            model,
+            ledger: ledgers.get(entry.id),
+            live,
+            priceBasis,
+            keep: values.keep, budget,
+          }),
+        }
+      : await runKeylessScenario({
+          entry,
+          scenario,
+          runRoot,
+          host,
+          model,
+          fixtureFactory: fixtures.get(entry.id),
+          activeFault,
+          ledger: ledgers.get(entry.id),
+          keep: values.keep,
+        })
+    results.push(outcome.result)
+    writeScenarioEvidence(runDir, outcome.result)
+    logScenarioResult(outcome.result)
+    if (outcome.timedOut) break
+  }
 }
 
 async function runScenarios(values, manifest, mode, modeFilter) {
@@ -1309,40 +1351,7 @@ async function runScenarios(values, manifest, mode, modeFilter) {
     mkdirSync(runDir, { recursive: true })
     host = await startRunHost({ hasLive, live, model, pluginProject, keep: values.keep, role, budget })
     artifact = artifactIdentity(host.tarball)
-    for (const entry of selected) {
-      const scenario = loadScenario(entry)
-      const outcome = entry.mode === 'live-model'
-        ? {
-            timedOut: false,
-            result: await runLiveScenario({
-              entry,
-              scenario,
-              runRoot,
-              host,
-              fixture: fixtures.get(entry.id),
-              model,
-              ledger: ledgers.get(entry.id),
-              live,
-              priceBasis,
-              keep: values.keep, budget,
-            }),
-          }
-        : await runKeylessScenario({
-            entry,
-            scenario,
-            runRoot,
-            host,
-            model,
-            fixtureFactory: fixtures.get(entry.id),
-            activeFault,
-            ledger: ledgers.get(entry.id),
-            keep: values.keep,
-          })
-      results.push(outcome.result)
-      writeScenarioEvidence(runDir, outcome.result)
-      logScenarioResult(outcome.result)
-      if (outcome.timedOut) break
-    }
+    await runEntries({ selected, runRoot, host, fixtures, model, ledgers, live, priceBasis, values, budget, activeFault, results, runDir })
   } finally {
     uninstall()
     await stopE2eResources({ host, model, budget })
