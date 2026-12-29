@@ -123,7 +123,7 @@ function downgradeToV2(dbPath) {
       DROP TRIGGER merges_no_update;
       DROP TRIGGER merges_no_delete;
       DROP TABLE merges;
-      DROP TABLE merge_intents; DROP TABLE sync_run; DROP TABLE sync_state;
+      DROP TABLE merge_intents; DROP TABLE sync_run; DROP TABLE sync_state; DROP TABLE inbox_state;
       DROP TRIGGER submissions_no_update;
       DROP TRIGGER submissions_no_delete;
       DROP TABLE submissions;
@@ -392,7 +392,7 @@ test('done rejects a different session than the active assignment even when it h
     assert.deepEqual(stateOf(dbPath), before)
   })
 })
-test('a v2 database upgrades to v5 with unchanged data and empty workflow tables', async () => {
+test('a v2 database upgrades to v7 with unchanged data and empty workflow tables', async () => {
   await withTempDir(async (directory) => {
     const clock = fixedClock(T0)
     writeSnapshot(directory, snapshotWith([snapshotTask('T1')]))
