@@ -30,6 +30,7 @@ import {
 import { PLAN_KEY_PATTERN, planKeyProblem } from './format.mjs'
 import { boundedQuote } from './format.mjs'
 import { parseGateArgs, parseMergeArgs, runGateCli, runMergeCli } from './cli-gate.mjs'
+import { handoff, runHandoff } from './cli-handoff.mjs'
 import { PLAN_COMMANDS } from './commands.mjs'
 import { parseSnapshotArgs } from './snapshot-args.mjs'
 
@@ -176,6 +177,7 @@ function sync(rest) {
 const COMMAND_PARSER_FUNCTIONS = Object.freeze([
   render,
   validate, show, index, lease, gate, merge, reopen, dispatch, done, review, snapshot, sync,
+  handoff,
 ])
 
 function buildCommandParsers() {
@@ -498,6 +500,7 @@ const COMMAND_RUNNERS = new Map([
   ['index', runIndex],
   ['lease', runLease],
   ['gate', runGateCli],
+  ['handoff', runHandoff],
   ['merge', runMergeCli],
   ['merge.abandon', runMergeCli],
   ['reopen', runMergeCli],
@@ -538,6 +541,7 @@ async function executeCommand(root, parsed, io) {
 export async function runCli(argv, options = {}) {
   const io = {
     cwd: options.cwd ?? process.cwd(),
+    stdin: options.stdin,
     stdout: options.stdout ?? process.stdout,
     stderr: options.stderr ?? process.stderr,
     resolveCheckoutRoot: options.resolveCheckoutRoot ?? mainCheckoutRoot,

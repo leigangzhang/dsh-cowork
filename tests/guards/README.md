@@ -79,6 +79,7 @@
 | [plan-check-snapshot.test.mjs](plan-check-snapshot.test.mjs) | Snapshot PR rules 30–33, warnings, and snapshot branch wiring. |
 | [plan-itsaplan.test.mjs](plan-itsaplan.test.mjs), [plan-itsaplan-export.test.mjs](plan-itsaplan-export.test.mjs), [plan-finish.test.mjs](plan-finish.test.mjs), [plan-sync.test.mjs](plan-sync.test.mjs), [plan-sync-rules.test.mjs](plan-sync-rules.test.mjs), [plan-sync-apply.test.mjs](plan-sync-apply.test.mjs), [plan-sync-process.test.mjs](plan-sync-process.test.mjs), [plan-sync-model.test.mjs](plan-sync-model.test.mjs) | ItsaPlan mapping, parsing, approval, export, Finish, sync. |
 | [plan-lease.test.mjs](plan-lease.test.mjs) | Lease lifecycle, fencing, snapshots. |
+|[plan-handoff.test.mjs](plan-handoff.test.mjs),[plan-handoff-cli.test.mjs](plan-handoff-cli.test.mjs)|Handoff|
 | [plan-merge.test.mjs](plan-merge.test.mjs) | Gates, merge, reopen. |
 | [plan-merge-intent.test.mjs](plan-merge-intent.test.mjs) | Intents, abandon, idempotency. |
 | [plan-snapshot-cli.test.mjs](plan-snapshot-cli.test.mjs) | Snapshot schema, checksum, board. |
