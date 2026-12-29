@@ -34,7 +34,7 @@ import { handoff, runHandoff } from './cli-handoff.mjs'
 import { PLAN_COMMANDS } from './commands.mjs'
 import { parseSnapshotArgs } from './snapshot-args.mjs'
 
-const USAGE = '用法: npm run dev:plan -- <validate [KEY|文件] | show <KEY|文件> [--json] | index <KEY|文件> [--db 文件] [--json] | inbox <KEY> [--ack <游标>] [--all] [--json] | sync <KEY> [--force] [--apply --plan-session <会话> --plan-generation <代次>] [--json] | snapshot <KEY> [--finish <TASK> --by <名称>] [--write] [--json] | lease <acquire|renew|release|revoke|show> ... | dispatch|done|review <KEY> ... | gate <open|answer|list> ... | merge <KEY> ... | merge register <KEY> --task <TASK> --pr <PR> --plan-session <SESSION> --plan-generation <N> [--key <KEY>] [--json] | merge abandon <KEY> ... | reopen <KEY> ...>'
+const USAGE = '用法: npm run dev:plan -- <validate [KEY|文件] | show <KEY|文件> [--json] | index <KEY|文件> [--db 文件] [--json] | doctor <KEY> [--offline] [--images 文件] [--json] | inbox <KEY> [--ack <游标>] [--all] [--json] | sync <KEY> [--force] [--apply --plan-session <会话> --plan-generation <代次>] [--json] | snapshot <KEY> [--finish <TASK> --by <名称>] [--write] [--json] | lease <acquire|renew|release|revoke|show> ... | dispatch|done|review <KEY> ... | gate <open|answer|list> ... | merge <KEY> ... | merge register <KEY> --task <TASK> --pr <PR> --plan-session <SESSION> --plan-generation <N> [--key <KEY>] [--json] | merge abandon <KEY> ... | reopen <KEY> ...>'
 
 function isFilePathArgument(target) {
   return target.includes('/') || target.includes('\\') || target.endsWith('.json')
@@ -175,6 +175,24 @@ function sync(rest) {
   return { command: 'sync', key, apply, force: rest.includes('--force'), ...options, json: rest.includes('--json') }
 }
 
+function doctor(rest) {
+  const [key, ...args] = rest
+  const invalid = 'doctor 需要 KEY，可选 --offline、--images <文件>、--json'
+  if (!PLAN_KEY_PATTERN.test(key)) throw new Error(invalid)
+  const flags = new Set()
+  let images
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]
+    if (flags.has(arg) || !['--offline', '--json', '--images'].includes(arg)) throw new Error(invalid)
+    flags.add(arg)
+    if (arg === '--images') {
+      images = args[++i]
+      if (!images?.trim() || images.startsWith('-')) throw new Error(invalid)
+    }
+  }
+  return { command: 'doctor', key, offline: flags.has('--offline'), json: flags.has('--json'), images }
+}
+
 function inbox(rest) {
   const [key, ...args] = rest
   const invalid = 'inbox 需要一个 KEY 和可选的 --ack、--all、--json\n' +
@@ -189,7 +207,7 @@ function inbox(rest) {
 }
 
 const COMMAND_PARSER_FUNCTIONS = Object.freeze([
-  inbox,
+  doctor, inbox,
   render,
   validate, show, index, lease, gate, merge, reopen, dispatch, done, review, snapshot, sync,
   handoff,
@@ -524,6 +542,10 @@ const COMMAND_RUNNERS = new Map([
   ['done', runWorkflowCli],
   ['review', runWorkflowCli],
   ['snapshot', runSnapshotCommand],
+  ['doctor', async (root, parsed, io) => {
+    const { runDoctor } = await import('../itsaplan/doctor.mjs')
+    return runDoctor(root, parsed, io)
+  }],
   ['inbox', async (root, parsed, io) => {
     const { runInboxCli } = await import('../itsaplan/inbox.mjs')
     return runInboxCli(root, parsed, io)
