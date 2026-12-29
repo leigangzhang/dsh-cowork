@@ -73,7 +73,7 @@ Every generated page declares a `--check` command on its [tools/workflow.json](.
 
 ## Budgets
 
-A standing document is a budget, not a warehouse; its number is not written here: [tools/workflow.json](../tools/workflow.json) owns every `budget` check (`maxLines`, `maxWords`, `maxBytes`) and is where one is raised. Over budget, in order: **relocate** content that belongs elsewhere and leave a one-line link; **condense** what does belong; **raise the number** only when the words need the space, and say why in the commit.
+[tools/workflow.json](../tools/workflow.json) sets each budget. README word counts and the byte count of `KNOWN_ISSUES.md` trigger warnings in CI logs and the job summary. Other overruns fail. First **relocate** misplaced content and link it, then **condense** the rest. **Raise the limit** only when needed and explain why in the commit.
 
 Checks count lines, whitespace-separated words, or bytes; Chinese pages use line ceilings (words undercount them), English pages use word ceilings. Within 5%, relocate or condense.
 
