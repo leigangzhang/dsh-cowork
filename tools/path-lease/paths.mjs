@@ -9,22 +9,22 @@ export const FOLD_RULE_VERSION = 1
 export const CONFLICT_RULE_VERSION = 1
 
 /** Minimum lease TTL in minutes. */
-const MIN_TTL_MINUTES = 5
+export const MIN_TTL_MINUTES = 5
 
 /** Default lease TTL in minutes. */
-const DEFAULT_TTL_MINUTES = 720
+export const DEFAULT_TTL_MINUTES = 720
 
 /** Maximum lease TTL in minutes. */
-const MAX_TTL_MINUTES = 10_080
+export const MAX_TTL_MINUTES = 10_080
 
 /** Maximum tolerated clock rollback before writes are rejected. */
 export const CLOCK_ROLLBACK_TOLERANCE_MS = 60_000
 
 /** Pattern accepted for a plan key. */
-const PLAN_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/u
+export const PLAN_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/u
 
 /** Pattern accepted for an issue identifier. */
-const ISSUE_PATTERN = /^DSHC-[1-9]\d*$/u
+export const ISSUE_PATTERN = /^DSHC-[1-9]\d*$/u
 
 const CONTROL_CHARACTER = /\p{Cc}/u
 const GLOB_CHARACTER = /[*?[\]{}!]/u
