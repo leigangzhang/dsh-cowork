@@ -7,6 +7,14 @@
  */
 import { createServer } from 'node:http'
 import { once } from 'node:events'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { openStore, recordSnapshot } from '../../tools/plan/store.mjs'
+import { leaseInsert } from '../../tools/plan/write.mjs'
+import { snapshotChecksum } from '../../tools/plan/snapshot.mjs'
+import { runSync } from '../../tools/itsaplan/sync.mjs'
+import { loadMapping } from '../../tools/itsaplan/mapping.mjs'
 const DEFAULT_LIMIT = 50
 const MAX_LIMIT = 500
 const FEED_DEFAULT_LIMIT = 25
@@ -253,10 +261,11 @@ function routeFieldWrite(state, issueId, fieldId, body) {
 function routeIssuePatch(state, issueId, body) {
   const issue = findIssue(state, issueId)
   if (issue === null) return { status: 404, body: { error: 'Issue not found' } }
-  if (!isPlainObject(body) || typeof body.columnId !== 'number') {
-    return { status: 400, body: { error: 'columnId is required' } }
-  }
-  issue.columnId = body.columnId
+  if (!isPlainObject(body)) return { status: 400, body: { error: 'Invalid body' } }
+  const [field] = Object.keys(body)
+  if (field === 'columnId' && typeof body[field] === 'number') issue.columnId = body[field]
+  else if (['startDate', 'dueDate'].includes(field) && typeof body[field] === 'string') issue[field] = body[field]
+  else return { status: 400, body: { error: 'Invalid property' } }
   return { status: 200, body: clone(issue) }
 }
 const ROUTES = [
@@ -343,6 +352,30 @@ function respondError(res, error) {
   if (!res.headersSent) respondJson(res, 500, { error: error instanceof Error ? error.message : String(error) })
   else res.destroy()
 }
+function invalidWrite(req, body) {
+  return req.method !== 'GET' && (!isPlainObject(body) || Object.keys(body).length !== 1)
+}
+async function finishHook(hook, request, state, req) {
+  if (!hook) return false
+  for (const phase of ['after', 'response']) {
+    if (await hook(phase, request, state, req)) return true
+  }
+  return false
+}
+async function dispatch(context, req, res, url, body) {
+  const request = context.requests.at(-1)
+  const hook = context.beforeResponse
+  if (hook && invalidWrite(req, body)) {
+    respondJson(res, 400, { error: 'Expected one property' })
+    return
+  }
+  if (hook && await hook('before', request, context.state, req)) return
+  const fault = context.faults.shift()
+  if (fault !== undefined && await applyFault(fault, req, res)) return
+  const result = routeRequest(context.state, req.method ?? 'GET', url.pathname, queryObject(url), body)
+  if (await finishHook(hook, request, context.state, req)) return
+  return result
+}
 async function handleRequest(context, req, res) {
   try {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
@@ -353,9 +386,8 @@ async function handleRequest(context, req, res) {
       respondJson(res, 401, { error: 'Authentication required' })
       return
     }
-    const fault = context.faults.shift()
-    if (fault !== undefined && await applyFault(fault, req, res)) return
-    const result = routeRequest(context.state, req.method ?? 'GET', url.pathname, queryObject(url), body)
+    const result = await dispatch(context, req, res, url, body)
+    if (!result) return
     respondJson(res, result.status, result.body)
     notifyAfterListPage(context, url)
     notifyAfterRoute(context, url)
@@ -416,6 +448,9 @@ export async function createFakeItsaPlan(options = {}) {
     queueFault(fault) {
       context.faults.push(fault)
     },
+    setBeforeResponse(hook) {
+      context.beforeResponse = hook
+    },
     setAfterListPage(hook) {
       context.afterListPage = hook
     },
@@ -431,4 +466,79 @@ export async function createFakeItsaPlan(options = {}) {
   }
   context.api = api
   return api
+}
+
+export const mapping = loadMapping().value
+export const fakeKey = 'synthetic-sync-header'
+export const at = '2026-03-08T07:59:00.000Z'
+export const head = 'a'.repeat(40)
+export const base = 'b'.repeat(40)
+export const task = { key: 'PT-1', title: 'Test', brief: 'Check', dimension: 'behavior', scope: ['src/'],
+  outOfScope: [], acceptance: ['test'], dependsOn: [], sensitivity: 'low', resources: [], approval: null, finish: null }
+const source = { kind: 'itsaplan', project: 'DSHC', initiativeId: 2, documentId: 9, documentVersion: 3, exportedAt: at }
+
+export function snapshot(root, tasks) {
+  const body = { schemaVersion: 1, key: 'PT', title: 'Test', goal: 'Preview', source, tasks, approval: null }
+  const document = { ...body, checksum: snapshotChecksum(body) }
+  writeFileSync(join(root, '.plan/PT.lock.json'), JSON.stringify(document))
+  return document
+}
+
+export function issue(id = 1, key = task.key) {
+  const { brief, dimension, scope, outOfScope, acceptance } = task
+  const block = JSON.stringify({ schemaVersion: 1, key, brief, dimension, scope, outOfScope, acceptance })
+  const fields = setup().customFields.map(({ id: fieldId, name, fieldType }) => ({ fieldId, name, fieldType, value: null }))
+  return { id, projectId: 2, typeId: 4, columnId: 6, initiativeId: 2, archivedAt: null,
+    description: '```plan-task\n' + block + '\n```', fields, startDate: null, dueDate: null }
+}
+
+export function setup() {
+  const states = ['backlog', 'unstarted', 'started', 'completed', 'completed']
+  const types = ['text', 'text', 'text', 'text', 'url', 'text', 'text', 'select', 'text', 'multi_select']
+  return {
+    project: mapping.project,
+    columns: Object.values(mapping.columns).map((column, index) => ({ ...column, projectId: 2, stateType: states[index] })),
+    issueTypes: [{ id: 4, projectId: 2, name: 'Task' }],
+    customFields: Object.entries(mapping.fields).map(([name, id], index) => ({ name, id, issueTypeId: null, fieldType: types[index] })),
+  }
+}
+
+export function withStore(path, change) {
+  const db = openStore(path)
+  try { return change(db) } finally { db.close() }
+}
+
+export async function fixture(t, tasks = [task], serve = true) {
+  const root = mkdtempSync(join(tmpdir(), 'plan-sync-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, '.plan'))
+  const document = snapshot(root, tasks)
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ repository: { url: 'git+https://github.com/test/project.git' } }))
+  const path = join(root, '.dsh-cowork/plan/PT.db')
+  withStore(path, (db) => {
+    recordSnapshot(db, document)
+    leaseInsert(db, 'plan', 'holder', at, '2099-01-01T00:00:00.000Z')
+    for (const { key } of tasks) db.prepare("INSERT INTO task_state VALUES (?, 'PT', 'A', 'Test', 'pending', 0, 1, NULL, NULL)").run(key)
+  })
+  const options = { setup: setup(), issues: tasks.map(({ key }, i) => issue(i + 1, key)), requireAuth: true }
+  if (!serve) return { root, path, ...options }
+  const server = await createFakeItsaPlan(options)
+  server.setBeforeResponse(() => false)
+  t.after(() => server.close())
+  const env = { ITSAPLAN_URL: server.url, ITSAPLAN_API_KEY: fakeKey }
+  return { root, path, server, env }
+}
+
+export const applyOptions = { key: 'PT', apply: true, json: true, planSession: 'holder', planGeneration: 1 }
+export async function applySync(ctx, options = {}, io = {}) {
+  let stdout = ''
+  const output = { write: (chunk) => { stdout += chunk } }
+  const exitCode = await runSync(ctx.root, { ...applyOptions, ...options }, {
+    env: ctx.env, resolveCheckoutRoot: () => ctx.root, clock: () => new Date(at),
+    stdout: output, stderr: output, ...io,
+  })
+  if (stdout.includes(fakeKey)) throw new Error('Header value leaked')
+  const result = JSON.parse(stdout)
+  if (result.exitCode !== exitCode) throw new Error('Exit code mismatch')
+  return result
 }

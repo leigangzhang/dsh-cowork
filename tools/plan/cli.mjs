@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url'
 import { boardColumn } from './board.mjs'
 import {
   EXIT_INVALID, EXIT_OK, EXIT_USAGE, formatIssue, issueView, isUsableKey,
-  labelOf, mainCheckoutRoot, parseLeaseArgs, parseWorkflowArgs, reportErrors, reportWriteExecuteError,
+  collectOptions, rejectUnexpectedOptions, labelOf, mainCheckoutRoot, parseLeaseArgs, parseWorkflowArgs, reportErrors, reportWriteExecuteError,
   reportWriteParseError, resolveSnapshotPath, runLease, runWorkflowCli, runtimeDbPath, validateFile,
 } from './cli-write.mjs'
 import { PLAN_KEY_PATTERN, planKeyProblem } from './format.mjs'
@@ -33,7 +33,7 @@ import { parseGateArgs, parseMergeArgs, runGateCli, runMergeCli } from './cli-ga
 import { PLAN_COMMANDS } from './commands.mjs'
 import { parseSnapshotArgs } from './snapshot-args.mjs'
 
-const USAGE = '用法: npm run dev:plan -- <validate [KEY|文件] | show <KEY|文件> [--json] | index <KEY|文件> [--db 文件] [--json] | sync <KEY> [--json] | snapshot <KEY> [--finish <TASK> --by <名称>] [--write] [--json] | lease <acquire|renew|release|revoke|show> ... | dispatch|done|review <KEY> ... | gate <open|answer|list> ... | merge <KEY> ... | merge abandon <KEY> ... | reopen <KEY> ...>'
+const USAGE = '用法: npm run dev:plan -- <validate [KEY|文件] | show <KEY|文件> [--json] | index <KEY|文件> [--db 文件] [--json] | sync <KEY> [--force] [--apply --plan-session <会话> --plan-generation <代次>] [--json] | snapshot <KEY> [--finish <TASK> --by <名称>] [--write] [--json] | lease <acquire|renew|release|revoke|show> ... | dispatch|done|review <KEY> ... | gate <open|answer|list> ... | merge <KEY> ... | merge abandon <KEY> ... | reopen <KEY> ...>'
 
 function isFilePathArgument(target) {
   return target.includes('/') || target.includes('\\') || target.endsWith('.json')
@@ -158,12 +158,19 @@ function snapshot(rest) {
 }
 
 function sync(rest) {
-  if (rest.includes('--apply') || rest.includes('--force')) throw new Error('sync --apply 和 --force 还没实现')
-  const keys = rest.filter((arg) => arg !== '--json')
-  if (keys.length !== 1 || !PLAN_KEY_PATTERN.test(keys[0]) || rest.length > 2) {
-    throw new Error('sync 只接受一个 KEY 和可选的 --json')
+  const args = rest.filter((arg) => !['--apply', '--force', '--json'].includes(arg))
+  const key = args.shift()
+  const names = rest.filter((arg) => arg.startsWith('--')).map((arg) => arg.split('=')[0])
+  if (new Set(names).size !== names.length || !PLAN_KEY_PATTERN.test(key)) {
+    throw new Error('sync 需要一个 KEY，每个选项只能提供一次')
   }
-  return { command: 'sync', key: keys[0], json: rest.includes('--json') }
+  const options = collectOptions(args)
+  rejectUnexpectedOptions('sync', new Set(['planSession', 'planGeneration']), options)
+  const apply = rest.includes('--apply')
+  if (apply !== Boolean(options.planSession) || apply !== (options.planGeneration !== null)) {
+    throw new Error('sync --apply 必须同时提供 --plan-session 和 --plan-generation')
+  }
+  return { command: 'sync', key, apply, force: rest.includes('--force'), ...options, json: rest.includes('--json') }
 }
 
 const COMMAND_PARSER_FUNCTIONS = Object.freeze([

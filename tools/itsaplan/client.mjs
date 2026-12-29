@@ -1,5 +1,8 @@
-// Minimal read-only ItsaPlan client: key from ITSAPLAN_API_KEY only, sent only
+// ItsaPlan client: key from ITSAPLAN_API_KEY only, sent only
 // as x-api-key; no redirects; bounded responses; errors never include the key.
+import { loadMapping } from './mapping.mjs'
+import { SYNC_FIELDS } from './sync-rules.mjs'
+
 const DEFAULT_URL = 'http://localhost:3010/'
 const DEFAULT_TIMEOUT_MS = 15_000
 const MAX_RESPONSE_BYTES = 20 * 1024 * 1024
@@ -181,32 +184,67 @@ function redirectError(status, path) {
   return new ItsaPlanError(`ItsaPlan 返回重定向（HTTP ${String(status)}，${path}），已拒绝跟随`, { code: 'redirect', status })
 }
 
-async function fetchOnce(url, path, context) {
+function syncMapping({ ok, value: mapping }, issueId, field, value) {
+  if (!ok || !SYNC_FIELDS.includes(field) || !Number.isSafeInteger(issueId) || issueId < 1 ||
+      typeof value !== 'string' || value === '') {
+    throw new ItsaPlanError('同步字段或目标无效', { code: 'invalid_argument' })
+  }
+  return mapping
+}
+
+function syncRequest(board, issueId, field, value) {
+  const mapping = syncMapping(board, issueId, field, value)
+  const path = `/issues/${issueId}`
+  if (field === 'column') {
+    const column = Object.values(mapping.columns).find(({ id }) => String(id) === value)
+    if (!column) throw new ItsaPlanError('同步列无效', { code: 'invalid_argument' })
+    return { path, method: 'PATCH', body: { columnId: column.id } }
+  }
+  if (field === 'startDate' || field === 'dueDate') return { path, method: 'PATCH', body: { [field]: value } }
+  return { path: `${path}/fields/${mapping.fields[field]}`, method: 'PUT', body: { value } }
+}
+
+async function readResponse(response, path, context, signal, write) {
+  if (REDIRECT_STATUSES.has(response.status) || response.type === 'opaqueredirect') {
+    await cancelResponse(response)
+    throw redirectError(response.status, path)
+  }
+  if (!response.ok) {
+    await cancelResponse(response)
+    throw statusError(response, path, context.now)
+  }
+  const bytes = await readLimited(response, context.maxResponseBytes, path)
+  if (signal.aborted) throw timeoutError(path)
+  if (!write) return parseJsonResponse(bytes, path)
+}
+
+function refused(write, error) {
+  return Boolean(write) && ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].includes(error.cause?.code)
+}
+
+async function fetchOnce(url, path, context, write) {
   assertRequestUrl(context.baseUrl, url)
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), context.timeoutMs)
+  let sent = false
   try {
+    const headers = { accept: 'application/json', 'x-api-key': context.apiKey }
+    if (write) headers['content-type'] = 'application/json'
     const response = await context.fetchImpl(url, {
-      method: 'GET',
-      headers: { accept: 'application/json', 'x-api-key': context.apiKey },
+      method: write?.method ?? 'GET',
+      headers,
+      body: write && JSON.stringify(write.body),
       redirect: 'manual',
       signal: controller.signal,
     })
-    if (REDIRECT_STATUSES.has(response.status) || response.type === 'opaqueredirect') {
-      await cancelResponse(response)
-      throw redirectError(response.status, path)
-    }
-    if (!response.ok) {
-      await cancelResponse(response)
-      throw statusError(response, path, context.now)
-    }
-    const bytes = await readLimited(response, context.maxResponseBytes, path)
-    if (controller.signal.aborted) throw timeoutError(path)
-    return parseJsonResponse(bytes, path)
+    sent = true
+    return await readResponse(response, path, context, controller.signal, write)
   } catch (error) {
     if (error instanceof ItsaPlanError) throw error
     if (controller.signal.aborted) throw timeoutError(path)
-    throw new ItsaPlanError(`连接 ItsaPlan 失败（${path}）`, { code: 'network' })
+    const failure = new ItsaPlanError(`连接 ItsaPlan 失败（${path}）`, { code: 'network' })
+    failure.notSent = !sent && refused(write, error)
+    throw failure
   } finally {
     clearTimeout(timer)
   }
@@ -217,13 +255,14 @@ function waitForRetry(error, sleep) {
 }
 
 async function getJson(path, query, context) {
+  context.beforeRead?.()
   const url = requestUrl(context.baseUrl, path, query)
   let attempt = 0
   for (;;) {
     try {
       return await fetchOnce(url, path, context)
     } catch (error) {
-      if (!isRetryable(error) || attempt >= MAX_RETRIES) throw error
+      if (context.singleAttempt || !isRetryable(error) || attempt >= MAX_RETRIES) throw error
       if (error.code === 'rate_limit') await waitForRetry(error, context.sleep)
       attempt += 1
     }
@@ -401,9 +440,21 @@ async function listFeed(issueId, context) {
 
 /** Build one client; options are injectable for tests, env is read once. */
 export { assertRequestUrl }
+export function prepareSyncClient(options) {
+  const board = loadMapping()
+  return { mapping: structuredClone(board), connect: (beforeRead) => createClient({ ...options, beforeRead, singleAttempt: true }, board) }
+}
+
 export function createItsaPlanClient(options = {}) {
+  return createClient(options)
+}
+
+function createClient(options, board) {
   const env = options.env ?? process.env
+  const mapping = () => board ??= loadMapping()
   const context = {
+    beforeRead: options.beforeRead,
+    singleAttempt: options.singleAttempt,
     baseUrl: baseUrlFromEnv(env),
     apiKey: apiKeyFromEnv(env),
     fetchImpl: options.fetchImpl ?? fetch,
@@ -415,6 +466,10 @@ export function createItsaPlanClient(options = {}) {
     feedPageSize: options.feedPageSize,
   }
   return {
+    writeSyncField(issueId, field, value) {
+      const write = syncRequest(mapping(), issueId, field, value)
+      return fetchOnce(requestUrl(context.baseUrl, write.path), write.path, context, write)
+    },
     getProject(projectKey) {
       return getJson(`/projects/${checkProjectKey(projectKey)}`, {}, context)
     },

@@ -181,7 +181,7 @@ function targetsForTask(context, taskRow, snapshotTask) {
   return targets
 }
 
-function queryLocalState(db, snapshot, mapping, root) {
+export function queryLocalState(db, snapshot, mapping, root) {
   const taskRows = db.prepare('SELECT task_id, status FROM task_state ORDER BY task_id').all()
   const snapshotTasks = new Map(snapshot.tasks.map((task) => [task.key, task]))
   const dbKeys = taskRows.map((row) => row.task_id)
