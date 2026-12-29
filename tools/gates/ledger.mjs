@@ -13,7 +13,8 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, renameSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { collectGateArtifact } from '../../scripts/review/gate-artifact.mjs'
-import { artifactIdentity, checkDeadline, readBuildReceipt, verifyBuildRecord, withBuildLock, writeBuildReceipt } from '../../scripts/lib/build-record.mjs'
+import { artifactIdentity, checkDeadline, outputPath, readBuildReceipt, verifyBuildRecord, withBuildLock, writeBuildReceipt } from '../../scripts/lib/build-record.mjs'
+import { gitDiffSha256 } from '../../scripts/lib/identity.mjs'
 import { readLaneResults } from '../../scripts/lib/lane-result.mjs'
 import { isObject } from './graph-validation.mjs'
 import {
@@ -26,7 +27,7 @@ import {
 } from './record-lanes.mjs'
 
 /** Skip reason recorded when a base-required gate has no change range. */
-export const BASE_EQUALS_HEAD_SKIP_REASON = 'no change scope (base equals HEAD)'
+export { BASE_EQUALS_HEAD_SKIP_REASON } from '../../scripts/lib/evidence-publication.mjs'
 /** Ledger directory relative to the repository root. */
 export const LEDGER_HOME = ['.dsh-cowork', 'gates']
 
@@ -249,7 +250,7 @@ function copyReuse(ctx, gate, decision) {
       generation: ctx.builds.get('build')?.record.generation,
       build: ctx.builds.get('build'),
       headSha: ctx.identity.headSha,
-      diffSha256: ctx.identity.diffSha256,
+      diffSha256: gitDiffSha256(ctx.cwd),
     })
   } catch (error) {
     ctx.log(`WARN reuse ${gate.id} failed (${error.message}); rerunning`)
@@ -396,7 +397,8 @@ export function writeCommandResults(ctx, limits = {}) {
       record: ctx.records.get(id),
     })))
   const temporary = ctx.commandsPath + '.' + ctx.runId
-  writeFileSync(temporary, rows.length === 0 ? '' : `${rows.join('\n')}\n`)
+  if (ctx.mode === 'record') outputPath(ctx.cwd, temporary)
+  writeFileSync(temporary, rows.length === 0 ? '' : `${rows.join('\n')}\n`, { flag: 'wx' })
   checkDeadline(limits.deadline, limits.signal)
   renameSync(temporary, ctx.commandsPath)
 }

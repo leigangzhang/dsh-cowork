@@ -60,7 +60,7 @@ Matching cold builds share one private compilation. Waiters verify the committed
 | `unit` | `npm run gates -- unit --base <merge-base>` | `test-unit`; CI runs `check-code-health` in the same job | Hosted `unit` job on non-docs PRs |
 | `release` | `npm run gates -- release` | `build`, `evidence-verify`, `release-verify`, `release-pack-check`; precheck first | Release workflow; `dry_run` dispatch |
 | `heavy` | `npm run gates -- heavy --base <merge-base>` | Host channels with isolated release smoke; merges CI unit coverage | Same-repo PR with `heavy_run` |
-| `record` | `npm run gates -- record` | `pr` plus hosts (same-version floor reuses latest), `test-e2e-live`, `test-budget`, `test-negative-controls`, `test-reproductions`, `evidence-compose` | After review on final HEAD |
+| `record` | `npm run gates -- record` | `pr` plus hosts (same-version floor reuses latest), `test-e2e-live`, `test-budget`, `test-negative-controls`, `test-reproductions`, `evidence-compose` | [After review](heavy-run.md#8-宿主矩阵地板与最新) |
 | `nightly` | `npm run gates -- nightly --base <merge-base>` | `heavy` minus `test-mutation`/`coverage-gaps`, with `test-unit` and `check-typescript` plus floor hosts (same-version reuse); [modes.mjs](../tools/gates/modes.mjs) owns the list | Nightly on `main` |
 
 `npm run gates -- report --since <ref>` summarises ledgers; a failing blocking gate fails its aggregate (`coverage-gaps`/`test-e2e-bash` stay observational). Test discovery is recursive through [test-coverage.mjs](../scripts/lanes/test-coverage.mjs), so a moved test cannot be skipped.

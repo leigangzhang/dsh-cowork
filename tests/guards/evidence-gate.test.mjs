@@ -218,6 +218,27 @@ function fullProblems({ mutate = () => {}, ...freshness } = {}) {
   })
 }
 
+test('a passing transcript claim requires a matching command in both verification modes', () => {
+  const catalog = structuredClone(SYNTHETIC_CATALOG)
+  catalog.invariants[0].checks.push({ ...CHECK, id: 'claim', lane: 'transcript' })
+  for (const mode of ['structure', 'full']) {
+    const check = mutate => fullProblems({ catalog, mode, mutate })
+    assert.ok(check(() => {}).some(problem => problem.includes('invalid reuse source for check-transcripts')))
+    const addCommand = report => {
+      report.commands.push({ ...report.commands[0], gateId: 'check-transcripts', command: 'node scripts/lanes/transcripts.mjs' })
+    }
+    assert.ok(!check(addCommand).some(problem => problem.includes('buildChecks:')))
+    assert.ok(check(report => {
+      addCommand(report)
+      report.commands.at(-1).command = 'node other/transcripts.mjs'
+    }).some(problem => problem.includes('invalid command owner')))
+    assert.ok(check(report => {
+      addCommand(report)
+      report.commands.at(-1).reusedFrom = { gateId: 'check-transcripts', runId: 'prior', headSha: 'b'.repeat(40) }
+    }).some(problem => problem.includes('invalid reuse source for check-transcripts')))
+  }
+})
+
 test('the committed release evidence matches the catalog structure', () => {
   const report = JSON.parse(read('tests/acceptance/evidence/release.json'))
   assert.deepEqual(releaseEvidenceProblems({ report, catalog, packageVersion }), [])

@@ -2,11 +2,14 @@ import { recordCheckedClaims } from '../../scripts/lanes/transcripts.mjs'
 import { readBuildReceipt } from '../../scripts/lib/build-record.mjs'
 import { fixtureRecord } from './build-fixture.mjs'
 import { laneIdentity } from '../../scripts/lib/lane-result.mjs'
+import { gitDiffSha256 } from '../../scripts/lib/identity.mjs'
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import { existsSync, linkSync, symlinkSync } from 'node:fs'
+import { runGates } from '../../tools/gates/scheduler.mjs'
+import { fixtureInputs } from './build-fixture.mjs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -504,6 +507,87 @@ test('a lane is never derived from a missing or failing command record', async (
   assert.throws(() => parseGateCommands(undefined), /DSH_GATE_COMMANDS is missing/u)
   assert.throws(() => parseGateCommands('[null]'), /every DSH_GATE_COMMANDS entry needs a gate id/u)
   assert.throws(() => parseGateCommands('[{"id":"x"}]'), /incomplete command record/u)
+})
+
+async function summaryRun(cwd, options) {
+  const gate = { ...GATES.find(item => item.id === 'check-repo-rules'), command: process.execPath, args: ['-e', ''] }
+  return runGates({
+    cwd, mode: 'record', runId: 'release', reuse: false,
+    graph: { gates: [gate], modes: { record: [gate.id] }, resources: {}, releaseLanes: [] },
+    env: { ...process.env, ...options.env }, log: () => {},
+    processTreeOptions: { enumerate: async () => [], enumerateSync: () => [] },
+    ...options,
+  })
+}
+
+test('a reused lane retains the worktree digest when record has an earlier base', async () => {
+  const cwd = await mkdtemp(join(fixtures, 'reuse-diff-'))
+  fixtureInputs(cwd)
+  const opts = { cwd, timeout: 10_000 }
+  const git = async (...args) => (await exec('git', args, opts)).stdout.trim()
+  const base = await git('rev-parse', 'HEAD')
+  await writeFile(join(cwd, '.gitignore'), '.dsh-cowork/\nlib/\nnode_modules/\n')
+  await git('add', '-A')
+  await git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'inputs')
+  const script = `import { writeLaneResult } from '${new URL('../../scripts/lib/lane-result.mjs', import.meta.url)}'
+    writeLaneResult({ cwd: process.cwd(), runId: process.env.DSH_GATE_RUN, gateId: 'test-unit',
+      command: ${JSON.stringify(command('node --test tests/fixture.test.mjs'))}, results: {} })`
+  const gate = {
+    ...GATES.find(item => item.id === 'test-unit'), command: process.execPath,
+    args: ['--input-type=module', '-e', script], needs: [], after: [], inputs: ['package.json'],
+  }
+  const run = runId => runGates({
+    cwd, mode: 'record', runId, base, graph: { gates: [gate], modes: { record: [gate.id] }, resources: {}, releaseLanes: ['unit'] },
+    versions: { nodeVersion: process.version, dshVersion: 'fixture' }, log: () => {},
+    processTreeOptions: { enumerate: async () => [], enumerateSync: () => [] },
+  })
+  const first = await run('first')
+  assert.equal(first.exitCode, 0)
+  const second = await run('second')
+  assert.equal(second.ledger.gates[0].state, 'reused')
+  const lane = readLaneResults({ cwd, runId: 'second' }).get('test-unit')
+  assert.equal(lane.reusedFrom.runId, 'first')
+  assert.notEqual(second.ledger.identity.diffSha256, gitDiffSha256(cwd))
+  assert.equal(lane.identity.diffSha256, gitDiffSha256(cwd))
+})
+
+test('record rejects output aliases before a summary or command list can replace evidence', async () => {
+  const cwd = await mkdtemp(join(fixtures, 'outputs-'))
+  fixtureInputs(cwd)
+  const parent = join(cwd, 'tests/acceptance/evidence')
+  await mkdir(parent, { recursive: true })
+  const target = join(parent, 'release.json')
+  const summary = path => ({ env: { GITHUB_STEP_SUMMARY: path } })
+  await assert.rejects(summaryRun(cwd, summary(target)), /output|evidence/)
+  assert.equal(existsSync(target), false)
+  await writeFile(target, 'old')
+  symlinkSync(parent, join(cwd, 'alias'))
+  symlinkSync(target, join(cwd, 'test-unit.json'))
+  linkSync(target, join(cwd, 'linked'))
+  for (const options of [
+    summary(join(cwd, 'alias/release.json')),
+    summary(join(cwd, 'linked')),
+    { env: { DSH_SUMMARY_DIR: cwd } },
+    { commandsFile: target },
+    { ledgerDir: parent },
+  ]) {
+    await assert.rejects(summaryRun(cwd, options), /output|evidence/)
+    assert.equal(await readFile(target, 'utf8'), 'old')
+  }
+})
+
+test('a record summary failure fails the ledger without attempting the same write again', async () => {
+  const cwd = await mkdtemp(join(fixtures, 'summary-'))
+  fixtureInputs(cwd)
+  const summary = join(cwd, 'summary.md')
+  const result = await summaryRun(cwd, {
+    env: { GITHUB_STEP_SUMMARY: summary },
+    onReady: () => { symlinkSync('missing', summary) },
+  })
+  assert.equal(result.exitCode, 1)
+  assert.equal(result.ledger.summary.verdict, 'failed')
+  assert.match(result.ledger.abortReason, /summary|output/)
+  assert.equal(existsSync(join(cwd, 'missing')), false)
 })
 
 test('every required lane keeps a writer in the record graph', () => {

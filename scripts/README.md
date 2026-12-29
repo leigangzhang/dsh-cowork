@@ -99,6 +99,7 @@ List scripts called by `package.json`, workflows or scripts with purpose and cal
 | [lib/coverage-merge.mjs](lib/coverage-merge.mjs) | Merges the two coverage lanes from existing reports. | `npm run evidence:coverage-merge` |
 | [lib/coverage-owners.mjs](lib/coverage-owners.mjs) | Coverage ownership policy. | coverage-check, [coverage-gaps.mjs](../tools/coverage-gaps.mjs) |
 | [lib/dsh-host-session.mjs](lib/dsh-host-session.mjs) | Shared temporary DSH host lifecycle and signal cleanup. | browser, E2E, host-smoke, transcript, UI capture |
+| [lib/evidence-publication.mjs](lib/evidence-publication.mjs) | Commits staged evidence after ledger validation. | `gates record`, `evidence:compose` |
 | [lib/evidence-sanitize.mjs](lib/evidence-sanitize.mjs) | Replaces credential-shaped substrings with a marker. | evidence lanes, snapshots |
 | [lib/faults.mjs](lib/faults.mjs) | E2E fault registry for negative controls. | e2e, negative-controls, invariants |
 | [lib/file-walk.mjs](lib/file-walk.mjs) | Recursive file walker. | coverage owners, lane results, coverage lanes |

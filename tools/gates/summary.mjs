@@ -2,8 +2,9 @@
  * Run-summary rendering for the gate runner: mode assembly over the shared
  * job-summary fragments and the runner's GITHUB_STEP_SUMMARY sink.
  */
+import { durableWrite, outputPath } from '../../scripts/lib/build-record.mjs'
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { readJobFragments, renderModeSummary, writeJobSummary } from '../../scripts/lib/job-summary.mjs'
 
 /** Summary title for each aggregate; CI job display names match their mode. */
@@ -90,9 +91,17 @@ export function writeJobSummaryForRun(ctx, ledger) {
   if (ctx.mode === 'heavy' || ctx.env.DSH_JOB_SUMMARY_EXTERNAL === '1') return
   const summaryPath = ctx.env.GITHUB_STEP_SUMMARY
   if (typeof summaryPath !== 'string' || summaryPath === '') return
+  if (ctx.summaryAttempted) return
+  ctx.summaryAttempted = true
   try {
-    writeJobSummary(formatRunSummary(ctx, ledger), { path: summaryPath })
+    const path = outputPath(ctx.cwd, resolve(summaryPath), { reserved: ctx.reservedOutputs })
+    if (ctx.mode === 'record') {
+      writeJobSummary(formatRunSummary(ctx, ledger), { path, writeFile: durableWrite })
+    } else {
+      writeJobSummary(formatRunSummary(ctx, ledger), { path })
+    }
   } catch (error) {
+    if (ctx.mode === 'record' && !ctx.abortReason) throw error
     ctx.log(`WARN job summary: cannot append ${summaryPath}: ${error.message}`)
   }
 }
