@@ -1,21 +1,9 @@
 /**
- * Plugin renderer for the keyed Chat Node seat, key `user`.
- *
- * The host's own user row renders every message as a right-aligned bubble. This
- * renderer keeps that path byte-for-byte where it can (content delegated to the
- * host `conversation.chat.user.content` factory, message-source chain rendered,
- * only the time/copy row self-implemented) and adds one special case: a message
- * whose text starts with {@link ANNOTATION_MARKER_TEXT} is a batch delivery from the
- * work-item dispatcher, so it renders as a full-width disclosure row instead of
- * a bubble. The marker line never reaches the DOM. {@link parseAnnotationMessage}
- * in the model owns the marker check and the summary/body split; this node only
- * renders its result.
- *
- * The registration is installed through `registerAnnotationNode`, which owns the
- * `conversation.chat.node` key `user` registration and its child declaration for
- * the message-source seat.
+ * Annotation deliveries render as a folded disclosure with the marker removed.
+ * The sent-text extension leaves native user rows and their source chain in
+ * place. Older hosts use the Cowork user row with the host content factory.
  */
-import { useEffect, useReducer, useRef, useState } from 'react'
+import { useEffect, useId, useReducer, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react'
 import {
   COPIED_LABEL,
@@ -23,6 +11,7 @@ import {
   annotationDisplay,
   annotationFoldReducer,
   annotationNodeIds,
+  annotationTextRule,
   bindAnnotationNode,
   formatMessageClock,
   messageContentParts,
@@ -31,6 +20,7 @@ import type { AnnotationDisplay, AnnotationNodeBindingDeps, MessageContentParts 
 import type {
   ChatUserMessageData,
   ChatUserNodeProps,
+  ClientContext,
   SlotsService,
   UserContentDataView,
 } from './contracts.ts'
@@ -228,13 +218,12 @@ function NormalUserRow({
 }
 
 /** One delivered annotation batch: a collapsed disclosure row by default. */
-function AnnotationRow({ data, display }: {
-  readonly data: ChatUserMessageData | undefined
+function AnnotationRow({ ids, display }: {
+  readonly ids: ReturnType<typeof annotationNodeIds>
   readonly display: AnnotationDisplay
 }): ReactElement {
   const [open, dispatch] = useReducer(annotationFoldReducer, false)
   const trigger = useRef<HTMLButtonElement | null>(null)
-  const ids = annotationNodeIds(data)
 
   const collapse = (): void => {
     dispatch('escape')
@@ -247,7 +236,7 @@ function AnnotationRow({ data, display }: {
   }
 
   return (
-    <div className="cw-annotation-row" data-open={open ? 'true' : undefined}>
+    <span className="cw-annotation-row" data-open={open ? 'true' : undefined}>
       <button
         ref={trigger}
         type="button"
@@ -264,7 +253,7 @@ function AnnotationRow({ data, display }: {
         <span className="cw-annotation-summary" title={display.summary}>{display.summary}</span>
         <ChevronGlyph />
       </button>
-      <div
+      <span
         id={ids.bodyId}
         className="cw-annotation-body"
         role="region"
@@ -273,9 +262,9 @@ function AnnotationRow({ data, display }: {
         tabIndex={open ? 0 : undefined}
         onKeyDown={onEscape}
       >
-        <pre className="cw-annotation-pre">{display.body}</pre>
-      </div>
-    </div>
+        <span className="cw-annotation-pre">{display.body}</span>
+      </span>
+    </span>
   )
 }
 
@@ -297,7 +286,7 @@ export function CwUserNode(props: ChatUserNodeProps): ReactElement {
       />
     )
   }
-  return <AnnotationRow data={data} display={display} />
+  return <AnnotationRow ids={annotationNodeIds(data)} display={display} />
 }
 
 /**
@@ -311,4 +300,35 @@ export function registerAnnotationNode(
   deps?: AnnotationNodeBindingDeps,
 ): () => void {
   return bindAnnotationNode(slots, CwUserNode, deps)
+}
+
+/** DSH 0.4 dispatches the annotation text node inside its own user renderer. */
+function AnnotationTextNode({ node, interactive }: {
+  readonly node: { readonly data: AnnotationDisplay }
+  readonly interactive: boolean
+}): ReactElement {
+  const ids = annotationNodeIds({ messageId: useId() })
+  return interactive ? <AnnotationRow ids={ids} display={node.data} /> : <span>{node.data.summary}</span>
+}
+
+/** Register only the sent-text replacement, leaving the native message source chain in place. */
+export function registerAnnotationText(ctx: ClientContext): void {
+  ctx.inject(['uiConversation'], (scope) => {
+    const userText = scope.uiConversation?.userText
+    if (userText === undefined) return
+    return scope.slots.inject('conversation.user.text.node', () => {
+      const disposeNode = scope.slots.register({ name: 'conversation.user.text.node', key: annotationTextRule.id }, AnnotationTextNode)
+      let disposeRule
+      try {
+        disposeRule = userText.register(annotationTextRule)
+      } catch (error) {
+        disposeNode()
+        throw error
+      }
+      return () => {
+        disposeRule()
+        disposeNode()
+      }
+    })
+  })
 }

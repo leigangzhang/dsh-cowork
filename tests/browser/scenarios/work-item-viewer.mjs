@@ -202,15 +202,21 @@ async function scenarioWorkItemNarrow(page) {
     // and the rail still starts collapsed.
     await page.setViewportSize({ width: 390, height: 844 })
     await page.getByTestId('cwi-viewer').waitFor({ timeout: 5_000 })
-    const small = await page.evaluate(() => {
+    const layout = await page.waitForFunction(() => {
       const viewer = document.querySelector('[data-testid="cwi-viewer"]')
       const footer = document.querySelector('[data-testid="cwi-viewer-footer"]')
+      if (viewer === null || footer === null) return null
+      const scroller = viewer.closest('[data-conversation-scroll]')
+      const height = getComputedStyle(viewer).getPropertyValue('--dsh-conversation-viewport-height')
+      // DSH 0.4 publishes the new scrollport height asynchronously after a resize.
+      if (scroller !== null && height !== '' && Number.parseFloat(height) !== scroller.clientHeight) return null
       return {
         document: document.documentElement.scrollWidth - window.innerWidth,
-        viewer: viewer === null ? 0 : viewer.scrollWidth - viewer.clientWidth,
-        footerVisible: footer !== null && footer.getBoundingClientRect().bottom <= window.innerHeight + 1,
+        viewer: viewer.scrollWidth - viewer.clientWidth,
+        footerVisible: footer.getBoundingClientRect().bottom <= window.innerHeight + 1,
       }
-    })
+    }, undefined, { timeout: 5_000 })
+    const small = await layout.jsonValue()
     assert.ok(small.document <= 1, `the 390 px page overflows horizontally by ${small.document}px`)
     assert.ok(small.viewer <= 1, `the 390 px viewer overflows horizontally by ${small.viewer}px`)
     assert.equal(small.footerVisible, true, 'the footer is not clipped at 390 px')
