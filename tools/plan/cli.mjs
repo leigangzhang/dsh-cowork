@@ -34,7 +34,7 @@ import { handoff, runHandoff } from './cli-handoff.mjs'
 import { PLAN_COMMANDS } from './commands.mjs'
 import { parseSnapshotArgs } from './snapshot-args.mjs'
 
-const USAGE = '用法: npm run dev:plan -- <validate [KEY|文件] | show <KEY|文件> [--json] | index <KEY|文件> [--db 文件] [--json] | sync <KEY> [--force] [--apply --plan-session <会话> --plan-generation <代次>] [--json] | snapshot <KEY> [--finish <TASK> --by <名称>] [--write] [--json] | lease <acquire|renew|release|revoke|show> ... | dispatch|done|review <KEY> ... | gate <open|answer|list> ... | merge <KEY> ... | merge abandon <KEY> ... | reopen <KEY> ...>'
+const USAGE = '用法: npm run dev:plan -- <validate [KEY|文件] | show <KEY|文件> [--json] | index <KEY|文件> [--db 文件] [--json] | sync <KEY> [--force] [--apply --plan-session <会话> --plan-generation <代次>] [--json] | snapshot <KEY> [--finish <TASK> --by <名称>] [--write] [--json] | lease <acquire|renew|release|revoke|show> ... | dispatch|done|review <KEY> ... | gate <open|answer|list> ... | merge <KEY> ... | merge register <KEY> --task <TASK> --pr <PR> --plan-session <SESSION> --plan-generation <N> [--key <KEY>] [--json] | merge abandon <KEY> ... | reopen <KEY> ...>'
 
 function isFilePathArgument(target) {
   return target.includes('/') || target.includes('\\') || target.endsWith('.json')
@@ -135,6 +135,7 @@ function gate(rest) {
 }
 
 function merge(rest) {
+  if (rest[0] === 'register') return parseMergeArgs('merge.register', rest.slice(1))
   return rest[0] === 'abandon' ? parseMergeArgs('merge.abandon', rest.slice(1)) : parseMergeArgs('merge', rest)
 }
 
@@ -503,6 +504,7 @@ const COMMAND_RUNNERS = new Map([
   ['handoff', runHandoff],
   ['merge', runMergeCli],
   ['merge.abandon', runMergeCli],
+  ['merge.register', runMergeCli],
   ['reopen', runMergeCli],
   ['dispatch', runWorkflowCli],
   ['done', runWorkflowCli],
@@ -547,7 +549,7 @@ export async function runCli(argv, options = {}) {
     resolveCheckoutRoot: options.resolveCheckoutRoot ?? mainCheckoutRoot,
     clock: options.clock ?? (() => new Date()),
     env: options.env ?? process.env,
-    gh: options.gh,
+    gh: options.gh, git: options.git,
   }
   let parsed
   try {

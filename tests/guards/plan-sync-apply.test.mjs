@@ -1,3 +1,4 @@
+import { legacyStore } from './plan-merge-fixture.mjs'
 import test from 'node:test'
 import fs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
@@ -23,6 +24,7 @@ function state(ctx, field = 'column') {
 function targets(ctx, status = 'ready') {
   withStore(ctx.path, (db) => {
     db.prepare('UPDATE task_state SET status = ?').run(status)
+    legacyStore(db, 5)
     db.prepare("INSERT INTO merge_intents VALUES ('PT-1','i',27,?,'m',?,'s',?,NULL)").run(head, at, at)
   })
 }
@@ -41,7 +43,7 @@ test('real CLI migrates v4 only under a held lease and writes the mapped fields 
   const ctx = await fixture(t, [{ ...task, finish: { ...finish, checksum: finishChecksum('PT', task.key, finish) } }])
   targets(ctx, 'done')
   withStore(ctx.path, (db) => {
-    db.exec('DROP TABLE sync_state; DROP TABLE sync_run; PRAGMA user_version = 4')
+    legacyStore(db, 4)
     db.prepare("INSERT INTO submissions VALUES ('PT-1',2,'PT-1#10',?,?,'s',?,2)").run(head, base, at)
     db.prepare("INSERT INTO reviews VALUES ('PT-1',2,'pass','test\nmodel','s',NULL,?,2)").run(at)
     db.prepare("INSERT INTO assignment_state (assignment_id,task_id,state,session_id,reserved_at) VALUES ('PT-1#1','PT-1','running',' session ',?)").run(at)

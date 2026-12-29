@@ -1,3 +1,4 @@
+import { readBinding } from './merge-binding.mjs'
 /**
  * Lease rules, table validation, and time helpers for plan write commands.
  *
@@ -155,8 +156,8 @@ const COMMAND_LOG_SELECT = 'SELECT idempotency_key, command, request_hash, resul
 const SUBMISSION_SELECT = `SELECT task_id, seq, assignment_id, head, base, session_id, submitted_at, reported_event_seq FROM submissions`
 const REVIEW_SELECT = `SELECT task_id, seq, verdict, model, reviewer_session, review_url, reviewed_at, recorded_event_seq FROM reviews`
 const GATE_SELECT = `SELECT gate_id, task_id, question, options_json, opened_by, opened_at, answer, answered_by, answered_at FROM gates`
-const MERGE_SELECT = `SELECT task_id, submission_seq, pr, head, merge_commit, merged_at, merged_event_seq FROM merges`
-const MERGE_INTENT_SELECT = `SELECT task_id, intent_id, pr, head, review_marker, review_submitted_at, plan_session, started_at, idempotency_key FROM merge_intents`
+const MERGE_SELECT = `SELECT * FROM merges`
+const MERGE_INTENT_SELECT = `SELECT * FROM merge_intents`
 const MERGE_INTENT_KEYS = new Set(['markerVersion', 'headSha', 'baseSha', 'diffSha', 'verdict', 'reviewer', 'model'])
 const MARKER_BASE_SHA = /^[0-9a-f]{40}$/iu
 const MARKER_DIFF_SHA = /^[0-9a-f]{64}$/iu
@@ -568,6 +569,29 @@ function checkReviewRows(reviews, issues, events, submissionMap, cutoff, reviewR
     pushLeaseError(issues, 'review_duplicate_submission', `reviews:${taskId}#${seq}`, `submission has ${count} review rows`)
   }
 }
+function matchesMergeLog(db, binding) {
+  if (!binding.key) return true
+  const log = db.prepare(`
+    SELECT command, request_hash FROM command_log WHERE idempotency_key = ?
+  `).get(binding.key)
+  return log?.command === binding.request.command && log.request_hash === binding.requestHash
+}
+
+function matchesMergeBinding(db, row, latestSubmissions) {
+  const binding = readBinding(row)
+  if (!binding) return false
+  if (row.intent_id) return latestSubmissions.get(row.task_id)?.seq === binding.seq
+  return matchesMergeLog(db, binding)
+}
+
+function checkMergeBindings(db, issues, rows, latestSubmissions) {
+  for (const row of rows) {
+    if (row.binding === undefined || row.binding === 'legacy') continue
+    if (!matchesMergeBinding(db, row, latestSubmissions)) {
+      pushLeaseError(issues, 'merge_binding_invalid', row.task_id, '合并目标或请求绑定无效')
+    }
+  }
+}
 function workflowTableIssues(db, issues) {
   const events = readEventRecords(db)
   const cutoff = rowsAfterSeq(db, issues, events, WORKFLOW_ROWS_AFTER_SEQ_KEY, WORKFLOW_BOUNDARY_CODES)
@@ -592,6 +616,7 @@ function workflowTableIssues(db, issues) {
   const latestSubmissions = latestSubmissionsOf(submissions)
   checkReviewRows(reviews, issues, events, submissionMap, cutoff, reviewRefs)
   for (const row of gates) gateRowIssues(row, issues, taskIds)
+  checkMergeBindings(db, issues, [...merges, ...intents], latestSubmissions)
   for (const row of merges) mergeRowIssues(row, issues, events, submissionMap, mergeCutoff, mergeRefs)
   for (const row of intents) mergeIntentRowIssues(row, issues, taskIds, taskStatuses, latestSubmissions)
   mergeIntentUniquenessIssues(db, intents, issues)

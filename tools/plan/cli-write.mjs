@@ -309,7 +309,7 @@ export function parseWorkflowArgs(command, rest) {
   }
 }
 export function isWriteCommand(command) {
-  return command === 'lease' || command === 'gate' || command === 'merge' || command === 'merge.abandon'
+  return command === 'lease' || command === 'gate' || command === 'merge' || command === 'merge.abandon' || command === 'merge.register'
     || command === 'reopen' || WORKFLOW_COMMANDS.has(command)
 }
 export function writeJson(payload, stdout) {
@@ -334,7 +334,7 @@ function reportJsonError(command, error, fallbackCode, io) {
   const code = typeof error?.code === 'string' ? error.code : fallbackCode
   writeJson({ ok: false, command, code, message: error.message }, io.stdout)
 }
-const JSON_PREFIXED_ACTIONS = new Map([['lease', LEASE_ACTIONS], ['gate', GATE_ACTIONS], ['merge', new Set(['abandon'])]])
+const JSON_PREFIXED_ACTIONS = new Map([['lease', LEASE_ACTIONS], ['gate', GATE_ACTIONS], ['merge', new Set(['abandon', 'register'])]])
 const JSON_PLAIN_COMMANDS = new Set(['merge', 'reopen', ...WORKFLOW_COMMANDS])
 function writeJsonTarget(argv) {
   if (!argv.includes('--json')) return null
@@ -412,7 +412,7 @@ const WORKFLOW_METHODS = new Map([
   ['done', 'submitDone'],
   ['review', 'recordReview'],
 ])
-const PLAN_SNAPSHOT_COMMANDS = new Set(['merge', 'merge.abandon', 'reopen', 'dispatch', 'review'])
+const PLAN_SNAPSHOT_COMMANDS = new Set(['merge', 'merge.register', 'merge.abandon', 'reopen', 'dispatch', 'review'])
 function needsSnapshot(parsed) {
   if (parsed.command === 'lease') return parsed.scopeInfo.scope === 'plan' && parsed.action !== 'release'
   if (parsed.command === 'gate') {

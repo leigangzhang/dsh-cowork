@@ -227,19 +227,12 @@ function verifyWrittenCommand(db, context, result) {
     throw new Error(`write verification failed: ${text}`)
   }
 }
-/** Whether `request` is the merge request whose intent row reserved its key. */
-export function isMergeIntentRequestOwner(command, request, intentRow) {
-  return command === 'merge' && request?.taskId === intentRow.task_id
-    && request?.pr === intentRow.pr && request?.planSession === intentRow.plan_session
-}
-/**
- * Reject a key already reserved by a live merge intent unless this call is the
- * owning merge request finishing that intent.
- */
-export function assertIdempotencyKeyNotReserved(db, command, request, idempotencyKey) {
+// A merge consumes its reservation inside the registration transaction before
+// writing the log. No generic command may claim a still-reserved key.
+export function assertIdempotencyKeyNotReserved(db, idempotencyKey) {
   if (idempotencyKey === null) return
   const row = db.prepare('SELECT task_id, pr, plan_session FROM merge_intents WHERE idempotency_key = ?').get(idempotencyKey)
-  if (row === undefined || isMergeIntentRequestOwner(command, request, row)) return
+  if (row === undefined) return
   throw new PlanWriteError(
     'idempotency_conflict',
     `幂等键 ${idempotencyKey} 正被任务 ${row.task_id} 的合并意向占用`,
@@ -260,7 +253,7 @@ export function runWriteCommand(db, options, execute) {
     const now = nowIso(clock)
     const replay = readIdempotentResult(db, idempotencyKey, command, requestHash)
     if (replay !== null) return replay
-    assertIdempotencyKeyNotReserved(db, command, request, idempotencyKey)
+    assertIdempotencyKeyNotReserved(db, idempotencyKey)
     if (lease !== null) requireHeldLease(db, { ...lease, now })
     const result = execute(now)
     if (lease !== null && lease.autoRenew !== false) {
@@ -453,6 +446,7 @@ function acquireLeaseRow(db, params) {
   assertTaskLeaseAssignmentMatches(db, scopeInfo, session)
   const active = activeLeaseAcquire(db, existing, params)
   if (active !== null) return active
+  if (scopeInfo.scope === 'plan' && existing) assertNoMergeInProgress(db)
   if (scopeInfo.scope !== 'plan' && requiresPlanAuthority(existing, session)) {
     requirePlanLease(db, planSession, planGeneration, now)
   }

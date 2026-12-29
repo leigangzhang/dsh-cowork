@@ -1,3 +1,4 @@
+import { legacyStore } from './plan-merge-fixture.mjs'
 import '../support/ts-hook.mjs'
 
 import test from 'node:test'
@@ -160,6 +161,7 @@ function seedSubmissionRow(db, appended) {
   const done = appended.find((entry) => entry.type === 'task.status_changed'
     && entry.payload.from === 'merge_ready' && entry.payload.to === 'done')
   if (done !== undefined) {
+    legacyStore(db, 5)
     db.prepare(`
       INSERT INTO merges (task_id, submission_seq, pr, head, merge_commit, merged_at, merged_event_seq)
       VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -343,7 +345,7 @@ async function cleanupChildren(handles) {
 
 // --- schema, migrations, pragmas --------------------------------------------
 
-test('openStore sets WAL, busy_timeout, foreign_keys and migrates user_version to 5', () => {
+test('openStore sets WAL, busy_timeout, foreign_keys and migrates user_version to 6', () => {
   withTempDir((directory) => {
     const dbPath = join(directory, 'schema.db')
     const db = openStore(dbPath)
@@ -381,18 +383,17 @@ test('openStore refuses a database whose user_version is newer than supported', 
   withTempDir((directory) => {
     const { dbPath } = createClosedStore(directory)
     withWritable(dbPath, (db) => {
-      db.pragma('user_version = 6')
+      db.pragma('user_version = 7')
     })
-    assert.throws(() => openStore(dbPath), /版本不支持: unsupported database schema version: 6/u)
+    assert.throws(() => openStore(dbPath), /版本不支持: unsupported database schema version: 7/u)
   })
 })
 
-test('v4 stores remain readable through read-only entries and openStore migrates them to v5 without data loss', () => {
+test('v4 stores remain readable through read-only entries and openStore migrates them to v6 without data loss', () => {
   withTempDir((directory) => {
     const { dbPath, snapshot } = createClosedStore(directory, { events: [createdEvent(1)] })
     withWritable(dbPath, (db) => {
-      db.exec('DROP TABLE sync_state; DROP TABLE sync_run;')
-      db.pragma('user_version = 4')
+      legacyStore(db, 4)
     })
     const beforeDb = openReadOnlyStore(dbPath)
     const eventsBefore = readPersistedEvents(beforeDb)
@@ -429,7 +430,8 @@ test('sync reads the first Inflight and last done event ahead of assignment and 
     })
     writeFileSync(join(root, 'package.json'), JSON.stringify({ repository: 'https://github.com/test/project' }))
     withWritable(dbPath, (db) => {
-      db.prepare("INSERT INTO merge_intents VALUES ('T1','i',2,?,'m',?,'s',?,NULL)").run(HEAD_SHA, at(1), at(1))
+      legacyStore(db, 5)
+    db.prepare("INSERT INTO merge_intents VALUES ('T1','i',2,?,'m',?,'s',?,NULL)").run(HEAD_SHA, at(1), at(1))
       db.prepare("UPDATE assignment_state SET started_at = '2026-12-06T09:00:00.000Z'").run()
     })
     const { targetsByTask } = readLocalTargets({ root, dbPath, snapshot, mapping: loadMapping().value })
