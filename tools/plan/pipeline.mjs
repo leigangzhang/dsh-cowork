@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { posix } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { isLowerHexSha } from './format.mjs'
-import { convertScopePath } from './scope.mjs'
+import { isLowerHexSha, isUtcTimestamp } from './format.mjs'
+import { convertScopePath, scopeMatchesPath } from './scope.mjs'
 import { policyDigest, readPolicy, requireCoordinator, requireLease } from './policy.mjs'
 import single from './pipelines/impl-review.json' with { type: 'json' }
 import parallel from './pipelines/impl-parallel.json' with { type: 'json' }
@@ -11,6 +11,7 @@ const templates = new Map([single, parallel].map(spec => [spec.name, structuredC
 const profiles = new Map([['impl-review', 'impl-review'], ['impl-parallel', 'impl-review-parallel']])
 const maxRepairs = 2
 const maxAttempts = 2
+const intentWindowMs = 180_000
 const repair = { id: 'repair', role: 'implementer', after: [] }
 const integration = 'integration-ready'
 const verification = 'verification'
@@ -59,6 +60,18 @@ function checkInputs(context) {
   if (context.dependenciesReady !== true) throw new Error('unfinished dependencies')
   if (context.approved !== true) throw new Error('approval required')
   if (!isLowerHexSha(context.base) || !context.task) throw new Error('invalid task or base')
+  if (context.pendingIntent !== null) throw new Error('pending or unchecked merge intent')
+  checkSnapshot(context)
+}
+
+function checkSnapshot(context) {
+  const { snapshot } = context
+  if (snapshot?.plan !== context.plan || snapshot.task !== context.task || snapshot.base !== context.base) {
+    throw new Error('task snapshot mismatch')
+  }
+  if (!Array.isArray(snapshot.scope) || !snapshot.scope.length || !Array.isArray(snapshot.outOfScope)) {
+    throw new Error('missing snapshot scope')
+  }
 }
 
 function checkTaskLease(context, session, generation) {
@@ -101,12 +114,26 @@ function checkIndependentRoles(writers, reviewer, verifier) {
   }
 }
 
+function checkScope(snapshot, workers) {
+  const allowed = snapshot.scope.map(convertScopePath)
+  const excluded = snapshot.outOfScope.map(convertScopePath)
+  for (const worker of workers) {
+    for (const path of worker.scope) {
+      if (!scopeMatchesPath(allowed, path)) throw new Error('worker outside task scope')
+      if (scopeMatchesPath(excluded, path) || (path.endsWith('/') && excluded.some(item => item.startsWith(path)))) {
+        throw new Error('worker overlaps excluded scope')
+      }
+    }
+  }
+}
+
 function assignments(context, template) {
   const { workers, base, deliverer, reviewer, verifier, session } = context
   const implementations = template.steps.filter(step => step.role.startsWith('implementer'))
   if (workers.length !== implementations.length) throw new Error('worker count mismatch')
   const [first, second] = workers.map(worker => workerScope(worker, base))
   if (second) checkIsolation(first, second)
+  checkScope(context.snapshot, workers)
   const writers = workers.map(worker => worker.session)
   if (!writers.includes(deliverer)) throw new Error('invalid deliverer')
   checkIndependentRoles(writers, reviewer, verifier)
@@ -156,7 +183,7 @@ export function begin(context, template = templates.get(readPolicy(context.polic
   return publish(context, null, {
     plan, task, session, generation, base, roles, template: spec.name, templateDigest: digest(spec),
     policy: policyDigest(policy), policyVersion: context.version,
-    taskGeneration: taskLease.generation, workers: digest(context.workers),
+    taskGeneration: taskLease.generation, workers: digest(context.workers), snapshot: digest(context.snapshot),
     command: [...verificationCommand(context)],
     completed: {}, history: [], pending: [], repairs: 0, status: 'running', artifact: null,
   })
@@ -177,6 +204,7 @@ function checkRunContract(state, context) {
     throw new Error('policy changed')
   }
   if (!isDeepStrictEqual(state.command, verificationCommand(context))) throw new Error('check changed')
+  if (state.snapshot !== digest(context.snapshot)) throw new Error('snapshot changed')
   if (state.workers !== digest(context.workers) || !isDeepStrictEqual(state.roles, assignments(context, templates.get(state.template)))) {
     throw new Error('assignment changed')
   }
@@ -247,7 +275,10 @@ export function next(state, context) {
   checkRun(state, context)
   if (!isDeepStrictEqual(currentRun(context), state)) throw new Error('stale run version')
   const gates = openGates(context)
-  if (gates.length) return { status: 'gate', jobs: [], gates: gates.map(gate => gate.id) }
+  if (gates.length) {
+    gates.sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)))
+    return { status: 'gate', jobs: [], gates: gates.map(gate => gate.id), questions: gates.map(gate => gate.question) }
+  }
   if (state.status !== 'running' && state.status !== 'repair') return { status: state.status, jobs: [] }
   if (state.pending.length) return { status: 'pending', jobs: [] }
   const steps = readySteps(state)
@@ -330,7 +361,8 @@ export function consume(state, context, result) {
   checkResult(job, result)
   const updated = applyResult(state, job, outcome, output)
   const entry = { job, result: resultDigest, outcome, exitCode, output: structuredClone(output) }
-  const pending = state.pending.filter(item => item.id !== job.id)
+  // A trip cancels outstanding dispatches. Only already recorded results can replay.
+  const pending = updated.status === 'tripped' ? [] : state.pending.filter(item => item.id !== job.id)
   return publish(context, state, { ...updated, pending, history: [...state.history, entry] })
 }
 
@@ -365,11 +397,21 @@ function matchesOriginal(history, request) {
   return isDeepStrictEqual(request, history.original) && sameTarget(request, history.target)
 }
 
+function matchesIntent(context, request) {
+  const { history, pendingIntent, now } = context
+  if (history.entry || history.intentId === null) return pendingIntent === null
+  const intent = history.intent
+  if (!intent || !isDeepStrictEqual(intent, pendingIntent)) return false
+  if (intent.id !== history.intentId || intent.key !== request.key) return false
+  if (!isDeepStrictEqual(intent.original, request)) return false
+  return isUtcTimestamp(intent.started_at) && now - Date.parse(intent.started_at) > intentWindowMs
+}
+
 function matchesHistory(context, request) {
   if (!matchesOriginal(context.history, request) || !validArtifact(context.artifact)) return false
   if (request.plan !== context.plan || request.task !== context.task || request.head !== context.artifact.head) return false
   if (request.session !== context.session || request.generation !== context.generation) return false
-  return validTarget(request)
+  return validTarget(request) && matchesIntent(context, request)
 }
 
 function matchesEntry(entry, intentId, request, sha, result) {
@@ -411,6 +453,8 @@ export function registration(context, request, evidence) {
   if (!canReadRegistration(context, request) || !verifiedMerge(request, evidence)) return 'stop'
   const { verifiedSha, registered } = evidence
   if (registered === true) return replayMatches(context, request, verifiedSha) ? 'replay' : 'stop'
+  // The read must carry the original intent, even if both live records changed together.
+  if (!isDeepStrictEqual(evidence.intent ?? null, context.pendingIntent)) return 'stop'
   return firstRegistration(context, registered)
 }
 

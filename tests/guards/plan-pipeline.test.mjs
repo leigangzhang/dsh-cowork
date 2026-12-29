@@ -41,6 +41,8 @@ function simulationRuns() {
 function context(template = single) {
   return {
     runs: simulationRuns(),
+    snapshot: { plan: 'PT', task: 'PT7', base, scope: ['src/**'], outOfScope: ['src/blocked/'] },
+    pendingIntent: null,
     plan: 'PT', task: 'PT7', session: lease.session, generation: lease.generation,
     coordinators: new Map([['PT', 'coordinator']]), lease, now: 1000, version: 0, policy: null,
     base, artifact, checks: { verification: ['node', '--test', 'contract.test.mjs'] }, dependenciesReady: true, approved: true, gates: [], fastContract: 'absent',
@@ -158,9 +160,9 @@ for (const template of [single, parallel]) {
     const { ctx, state, job } = at(template, verification)
     const failed = consume(state, ctx, reply(job, 'fail'))
     for (const task of [null, ctx.task]) {
-      const gate = { id: 'G1', task, answer: null }
+      const gate = { id: 'G1', task, answer: null, question: 'Proceed?' }
       const blocked = { ...ctx, gates: [gate] }
-      assert.deepEqual(next(failed, blocked), { status: 'gate', jobs: [], gates: ['G1'] })
+      assert.deepEqual(next(failed, blocked), { status: 'gate', jobs: [], gates: ['G1'], questions: ['Proceed?'] })
       assert.throws(() => consume(failed, blocked, reply(job)), /gate/)
       const answered = { ...ctx, gates: [{ ...gate, answer: 'continue' }] }
       assert.equal(next(failed, answered).jobs[0].attempt, 2)
@@ -332,12 +334,19 @@ test('policy commit rechecks current identity, expiry, version and original byte
   }
   const fixture = policyPort(t)
   const before = fixture.read()
-  const pending = preparePolicy(before, single.name)
+  const pending = preparePolicy(before, parallel.name)
   const bytes = readFileSync(fixture.target)
-  fixture.port.replace = () => { throw new Error('interrupted') }
+  const replace = fixture.port.replace
+  fixture.port.replace = text => {
+    writeFileSync(join(fixture.target, '..', 'interrupted.json'), text, { flag: 'wx' })
+    throw new Error('interrupted')
+  }
   assert.throws(() => commitPolicy(pending, fixture.port), /interrupted/)
   assert.deepEqual(fixture.read(), before)
   assert.deepEqual(readFileSync(fixture.target), bytes)
+  assert.equal(fixture.read().version, before.version)
+  fixture.port.replace = replace
+  assert.equal(commitPolicy(pending, fixture.port).version, before.version + 1)
 })
 
 function registrationFixture(key, intentId = null) {
@@ -347,9 +356,12 @@ function registrationFixture(key, intentId = null) {
     plan: 'PT', task: 'PT7', session: 'coordinator', generation: 1, pr: 42, key,
     ...target, seq: 1, head: artifact.head,
   }
-  ctx.history = { original, target, intentId, managed: false }
+  ctx.pendingIntent = intentId && { id: intentId, key, original: structuredClone(original),
+    started_at: new Date(ctx.now - 180_001).toISOString() }
+  ctx.history = { original, target, intentId, intent: structuredClone(ctx.pendingIntent), managed: false }
   const request = structuredClone(original)
-  const evidence = { original: structuredClone(original), merged: true, verifiedSha: base, target: { ...target } }
+  const evidence = { original: structuredClone(original), merged: true, verifiedSha: base,
+    target: { ...target }, intent: structuredClone(ctx.pendingIntent) }
   return { ctx, request, evidence }
 }
 
@@ -390,12 +402,11 @@ test('registration needs independent history and target, including for an intent
 function registrationAgent(key, intentId) {
   const { ctx, request, evidence } = registrationFixture(key, intentId)
   const calls = { reads: 0, registrations: 0, merges: 0, cleanups: 0 }
-  let intent = intentId && { id: intentId, key }
   const register = current => {
     const decision = registration(current, request, evidence)
     if (decision !== 'register') return decision
     calls.registrations++
-    intent = null
+    current.pendingIntent = null
     const result = { task: 'PT7', head: artifact.head, mergeCommit: base, done: true }
     current.history = { ...current.history, entry: {
       original: structuredClone(request), intentId, key, mergeCommit: base, ready: ['PT8'], result,
@@ -408,9 +419,10 @@ function registrationAgent(key, intentId) {
   }
   return {
     ctx, calls, register,
-    snapshot: () => structuredClone({ intent, history: ctx.history, done: ctx.done, ready: ctx.ready, index: ctx.index }),
+    snapshot: () => structuredClone({ intent: ctx.pendingIntent, history: ctx.history, done: ctx.done, ready: ctx.ready, index: ctx.index }),
     readAndRegister(afterRead) {
       if (!canReadRegistration(ctx, request)) return 'stop'
+      evidence.intent = structuredClone(ctx.pendingIntent)
       calls.reads++
       afterRead()
       return register(ctx)
@@ -595,4 +607,107 @@ test('missing trusted run evidence never authorizes a fresh start or replay', ()
   assert.throws(() => consume(state, missing, reply(job, 'fail')), /evidence/)
   assert.throws(() => begin({ ...ctx, runs: new Map() }, single), /evidence/)
   assert.deepEqual(begin(ctx, single), failed)
+})
+
+test('parallel trips survive late replies, restart and recovery in either order', () => {
+  for (const order of [[0, 1], [1, 0]]) {
+    const { ctx, state } = at(parallel, first)
+    let failed = state
+    for (const i of order) failed = consume(failed, ctx, reply(state.pending[i], 'fail'))
+    const retry = dispatch(failed, ctx)
+    const [trip, late] = order.map(i => retry.pending[i])
+    const stopped = consume(retry, ctx, reply(trip, 'fail'))
+    assert.deepEqual(begin(ctx, parallel), stopped)
+    assert.deepEqual(next(stopped, ctx), { status: 'tripped', jobs: [] })
+    assert.throws(() => consume(stopped, ctx, reply(late)), /unexpected|tripped/)
+    assert.deepEqual(consume(retry, ctx, reply(trip, 'fail')), stopped)
+    const restored = recover(begin(ctx, parallel), ctx, checkpoint(stopped))
+    assert.deepEqual(next(restored, ctx), { status: 'tripped', jobs: [] })
+    assert.deepEqual(dispatch(restored, ctx), stopped)
+    assert.equal(stopped.history.filter(item => item.job.step === trip.step).length, 2)
+    assert.ok(!stopped.history.some(item => item.job.step === delivery))
+  }
+})
+
+test('registration checks the original intent and its strictly elapsed window twice', () => {
+  for (const key of [null, 'original-key']) {
+    for (const age of [179_999, 180_000, 180_001, null, 'invalid']) {
+      const agent = registrationAgent(key, 'intent-1')
+      const { ctx, calls } = agent
+      const date = typeof age === 'number' ? new Date(ctx.now - age).toISOString() : age
+      ctx.history.intent.started_at = ctx.pendingIntent.started_at = date
+      const before = agent.snapshot()
+      const allowed = age === 180_001
+      assert.equal(agent.readAndRegister(() => {}), allowed ? 'register' : 'stop')
+      assert.equal(calls.reads, Number(allowed))
+      assert.equal(calls.registrations, Number(allowed))
+      if (!allowed) {
+        assert.equal(agent.register(ctx), 'stop')
+        assert.deepEqual(agent.snapshot(), before)
+      }
+    }
+    const clock = registrationAgent(key, 'intent-1')
+    assert.equal(clock.readAndRegister(() => { clock.ctx.now-- }), 'stop')
+    assert.equal(clock.calls.registrations, 0)
+    const changed = registrationAgent(key, 'intent-1')
+    assert.equal(changed.readAndRegister(() => {
+      changed.ctx.pendingIntent.started_at = new Date(-200_000).toISOString()
+      changed.ctx.history.intent = structuredClone(changed.ctx.pendingIntent)
+    }), 'stop')
+    assert.equal(changed.calls.registrations, 0)
+    const removed = registrationAgent(key, 'intent-1')
+    assert.equal(removed.readAndRegister(() => {
+      removed.ctx.pendingIntent = null
+      removed.ctx.history = { ...removed.ctx.history, intentId: null, intent: null }
+    }), 'stop')
+    const missing = registrationAgent(key, 'intent-1')
+    missing.ctx.pendingIntent = undefined
+    assert.equal(missing.readAndRegister(() => {}), 'stop')
+    assert.equal(missing.calls.reads, 0)
+    for (const patch of [
+      { id: 'other' }, { key: 'changed' }, { started_at: new Date(-200_000).toISOString() },
+      { started_at: new Date(-179_000).toISOString() }, { original: null }, { started_at: undefined },
+    ]) {
+      const agent = registrationAgent(key, 'intent-1')
+      const { ctx, calls } = agent
+      const before = agent.snapshot()
+      assert.equal(agent.readAndRegister(() => { ctx.pendingIntent = { ...ctx.pendingIntent, ...patch } }), 'stop')
+      assert.equal(calls.reads, 1)
+      assert.equal(calls.registrations, 0)
+      assert.deepEqual(agent.snapshot(), { ...before, intent: { ...before.intent, ...patch } })
+    }
+  }
+})
+
+test('ordinary work requires trusted task scope, exclusions and a clear intent check', () => {
+  const ctx = context()
+  for (const change of [
+    { snapshot: undefined }, { snapshot: { ...ctx.snapshot, task: 'PT8' } },
+    { snapshot: { ...ctx.snapshot, scope: undefined } }, { snapshot: { ...ctx.snapshot, outOfScope: undefined } },
+    { pendingIntent: undefined }, { pendingIntent: { id: 'intent-1' } },
+    { snapshot: { ...ctx.snapshot, scope: ['src/a/file.mjs'] } },
+    ...['other/', 'src/blocked/file.mjs', 'src/'].map(path => ({ workers: [{ ...worker, scope: [path] }] })),
+  ]) assert.throws(() => begin({ ...ctx, ...change }, single), /scope|snapshot|intent/)
+  const { state, job } = at(single, delivery, ctx)
+  for (const change of [
+    { pendingIntent: undefined }, { pendingIntent: { id: 'intent-1' } }, { snapshot: null },
+    { snapshot: { ...ctx.snapshot, scope: ['src/a/'] } }, { snapshot: { ...ctx.snapshot, outOfScope: ['src/a/'] } },
+  ]) {
+    const changed = { ...ctx, ...change }
+    assert.throws(() => next(state, changed), /scope|snapshot|intent/)
+    assert.throws(() => consume(state, changed, reply(job)), /scope|snapshot|intent/)
+  }
+  assert.equal(consume(state, ctx, reply(job)).status, 'complete')
+})
+
+test('pending questions follow gate number and exclude answered and unrelated tasks', () => {
+  const ctx = context()
+  const state = begin(ctx, single)
+  ctx.gates = [
+    { id: 'G10', task: null, question: 'Ship?', answer: null },
+    { id: 'G1', task: 'PT8', question: 'Other?', answer: null },
+    { id: 'G3', task: 'PT7', question: 'Done?', answer: 'yes' },
+    { id: 'G2', task: 'PT7', question: 'Proceed?', answer: null },
+  ]
+  assert.deepEqual(next(state, ctx), { status: 'gate', jobs: [], gates: ['G2', 'G10'], questions: ['Proceed?', 'Ship?'] })
 })
