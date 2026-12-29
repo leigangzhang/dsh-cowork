@@ -129,7 +129,8 @@ export const WORK_ITEM_CSS = CWK_CSS + `
 @keyframes cwi-pulse { 50% { opacity: .55; } }
 
 /* ---------- viewer shell ---------- */
-.cwi-viewer { isolation: isolate; display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; overflow: hidden; background: var(--cwi-page); }
+/* DSH 0.4 sizes the active conversation view area to its content, so a percentage height resolves to auto; the inherited viewport token keeps the viewer bounded and its content scrollable. */
+.cwi-viewer { isolation: isolate; display: flex; flex-direction: column; width: 100%; height: var(--dsh-conversation-viewport-height, 100%); min-height: 0; overflow: hidden; background: var(--cwi-page); }
 /* The Cowork view occupies the conversation area while it is mounted. The host
    composer seat stays in the DOM (its overlay slot cannot be unregistered), so
    it is hidden only while this view is present; Chat restores it with its

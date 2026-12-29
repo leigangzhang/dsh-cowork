@@ -2,6 +2,7 @@
  * Summary for the Heavy Nightly job.
  */
 import { renderJobSummary, shortSha } from '../lib/summary-format.mjs'
+import { environmentInputs } from '../lib/heavy-environment.mjs'
 import { dashed, describeFailures, ledgerGateDetail, stepFailuresOf, stepRowsOf } from '../lib/summary-steps.mjs'
 
 export function heavyNightlyStatus(jobStatus, heavyOutcome, failures) {
@@ -19,7 +20,7 @@ export function heavyNightlyReason(failures, jobStatus, heavyOutcome) {
  *
  * @param {{event?: string, head?: string|null, base?: string, runId?: string|null,
  *   jobStatus?: string, heavyOutcome?: string, steps?: object, labels?: Record<string, string>,
- *   ledger?: object|null, artifacts?: string[]}} input Nightly job facts.
+ *   ledger?: object|null, artifacts?: string[], environment?: object|null}} input Nightly job facts.
  * @returns {string} Summary Markdown.
  */
 export function renderHeavyNightlySummary({
@@ -33,6 +34,7 @@ export function renderHeavyNightlySummary({
   labels = {},
   ledger = null,
   artifacts = [],
+  environment = null,
 }) {
   const failures = stepFailuresOf(steps, labels)
   const status = heavyNightlyStatus(jobStatus, heavyOutcome, failures)
@@ -46,6 +48,7 @@ export function renderHeavyNightlySummary({
       { label: 'base', value: base },
       { label: 'head', value: shortSha(head) },
       { label: 'run', value: dashed(runId) },
+      ...environmentInputs(environment),
     ],
     results: stepRowsOf(steps, labels),
     details: detail === null ? [] : [detail],

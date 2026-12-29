@@ -183,7 +183,7 @@ export async function servePanel(fixture, options = {}) {
   const handler = createPlanPanelHandler(panelHandlerOptions(fixture, options, heartbeats))
   const server = createServer((request, response) => {
     requested.push({ method: request.method, url: request.url })
-    void handler(request, response)
+    void handler(request, response, options.peer)
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const address = server.address()

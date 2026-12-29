@@ -490,7 +490,7 @@ test('plan and collect stay on mac-mini and the shards fan out on both machines'
   function assertPlacement(source) {
     const plan = jobBlock(source, 'plan')
     assert.match(plan, /^    name: Plan the mutation shards$/m)
-    assert.match(plan, /runs-on: \[self-hosted, mutation, heavy\]/u)
+    assert.match(plan, /runs-on: \[self-hosted, mutation, mutation-hub\]/u)
     assert.match(plan, /^      deadline: \$\{\{ steps\.deadline\.outputs\.deadline \}\}$/m)
     assert.match(plan, /^      peer_plan: \$\{\{ steps\.deliver\.outcome \}\}$/m)
     assert.match(plan, /^      shards_runs_on: \$\{\{ steps\.summarize\.outputs\.shards_runs_on \}\}$/m)
@@ -502,7 +502,7 @@ test('plan and collect stay on mac-mini and the shards fan out on both machines'
     assert.match(shards, /^      max-parallel: 2$/m)
     const collect = jobBlock(source, 'collect')
     assert.match(collect, /^    name: Collect and publish the mutation results$/m)
-    assert.match(collect, /runs-on: \[self-hosted, mutation, heavy\]/u)
+    assert.match(collect, /runs-on: \[self-hosted, mutation, mutation-hub\]/u)
     assert.match(collect, /^    if: always\(\)$/m)
     assert.match(collect, /^    needs: \[plan, shards\]$/m)
   }
@@ -517,7 +517,7 @@ test('plan and collect stay on mac-mini and the shards fan out on both machines'
     'a static two-machine runs-on must turn the guard red',
   )
   assert.throws(
-    () => assertPlacement(workflow.replace('    if: always()\n    runs-on: [self-hosted, mutation, heavy]', '    if: success()\n    runs-on: [self-hosted, mutation, heavy]')),
+    () => assertPlacement(workflow.replace('    if: always()\n    runs-on: [self-hosted, mutation, mutation-hub]', '    if: success()\n    runs-on: [self-hosted, mutation, mutation-hub]')),
     /if: always/u,
   )
 })
@@ -804,7 +804,7 @@ test('the mutation issue and summary fallbacks open an issue and write a summary
     assert.match(planSummaryText, /^## Plan the mutation shards$/m)
     assert.match(planSummaryText, /Checkout run scripts|bootstrap/u)
     assert.match(planSummaryText, /actions\/runs\/9/u)
-    assert.match(readFileSync(summaryEnvironment.GITHUB_OUTPUT, 'utf8'), /^shards_runs_on=\["self-hosted","mutation","heavy"\]$/m)
+    assert.match(readFileSync(summaryEnvironment.GITHUB_OUTPUT, 'utf8'), /^shards_runs_on=\["self-hosted","mutation","mutation-hub"\]$/m)
 
     const collectSummary = runStep(workflow, jobBlock(workflow, 'collect'), 'Prepare job summary', summaryEnvironment, collectWorkspace)
     assert.equal(collectSummary.status, 0, collectSummary.stderr)

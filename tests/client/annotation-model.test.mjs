@@ -1,16 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ANNOTATION_MARKER_TEXT,
   COPIED_LABEL,
   COPY_LABEL,
   annotationDisplay,
   annotationFoldReducer,
   annotationNodeIds,
   bindAnnotationNode,
+  annotationTextRule,
   formatMessageClock,
   messageContentParts,
-  parseAnnotationMessage,
 } from '../../src/client/annotation-model.ts'
 import {
   ANNOTATION_MARKER as PLATFORM_MARKER,
@@ -30,41 +29,44 @@ function delivery({ summary = '处理工作项「Spec」的 1 条批注', body =
   return [MARKER, summary, '', body].join('\n')
 }
 
-test('the browser marker is the exact documented sentinel', () => {
-  assert.equal(ANNOTATION_MARKER_TEXT, '\uE000cowork-annotation/v1\uE001')
-  assert.equal(MARKER, ANNOTATION_MARKER_TEXT)
-  // One declaration per half (the client cannot import the platform module);
-  // this equality is what keeps them from drifting.
-  assert.equal(ANNOTATION_MARKER_TEXT, PLATFORM_MARKER)
+function browserAnnotationParts(text) {
+  const display = annotationDisplay(text)
+  return display === null ? null : { summary: display.summary, body: display.body }
+}
+
+test('the browser accepts the exact documented platform sentinel', () => {
+  assert.equal(PLATFORM_MARKER, MARKER)
+  assert.notEqual(annotationDisplay(`${PLATFORM_MARKER}\n摘要`), null)
+  assert.equal(annotationDisplay('cowork-annotation/v1\n摘要'), null)
 })
 
 test('the browser parser recognizes only a first-line marker', () => {
-  assert.deepEqual(parseAnnotationMessage(delivery()), {
+  assert.deepEqual(browserAnnotationParts(delivery()), {
     summary: '处理工作项「Spec」的 1 条批注',
     body: 'Work item: artifact-1',
   })
-  assert.equal(parseAnnotationMessage('帮我看下 hero 区块的文案'), null)
-  assert.equal(parseAnnotationMessage(''), null)
-  assert.equal(parseAnnotationMessage(MARKER), null)
-  assert.equal(parseAnnotationMessage(`x${MARKER}\n摘要`), null)
-  assert.equal(parseAnnotationMessage(`${MARKER}\r\n摘要`), null)
-  assert.equal(parseAnnotationMessage(undefined), null)
-  assert.equal(parseAnnotationMessage(null), null)
-  assert.equal(parseAnnotationMessage(42), null)
+  assert.equal(browserAnnotationParts('帮我看下 hero 区块的文案'), null)
+  assert.equal(browserAnnotationParts(''), null)
+  assert.equal(browserAnnotationParts(MARKER), null)
+  assert.equal(browserAnnotationParts(`x${MARKER}\n摘要`), null)
+  assert.equal(browserAnnotationParts(`${MARKER}\r\n摘要`), null)
+  assert.equal(browserAnnotationParts(undefined), null)
+  assert.equal(browserAnnotationParts(null), null)
+  assert.equal(browserAnnotationParts(42), null)
 })
 
 test('the browser parser falls back to the row title instead of throwing', () => {
-  assert.deepEqual(parseAnnotationMessage(`${MARKER}\n\n\nWork item: artifact-1`), {
+  assert.deepEqual(browserAnnotationParts(`${MARKER}\n\n\nWork item: artifact-1`), {
     summary: '批注投递',
     body: 'Work item: artifact-1',
   })
-  assert.deepEqual(parseAnnotationMessage(`${MARKER}\n   \n\nbody line`), {
+  assert.deepEqual(browserAnnotationParts(`${MARKER}\n   \n\nbody line`), {
     summary: '批注投递',
     body: 'body line',
   })
-  assert.deepEqual(parseAnnotationMessage(`${MARKER}\n`), { summary: '批注投递', body: '批注投递' })
-  assert.deepEqual(parseAnnotationMessage(`${MARKER}\n摘要\n\n\n`), { summary: '摘要', body: '批注投递' })
-  assert.doesNotThrow(() => parseAnnotationMessage(`${MARKER}\n\u0000\n\n\u0000`))
+  assert.deepEqual(browserAnnotationParts(`${MARKER}\n`), { summary: '批注投递', body: '批注投递' })
+  assert.deepEqual(browserAnnotationParts(`${MARKER}\n摘要\n\n\n`), { summary: '摘要', body: '批注投递' })
+  assert.doesNotThrow(() => browserAnnotationParts(`${MARKER}\n\u0000\n\n\u0000`))
 })
 
 test('the browser parser matches the platform parser on every boundary', () => {
@@ -82,7 +84,7 @@ test('the browser parser matches the platform parser on every boundary', () => {
     {},
   ]
   for (const text of cases) {
-    assert.deepEqual(parseAnnotationMessage(text), parsePlatformAnnotationText(text), JSON.stringify(text))
+    assert.deepEqual(browserAnnotationParts(text), parsePlatformAnnotationText(text), JSON.stringify(text))
   }
 })
 
@@ -261,6 +263,65 @@ test('the registration waits for the slot declaration instead of racing it', () 
   callback()
   assert.equal(registrations.length, 1)
   dispose()
+})
+
+test('the sent-text rule replaces only complete annotation deliveries', () => {
+  const text = `${MARKER}\nSummary\n\nBody`
+  assert.deepEqual(annotationTextRule.match(text, 0), {
+    id: 'cowork-annotation', start: 0, end: text.length,
+    data: { title: '批注投递', summary: 'Summary', body: 'Body' },
+  })
+  assert.equal(annotationTextRule.match(text, 1), undefined)
+  assert.equal(annotationTextRule.match('ordinary message', 0), undefined)
+})
+
+test('the legacy renderer leaves a host-owned message-source chain in place', async () => {
+  const { slots, state } = fakeSlots()
+  const before = 'conversation.chat.user.before'
+  let hostRegistered = false
+  slots.spec = (key) => key === before && hostRegistered ? { kind: 'chain', scope: 'session' } : undefined
+  const dispose = bindAnnotationNode(slots, View)
+  hostRegistered = true
+
+  await Promise.resolve()
+  assert.equal(state.registrations.length, 0)
+  dispose()
+})
+
+test('an introspective host without the child declaration falls back to declaring it', async () => {
+  const { slots, state } = fakeSlots()
+  slots.spec = () => undefined
+  const dispose = bindAnnotationNode(slots, View)
+
+  assert.equal(state.registrations.length, 0)
+  await Promise.resolve()
+  assert.equal(state.registrations.length, 1)
+  assert.deepEqual(state.registrations[0].options.children, {
+    'conversation.chat.user.before': { kind: 'chain', scope: 'session' },
+  })
+  dispose()
+  assert.equal(state.registrations[0].disposed, true)
+})
+
+test('disposing the binding before the host registers cannot mount a legacy renderer', async () => {
+  const { slots, state } = fakeSlots()
+  slots.spec = () => undefined
+  const dispose = bindAnnotationNode(slots, View)
+  dispose()
+  await Promise.resolve()
+  assert.equal(state.registrations.length, 0)
+})
+
+test('a rejected deferred declaration is reported through the injected logger', async () => {
+  const { slots } = fakeSlots({ registerThrows: true })
+  slots.spec = () => undefined
+  const warnings = []
+  const dispose = bindAnnotationNode(slots, View, { warn: (message) => { warnings.push(message) } })
+  await Promise.resolve()
+
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /keeping the host user renderer/)
+  assert.doesNotThrow(() => dispose())
 })
 
 test('a host without the slot capability degrades to a no-op disposer', () => {

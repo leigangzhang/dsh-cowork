@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  HEAVY_NPM_CACHE_NAME,
+  MUTATION_NPM_CACHE_NAME,
   NPM_CACHE_LIMIT_KB,
   configureGitDefaults,
   configureNpmCache,
@@ -71,6 +73,33 @@ test('configureNpmCache writes GITHUB_ENV, trims only over the ceiling, and fail
       () => configureNpmCache({ env: { HOME: home }, home, spawn: small.spawn }),
       /GITHUB_ENV is not set/,
     )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('mutation npm cache is isolated from the heavy cache and trims only its own directory', () => {
+  assert.notEqual(HEAVY_NPM_CACHE_NAME, MUTATION_NPM_CACHE_NAME)
+  const dir = tempDir()
+  try {
+    const home = join(dir, 'home')
+    const githubEnv = join(dir, 'github-env')
+    mkdirSync(home)
+    writeFileSync(githubEnv, '')
+    const heavyCache = join(home, '.cache', 'dsh-cowork', HEAVY_NPM_CACHE_NAME)
+    const mutationCache = join(home, '.cache', 'dsh-cowork', MUTATION_NPM_CACHE_NAME)
+    mkdirSync(heavyCache, { recursive: true })
+    const env = { HOME: home, GITHUB_ENV: githubEnv }
+    const spawn = stubSpawn((command) => command === 'du'
+      ? { status: 0, stdout: `${String(NPM_CACHE_LIMIT_KB + 1)} ${mutationCache}\n`, stderr: '' }
+      : { status: 0, stdout: '', stderr: '' })
+    assert.equal(configureNpmCache({ env, home, spawn: spawn.spawn, cacheName: MUTATION_NPM_CACHE_NAME }), mutationCache)
+    assert.equal(existsSync(mutationCache), true)
+    assert.match(readFileSync(githubEnv, 'utf8'), new RegExp(`^npm_config_cache=${mutationCache.replaceAll('/', '\\/')}$`, 'm'))
+    assert.deepEqual(spawn.calls.map((call) => call.command), ['du', 'npm'])
+    assert.deepEqual(spawn.calls[0].args, ['-sk', mutationCache], 'only the mutation cache is measured')
+    assert.equal(spawn.calls[1].args.includes(heavyCache), false, 'the heavy cache is never cleaned by the mutation job')
+    assert.equal(existsSync(heavyCache), true)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
