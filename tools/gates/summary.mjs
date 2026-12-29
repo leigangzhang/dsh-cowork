@@ -33,7 +33,7 @@ function readInvariantDelta(ledgerDir, runId) {
  * Format a run's gates as its GitHub job summary using the shared summary module.
  *
  * @param {object} ledger Run ledger.
- * @param {{title?: string, invariantDelta?: object|null, event?: string}} [options] Summary options.
+ * @param {{title?: string, invariantDelta?: object|null, event?: string, fragments?: object[]}} [options] Summary options.
  * @returns {string} Summary Markdown.
  */
 export function formatJobSummary(ledger, options = {}) {
@@ -41,6 +41,7 @@ export function formatJobSummary(ledger, options = {}) {
     mode: ledger.mode,
     ledger,
     graph: options.graph ?? null,
+    fragments: options.fragments,
     invariantDelta: options.invariantDelta ?? null,
     event: options.event ?? 'local',
     title: options.title ?? MODE_TITLES[ledger.mode] ?? null,
@@ -79,6 +80,7 @@ function formatRunSummary(ctx, ledger) {
   const invariantDelta = ctx.mode === 'static' ? readInvariantDelta(ctx.ledgerDir, ctx.runId) : null
   return formatJobSummary(ledger, {
     graph: ctx.graph,
+    fragments: readJobFragments(ctx.mode, { dir: ctx.summaryDir }),
     invariantDelta,
     event: ctx.env.GITHUB_EVENT_NAME ?? 'local',
   })

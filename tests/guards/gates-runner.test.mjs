@@ -8,6 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { validateGraph } from '../../tools/gates/graph-validation.mjs'
+import { GATES } from '../../tools/gates/graph.mjs'
 import { defaultMaxGates, runGates } from '../../tools/gates/scheduler.mjs'
 import { assertSchedulingProgress } from '../../tools/gates/run-loop.mjs'
 import { affectedFromChange, affectedFromPaths, selectGates } from '../../tools/gates/selection.mjs'
@@ -287,6 +288,39 @@ test('an exclusive gate waits for running gates and blocks new starts', async ()
   const spans = intervals(await timingLog(log))
   assert.ok(!overlaps(spans.get('solo'), spans.get('before')))
   assert.ok(!overlaps(spans.get('solo'), spans.get('after-solo')))
+})
+
+test('the real test-visual declaration runs exclusive of a parallel gate', async () => {
+  const log = join(await mkdtemp(join(tmpdir(), 'gates-visual-')), 'events.log')
+  const script = await fixture('visual-exclusive.mjs', `
+import { appendFileSync, readFileSync } from 'node:fs'
+const [id, peer] = process.argv.slice(2)
+appendFileSync(process.env.FIXTURE_LOG, \`start \${id} \${Date.now()}\\n\`)
+const deadline = Date.now() + 500
+while (Date.now() < deadline && !readFileSync(process.env.FIXTURE_LOG, 'utf8').includes(\`start \${peer} \`)) {
+  await new Promise((resolve) => setTimeout(resolve, 5))
+}
+appendFileSync(process.env.FIXTURE_LOG, \`end \${id} \${Date.now()}\\n\`)
+`)
+  const visual = GATES.find((candidate) => candidate.id === 'test-visual')
+  const baselineDir = join(repo, 'tests/visual/__screenshots__')
+  await mkdir(baselineDir, { recursive: true })
+  await writeFile(join(baselineDir, 'dummy.png'), '')
+  try {
+    const graph = graphOf([
+      gate('build', { args: ['-e', ''] }),
+      gate('test-visual', { ...visual, command: node, args: [script, 'test-visual', 'peer'], env: { FIXTURE_LOG: log } }),
+      gate('peer', { needs: ['build'], args: [script, 'peer', 'test-visual'], env: { FIXTURE_LOG: log } }),
+    ], { quick: ['build', 'test-visual', 'peer'] })
+    const result = await run(graph, 'quick', { max: 2, env: cleanEnv({ FIXTURE_LOG: log }) })
+    assert.equal(result.exitCode, 0)
+    const events = (await timingLog(log)).map(({ kind, id }) => `${kind} ${id}`)
+    const starts = { visual: events.indexOf('start test-visual'), peer: events.indexOf('start peer') }
+    const ends = { visual: events.indexOf('end test-visual'), peer: events.indexOf('end peer') }
+    assert.ok(ends.visual < starts.peer || ends.peer < starts.visual, `exclusive gate overlapped peer: ${events.join(', ')}`)
+  } finally {
+    await rm(baselineDir, { recursive: true, force: true })
+  }
 })
 
 test('fail-fast terminates the running gate group, including a grandchild', async () => {

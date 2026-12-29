@@ -16,6 +16,12 @@ function fragmentValue(fragments, key) {
   return fragments.find((fragment) => fragment[key] !== undefined)?.[key]
 }
 
+export function budgetWarningRows(fragments) {
+  const warnings = fragmentValue(fragments, 'budgetWarnings')
+  if (!Array.isArray(warnings)) return []
+  return warnings.map((reason) => ({ check: 'budget', result: 'warning', reason }))
+}
+
 function unitFragmentValue(unit, unitOutcome) {
   if (unit === null) {
     return {
@@ -117,6 +123,7 @@ export function renderUnitFragments(fragments, { environment = process.env } = {
   const env = fragmentEnvironment(environment, unit)
   return renderUnitSummary({
     unit,
+    warnings: budgetWarningRows(fragments),
     codeHealth: buildCodeHealth(gate, health),
     event: env.event,
     base: env.base,
@@ -282,13 +289,13 @@ function unitSummaryStatus(sections, results, codeHealth) {
 /**
  * Summary for the `unit` job, with unit coverage data and optional code-health results.
  *
- * @param {{unit?: object|null, codeHealth?: object|null, event?: string,
+ * @param {{unit?: object|null, codeHealth?: object|null, event?: string, warnings?: object[],
  *   base?: string|null, head?: string|null}} input Job results.
  * @returns {string} Summary Markdown.
  */
-export function renderUnitSummary({ unit = null, codeHealth = null, event = 'local', base = null, head = null, title = 'Run unit tests with coverage', artifacts = ['test-unit'] } = {}) {
+export function renderUnitSummary({ unit = null, codeHealth = null, event = 'local', base = null, head = null, title = 'Run unit tests with coverage', artifacts = ['test-unit'], warnings = [] } = {}) {
   const sections = unitSections(unit, codeHealth)
-  const results = sections.flatMap((section) => section.results)
+  const results = [...sections.flatMap((section) => section.results), ...warnings]
   const details = sections.flatMap((section) => section.details)
   const parts = sections.flatMap((section) => section.parts)
   return renderJobSummary({
