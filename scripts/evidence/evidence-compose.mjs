@@ -1084,12 +1084,7 @@ export async function composeReleaseEvidence({
   checkRun = false,
 } = {}) {
   const { previous, official, staging } = evidenceTarget(cwd, runId, outPath)
-  if (official && !staging && !checkRun) throw new Error('official evidence requires a completed record run')
-  if (checkRun && !staging && !existsSync(join(cwd, '.dsh-cowork/gates', runId + '.json'))) {
-    loadRecordLanes(cwd, runId, catalog ?? readJson(cwd, 'tests/acceptance/invariants.json'))
-    throw new Error('evidence:compose needs a completed record run')
-  }
-  const ledger = checkRun && !staging ? readCompletedLedger(cwd, runId) : null
+  const ledger = publicationLedger(cwd, runId, catalog, checkRun, official, staging)
   if (ledger && (ledger.publication || official)) return replay(cwd, runId, outPath, official, log, ledger)
   const parsedCatalog = catalog ?? readJson(cwd, 'tests/acceptance/invariants.json')
   const lanes = loadRecordLanes(cwd, runId, parsedCatalog)
@@ -1102,8 +1097,29 @@ export async function composeReleaseEvidence({
   Object.assign(identity, buildEvidence(cwd, runId, lanes))
   const report = composeReport({ catalog: parsedCatalog, lanes, identity })
   validateComposedReport(report, parsedCatalog, identity.pluginVersion)
+  await writeComposition({ cwd, runId, outPath, previous, staging, lanes, report, ledger })
+  log(staging ? `STAGED ${runId}` : `RECORDED ${outPath}`)
+  log(`  head ${report.headSha}; ${String(report.checks.length)} checks, ${String(report.reproductions.length)} reproductions; summary ${JSON.stringify(report.summary.invariants)}`)
+  for (const warning of hostMatrixWarnings(report.hosts)) log(`WARNING ${warning}`)
+  return report
+}
+
+function publicationLedger(cwd, runId, catalog, checkRun, official, staging) {
+  if (staging) return null
+  if (!checkRun) {
+    if (official) throw new Error('official evidence requires a completed record run')
+    return null
+  }
+  if (!existsSync(join(cwd, '.dsh-cowork/gates', runId + '.json'))) {
+    loadRecordLanes(cwd, runId, catalog ?? readJson(cwd, 'tests/acceptance/invariants.json'))
+    throw new Error('evidence:compose needs a completed record run')
+  }
+  return readCompletedLedger(cwd, runId)
+}
+
+async function writeComposition({ cwd, runId, outPath, previous, staging, lanes, report, ledger }) {
   await withBuildLock(cwd, () => {
-    const current = official ? evidenceSnapshot(cwd)?.sha256 ?? null : fileDigest(outputPath(cwd, outPath))
+    const current = staging ? evidenceSnapshot(cwd)?.sha256 ?? null : fileDigest(outputPath(cwd, outPath))
     if (current !== previous) throw new Error('evidence target changed')
     assertCurrentInputs(cwd, runId, lanes, report)
     if (staging) return stageEvidence(cwd, report, previous)
@@ -1113,10 +1129,6 @@ export async function composeReleaseEvidence({
     }
     exportEvidence(cwd, outPath, JSON.stringify(report, null, 2) + '\n')
   })
-  log(staging ? `STAGED ${runId}` : `RECORDED ${outPath}`)
-  log(`  head ${report.headSha}; ${String(report.checks.length)} checks, ${String(report.reproductions.length)} reproductions; summary ${JSON.stringify(report.summary.invariants)}`)
-  for (const warning of hostMatrixWarnings(report.hosts)) log(`WARNING ${warning}`)
-  return report
 }
 
 function assertCurrentInputs(cwd, runId, lanes, report) {
