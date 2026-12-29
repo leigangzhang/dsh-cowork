@@ -1,72 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { execFile, spawnSync } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { createFakeItsaPlan } from '../support/fake-itsaplan.mjs'
+import { at, base, fakeKey, fixture, head, issue, mapping, setup, snapshot, task, withStore } from '../support/fake-itsaplan.mjs'
 import { runCli } from '../../tools/plan/cli.mjs'
-import { finishChecksum, snapshotChecksum } from '../../tools/plan/snapshot.mjs'
-import { openStore, openCurrentReadOnlyStore } from '../../tools/plan/store.mjs'
+import { finishChecksum } from '../../tools/plan/snapshot.mjs'
+import { openCurrentReadOnlyStore } from '../../tools/plan/store.mjs'
 import { boardValueOf, ptDate } from '../../tools/itsaplan/sync-rules.mjs'
 import { repositorySlugFromPackage, pullRequestUrl } from '../../tools/itsaplan/sync-targets.mjs'
-import { loadMapping } from '../../tools/itsaplan/mapping.mjs'
-
-const mapping = loadMapping().value
-const fakeKey = 'synthetic-sync-header'
-const at = '2026-03-08T07:59:00.000Z'
-const head = 'a'.repeat(40)
-const base = 'b'.repeat(40)
-const task = { key: 'PT-1', title: 'Test', brief: 'Check', dimension: 'behavior', scope: ['src/'],
-  outOfScope: [], acceptance: ['test'], dependsOn: [], sensitivity: 'low', resources: [], approval: null, finish: null }
-const source = { kind: 'itsaplan', project: 'DSHC', initiativeId: 2, documentId: 9, documentVersion: 3, exportedAt: at }
-
-function snapshot(root, tasks) {
-  const body = { schemaVersion: 1, key: 'PT', title: 'Test', goal: 'Preview', source, tasks, approval: null }
-  writeFileSync(join(root, '.plan/PT.lock.json'), JSON.stringify({ ...body, checksum: snapshotChecksum(body) }))
-}
-
-function issue(id = 1, key = task.key) {
-  const { brief, dimension, scope, outOfScope, acceptance } = task
-  const block = JSON.stringify({ schemaVersion: 1, key, brief, dimension, scope, outOfScope, acceptance })
-  const fields = setup().customFields.map(({ id: fieldId, name, fieldType }) => ({ fieldId, name, fieldType, value: null }))
-  return { id, projectId: 2, typeId: 4, columnId: 6, initiativeId: 2, archivedAt: null,
-    description: '```plan-task\n' + block + '\n```', fields, startDate: null, dueDate: null }
-}
-
-function setup() {
-  const states = ['backlog', 'unstarted', 'started', 'completed', 'completed']
-  const types = ['text', 'text', 'text', 'text', 'url', 'text', 'text', 'select', 'text', 'multi_select']
-  return {
-    project: mapping.project,
-    columns: Object.values(mapping.columns).map((column, index) => ({ ...column, projectId: 2, stateType: states[index] })),
-    issueTypes: [{ id: 4, projectId: 2, name: 'Task' }],
-    customFields: Object.entries(mapping.fields).map(([name, id], index) => ({ name, id, issueTypeId: null, fieldType: types[index] })),
-  }
-}
-
-function withStore(path, change) {
-  const db = openStore(path)
-  try { change(db) } finally { db.close() }
-}
-
-async function fixture(t, tasks = [task]) {
-  const root = mkdtempSync(join(tmpdir(), 'plan-sync-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  mkdirSync(join(root, '.plan'))
-  snapshot(root, tasks)
-  writeFileSync(join(root, 'package.json'), JSON.stringify({ repository: { url: 'git+https://github.com/test/project.git' } }))
-  const path = join(root, '.dsh-cowork/plan/PT.db')
-  withStore(path, (db) => {
-    for (const { key } of tasks) db.prepare("INSERT INTO task_state VALUES (?, 'PT', 'A', 'Test', 'pending', 0, 1, NULL, NULL)").run(key)
-  })
-  const server = await createFakeItsaPlan({ setup: setup(), issues: tasks.map(({ key }, i) => issue(i + 1, key)), requireAuth: true })
-  t.after(() => server.close())
-  const env = { ITSAPLAN_URL: server.url, ITSAPLAN_API_KEY: fakeKey }
-  return { root, path, server, env }
-}
 
 async function preview({ root, server, env }, args = ['--json'], expected = 0) {
   let stdout = '', stderr = ''
@@ -77,13 +20,21 @@ async function preview({ root, server, env }, args = ['--json'], expected = 0) {
   assert.ok(!stdout.includes(fakeKey) && !stderr.includes(fakeKey))
   assert.ok(server.requests.every(({ method, hasAuth }) => method === 'GET' && hasAuth))
   assert.equal(code, expected, stdout + stderr)
-  return args.includes('--json') ? JSON.parse(stdout) : stdout + stderr
+  return args.includes('--json') && stdout ? JSON.parse(stdout) : stdout + stderr
 }
 
-test('sync rejects write flags before opening the store or contacting the board', async (t) => {
+test('sync rejects ambiguous write flags before contacting the board and force alone only previews', async (t) => {
   const ctx = await fixture(t)
-  for (const flag of ['--apply', '--force']) assert.match(await preview(ctx, [flag], 2), /还没实现/u)
+  for (const args of [['--apply'], ['--force', '--force'], ['--record-baseline'], ['--json', '--json'],
+    ['--plan-session=holder'], ['--apply', '--plan-session=holder', '--plan-generation=0']]) {
+    await preview(ctx, args, 2)
+  }
   assert.equal(ctx.server.requestCount, 0)
+  ctx.server.state.issues[0].columnId = 9
+  const before = readFileSync(ctx.path)
+  const { fields } = await preview(ctx, ['--force', '--json'], 1)
+  assert.equal(fields[0].forced, true)
+  assert.deepEqual(readFileSync(ctx.path), before)
 })
 
 test('sync previews v4 without migration or database writes and reads all project definitions', async (t) => {
@@ -214,8 +165,10 @@ test('sync refuses deleted, renamed or retyped definitions before reading issues
 test('sync hides the request key in errors, board values and text output', async (t) => {
   const ctx = await fixture(t)
   for (const [fault, code] of [[{ status: 403 }, 1], [{ status: 503 }, 2], [{ drop: true }, 2]]) {
-    for (let i = 0; i < (code === 2 ? 3 : 1); i += 1) ctx.server.queueFault({ ...fault, body: { error: fakeKey } })
+    const count = ctx.server.requestCount
+    ctx.server.queueFault({ ...fault, body: { error: fakeKey } })
     assert.ok((await preview(ctx, ['--json'], code)).error)
+    assert.equal(ctx.server.requestCount, count + 1)
   }
   const session = ctx.server.state.issues[0].fields.find((row) => row.name === 'exec_session')
   session.value = fakeKey
