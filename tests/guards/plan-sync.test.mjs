@@ -86,7 +86,7 @@ test('SIGKILL before v5 commits rolls back both new tables and preserves the v4 
     assert.equal(db.prepare('SELECT task_id FROM task_state').get().task_id, task.key)
   } finally { db.close() }
   await preview(ctx)
-  withStore(ctx.path, (upgraded) => assert.equal(upgraded.pragma('user_version', { simple: true }), 6))
+  withStore(ctx.path, (upgraded) => assert.equal(upgraded.pragma('user_version', { simple: true }), 7))
 })
 
 test('sync checks the complete task set before reporting any actions', async (t) => {

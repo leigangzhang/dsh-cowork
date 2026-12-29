@@ -27,7 +27,7 @@
  * pulled, so a done Task with a merges row and no finish is a warning, while a
  * done Task without a merges row stays an error.
  */
-import { SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6 } from './store-schema.mjs'
+import { SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7 } from './store-schema.mjs'
 import Database from 'better-sqlite3'
 import { createHash } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
@@ -42,8 +42,8 @@ const { EMPTY_PROJECTION, projectEvents } = await import(
   new URL('../../src/domains/plan/index.ts', import.meta.url).href
 )
 
-export const STORE_SCHEMA_VERSION = 6
-const READABLE_SCHEMA_VERSIONS = Object.freeze([4, 5, 6])
+export const STORE_SCHEMA_VERSION = 7
+const READABLE_SCHEMA_VERSIONS = Object.freeze([4, 5, 6, 7])
 
 const GENESIS_HASH = '0'.repeat(64)
 const GENESIS_HEAD_TEXT = canonicalJson({ seq: 0, hash: GENESIS_HASH })
@@ -416,6 +416,7 @@ const MIGRATIONS = [
   }),
   Object.freeze({ version: 5, apply: (db) => db.exec(SCHEMA_V5) }),
   Object.freeze({ version: 6, apply: (db) => db.exec(SCHEMA_V6) }),
+  Object.freeze({ version: 7, apply: (db) => db.exec(SCHEMA_V7) }),
 ]
 
 function schemaVersionError(version, label = 'database schema version') {
@@ -513,7 +514,7 @@ export function openReadOnlyStore(dbPath) {
   }
 }
 
-/** Open a read-only store after checking it uses a readable schema version (v4 through v6). */
+/** Open a read-only store after checking it uses a readable schema version (v4 through v7). */
 export function openCurrentReadOnlyStore(dbPath) {
   const db = openReadOnlyStore(dbPath)
   try {
