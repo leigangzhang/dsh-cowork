@@ -61,7 +61,8 @@ import {
 } from '../../tests/acceptance/transcripts/snapshot.mjs'
 import { evaluateTranscriptClaims, TRANSCRIPT_SUITES } from '../../tests/acceptance/transcripts/suites.mjs'
 import { installSignalCleanup, startDshHost } from '../lib/dsh-host-session.mjs'
-import { commandRecord, hashInputs, writeLaneResult } from '../lib/lane-result.mjs'
+import { consumerBuild } from '../build/build-artifact.mjs'
+import { commandRecord, hashInputs, publishLaneResult } from '../lib/lane-result.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
@@ -97,6 +98,7 @@ function toolSchemas(definitions) {
  * @returns {Promise<{ presets: Record<string, object>, dshVersion: string, pluginVersion: string }>} Live capture.
  */
 async function captureLive(options = {}) {
+  const build = options.build ?? await consumerBuild(root)
   const runRoot = mkdtempSync(join(tmpdir(), 'cowork-transcripts-run-'))
   const fixture = await createDefaultFixture(runRoot)
   let host = null
@@ -107,6 +109,7 @@ async function captureLive(options = {}) {
   })
   try {
     host = await startDshHost({
+      build,
       patchRepoPath: fixture.path,
       profileName: 'cowork-transcripts',
       prefix: 'cowork-transcripts-host-',
@@ -382,12 +385,13 @@ function repoProbes() {
  */
 async function jsonMode(values) {
   const destination = requiredOption(values, 'json', '--json needs a destination path')
-  const capture = await captureLive({ keep: values.keep })
+  const build = await consumerBuild(root)
+  const capture = await captureLive({ keep: values.keep, build })
   const claims = claimsOf(capture, values.fault)
   writeFileSync(resolve(destination), `${JSON.stringify(jsonReport(values, capture, claims), null, 2)}\n`, 'utf8')
   console.log(`PASS transcripts:json: ${String(claims.length)} claims written to ${destination}`)
   if (values.fault === undefined) {
-    writeLaneResult({
+    await publishLaneResult({
       cwd: root,
       gateId: 'check-transcripts',
       command: commandRecord({ cwd: root }),
@@ -397,7 +401,7 @@ async function jsonMode(values) {
         SNAPSHOT_PATH,
         ...CAPTURED_PRESETS.map((presetId) => transcriptTextPath(presetId)),
       ]),
-    })
+    }, build)
   }
 }
 
@@ -432,7 +436,8 @@ function jsonReport(values, capture, claims) {
  */
 async function faultMode(faultId, values) {
   const fault = registeredFault(faultId)
-  const capture = await captureLive({ keep: values.keep })
+  const build = await consumerBuild(root)
+  const capture = await captureLive({ keep: values.keep, build })
   const claims = claimsOf(capture, faultId)
   if (typeof values.json === 'string') await jsonMode({ ...values, fault: faultId })
   const key = `${fault.suite}#${fault.claim}`

@@ -39,7 +39,9 @@
  * on that HEAD takes their passing lanes instead of running them again.
  */
 
-import { mkdirSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
+import { buildDirectory, createBuildRun, verifyBuildRecord, withBuildLock } from '../../scripts/lib/build-record.mjs'
+import { gitHeadSha, gitPorcelain, sha256 } from '../../scripts/lib/identity.mjs'
 import { cpus } from 'node:os'
 import { join, resolve } from 'node:path'
 import { defaultFailFast } from './modes.mjs'
@@ -168,7 +170,28 @@ export async function runGates(options) {
   try {
     try {
       await runGateLoop(ctx)
-      return finalizeRun(ctx)
+      if (ctx.builds.size === 0) return finalizeRun(ctx)
+      return await withBuildLock(ctx.cwd, () => {
+        for (const [gateId, build] of ctx.builds) {
+          try {
+            verifyBuildRecord(ctx.cwd, build.record.mode, build.runId, build.record.generation)
+          } catch (error) {
+            const record = ctx.records.get(gateId)
+            record.state = 'failed'
+            record.skipReason = error.message
+          }
+        }
+        if (ctx.records.get('evidence-compose')?.state === 'passed') {
+          const path = 'tests/acceptance/evidence/release.json'
+          const bytes = readFileSync(join(ctx.cwd, path))
+          const report = JSON.parse(bytes)
+          const receipt = JSON.parse(readFileSync(join(buildDirectory(ctx.cwd, ['builds', ctx.runId]), 'evidence.json')))
+          const changed = gitPorcelain(ctx.cwd)
+          if (receipt.runId !== ctx.runId || receipt.sha256 !== sha256(bytes) || gitHeadSha(ctx.cwd) !== ctx.identity.headSha || report.runId !== ctx.runId
+              || changed.some(row => row.slice(3) !== path)) throw new Error('record inputs changed after evidence publication')
+        }
+        return finalizeRun(ctx)
+      }, { signal: ctx.buildAbort.signal })
     } catch (error) {
       return await abortRun(ctx, error)
     }
@@ -202,6 +225,8 @@ function buildRunContext({ options, graph, mode, modeGateIds, run, selection, id
     startedAt: new Date(startedMs).toISOString(),
     reuseContext,
     reuseKeys: new Map(),
+    builds: new Map(),
+    buildAbort: new AbortController(),
     selectedIds: new Set(selection.gates.map((gate) => gate.id)),
     skippedByUser: new Set(selection.skippedByUser),
     records: initialRecords(modeGateIds),
@@ -259,6 +284,11 @@ function prepareRun(options) {
   const startedMs = Date.now()
   const reuseContext = buildReuseContext(mode, selection, identity, run, graph, options)
   const ctx = buildRunContext({ options, graph, mode, modeGateIds, run, selection, identity, startedMs, reuseContext })
+  if (ctx.selectedIds.has('build') || ctx.selectedIds.has('release-build')) createBuildRun(ctx.cwd, ctx.runId)
+  if (ctx.selectedIds.has('evidence-compose')) {
+    const path = join(ctx.cwd, 'tests/acceptance/evidence/release.json')
+    ctx.previousEvidence = existsSync(path) ? sha256(readFileSync(path)) : null
+  }
   attachRunReporting(ctx)
   if (mode === 'record') mkdirSync(join(run.ledgerDir, run.runId), { recursive: true })
   if (ctx.commandsPath !== null) writeCommandResults(ctx)

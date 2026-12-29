@@ -79,7 +79,7 @@ const REQUIRED_FIELDS = [
 ]
 const MODE_NAMES = ['quick', 'pr', 'record', 'static', 'unit', 'release', 'heavy', 'nightly']
 /** The lanes `record` adds on top of the whole `pr` aggregate. */
-const RECORD_EXTRAS = ['test-host-smoke-floor', 'test-e2e-floor', 'test-negative-controls', 'test-reproductions', 'test-e2e-live', 'test-budget', 'release-build', 'evidence-compose']
+const RECORD_EXTRAS = ['test-host-smoke-floor', 'test-e2e-floor', 'test-negative-controls', 'test-reproductions', 'test-e2e-live', 'test-budget', 'evidence-compose']
 
 /** The pre-R2 mode sets; the composition guard pins every allowed delta. */
 const PRE_R2_MODES = Object.freeze({
@@ -116,13 +116,13 @@ const PRE_R2_MODES = Object.freeze({
  */
 const ALLOWED_MODE_DELTAS = Object.freeze({
   quick: { added: [], removed: [] },
-  pr: { added: ['coverage-gaps', 'test-visual'], removed: [] },
+  pr: { added: ['coverage-gaps', 'test-visual', 'release-build'], removed: [] },
   record: { added: ['coverage-gaps'], removed: [] },
   static: { added: [], removed: [] },
   unit: { added: [], removed: [] },
   release: { added: [], removed: [] },
-  heavy: { added: [], removed: [] },
-  nightly: { added: ['check-invariant-delta', 'check-repo-rules', 'check-rules-self-test'], removed: [] },
+  heavy: { added: ['release-build'], removed: [] },
+  nightly: { added: ['check-invariant-delta', 'check-repo-rules', 'check-rules-self-test', 'release-build'], removed: [] },
 })
 
 /** Whether two id collections hold the same members. */
@@ -275,6 +275,7 @@ test('every heavy gate declares a bounded timeout within the heavy job budget', 
     assert.ok(Number.isSafeInteger(gate.timeoutMs) && gate.timeoutMs > 0, `heavy gate ${id} has no timeoutMs`)
   }
   assert.equal(byId.get('build').timeoutMs, 60_000)
+  assert.equal(byId.get('release-build').timeoutMs, 60_000)
   assert.equal(byId.get('test-host-smoke').timeoutMs, 120_000)
   assert.equal(byId.get('test-e2e').timeoutMs, 240_000)
   assert.equal(byId.get('check-transcripts').timeoutMs, 90_000)
@@ -474,10 +475,10 @@ test('every reusable gate hashes its runner import closure through its inputs', 
   assert.deepEqual(importClosureProblems(GATES), [])
   // The exact regression t6 found: a shared runner outside the key. Dropping it
   // must turn the guard red, not merely shrink the list silently.
-  const droppedE2e = GATES.map((gate) => (gate.id === 'test-e2e'
+  const droppedE2e = GATES.map((gate) => (gate.id === 'test-e2e-live'
     ? { ...gate, inputs: gate.inputs.filter((pattern) => pattern !== 'scripts/lib/lane-result.mjs') }
     : gate))
-  assert.deepEqual(importClosureProblems(droppedE2e), ['test-e2e: scripts/lib/lane-result.mjs'])
+  assert.deepEqual(importClosureProblems(droppedE2e), ['test-e2e-live: scripts/lib/lane-result.mjs'])
   // The browser lane reaches store fixtures through the TS hook; a module that
   // is only visible in the closure must also be reported.
   const droppedBrowser = GATES.map((gate) => (gate.id === 'test-browser'
@@ -498,7 +499,7 @@ test('every reusable gate hashes its own runner script through its inputs', () =
 })
 
 test('the machine-sensitive gates can never be reused', () => {
-  for (const id of ['test-budget', 'evidence-compose', 'release-build', 'coverage-layered', 'evidence-verify', 'check-invariant-delta']) {
+  for (const id of ['test-host-smoke', 'test-e2e', 'test-budget', 'evidence-compose', 'release-build', 'coverage-layered', 'evidence-verify', 'check-invariant-delta']) {
     const gate = GATES.find((entry) => entry.id === id)
     assert.equal(gate.reuse, 'never', `${id} must not be reusable`)
   }
@@ -877,14 +878,14 @@ test('the plan-named scheduling shape survives: budget alone, live on its own re
   assert.equal(GATES.find((gate) => gate.id === 'test-negative-controls').shards, 2)
   assert.equal(GATES.find((gate) => gate.id === 'evidence-verify').needs.includes('evidence-compose'), true)
   assert.equal(GATES.find((gate) => gate.id === 'evidence-compose').needs.includes('release-build'), true)
-  assert.equal(GATES.find((gate) => gate.id === 'release-build').exclusive, true)
+  assert.equal(GATES.find((gate) => gate.id === 'release-build').exclusive, false)
   assert.equal(GATES.find((gate) => gate.id === 'coverage-gaps').allowFailure, true)
   assert.equal(GATES.find((gate) => gate.id === 'test-e2e-bash').allowFailure, true)
 })
 
 test('observation gates wait for the input they read', () => {
   assert.deepEqual(GATES.find((gate) => gate.id === 'coverage-gaps').after, ['test-browser', 'coverage-layered'])
-  assert.deepEqual(GATES.find((gate) => gate.id === 'test-e2e-bash').after, ['build'])
+  assert.deepEqual(GATES.find((gate) => gate.id === 'test-e2e-bash').needs, ['build'])
 })
 
 test('the graph counterexamples stay wired into check:rules-self-test through the shared validator', () => {

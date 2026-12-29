@@ -1,0 +1,318 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { join, relative, sep } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import { acquireLock } from '../dev/heavy-lock.mjs'
+import { gitHeadSha, sha256 } from './identity.mjs'
+
+export const DIGEST_VERSION = 'pathlen-sha256-v1'
+export const PACKAGE_FILES = ['package.json', 'cordis.patch.yml', 'README.md', 'LICENSE']
+const RECORD_LIMIT = 65_536
+const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u
+const GENERATION = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u
+const SHA = /^[a-f0-9]{64}$/u
+const LOCK_WAIT_SECONDS = 10
+const RECORD_KEYS = ['version', 'mode', 'outDir', 'generation', 'worktreeSha256', 'inputsSha256', 'headSha', 'digestVersion', 'artifactSha256', 'fileCount', 'tarballSha256']
+
+export function assertRunId(runId) {
+  if (typeof runId !== 'string' || !RUN_ID.test(runId) || runId.toLowerCase() === 'objects') {
+    throw new Error('invalid build run id: expected a safe directory name')
+  }
+  return runId
+}
+
+function checkDirectory(path, create) {
+  if (create) {
+    try {
+      mkdirSync(path)
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+    }
+  }
+  if (!lstatSync(path).isDirectory()) throw new Error(`not a build directory: ${path}`)
+}
+
+export function buildDirectory(cwd, parts, create = false) {
+  let path = realpathSync(cwd)
+  for (const part of ['.dsh-cowork', ...parts]) {
+    if (part !== '.dsh-cowork' && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(part)) throw new Error('unsafe build path')
+    path = join(path, part)
+    checkDirectory(path, create)
+  }
+  return path
+}
+
+export function createBuildRun(cwd, runId) {
+  const parent = buildDirectory(cwd, ['builds'], true)
+  mkdirSync(join(parent, assertRunId(runId)))
+}
+
+export function checkDeadline(deadline, signal) {
+  if (signal?.aborted) throw new Error('build operation cancelled')
+  if (performance.now() >= deadline) throw new Error('build deadline exceeded')
+}
+
+export async function withBuildLock(cwd, operation, { deadline = Infinity, signal } = {}) {
+  const path = join(buildDirectory(cwd, ['locks'], true), 'build.lock')
+  const waitSeconds = Math.min(LOCK_WAIT_SECONDS, Math.max(0, (deadline - performance.now()) / 1000))
+  const lock = await acquireLock(path, ['build'], { waitSeconds, signal })
+  try {
+    checkDeadline(deadline, signal)
+    return await operation()
+  } finally {
+    await lock.release()
+  }
+}
+
+function readRegular(path, limit = Infinity) {
+  const before = lstatSync(path)
+  if (!before.isFile() || before.size > limit || (limit !== Infinity && before.nlink !== 1)) throw new Error(`invalid build file: ${path}`)
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const opened = fstatSync(fd)
+    if (opened.ino !== before.ino || opened.dev !== before.dev || !opened.isFile()) throw new Error(`changed build file: ${path}`)
+    const data = Buffer.alloc(opened.size)
+    let offset = 0
+    while (offset < data.length) {
+      const length = readSync(fd, data, offset, data.length - offset)
+      if (length === 0) throw new Error(`truncated build file: ${path}`)
+      offset += length
+    }
+    const after = fstatSync(fd)
+    if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) {
+      throw new Error(`changed build file: ${path}`)
+    }
+    return data
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function filesUnder(directory) {
+  const files = []
+  function visit(path) {
+    checkDirectory(path, false)
+    for (const bytes of readdirSync(path, { encoding: 'buffer' })) {
+      const name = bytes.toString('utf8')
+      if (!Buffer.from(name).equals(bytes)) throw new Error('invalid build filename')
+      const child = join(path, name)
+      const stat = lstatSync(child)
+      if (stat.isDirectory()) visit(child)
+      else if (stat.isFile() && stat.nlink === 1) files.push(relative(directory, child).split(sep).join('/'))
+      else throw new Error(`unsupported build file: ${child}`)
+    }
+  }
+  visit(directory)
+  return files.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
+}
+
+function frame(hash, bytes) {
+  const length = Buffer.alloc(8)
+  length.writeBigUInt64BE(BigInt(bytes.length))
+  hash.update(length).update(bytes)
+}
+
+export function directoryDigest(directory) {
+  const files = filesUnder(directory)
+  const hash = createHash('sha256')
+  for (const file of files) {
+    frame(hash, Buffer.from(file))
+    frame(hash, readRegular(join(directory, file)))
+  }
+  if (JSON.stringify(files) !== JSON.stringify(filesUnder(directory))) throw new Error('build file set changed')
+  return { sha256: hash.digest('hex'), fileCount: files.length }
+}
+
+export function buildInputsDigest(cwd, mode) {
+  const hash = createHash('sha256')
+  frame(hash, Buffer.from(JSON.stringify([mode, process.version, process.platform, process.arch])))
+  for (const directory of ['src', 'scripts/build']) {
+    frame(hash, Buffer.from(JSON.stringify(directoryDigest(join(cwd, directory)))))
+  }
+  const inputs = [...PACKAGE_FILES, 'package-lock.json', 'tsconfig.json', 'tsconfig.client.json',
+    'scripts/lib/build-record.mjs', 'scripts/lib/pack-artifact.mjs', 'node_modules/.package-lock.json',
+    'node_modules/typescript/package.json', 'node_modules/esbuild/package.json',
+    'node_modules/@types/node/package.json', 'node_modules/esbuild/bin/esbuild']
+  for (const file of inputs) {
+    const path = join(cwd, file)
+    frame(hash, Buffer.from(file))
+    frame(hash, readRegular(path))
+    frame(hash, Buffer.from(String(lstatSync(path).mode & 0o111)))
+  }
+  return hash.digest('hex')
+}
+
+export function recordPaths(cwd, mode, runId, generation) {
+  if (!['measurement', 'release'].includes(mode)) throw new Error('invalid build mode')
+  if (!GENERATION.test(generation)) throw new Error('invalid build generation')
+  if (runId && mode !== 'release') throw new Error('only release builds are isolated by run')
+  const slot = runId ? buildDirectory(cwd, ['builds', assertRunId(runId)]) : buildDirectory(cwd, ['build'])
+  const base = runId ? join(slot, 'release') : join(buildDirectory(cwd, ['builds', 'objects']), generation)
+  const packageRoot = join(base, 'package')
+  return { slot, base, packageRoot, recordPath: join(slot, mode + '.json'), marker: join(slot, '.building'), tarball: join(base, 'package.tgz') }
+}
+
+export function readBuildRecord(path) {
+  const bytes = readRegular(path, RECORD_LIMIT)
+  const data = bytes.toString('utf8')
+  if (!Buffer.from(data).equals(bytes)) throw new Error('invalid build record encoding')
+  const record = JSON.parse(data)
+  if (record === null || typeof record !== 'object' || Object.keys(record).join() !== RECORD_KEYS.join()
+      || JSON.stringify(record) + '\n' !== data || record.version !== 1 || typeof record.generation !== 'string' || !GENERATION.test(record.generation)
+      || record.digestVersion !== DIGEST_VERSION || !Number.isSafeInteger(record.fileCount) || record.fileCount <= 0
+      || ![record.artifactSha256, record.inputsSha256, record.worktreeSha256].every(value => typeof value === 'string' && SHA.test(value))
+      || !['measurement', 'release'].includes(record.mode) || typeof record.outDir !== 'string'
+      || typeof record.headSha !== 'string' || !/^[a-f0-9]{40}$/u.test(record.headSha)
+      || (record.mode === 'release' ? typeof record.tarballSha256 !== 'string' || !SHA.test(record.tarballSha256) : record.tarballSha256 !== null)) {
+    throw new Error('invalid build record')
+  }
+  return record
+}
+
+function verifyDirectory(path, record) {
+  const actual = directoryDigest(path)
+  if (actual.sha256 !== record.artifactSha256 || actual.fileCount !== record.fileCount) {
+    throw new Error('build artifact hash or file count mismatch')
+  }
+}
+
+export function verifyBuildRecord(cwd, mode, runId = null, generation = null) {
+  if (!['measurement', 'release'].includes(mode)) throw new Error('invalid build mode')
+  const root = realpathSync(cwd)
+  const slot = runId ? buildDirectory(root, ['builds', assertRunId(runId)]) : buildDirectory(root, ['build'])
+  if (lstatSync(join(slot, '.building'), { throwIfNoEntry: false })) throw new Error('unfinished build')
+  const record = readBuildRecord(join(slot, mode + '.json'))
+  if (generation !== null && record.generation !== generation) throw new Error('build generation changed')
+  const paths = recordPaths(root, mode, runId, record.generation)
+  const outDir = runId ? relative(root, join(paths.packageRoot, 'lib')) : 'lib'
+  if (record.mode !== mode || record.outDir !== outDir || record.worktreeSha256 !== sha256(root)
+      || record.inputsSha256 !== buildInputsDigest(root, mode)) throw new Error('stale build record')
+  checkDirectory(paths.base, false)
+  checkDirectory(paths.packageRoot, false)
+  const expected = [...PACKAGE_FILES, 'lib'].sort()
+  if (JSON.stringify(readdirSync(paths.packageRoot).sort()) !== JSON.stringify(expected)) throw new Error('unexpected package entries')
+  for (const file of PACKAGE_FILES) {
+    const source = join(root, file)
+    const copy = join(paths.packageRoot, file)
+    if (lstatSync(copy).nlink !== 1 || !readRegular(source).equals(readRegular(copy)) || ((lstatSync(source).mode ^ lstatSync(copy).mode) & 0o111)) {
+      throw new Error(`build metadata mismatch: ${file}`)
+    }
+  }
+  verifyDirectory(join(paths.packageRoot, 'lib'), record)
+  if (!runId) verifyDirectory(join(root, 'lib'), record)
+  if (mode === 'release' && (lstatSync(paths.tarball).nlink !== 1 || sha256(readRegular(paths.tarball)) !== record.tarballSha256)) throw new Error('release tarball mismatch')
+  return { ...paths, cwd: root, record, runId }
+}
+
+export function artifactIdentity(record) {
+  return { mode: record.mode, digestVersion: record.digestVersion, sha256: record.artifactSha256, fileCount: record.fileCount }
+}
+
+export function assertBrowserBuild(artifact, build, generation = build.record.generation) {
+  const expected = { ...artifactIdentity(build.record), generation }
+  const lib = join(build.packageRoot, 'lib')
+  if (!isDeepStrictEqual(artifact?.build, expected)
+      || artifact.clientSha256 !== sha256(readRegular(join(lib, 'client.js')))
+      || artifact.mapSha256 !== sha256(readRegular(join(lib, 'client.js.map')))) {
+    throw new Error('coverage/client.json does not match the measurement build')
+  }
+}
+
+export function atomicJson(path, value) {
+  const temporary = path + '.' + randomUUID()
+  writeFileSync(temporary, JSON.stringify(value) + '\n', { flag: 'wx', flush: true })
+  renameSync(temporary, path)
+}
+
+export function writeBuildReceipt(cwd, runId, gateId, build) {
+  if (!['build', 'release-build', 'check-transcripts', 'test-budget'].includes(gateId)) throw new Error('invalid build gate')
+  const path = join(buildDirectory(cwd, ['builds', assertRunId(runId)]), gateId + '.json')
+  const receipt = { runId, gateId, headSha: gitHeadSha(cwd), generation: build.record.generation, artifact: artifactIdentity(build.record), tarballSha256: build.record.tarballSha256 }
+  atomicJson(path, receipt)
+  return receipt
+}
+
+export function readBuildReceipt(cwd, runId, gateId) {
+  if (!['build', 'release-build', 'check-transcripts', 'test-budget'].includes(gateId)) throw new Error('invalid build gate')
+  const directory = buildDirectory(cwd, ['builds', assertRunId(runId)])
+  const bytes = readRegular(join(directory, gateId + '.json'), RECORD_LIMIT)
+  const receipt = JSON.parse(bytes)
+  if (JSON.stringify(receipt) + '\n' !== bytes.toString('utf8')) throw new Error('invalid build receipt')
+  if (Object.keys(receipt).join() !== 'runId,gateId,headSha,generation,artifact,tarballSha256') throw new Error('invalid build receipt fields')
+  if (receipt.runId !== runId || receipt.gateId !== gateId || !GENERATION.test(receipt.generation) || receipt.headSha !== gitHeadSha(cwd)) throw new Error('wrong build receipt')
+  const build = verifyBuildRecord(cwd, receipt.artifact.mode, gateId === 'release-build' ? runId : null, receipt.generation)
+  if (JSON.stringify(receipt.artifact) !== JSON.stringify(artifactIdentity(build.record))
+      || receipt.tarballSha256 !== build.record.tarballSha256) throw new Error('build receipt mismatch')
+  return build
+}
+
+export function recheckBuild(cwd, build) {
+  return verifyBuildRecord(cwd, build.record.mode, build.runId, build.record.generation)
+}
+
+export const BUILD_CHECK_GATES = [
+  'build', 'check-transcripts', 'release-build', 'test-browser', 'test-budget', 'test-e2e',
+  'test-e2e-floor', 'test-e2e-live', 'test-host-smoke', 'test-host-smoke-floor',
+  'test-negative-controls', 'test-reproductions',
+]
+
+function validArtifact(value, mode) {
+  return value && Object.keys(value).length === 4 && value.mode === mode && value.digestVersion === DIGEST_VERSION
+    && typeof value.sha256 === 'string' && SHA.test(value.sha256)
+    && Number.isSafeInteger(value.fileCount) && value.fileCount > 0
+}
+
+export function sameArtifact(left, right) {
+  return left?.mode === right?.mode && left?.digestVersion === right?.digestVersion
+    && left?.sha256 === right?.sha256 && left?.fileCount === right?.fileCount
+}
+
+function checkHostEvidence(report, row) {
+  const role = row.gateId.endsWith('-floor') ? 'floor' : 'latest'
+  const host = report.hosts?.find?.(item => item?.role === role)
+  if (!host || !Array.isArray(host.gates) || row.host?.role !== role || host.version !== row.host.version || host.binarySha256 !== row.host.binarySha256
+      || !host.gates?.includes(row.gateId)) return false
+  if (role === 'latest') return !row.reusedFrom && !host.reusedFrom
+  if (!row.reusedFrom) return !host.reusedFrom
+  if (!Array.isArray(host.reusedFrom) || host.reusedFrom.length !== 2) return false
+  const latest = row.gateId.slice(0, -'-floor'.length)
+  const source = report.hosts.find(item => item.role === 'latest')
+  return row.reusedFrom.runId === report.runId && row.reusedFrom.headSha === report.headSha
+    && row.reusedFrom.gateId === latest && source?.version === host.version && source?.binarySha256 === host.binarySha256
+    && host.reusedFrom?.some?.(item => item?.gateId === latest && item.runId === report.runId && item.headSha === report.headSha)
+}
+
+export function buildEvidenceProblems(report) {
+  const problems = []
+  if (!validArtifact(report.measurementArtifact, 'measurement')) problems.push('invalid measurementArtifact')
+  if (!validArtifact(report.buildArtifact, 'release')) problems.push('invalid buildArtifact')
+  if (typeof report.runId !== 'string' || !RUN_ID.test(report.runId) || report.runId.toLowerCase() === 'objects') problems.push('invalid evidence runId')
+  if (!Array.isArray(report.buildChecks) || report.buildChecks.length !== BUILD_CHECK_GATES.length) {
+    return [...problems, 'missing buildChecks']
+  }
+  for (const [index, gateId] of BUILD_CHECK_GATES.entries()) {
+    const row = report.buildChecks[index]
+    const release = gateId === 'release-build' || gateId.startsWith('test-host-smoke')
+    const target = release ? report.buildArtifact : report.measurementArtifact
+    if (!row || row.gateId !== gateId || row.runId !== report.runId || row.headSha !== report.headSha
+        || !validArtifact(row.artifact, release ? 'release' : 'measurement') || !sameArtifact(row.artifact, target)) {
+      problems.push(`buildChecks: invalid identity for ${gateId}`)
+      continue
+    }
+    const permitted = ['gateId', 'runId', 'headSha', 'artifact', 'reusedFrom']
+    if (release) permitted.push('tarballSha256')
+    if (gateId.startsWith('test-host-smoke')) permitted.push('checks', 'installed', 'host')
+    if (gateId === 'test-e2e' || gateId === 'test-e2e-floor') permitted.push('host')
+    if (!Object.keys(row).every(key => permitted.includes(key))) problems.push(`buildChecks: unexpected field for ${gateId}`)
+    if (release && row.tarballSha256 !== report.artifactSha256) problems.push(`buildChecks: wrong tarball for ${gateId}`)
+    if (gateId.startsWith('test-host-smoke') && (row.installed !== true || !Array.isArray(row.checks)
+        || row.checks.length === 0 || row.checks.some(check => check?.passed !== true))) problems.push(`buildChecks: missing smoke proof for ${gateId}`)
+    if ((gateId.startsWith('test-host-smoke') || gateId === 'test-e2e' || gateId === 'test-e2e-floor')
+        && !checkHostEvidence(report, row)) problems.push(`buildChecks: invalid host source for ${gateId}`)
+    if (row.reusedFrom && !row.host && gateId !== 'check-transcripts' && !report.commands?.some?.(entry => entry?.reusedFrom?.gateId === gateId
+        && entry.reusedFrom.runId === row.reusedFrom.runId && entry.reusedFrom.headSha === row.reusedFrom.headSha)) {
+      problems.push(`buildChecks: invalid reuse source for ${gateId}`)
+    }
+  }
+  return problems
+}

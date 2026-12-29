@@ -28,12 +28,12 @@
  * Writes go through a temporary file plus rename, so a reader never sees a
  * partial result; rewriting the same payload is idempotent.
  */
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { HOST_ROLES } from './dsh-host-session.mjs'
-import { filesIn } from './file-walk.mjs'
+import { assertRunId, verifyBuildRecord, withBuildLock } from './build-record.mjs'
 import { gitDiffSha256, gitHeadSha, sha256 } from './identity.mjs'
 
 /** The lane result format this module reads and writes. */
@@ -54,25 +54,8 @@ const TIMESTAMP_FIELDS = Object.freeze(['startedAt', 'finishedAt'])
 /** A gate id that is also a safe file name. */
 const GATE_ID = /^[a-z0-9][a-z0-9-]*$/
 
-/** A run id that is also a safe directory name. */
-const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
-
 /** A lane result filename: exactly one safe gate id plus `.json`. */
 const LANE_RESULT_NAME = /^([a-z0-9][a-z0-9-]*)\.json$/u
-
-/**
- * Reject a run id that would escape the lane directory.
- *
- * @param {unknown} runId Candidate run id.
- * @returns {string} The validated run id.
- * @throws {Error} when the id is not a safe directory name.
- */
-function assertRunId(runId) {
-  if (typeof runId !== 'string' || !RUN_ID.test(runId)) {
-    throw new Error(`lane run id must be a safe directory name, got ${JSON.stringify(runId)}`)
-  }
-  return runId
-}
 
 /**
  * The run id for this process: `DSH_GATE_RUN` when the recorder set it,
@@ -81,6 +64,15 @@ function assertRunId(runId) {
  * @param {Record<string, string|undefined>} [environment] Environment to read.
  * @returns {string} Run id.
  */
+function validRunId(runId) {
+  try {
+    assertRunId(runId)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function resolveRunId(environment = process.env) {
   const configured = environment.DSH_GATE_RUN
   if (typeof configured === 'string' && configured.trim() !== '') return assertRunId(configured.trim())
@@ -126,26 +118,6 @@ export function laneTracePath(cwd, runId, gateId) {
 }
 
 /**
- * SHA-256 over the current `lib/` build output, walking files in path order.
- * Returns null when the artifact has not been built.
- *
- * @param {string} cwd Repository root.
- * @returns {string|null} Hex digest of the artifact tree.
- */
-export function buildArtifactSha256(cwd) {
-  const libDirectory = resolve(cwd, 'lib')
-  if (!existsSync(libDirectory)) return null
-  const hash = createHash('sha256')
-  for (const file of filesIn(libDirectory, () => true)) {
-    hash.update(relative(cwd, file).split(sep).join('/'))
-    hash.update('\0')
-    hash.update(readFileSync(file))
-    hash.update('\0')
-  }
-  return hash.digest('hex')
-}
-
-/**
  * Top-level test statuses from a TAP stream.
  *
  * Only unindented `ok`/`not ok` lines are top-level tests; a nested subtest is
@@ -169,10 +141,14 @@ export function tapStatuses(output) {
  * @param {string} cwd Repository root.
  * @returns {{headSha: string, artifactSha256: string|null, diffSha256: string}} Identity.
  */
-export function laneIdentity(cwd) {
+export function laneIdentity(cwd, record = null) {
   return {
     headSha: gitHeadSha(cwd),
-    artifactSha256: buildArtifactSha256(cwd),
+    artifactSha256: record?.artifactSha256 ?? null,
+    artifactFileCount: record?.fileCount ?? null,
+    artifactDigestVersion: record?.digestVersion ?? null,
+    artifactMode: record?.mode ?? null,
+    generation: record?.generation ?? null,
     diffSha256: gitDiffSha256(cwd),
   }
 }
@@ -254,7 +230,7 @@ export function laneResultProblems(result, expected = {}) {
   if (value.formatVersion !== LANE_FORMAT_VERSION) problems.push(`formatVersion must be ${String(LANE_FORMAT_VERSION)}`)
   if (typeof value.gateId !== 'string' || !GATE_ID.test(value.gateId)) problems.push('gateId must be a gate id')
   else if (expected.gateId !== undefined && value.gateId !== expected.gateId) problems.push(`gateId must be ${expected.gateId}`)
-  if (typeof value.runId !== 'string' || !RUN_ID.test(value.runId)) problems.push('runId must be a safe directory name')
+  if (typeof value.runId !== 'string' || !validRunId(value.runId)) problems.push('runId must be a safe directory name')
   else if (expected.runId !== undefined && value.runId !== expected.runId) problems.push(`runId must be ${expected.runId}`)
   problems.push(...identityProblems(value.identity))
   problems.push(...commandProblems(value.command))
@@ -374,7 +350,7 @@ export function reusedFromProblems(reusedFrom) {
   }
   const value = /** @type {Record<string, unknown>} */ (reusedFrom)
   const problems = []
-  if (typeof value.runId !== 'string' || !RUN_ID.test(value.runId)) problems.push('reusedFrom.runId must be a safe run id')
+  if (typeof value.runId !== 'string' || !validRunId(value.runId)) problems.push('reusedFrom.runId must be a safe run id')
   if (!isCommitSha(value.headSha)) problems.push('reusedFrom.headSha must be a full commit SHA')
   if (typeof value.gateId !== 'string' || !GATE_ID.test(value.gateId)) problems.push('reusedFrom.gateId must be a gate id')
   return problems
@@ -430,6 +406,14 @@ export function serializableTests(tests, cwd) {
  * @throws {Error} when the command did not succeed, the shape is invalid, or a
  *   caller passes both `runId` and `identity` from different runs.
  */
+/** Publish a consumer result under the same lock that protects its input. */
+export async function publishLaneResult(input, build) {
+  return withBuildLock(input.cwd, () => {
+    const current = verifyBuildRecord(input.cwd, build.record.mode, build.runId, build.record.generation)
+    return writeLaneResult({ ...input, identity: laneIdentity(input.cwd, current.record) })
+  })
+}
+
 export function writeLaneResult({
   cwd = process.cwd(),
   gateId,
@@ -460,8 +444,8 @@ export function writeLaneResult({
   if (problems.length > 0) throw new Error(`${gateId}: invalid lane result:\n${problems.join('\n')}`)
   const path = laneResultPath(cwd, runId, gateId)
   mkdirSync(dirname(path), { recursive: true })
-  const temporary = `${path}.tmp-${String(process.pid)}`
-  writeFileSync(temporary, `${JSON.stringify(result, null, 2)}\n`, 'utf8')
+  const temporary = `${path}.tmp-${randomUUID()}`
+  writeFileSync(temporary, `${JSON.stringify(result, null, 2)}\n`, { flag: 'wx' })
   renameSync(temporary, path)
   return { path, result }
 }

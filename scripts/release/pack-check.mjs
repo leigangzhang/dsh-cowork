@@ -11,6 +11,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { verifyBuildRecord } from '../lib/build-record.mjs'
 import { CLIENT_CHUNKS } from '../build/build-client.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -47,6 +48,7 @@ function fail(message) {
   process.exit(1)
 }
 
+verifyBuildRecord(ROOT, 'release')
 const packageJson = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
 const runtimeDeps = Object.keys(packageJson.dependencies ?? {})
 if (runtimeDeps.length > 0) {

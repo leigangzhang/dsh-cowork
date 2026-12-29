@@ -197,6 +197,9 @@ export function startGate(ctx, gate, beforeSpawn = () => {}) {
   const args = gate.args.map((arg) => arg.replaceAll('{base}', ctx.base).replaceAll('{runId}', ctx.runId))
   const commandLine = [...Object.entries(gate.env).map(([name, value]) => `${name}=${value}`), gate.command, ...args].join(' ')
   const childEnv = { ...ctx.env, ...gate.env, DSH_GATE_RUN: ctx.runId, DSH_SUMMARY_DIR: ctx.summaryDir }
+  if (gate.id === 'evidence-compose') childEnv.DSH_PREVIOUS_EVIDENCE = ctx.previousEvidence ?? 'absent'
+  childEnv.DSH_GATE_MODE = ctx.mode
+  childEnv.DSH_GATE_ID = gate.id
   delete childEnv.GITHUB_STEP_SUMMARY
   if (ctx.lock.held) childEnv.DSH_HEAVY_LOCK_HELD = '1'
   beforeSpawn()
@@ -217,6 +220,7 @@ export function startGate(ctx, gate, beforeSpawn = () => {}) {
   child.stderr.on('data', capture.append)
   const entry = {
     gate, child, startedAtMs, commandLine, interrupted: false, timedOut: false,
+    deadline: gate.timeoutMs == null ? Infinity : performance.now() + gate.timeoutMs,
     terminationStarted: false, terminationEscalated: false, cleanupStarted: false,
     cleanupComplete: false, cleanupFailed: false, groupActive: true, exitCheckPending: false,
     enumerationFailed: false, enumerationWarned: false, residualCount: 0, closeInfo: undefined,

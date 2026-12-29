@@ -96,17 +96,17 @@ test('a result lands under .dsh-cowork/lanes/<runId>/<gateId>.json', () => {
   }
 })
 
-test('the identity binds HEAD, the binary diff, and the built artifact', () => {
+test('the source identity binds HEAD and binary diff independently of lib', () => {
   const repo = tempRepo()
   try {
     const identity = laneIdentity(repo.dir)
     assert.equal(identity.headSha, gitHeadSha(repo.dir))
     assert.equal(identity.diffSha256, gitDiffSha256(repo.dir))
-    assert.match(identity.artifactSha256, /^[0-9a-f]{64}$/)
+    assert.equal(identity.artifactSha256, null)
     writeFileSync(join(repo.dir, 'src.ts'), 'export const value = 2\n')
     assert.notEqual(laneIdentity(repo.dir).diffSha256, identity.diffSha256, 'a tracked edit changes the diff digest')
     writeFileSync(join(repo.dir, 'lib', 'index.js'), 'export const built = 2\n')
-    assert.notEqual(laneIdentity(repo.dir).artifactSha256, identity.artifactSha256, 'a rebuilt artifact changes the digest')
+    assert.equal(laneIdentity(repo.dir).artifactSha256, null, 'an unverified lib cannot contribute identity')
     rmSync(join(repo.dir, 'lib'), { recursive: true, force: true })
     assert.equal(laneIdentity(repo.dir).artifactSha256, null, 'no build means no artifact digest')
   } finally {

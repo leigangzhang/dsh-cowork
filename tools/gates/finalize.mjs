@@ -47,6 +47,7 @@ export function buildRunLedger(ctx) {
       command: record.command,
       reuseKey: record.reuseKey,
       artifactSha256: record.artifactSha256,
+      buildIdentity: record.buildIdentity ?? null,
       attempts: record.attempts,
     }
   })

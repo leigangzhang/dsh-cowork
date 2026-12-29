@@ -181,7 +181,7 @@ test('--dry-run prints the selected gates and their layers for the real graph', 
   const prLayerZero = MODES.pr.filter((id) => ['check-repo-rules', 'check-rules-self-test', 'check-invariant-delta', 'check-typescript', 'check-code-health', 'build', 'test-mutation'].includes(id))
   assert.match(out, new RegExp(`layer 0: ${prLayerZero.join(', ')}`, 'u'))
   assert.match(out, /layer 1: .*test-unit/u)
-  assert.match(out, /layer 2: coverage-layered/u)
+  assert.match(out, /layer 3: coverage-layered/u)
   assert.ok(!out.includes('evidence-compose'), 'record-only gates stay out of pr')
 })
 
@@ -209,6 +209,19 @@ test('gates run <gate> runs only that gate through the runner and writes a ledge
     assert.match(plan.out, /gates run \(dry run\): 1 selected/u)
   } finally {
     await rm(isolated, { recursive: true, force: true })
+  }
+})
+
+test('single gates select exactly the required build and consumer', async () => {
+  for (const [gate, producer] of [
+    ['test-host-smoke', 'release-build'], ['test-host-smoke-floor', 'release-build'],
+    ['test-browser', 'build'], ['test-e2e-bash', 'build'], ['test-e2e-live', 'build'],
+    ['test-unit', null], ['coverage-layered', null], ['release-verify', null],
+  ]) {
+    const plan = await runCli(['run', gate, '--dry-run'], { cwd: root })
+    assert.equal(plan.code, 0, gate)
+    const layers = plan.out.split('\n').filter(line => line.startsWith('layer '))
+    assert.deepEqual(layers, producer ? ['layer 0: ' + producer, 'layer 1: ' + gate] : ['layer 0: ' + gate])
   }
 })
 
@@ -248,8 +261,8 @@ test('--dry-run ends record at compose and keeps the standalone verify step out'
   const { code, out } = await runCli(['record', '--dry-run'], { cwd: root })
   assert.equal(code, 0)
   assert.match(out, new RegExp(`gates record \\(dry run\\): ${MODES.record.length} selected, 0 not-selected, 0 skipped`, 'u'))
-  assert.match(out, /layer 2: coverage-layered, test-host-smoke-floor, test-e2e-floor, release-build/u)
-  assert.match(out, /^layer 3: coverage-gaps, evidence-compose$/mu)
+  assert.match(out, /layer 3: coverage-layered, test-host-smoke-floor/u)
+  assert.match(out, /^layer 4: coverage-gaps, evidence-compose$/mu)
   assert.ok(!out.includes('evidence-verify'), 'verify runs after the evidence-only commit, not inside record')
 })
 

@@ -39,7 +39,7 @@ import { istanbulCoverageFromRecords } from '../lib/coverage-istanbul.mjs'
 import { failureTail, runScript } from '../lib/cli-support.mjs'
 import { gitState, sha256 } from '../lib/identity.mjs'
 import { filesIn, gitListedFiles } from '../lib/file-walk.mjs'
-import { commandRecord, hashInputs, resolveRunId, serializableTests, tapStatuses, writeLaneResult } from '../lib/lane-result.mjs'
+import { commandRecord, hashInputs, laneIdentity, resolveRunId, serializableTests, tapStatuses, writeLaneResult } from '../lib/lane-result.mjs'
 import { reportBudgetWarnings, writeJobSummary, writeSummaryFragment } from '../lib/job-summary.mjs'
 import { renderUnitSummary } from '../lib/gate-summary-fragments.mjs'
 import { LANE_ENV_PREFIX } from '../lib/lane-environment.mjs'
@@ -752,6 +752,7 @@ function writeCoverageLane({ jobs, tests, meta }) {
   writeLaneResult({
     cwd: REPO_ROOT,
     gateId: 'test-unit',
+    identity: laneIdentity(REPO_ROOT),
     runId: resolveRunId(),
     command: commandRecord({ cwd: REPO_ROOT }),
     results: {

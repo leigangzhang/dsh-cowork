@@ -81,7 +81,15 @@ export function selectGates(graph, mode, options = {}) {
   const conditions = { skipSet: new Set(skip), affected: options.affected ?? null, byId }
   const buckets = { selected: [], notSelected: [], skippedByUser: [] }
   for (const id of modeGateIds) buckets[selectionBucket(id, conditions)].push(id)
-  const selected = buckets.selected.map((id) => byId.get(id))
+  if (mode === 'run' && buckets.selected.includes('evidence-compose')) throw new Error('evidence-compose needs a record run')
+  for (const id of buckets.selected) {
+    for (const dependency of byId.get(id).needs) {
+      if (!['build', 'release-build'].includes(dependency) || !buckets.notSelected.includes(dependency)) continue
+      buckets.notSelected.splice(buckets.notSelected.indexOf(dependency), 1)
+      buckets.selected.push(dependency)
+    }
+  }
+  const selected = modeGateIds.filter((id) => buckets.selected.includes(id)).map((id) => byId.get(id))
   return { mode, gates: selected, notSelected: buckets.notSelected, skippedByUser: buckets.skippedByUser, layers: layersOf(selected) }
 }
 

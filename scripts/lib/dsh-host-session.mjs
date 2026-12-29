@@ -22,10 +22,12 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { packArtifact } from './pack-artifact.mjs'
+import { PACKAGE_FILES, recheckBuild } from './build-record.mjs'
 import { parseHostVersion } from './versions.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -639,9 +641,32 @@ window.__ModuleLoader__.load({
 }
 
 /** Install the current package artifact into the temporary profile. */
-function installHostPackage({ layout, hostEnv, dsh, fixturePackageRoot }) {
+function verifyInstalledPackage(root, installed) {
+  function visit(path) {
+    const source = join(root, path)
+    if (lstatSync(source).isDirectory()) {
+      for (const child of readdirSync(source)) visit(join(path, child))
+      return
+    }
+    if (path.endsWith('.map')) return
+    const target = join(installed, path)
+    if (!lstatSync(target).isFile() || !readFileSync(source).equals(readFileSync(target))) {
+      throw new Error(`installed package mismatch: ${path}`)
+    }
+  }
+  for (const path of [...PACKAGE_FILES, 'lib']) visit(path)
+}
+
+function installHostPackage({ layout, hostEnv, dsh, fixturePackageRoot, build }) {
   const manifest = JSON.parse(readFileSync(resolve(layout.root, 'package.json'), 'utf8'))
-  const tarball = packHostPackage(layout, hostEnv, layout.root)
+  const tarball = build ? join(layout.tempRoot, 'package.tgz') : packHostPackage(layout, hostEnv, layout.root)
+  let tarballSha256 = null
+  if (build) {
+    if (build.record.mode === 'release') copyFileSync(build.tarball, tarball)
+    else packArtifact(build.cwd, { packageRoot: layout.root, destination: tarball })
+    tarballSha256 = createHash('sha256').update(readFileSync(tarball)).digest('hex')
+    if (build.record.tarballSha256 !== null && tarballSha256 !== build.record.tarballSha256) throw new Error('host tarball mismatch')
+  }
   runCommand(dsh, ['--profile', layout.profileName, '--from-default-profile', 'web', '--dump-config'], {
     cwd: layout.cwd,
     env: hostEnv,
@@ -667,8 +692,12 @@ function installHostPackage({ layout, hostEnv, dsh, fixturePackageRoot }) {
     'lib',
     'client.js.map',
   )
+  if (build) {
+    verifyInstalledPackage(layout.root, dirname(dirname(installedMap)))
+    recheckBuild(build.cwd, build)
+  }
   if (existsSync(localMap)) copyFileSync(localMap, installedMap)
-  return { manifest, tarball }
+  return { manifest, tarball, tarballSha256 }
 }
 
 /** Spawn the host process and attach its bounded output. */
@@ -724,7 +753,8 @@ async function authenticateHost({ output }) {
  * @returns {Promise<{packageJson: object, host: {role: string, version: string, binarySha256: string}, tarball: string, tempRoot: string, dshHome: string, npmCache: string, origin: string, authenticatedUrl: string, cookie: string, child: import('node:child_process').ChildProcess|null, logTail: () => string, restart: () => Promise<object>, stop: () => Promise<void>}>}
  */
 export async function startDshHost(options = {}) {
-  const root = options.packageRoot ?? packageRoot
+  const root = options.build?.packageRoot ?? options.packageRoot ?? packageRoot
+  if (options.build) recheckBuild(options.build.cwd, options.build)
   const role = options.role ?? 'latest'
   assertArtifact(root)
   const layout = hostLayout(options, root)
@@ -803,10 +833,12 @@ export async function startDshHost(options = {}) {
     stop,
   }
   try {
-    const installed = installHostPackage({ layout, hostEnv, dsh, fixturePackageRoot: options.fixturePackageRoot })
+    const installed = installHostPackage({ layout, hostEnv, dsh, fixturePackageRoot: options.fixturePackageRoot, build: options.build })
     writeFileSync(layout.patchPath, profilePatch(layout.patchRepoPath, options.patchOptions), 'utf8')
     host.packageJson = installed.manifest
     host.tarball = installed.tarball
+    host.tarballSha256 = installed.tarballSha256
+    host.build = options.build
     await startHost()
     return host
   } catch (error) {

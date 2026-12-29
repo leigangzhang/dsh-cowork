@@ -23,6 +23,7 @@ import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { singleGateIds } from './graph.mjs'
 import { GRAPH, defaultFailFast } from './modes.mjs'
 import { describeHeavyRerun, runHeavyRerun } from './rerun.mjs'
 import { validateGraph } from './graph-validation.mjs'
@@ -379,7 +380,7 @@ function resolveRunTarget(parsed, graph, stderr) {
       stderr(`gates: unknown gate "${parsed.gate}"; known gates: ${graph.gates.map((gate) => gate.id).join(', ')}`)
       return null
     }
-    return { graph: { ...graph, modes: { ...graph.modes, run: [parsed.gate] } }, mode: 'run' }
+    return { graph: { ...graph, modes: { ...graph.modes, run: singleGateIds(graph.gates.find((gate) => gate.id === parsed.gate)) } }, mode: 'run' }
   }
   if (!Object.hasOwn(graph.modes, parsed.mode)) {
     stderr(`gates: unknown mode "${parsed.mode}"; known modes: ${Object.keys(graph.modes).join(', ')}`)
@@ -454,9 +455,9 @@ export async function main(argv, options = {}) {
   }
   const builtin = runBuiltinCommand(parsed, cwd, stdout, stderr, options)
   if (builtin !== null) return builtin
-  const target = resolveRunTarget(parsed, graph, stderr)
-  if (target === null) return 2
   try {
+    const target = resolveRunTarget(parsed, graph, stderr)
+    if (target === null) return 2
     return await executeModeRun({ parsed, target, cwd, stdout, stderr, env: options.env, argv })
   } catch (error) {
     stderr(`gates: ${error.message}`)

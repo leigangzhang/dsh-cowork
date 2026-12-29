@@ -41,7 +41,8 @@ import { scenarioCheckNames } from '../lib/checks.mjs'
 import { faultById } from '../lib/faults.mjs'
 import { hostIdentityFor, hostMatrixPreflight, hostRoleFrom, installSignalCleanup, startDshHost } from '../lib/dsh-host-session.mjs'
 import { sanitizeEvidenceText } from '../lib/evidence-sanitize.mjs'
-import { commandRecord, hashInputs, laneTracePath, resolveRunId, writeLaneResult } from '../lib/lane-result.mjs'
+import { consumerBuild } from '../build/build-artifact.mjs'
+import { commandRecord, hashInputs, laneTracePath, resolveRunId, publishLaneResult } from '../lib/lane-result.mjs'
 import { createScenarioContext } from '../lib/context.mjs'
 import { fixtureFactoryFor, removeFixture } from '../lib/fixture.mjs'
 import { startScriptedModel } from '../lib/scripted-model.mjs'
@@ -863,8 +864,9 @@ function writeLiveBudgetTrace(budget) {
 }
 
 /** Boot the one host a run uses, with the provider patch the lane needs. */
-function startRunHost({ hasLive, live, model, pluginProject, keep, role, budget }) {
+async function startRunHost({ hasLive, live, model, pluginProject, keep, role, budget }) {
   return startDshHost({
+    build: await consumerBuild(root, !process.env.DSH_GATE_MODE && !process.env.DSH_BUILD_GENERATION && hasLive ? 'release' : 'measurement'),
     role,
     patchRepoPath: pluginProject,
     profileName: 'cowork-e2e',
@@ -924,13 +926,6 @@ function unavailableHost(hasLive, message) {
   return null
 }
 
-/** Fail before a host boots when the local build output is missing. */
-function assertArtifactBuilt() {
-  for (const path of ['lib/index.js', 'lib/client.js']) {
-    if (!existsSync(join(root, path))) throw new Error(`${path} is missing; run \`npm run build\` first`)
-  }
-}
-
 /**
  * Resolve the host identity and the artifact check every run needs.
  *
@@ -954,7 +949,6 @@ function hostFactsOf(manifest, hasLive, role) {
   const matrix = caughtValue(() => hostIdentityFor({ role, packageJson }))
   if (matrix.error !== null) return unavailableHost(hasLive, matrix.error)
   const support = assertHostSupport(manifest, matrix.value.version)
-  assertArtifactBuilt()
   return { dshVersion: matrix.value.version, support, host: matrix.value }
 }
 
@@ -1227,7 +1221,7 @@ function evidenceLaneId(mode, role) {
 function writeEvidenceLane({ mode, role, host, values, activeFault, summary }) {
   const gateId = evidenceLaneId(mode, role)
   if (gateId === null || activeFault !== null || values.scenario !== undefined) return
-  writeLaneResult({
+  return publishLaneResult({
     cwd: root,
     gateId,
     command: commandRecord({ cwd: root, startedAt: summary.startedAt, finishedAt: summary.finishedAt }),
@@ -1237,7 +1231,7 @@ function writeEvidenceLane({ mode, role, host, values, activeFault, summary }) {
     },
     inputsSha256: hashInputs(root, ['package.json', 'tests/e2e/manifest.json']),
     host: laneHostOf(host),
-  })
+  }, host.build)
 }
 
 /** Parse the E2E lane CLI flags. */
@@ -1279,7 +1273,11 @@ async function main() {
     for (const scenario of manifest.scenarios) console.log(`${scenario.mode} ${scenario.id} — ${scenario.summary}`)
     return
   }
-  const { activeFault, selected } = selectScenarios(values, manifest, mode, MODE_FILTER)
+  await runScenarios(values, manifest, mode, MODE_FILTER)
+}
+
+async function runScenarios(values, manifest, mode, modeFilter) {
+  const { activeFault, selected } = selectScenarios(values, manifest, mode, modeFilter)
   const hasLive = selected.some((scenario) => scenario.mode === 'live-model')
   const live = validateLiveEntries(selected)
   const priceBasis = live === null ? null : priceBasisOf(live.model, new Date())
@@ -1357,7 +1355,7 @@ async function main() {
   const summary = composeRunSummary({ mode, support, packageJson, dshVersion, startedAt, artifact, live, selected, priceBasis, results })
   writeRunSummary({ runDir, out: values.out, summary })
   finishRun({ results, mode, activeFault, liveSection: summary.live, packageJson, dshVersion, role })
-  writeEvidenceLane({ mode, role, host, values, activeFault, summary })
+  await writeEvidenceLane({ mode, role, host, values, activeFault, summary })
 }
 
 main().catch((error) => {

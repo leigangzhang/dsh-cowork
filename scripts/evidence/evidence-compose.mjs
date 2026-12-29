@@ -32,26 +32,22 @@
  */
 import { spawnSync } from 'node:child_process'
 import {
-  chmodSync,
-  copyFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   renameSync,
-  rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join, resolve, sep } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { evidenceSummary, hostMatrixWarnings, releaseEvidenceProblems } from '../../tools/invariant-evidence.mjs'
 import { HOST_MATRIX_GATES, HOST_ROLES } from '../../tools/gates/graph.mjs'
 import { laneCoverage } from '../../tools/release-gate.mjs'
 import { catalogSha256 } from '../lib/catalog.mjs'
-import { checkoutPathProblems } from '../build/checkout-paths.mjs'
+import { artifactIdentity, assertRunId, atomicJson, buildDirectory, BUILD_CHECK_GATES, readBuildReceipt, withBuildLock } from '../lib/build-record.mjs'
+import { packArtifact } from '../lib/pack-artifact.mjs'
+export { packArtifact }
 import { runScript } from '../lib/cli-support.mjs'
 import { gitBaseSha, gitDiffSha256, gitHeadSha, gitPorcelain, sha256 } from '../lib/identity.mjs'
 import { laneResultProblems, readLaneResults, reusedFromProblems } from '../lib/lane-result.mjs'
@@ -72,9 +68,6 @@ export const REQUIRED_LANES = Object.freeze(['build', 'unit', 'test-e2e', 'test-
 
 /** The lane the transcript capture writes when the catalog has transcript checks. */
 const TRANSCRIPT_LANE = 'check-transcripts'
-
-/** Upper bound for `npm pack`. */
-const PACK_TIMEOUT_MS = 300_000
 
 /** Upper bound for one git or npm read; the diff can carry binary fixtures. */
 const MAX_BUFFER = 64 * 1024 * 1024
@@ -113,156 +106,6 @@ export function requiredLanes(catalog) {
   const lanes = [...REQUIRED_LANES]
   if (passingChecks(catalog).some(({ check }) => check.lane === 'transcript')) lanes.push(TRANSCRIPT_LANE)
   return lanes
-}
-
-/**
- * Fail before packing when the local build output is missing.
- *
- * @param {string} cwd Repository root.
- * @returns {void}
- */
-function assertBuilt(cwd) {
-  for (const path of ['lib/index.js', 'lib/client.js']) {
-    if (!existsSync(join(cwd, path))) throw new Error(`${path} is missing; run \`npm run build\` before recording evidence`)
-  }
-}
-
-/**
- * Pack the current tree into `directory` and return the tarball name.
- *
- * @param {string} cwd Repository root.
- * @param {string} directory Pack destination, also the private npm cache.
- * @returns {string} Tarball file name.
- */
-function packTarball(cwd, directory) {
-  const result = spawnSync('npm', [
-    'pack',
-    '--ignore-scripts',
-    '--cache',
-    join(directory, 'cache'),
-    '--pack-destination',
-    directory,
-  ], {
-    cwd,
-    encoding: 'utf8',
-    timeout: PACK_TIMEOUT_MS,
-    maxBuffer: MAX_BUFFER,
-  })
-  if (result.status !== 0) throw new Error(`npm pack failed: ${String(result.stderr).slice(-2000)}`)
-  const name = result.stdout.trim().split('\n').filter(Boolean).pop()
-  if (name === undefined) throw new Error('npm pack printed no tarball name')
-  return name
-}
-
-/**
- * The files `npm pack` would publish from `cwd`.
- *
- * Asking npm for its own manifest keeps this list identical to the tarball's,
- * so staging the files cannot silently add or drop a published path.
- *
- * @param {string} cwd Repository root.
- * @param {string} directory Pack destination, also the private npm cache.
- * @returns {string[]} Published paths relative to `cwd`.
- */
-function publishedFiles(cwd, directory) {
-  const result = spawnSync('npm', [
-    'pack',
-    '--dry-run',
-    '--json',
-    '--ignore-scripts',
-    '--cache',
-    join(directory, 'cache'),
-  ], {
-    cwd,
-    encoding: 'utf8',
-    timeout: PACK_TIMEOUT_MS,
-    maxBuffer: MAX_BUFFER,
-  })
-  if (result.status !== 0) throw new Error(`npm pack --dry-run failed: ${String(result.stderr).slice(-2000)}`)
-  let manifest
-  try {
-    manifest = JSON.parse(result.stdout)[0]
-  } catch {
-    throw new Error('npm pack --dry-run printed invalid JSON')
-  }
-  const files = Array.isArray(manifest?.files) ? manifest.files.map((file) => file.path) : []
-  if (files.length === 0) throw new Error('npm pack --dry-run printed no published files')
-  return files
-}
-
-/**
- * Copy the published files into `stageDir` with normalized permission bits.
- *
- * Git records only the executable bit; every other mode bit belongs to the
- * checkout's umask. npm copies the on-disk mode into each tar header, so packing
- * the checkout directly makes `artifactSha256` depend on which worktree built
- * it. Normalizing to 0644 (or 0755 when the file is executable) keeps the bit
- * git tracks and removes the worktree from the artifact identity.
- *
- * @param {string} cwd Repository root.
- * @param {string[]} files Published paths from {@link publishedFiles}.
- * @param {string} stageDir Empty directory that receives the files.
- * @returns {void}
- */
-function stagePublishedFiles(cwd, files, stageDir) {
-  for (const relative of files) {
-    const target = resolve(stageDir, relative)
-    if (target !== stageDir && !target.startsWith(stageDir + sep)) {
-      throw new Error(`npm pack reported a path outside the package: ${relative}`)
-    }
-    const source = resolve(cwd, relative)
-    mkdirSync(dirname(target), { recursive: true })
-    copyFileSync(source, target)
-    chmodSync(target, (statSync(source).mode & 0o111) === 0 ? 0o644 : 0o755)
-  }
-}
-
-/**
- * Refuse a staged published file that embeds its checkout path.
- *
- * Normalizing modes keeps the directory out of tar headers, but a bundle built
- * in a checkout with a symlinked `node_modules` can still carry a resolved
- * module path in its content. That makes `artifactSha256` depend on the path;
- * fail here with the path named instead of reporting an opaque digest mismatch
- * later (KI-96).
- *
- * @param {string[]} files Published paths from {@link publishedFiles}.
- * @param {string} cwd Repository root.
- * @param {string} stageDir Staged copy of the published files.
- * @returns {void}
- */
-function assertPathIndependent(files, cwd, stageDir) {
-  for (const relative of files) {
-    if (!relative.endsWith('.js') && !relative.endsWith('.d.ts')) continue
-    const problems = checkoutPathProblems(readFileSync(join(stageDir, relative), 'utf8'), cwd)
-    if (problems.length === 0) continue
-    throw new Error(`packed ${relative} depends on the checkout path, so artifactSha256 cannot be reproduced elsewhere:\n${problems.join('\n')}\nrebuild with \`npm run build\`; the client build keeps symlinked node_modules lexical`)
-  }
-}
-
-/**
- * Pack the current tree and return the tarball digest.
- *
- * The tarball is built from a staged copy of the published files so the digest
- * is stable across worktrees; see {@link stagePublishedFiles}.
- *
- * @param {string} cwd Repository root.
- * @returns {{ artifactSha256: string, tarball: string }} Packed artifact identity.
- */
-export function packArtifact(cwd) {
-  assertBuilt(cwd)
-  const directory = mkdtempSync(join(tmpdir(), 'cowork-pack-'))
-  try {
-    const stageDir = join(directory, 'publish')
-    mkdirSync(stageDir)
-    const files = publishedFiles(cwd, directory)
-    stagePublishedFiles(cwd, files, stageDir)
-    assertPathIndependent(files, cwd, stageDir)
-    const name = packTarball(stageDir, directory)
-    return { artifactSha256: sha256(readFileSync(join(directory, name))), tarball: name }
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
 }
 
 /**
@@ -1002,7 +845,13 @@ export function composeReport({ catalog, lanes, identity }) {
     }
   }))
   const draft = {
-    formatVersion: 1,
+    formatVersion: identity.buildChecks ? 2 : 1,
+    ...(identity.buildChecks ? {
+      runId: identity.runId,
+      measurementArtifact: identity.measurementArtifact,
+      buildArtifact: identity.buildArtifact,
+      buildChecks: identity.buildChecks,
+    } : {}),
     generatedAt: identity.generatedAt,
     command: REPORT_COMMAND,
     headSha: identity.headSha,
@@ -1023,6 +872,49 @@ export function composeReport({ catalog, lanes, identity }) {
     notRun: [],
   }
   return { ...draft, summary: evidenceSummary(catalog, draft) }
+}
+
+function receiptCheck(cwd, runId, gateId, lane) {
+  const build = readBuildReceipt(cwd, runId, gateId)
+  const row = { runId, gateId, headSha: gitHeadSha(cwd), artifact: artifactIdentity(build.record) }
+  if (gateId === 'release-build') row.tarballSha256 = build.record.tarballSha256
+  const reusedFrom = gateId === 'build' ? lane?.results.commands[0]?.reusedFrom : lane?.reusedFrom
+  if (reusedFrom) row.reusedFrom = reusedFrom
+  return row
+}
+
+function buildCheck(cwd, runId, gateId, lanes) {
+  const lane = lanes.get(gateId)
+  if (['build', 'release-build', 'check-transcripts', 'test-budget'].includes(gateId)) {
+    return receiptCheck(cwd, runId, gateId, lane)
+  }
+  if (!lane || lane.runId !== runId || lane.gateId !== gateId || lane.command.exitCode !== 0) throw new Error(`missing or failed lane: ${gateId}`)
+  const identity = lane.identity
+  const build = readBuildReceipt(cwd, runId, gateId.startsWith('test-host-smoke') ? 'release-build' : 'build')
+  if (identity.generation !== build.record.generation) throw new Error(`stale build generation: ${gateId}`)
+  const artifact = { mode: identity.artifactMode, digestVersion: identity.artifactDigestVersion, sha256: identity.artifactSha256, fileCount: identity.artifactFileCount }
+  const row = { runId, gateId, headSha: identity.headSha, artifact }
+  if (lane.reusedFrom) row.reusedFrom = lane.reusedFrom
+  if (lane.host && HOST_ROLES.some(role => HOST_MATRIX_GATES[role].includes(gateId))) {
+    row.host = lane.host
+  }
+  if (gateId.startsWith('test-host-smoke')) {
+    row.tarballSha256 = lane.results.tarballSha256
+    row.installed = lane.results.installed
+    row.checks = lane.results.checks
+  }
+  return row
+}
+
+function buildEvidence(cwd, runId, lanes) {
+  const measurement = readBuildReceipt(cwd, runId, 'build')
+  const release = readBuildReceipt(cwd, runId, 'release-build')
+  return {
+    runId,
+    measurementArtifact: artifactIdentity(measurement.record),
+    buildArtifact: artifactIdentity(release.record),
+    buildChecks: BUILD_CHECK_GATES.map(gateId => buildCheck(cwd, runId, gateId, lanes)),
+  }
 }
 
 /**
@@ -1052,14 +944,26 @@ export async function composeReleaseEvidence({
   hostVersion = dshVersion,
   catalogDigest = catalogDigestOf,
   log = (message) => console.log(message),
+  checkRun = false,
 } = {}) {
   if (typeof runId !== 'string' || runId.trim() === '') throw new Error('evidence:compose needs --run <runId>')
+  const target = resolve(cwd, outPath)
+  const previous = existsSync(target) ? sha256(readFileSync(target)) : null
+  if (process.env.DSH_GATE_MODE === 'record' && (previous ?? 'absent') !== process.env.DSH_PREVIOUS_EVIDENCE) {
+    throw new Error('evidence target changed since the run started')
+  }
   const parsedCatalog = catalog ?? readJson(cwd, 'tests/acceptance/invariants.json')
   const required = requiredLanes(parsedCatalog)
   const lanes = readLaneResults({ cwd, runId })
   const problems = laneRunProblems({ lanes, runId, required, cwd })
   if (problems.length > 0) throw new Error(`run ${runId} is not composable:\n${problems.join('\n')}`)
-  const identity = await releaseIdentity(cwd, { pack, hostVersion, catalogDigest })
+  if (checkRun) assertCompletedRecord(cwd, runId)
+  const release = readBuildReceipt(cwd, runId, 'release-build')
+  const identity = await releaseIdentity(cwd, {
+    pack: () => pack(cwd, { packageRoot: release.packageRoot }), hostVersion, catalogDigest,
+  })
+  if (identity.artifactSha256 !== release.record.tarballSha256) throw new Error('release tarball does not match its build record')
+  Object.assign(identity, buildEvidence(cwd, runId, lanes))
   const report = composeReport({ catalog: parsedCatalog, lanes, identity })
   const laneProblems = laneCoverage(report.commands).problems
   if (laneProblems.length > 0) throw new Error(`the composed commands do not cover every blocking lane:\n${laneProblems.join('\n')}`)
@@ -1070,15 +974,43 @@ export async function composeReleaseEvidence({
     mode: 'structure',
   })
   if (structure.length > 0) throw new Error(`the composed report is not valid:\n${structure.join('\n')}`)
-  const target = resolve(cwd, outPath)
   mkdirSync(dirname(target), { recursive: true })
   const temporary = `${target}.tmp-${String(process.pid)}`
-  writeFileSync(temporary, `${JSON.stringify(report, null, 2)}\n`, 'utf8')
-  renameSync(temporary, target)
+  await withBuildLock(cwd, () => {
+    const current = existsSync(target) ? sha256(readFileSync(target)) : null
+    if (current !== previous) throw new Error('evidence target changed')
+    if (checkRun) assertCompletedRecord(cwd, runId)
+    const freshLanes = readLaneResults({ cwd, runId })
+    const fresh = buildEvidence(cwd, runId, freshLanes)
+    if (JSON.stringify(fresh.buildChecks) !== JSON.stringify(report.buildChecks)
+        || JSON.stringify([...freshLanes]) !== JSON.stringify([...lanes])
+        || gitHeadSha(cwd) !== report.headSha || gitDiffSha256(cwd) !== report.diffSha256 || gitPorcelain(cwd).length > 0) {
+      throw new Error('record inputs changed before evidence publication')
+    }
+    writeFileSync(temporary, `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' })
+    renameSync(temporary, target)
+    if (process.env.DSH_GATE_MODE === 'record') {
+      const receipt = join(buildDirectory(cwd, ['builds', runId]), 'evidence.json')
+      atomicJson(receipt, { runId, sha256: sha256(readFileSync(target)) })
+    }
+  })
   log(`RECORDED ${outPath}`)
   log(`  head ${report.headSha}; ${String(report.checks.length)} checks, ${String(report.reproductions.length)} reproductions; summary ${JSON.stringify(report.summary.invariants)}`)
   for (const warning of hostMatrixWarnings(report.hosts)) log(`WARNING ${warning}`)
   return report
+}
+
+function assertCompletedRecord(cwd, runId) {
+  if (process.env.DSH_GATE_MODE === 'record' && process.env.DSH_GATE_ID === 'evidence-compose'
+      && process.env.DSH_GATE_RUN === runId) return
+  const path = join(buildDirectory(cwd, ['gates']), assertRunId(runId) + '.json')
+  const ledger = JSON.parse(readFileSync(path, 'utf8'))
+  const required = [...BUILD_CHECK_GATES, 'test-unit', 'coverage-layered', 'evidence-compose']
+  if (ledger.mode !== 'record' || ledger.runId !== runId || ledger.identity?.headSha !== gitHeadSha(cwd)
+      || ledger.summary?.verdict !== 'passed' || !Array.isArray(ledger.gates)
+      || !required.every(id => ledger.gates.some(gate => gate.id === id && gate.exitCode === 0 && ['passed', 'reused'].includes(gate.state)))) {
+    throw new Error('evidence:compose needs a completed record run')
+  }
 }
 
 async function main() {
@@ -1095,7 +1027,7 @@ async function main() {
     return
   }
   if (values.run === undefined || values.run.trim() === '') throw new Error('missing required --run <runId>')
-  await composeReleaseEvidence({ cwd: REPO_ROOT, runId: values.run, outPath: values.out })
+  await composeReleaseEvidence({ cwd: REPO_ROOT, runId: values.run, outPath: values.out, checkRun: true })
 }
 
 runScript(import.meta.url, main, 'evidence-compose')

@@ -1,3 +1,4 @@
+import { BUILD_CHECK_GATES, DIGEST_VERSION } from '../../scripts/lib/build-record.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -172,12 +173,29 @@ function structureProblems(mutate = () => {}) {
  */
 function fullProblems({ mutate = () => {}, ...freshness } = {}) {
   const report = structuredClone(REPORT)
+  report.formatVersion = 2
+  report.runId = 'run-fixture'
+  report.measurementArtifact = { mode: 'measurement', digestVersion: DIGEST_VERSION, sha256: 'a'.repeat(64), fileCount: 5 }
+  report.buildArtifact = { mode: 'release', digestVersion: DIGEST_VERSION, sha256: 'b'.repeat(64), fileCount: 4 }
+  report.buildChecks = BUILD_CHECK_GATES.map(gateId => {
+    const release = gateId === 'release-build' || gateId.startsWith('test-host-smoke')
+    const host = report.hosts.find(row => row.gates.includes(gateId))
+    return {
+      runId: report.runId, headSha: report.headSha, gateId,
+      artifact: { ...(release ? report.buildArtifact : report.measurementArtifact) },
+      ...(release ? { tarballSha256: report.artifactSha256 } : {}),
+      ...(host ? { host: { role: host.role, version: host.version, binarySha256: host.binarySha256 } } : {}),
+      ...(gateId.startsWith('test-host-smoke') ? { installed: true, checks: [{ name: 'health', passed: true }] } : {}),
+    }
+  })
+  const currentBuildArtifact = { ...report.buildArtifact }
   mutate(report)
   return releaseEvidenceProblems({
     report,
     catalog: SYNTHETIC_CATALOG,
     packageVersion: '1.0.0',
     mode: 'full',
+    currentBuildArtifact,
     headSha: 'a'.repeat(40),
     headAncestor: true,
     changedPathsSinceHead: [],
@@ -210,6 +228,18 @@ test('full verification requires both host roles while structure accepts the pre
     .some((problem) => /binarySha256 must be a binary-path SHA-256/u.test(problem)))
 })
 
+test('v2 refuses disagreement between a producer, a consumer and the installed package', () => {
+  for (const mutate of [
+    report => { report.measurementArtifact.sha256 = 'd'.repeat(64) },
+    report => { report.measurementArtifact.fileCount += 1 },
+    report => { report.buildArtifact.sha256 = report.measurementArtifact.sha256 },
+    report => { report.buildChecks.pop() },
+    report => { report.buildChecks[0].runId = 'other' },
+    report => { report.buildChecks.find(row => row.gateId === 'test-host-smoke').tarballSha256 = 'd'.repeat(64) },
+  ]) assert.ok(fullProblems({ mutate }).length > 0)
+  assert.ok(fullProblems({ mutate: report => { report.formatVersion = 1 } }).some(problem => problem.includes('requires formatVersion 2')))
+})
+
 test('statuses are recomputed from the evidence rows', () => {
   assert.equal(computedInvariantStatus(SYNTHETIC_CATALOG.invariants[0], REPORT), 'holds')
   assert.equal(computedInvariantStatus(SYNTHETIC_CATALOG.invariants[1], REPORT), 'violated')
@@ -221,7 +251,7 @@ test('statuses are recomputed from the evidence rows', () => {
 })
 
 test('structure rejects every malformed identity and row shape', () => {
-  assert.ok(structureProblems((report) => { report.formatVersion = 2 }).some((problem) => problem.includes('formatVersion must be 1')))
+  assert.ok(structureProblems((report) => { report.formatVersion = 3 }).some((problem) => problem.includes('formatVersion must be 1')))
   assert.ok(structureProblems((report) => { report.headSha = 'short' }).some((problem) => problem.includes('headSha must be a full commit SHA')))
   assert.ok(structureProblems((report) => { report.commands = [] }).some((problem) => problem.includes('commands must be a non-empty array')))
   assert.ok(structureProblems((report) => { report.checks = [] }).some((problem) => problem.includes('has no measured row')))
