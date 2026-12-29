@@ -304,6 +304,16 @@ function applyResult(state, job, outcome, output) {
   }
 }
 
+function pendingJob(state, current, context, identity) {
+  if (!isDeepStrictEqual(current, state)) throw new Error('stale run version')
+  const job = state.pending.find(item => item.id === identity.id)
+  if (!job || !isDeepStrictEqual(job, identity)) throw new Error('unexpected result')
+  const step = job.step === repair.id ? repair : templates.get(state.template).steps.find(item => item.id === job.step)
+  if (!isDeepStrictEqual(job, makeJob(state, context, step))) throw new Error('result evidence changed')
+  if (blockedStatus([step], context)) throw new Error('result blocked')
+  return job
+}
+
 export function consume(state, context, result) {
   const current = currentRun(context)
   if (!current) throw new Error('missing run evidence')
@@ -316,12 +326,7 @@ export function consume(state, context, result) {
     if (!isDeepStrictEqual(previous.job, identity) || previous.result !== resultDigest) throw new Error('result conflict')
     return isDeepStrictEqual(state, current) ? state : structuredClone(current)
   }
-  if (!isDeepStrictEqual(current, state)) throw new Error('stale run version')
-  const job = state.pending.find(item => item.id === identity.id)
-  if (!job || !isDeepStrictEqual(job, identity)) throw new Error('unexpected result')
-  const step = job.step === repair.id ? repair : templates.get(state.template).steps.find(item => item.id === job.step)
-  if (!isDeepStrictEqual(job, makeJob(state, context, step))) throw new Error('result evidence changed')
-  if (blockedStatus([step], context)) throw new Error('result blocked')
+  const job = pendingJob(state, current, context, identity)
   checkResult(job, result)
   const updated = applyResult(state, job, outcome, output)
   const entry = { job, result: resultDigest, outcome, exitCode, output: structuredClone(output) }
@@ -394,12 +399,17 @@ export function canReadRegistration(context, request) {
   return context.approved === true && !openGates(context).length && matchesHistory(context, request)
 }
 
+function verifiedMerge(request, evidence) {
+  if (evidence?.merged !== true) return false
+  if (evidence.managed !== undefined && evidence.managed !== false) return false
+  if (!isDeepStrictEqual(request, evidence.original) || !sameTarget(request, evidence.target)) return false
+  const sha = evidence.verifiedSha
+  return isLowerHexSha(sha) && !/^0+$/u.test(sha) && sha !== request.head
+}
+
 export function registration(context, request, evidence) {
-  if (!canReadRegistration(context, request) || evidence?.merged !== true) return 'stop'
-  if (evidence.managed !== undefined && evidence.managed !== false) return 'stop'
-  if (!isDeepStrictEqual(request, evidence.original) || !sameTarget(request, evidence.target)) return 'stop'
+  if (!canReadRegistration(context, request) || !verifiedMerge(request, evidence)) return 'stop'
   const { verifiedSha, registered } = evidence
-  if (!isLowerHexSha(verifiedSha) || /^0+$/u.test(verifiedSha) || verifiedSha === request.head) return 'stop'
   if (registered === true) return replayMatches(context, request, verifiedSha) ? 'replay' : 'stop'
   if (registered !== undefined && registered !== false) return 'stop'
   if (context.history.entry || context.done || context.index) return 'stop'

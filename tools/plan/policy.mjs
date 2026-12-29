@@ -23,6 +23,12 @@ export function readPolicy(text) {
   return value.template
 }
 
+function checkLeaseExpiry(lease, now) {
+  if (!Number.isFinite(now) || !Number.isFinite(lease.expiresAt) || now >= lease.expiresAt) {
+    throw new Error('lease expired')
+  }
+}
+
 export function requireLease(lease, session, generation, now, scope) {
   if (!lease || lease.scope !== scope || lease.session !== session || lease.generation !== generation) {
     throw new Error('lease identity mismatch')
@@ -30,9 +36,7 @@ export function requireLease(lease, session, generation, now, scope) {
   if (!Number.isSafeInteger(generation) || generation < 1 || lease.released) {
     throw new Error('invalid lease')
   }
-  if (!Number.isFinite(now) || !Number.isFinite(lease.expiresAt) || now >= lease.expiresAt) {
-    throw new Error('lease expired')
-  }
+  checkLeaseExpiry(lease, now)
 }
 
 export function requireCoordinator(context) {
