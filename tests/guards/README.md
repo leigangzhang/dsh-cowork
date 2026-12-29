@@ -99,5 +99,6 @@ Guards reject invalid fixtures and accept the live tree. List each once. `index-
 | [ui-system-boundary.test.mjs](ui-system-boundary.test.mjs) | UI rules stay host-neutral except the product-facts reference. |
 | [verdict-marker.test.mjs](verdict-marker.test.mjs) | The v2 review marker parses to the reviewed identity and merge base. |
 | [workflow.test.mjs](workflow.test.mjs) | The workflow manifest shape, surface evidence, and PR-description ownership hold. |
+| [worktree-prepare.test.mjs](worktree-prepare.test.mjs) | Worktree preparation verifies dependencies, preserves extra screenshots, and rejects unsafe targets, occupied ports, and residual processes. |
 | [visual-lane.mjs](visual-lane.mjs) | The shared visual-lane wiring helper. |
 | [visual-lane.test.mjs](visual-lane.test.mjs) | The visual lane wiring and tolerance stay pinned. |
