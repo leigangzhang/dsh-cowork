@@ -1,3 +1,4 @@
+import { legacyStore } from './plan-merge-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -39,7 +40,7 @@ test('sync rejects ambiguous write flags before contacting the board and force a
 
 test('sync previews v4 without migration or database writes and reads all project definitions', async (t) => {
   const ctx = await fixture(t)
-  withStore(ctx.path, (db) => db.exec('DROP TABLE sync_state; DROP TABLE sync_run; PRAGMA user_version = 4'))
+  withStore(ctx.path, (db) => legacyStore(db, 4))
   const before = readFileSync(ctx.path)
   const result = await preview(ctx)
   assert.equal(result.fields.length, 8)
@@ -63,7 +64,7 @@ test('the executable sync entry reads only the fake server and produces JSON', a
 
 test('SIGKILL before v5 commits rolls back both new tables and preserves the v4 task', async (t) => {
   const ctx = await fixture(t)
-  withStore(ctx.path, (db) => db.exec('DROP TABLE sync_state; DROP TABLE sync_run; PRAGMA user_version = 4'))
+  withStore(ctx.path, (db) => legacyStore(db, 4))
   const storeUrl = new URL('../../tools/plan/store.mjs', import.meta.url).href
   const code = `
     import Database from 'better-sqlite3'
@@ -85,7 +86,7 @@ test('SIGKILL before v5 commits rolls back both new tables and preserves the v4 
     assert.equal(db.prepare('SELECT task_id FROM task_state').get().task_id, task.key)
   } finally { db.close() }
   await preview(ctx)
-  withStore(ctx.path, (upgraded) => assert.equal(upgraded.pragma('user_version', { simple: true }), 5))
+  withStore(ctx.path, (upgraded) => assert.equal(upgraded.pragma('user_version', { simple: true }), 6))
 })
 
 test('sync checks the complete task set before reporting any actions', async (t) => {
@@ -108,7 +109,10 @@ test('sync checks the complete task set before reporting any actions', async (t)
 
 test('sync distinguishes a missing field definition from an explicit empty PR', async (t) => {
   const ctx = await fixture(t)
-  withStore(ctx.path, (db) => db.prepare("INSERT INTO merge_intents VALUES ('PT-1','i',4,?,'m',?,'s',?,NULL)").run(head, at, at))
+  withStore(ctx.path, (db) => {
+    legacyStore(db, 5)
+    db.prepare("INSERT INTO merge_intents VALUES ('PT-1','i',4,?,'m',?,'s',?,NULL)").run(head, at, at)
+  })
   const current = ctx.server.state.issues[0]
   const pr = { fieldId: 5, name: 'pr', fieldType: 'url', value: null }
   current.fields = current.fields.filter((row) => row.name !== 'pr')
@@ -185,6 +189,7 @@ test('sync uses submissions, intent-only PRs, review dates and the latest attemp
   const ctx = await fixture(t)
   withStore(ctx.path, (db) => {
     db.exec("UPDATE task_state SET status = 'merge_ready'")
+    legacyStore(db, 5)
     db.prepare("INSERT INTO merge_intents VALUES ('PT-1','i',27,?,'m',?,'s',?,NULL)").run(head, at, at)
     db.prepare("INSERT INTO submissions VALUES ('PT-1',2,'PT-1#10',?,?,'s',?,2)").run(head, base, at)
     db.prepare("INSERT INTO reviews VALUES ('PT-1',2,'pass','test\nmodel','s',NULL,?,2)").run(at)
@@ -227,7 +232,10 @@ test('sync delays an Archived target until non-column values match', async (t) =
   const current = ctx.server.state.issues[0]
   current.dueDate = '2026-01-01'
   assert.equal((await preview(ctx)).fields[0].action, 'write')
-  withStore(ctx.path, (db) => db.prepare("INSERT INTO merge_intents VALUES ('PT-1','i',4,?,'m',?,'s',?,NULL)").run(head, at, at))
+  withStore(ctx.path, (db) => {
+    legacyStore(db, 5)
+    db.prepare("INSERT INTO merge_intents VALUES ('PT-1','i',4,?,'m',?,'s',?,NULL)").run(head, at, at)
+  })
   assert.equal((await preview(ctx)).fields[0].reason, 'archive_unconfirmed')
   current.fields.find((row) => row.name === 'pr').value = 'https://github.com/test/project/pull/4'
   assert.equal((await preview(ctx)).fields[0].action, 'write')
