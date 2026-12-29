@@ -13,7 +13,7 @@
 
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { text, tool } from '../../../scripts/lib/scripted-model.mjs'
+import { instructionJson, text, tool } from '../../../scripts/lib/scripted-model.mjs'
 
 export const routeDeliveryId = 'route-delivery'
 
@@ -41,22 +41,6 @@ const NEW_BRIEF = 'Implement the long feature E2E title.'
 const UNRELATED_TITLE = 'Consumer survey E2E'
 const UNRELATED_SCOPE = 'Owns the consumer survey E2E work'
 const UNRELATED_INTENT = 'Check consumer satisfaction survey results'
-
-/**
- * The JSON arguments an instruction embeds after its tool name.
- *
- * @param {string} prompt The instruction the scenario prompted.
- * @returns {object | null} Parsed arguments, or null when the instruction has none.
- */
-function instructionArguments(prompt) {
-  const start = prompt.lastIndexOf('{"')
-  if (start < 0) return null
-  try {
-    return JSON.parse(prompt.slice(start))
-  } catch {
-    return null
-  }
-}
 
 /**
  * Rewrite one topic's fields in the fixture index.
@@ -263,7 +247,7 @@ export async function runRouteDelivery(ctx) {
   ctx.model.setHandler(({ role, prompt, toolResults }) => {
     if (role === 'topic') return text('Topic brief acknowledged.')
     if (toolResults.length > 0) return text('Step complete.')
-    const args = instructionArguments(prompt)
+    const args = instructionJson(prompt)
     if (prompt.includes('cowork_project_init')) return tool('cowork_project_init', {})
     if (prompt.includes('cowork_topic_create') && args !== null) return tool('cowork_topic_create', args)
     if (prompt.includes('cowork_route') && args !== null) return tool('cowork_route', args)

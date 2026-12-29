@@ -488,7 +488,8 @@ function accumulateEntry({ entry, sourceMap, generatedRange, sourceByFile }) {
  * @param {string} input.repoRoot Repository root used for source paths.
  * @param {string} [input.mapDirectory] Directory the authored source map lives in.
  * @param {(path: string) => boolean} [input.sourceExists] File-existence check for mapped sources.
- * @param {number|null} [input.sectionIndex] Combo source-map section owned by these entries.
+ * @param {number|null} [input.sectionIndex] Section in the reference combo map.
+ * @param {ReadonlyMap<string, object>} [input.sourceMaps] Each entry URL’s own combo map.
  * @returns {{generatedLength: number, files: Array<object>}}
  */
 export function clientCoverageFromEntries({
@@ -498,6 +499,7 @@ export function clientCoverageFromEntries({
   mapDirectory = resolve(repoRoot, 'lib'),
   sourceExists = existsSync,
   sectionIndex = null,
+  sourceMaps,
 }) {
   if (!Array.isArray(entries) || entries.length === 0) {
     throw new Error('client coverage needs at least one entry')
@@ -505,9 +507,21 @@ export function clientCoverageFromEntries({
   const sourceMap = new SourceMap(sourceMapPayload)
   const generatedRange = comboGeneratedRange(sourceMapPayload, sectionIndex)
   const sourceByFile = indexClientSources({ sourceMapPayload, repoRoot, mapDirectory, sourceExists, sectionIndex })
+  const referenceMap = JSON.stringify(sourceMapPayload.sections?.[sectionIndex]?.map)
+  const layouts = new Map()
   let generatedLength = 0
   for (const entry of entries) {
-    generatedLength = Math.max(generatedLength, accumulateEntry({ entry, sourceMap, generatedRange, sourceByFile }))
+    if (sourceMaps !== undefined && !layouts.has(entry.url)) {
+      const payload = sourceMaps.get(entry.url)
+      const index = comboSectionIndex(entry.url)
+      const section = payload?.sections?.[index]
+      if (section?.map === undefined || JSON.stringify(section.map) !== referenceMap) {
+        throw new Error('browser coverage entry does not match the reference client source map')
+      }
+      layouts.set(entry.url, { sourceMap: new SourceMap(payload), generatedRange: comboGeneratedRange(payload, index) })
+    }
+    const layout = layouts.get(entry.url) ?? { sourceMap, generatedRange }
+    generatedLength = Math.max(generatedLength, accumulateEntry({ entry, ...layout, sourceByFile }))
   }
   return { generatedLength, files: coverageFiles(sourceByFile) }
 }
