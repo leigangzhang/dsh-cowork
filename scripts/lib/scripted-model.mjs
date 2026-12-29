@@ -77,20 +77,26 @@ function withoutRuntimeContext(text) {
   return result
 }
 
+/** The instruction marker before a scenario's embedded JSON arguments. */
+const PARAMETER_MARKER = 'arguments (JSON):'
+
 /**
  * Parse the JSON object an instruction embeds after its `(JSON):` marker.
  *
  * DSH 0.4 appends host reminders after the instruction on the same user turn,
  * so the object ends before the end of `prompt`; scan to its matching brace
- * instead of parsing the whole suffix.
+ * instead of parsing the whole suffix. The first marker belongs to the
+ * instruction: the argument JSON itself or a trailing reminder may repeat the
+ * marker, so searching from the end can select a literal or the reminder's
+ * object instead of the instruction's arguments.
  *
  * @param {string} prompt The instruction the scenario prompted.
  * @returns {Record<string, unknown> | null} Parsed arguments, or null when no complete object exists.
  */
 export function instructionJson(prompt) {
-  const markerIndex = prompt.lastIndexOf('arguments (JSON):')
+  const markerIndex = prompt.indexOf(PARAMETER_MARKER)
   const start = markerIndex >= 0
-    ? prompt.indexOf('{', markerIndex + 'arguments (JSON):'.length)
+    ? prompt.indexOf('{', markerIndex + PARAMETER_MARKER.length)
     : prompt.lastIndexOf('{"')
   if (start < 0) return null
   let depth = 0
