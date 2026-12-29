@@ -402,6 +402,29 @@ describe('worktree-prepare', { concurrency: true }, () => {
     assert.equal(scan('node ' + f.worktree + ' other').error.code, 'process-check-unavailable')
   })
 
+  test('matches relative arguments from the candidate cwd without exposing them', (t) => {
+    const { worktree } = processFixture(t)
+    const name = basename(worktree)
+    const cwd = dirname(worktree)
+    const scan = (value, directory = cwd) => findResidualProcesses({
+      worktree, currentPid: 1,
+      source: syntheticProcesses([
+        { pid: 1, ppid: 0, comm: 'init' },
+        { pid: 2, ppid: 1, comm: 'node', cwd: directory, args: ['node', value, 'diagnostic-sentinel'] },
+      ]),
+    })
+    for (const value of [name + '/server.js', '--root=' + name, '--file=' + name + '/child', 'other/../' + name]) {
+      const result = scan(value)
+      assert.deepEqual(result.stray, [{ pid: 2, name: 'node' }])
+      assert.doesNotMatch(JSON.stringify(result), /diagnostic-sentinel/)
+      assert.equal(scan(value, null).error.code, 'process-check-unavailable')
+    }
+    for (const value of [name + ' other/file', name + '中文/file', name + '/../other', '--root=' + name + '-other']) {
+      assert.equal(scan(value).ok, true)
+    }
+    assert.equal(scan('node ' + name + '/server.js').error.code, 'process-check-unavailable')
+  })
+
   test('rechecks unknown candidates and rejects changing identities', (t) => {
     const f = processFixture(t)
     const self = { pid: 1, ppid: 0, comm: 'init', start: '1' }
@@ -772,6 +795,20 @@ describe('worktree-prepare', { concurrency: true }, () => {
       }
     }
   })
+
+  if (process.platform !== 'linux') {
+    test('rejects unsupported process inspection before writing anything', async (t) => {
+      const f = fixture(t)
+      const before = readdirSync(f.worktree).sort()
+      const result = await prepareWorktree({ main: f.main, worktree: f.worktree })
+      assertFailure(result, 'validation', 'process-check-unavailable')
+      assert.match(result.failure.message, /cannot check/)
+      assert.deepEqual(result.steps, {})
+      assert.deepEqual(readdirSync(f.worktree).sort(), before)
+      assert.equal(pathExists(join(f.worktree, 'node_modules')), false)
+      assert.equal(pathExists(join(f.worktree, 'tests')), false)
+    })
+  }
 
   test('prints help and reports validation failures through the CLI', async (t) => {
     const help = spawnSync(process.execPath, [scriptPath, '--help'], { encoding: 'utf8' })

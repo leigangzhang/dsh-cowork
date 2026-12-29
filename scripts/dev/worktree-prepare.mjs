@@ -553,17 +553,30 @@ function pathMatches(root, path) {
   return path === root || path.startsWith(root + sep)
 }
 
+function containsEmbeddedPath(path, roots, cwd) {
+  if (isAbsolute(path)) return false
+  if (roots.some((root) => path.includes(root))) return true
+  if (cwd === undefined) return false
+  return roots.some((root) => {
+    const target = relative(cwd, root)
+    return target !== '' && path.includes(' ' + target + sep)
+  })
+}
+
 function argumentMatch(value, roots, cwd) {
   const option = /^-{1,2}[\w-]+=(.*)$/s.exec(value)
   const path = option?.[1] ?? value
-  if (isAbsolute(path) || path.startsWith('./') || path.startsWith('../')) {
-    if (cwd === undefined && !isAbsolute(path)) return undefined
-    const absolute = resolve(cwd, path)
-    const canonical = canonicalPath(absolute)
-    return roots.some((root) => pathMatches(root, absolute) || pathMatches(root, canonical))
-  }
+  if (!path.includes(sep) && option === null) return false
+  return matchPath(path, roots, cwd)
+}
+
+function matchPath(path, roots, cwd) {
+  if (cwd === undefined && !isAbsolute(path)) return undefined
+  const absolute = resolve(cwd, path)
+  const canonical = canonicalPath(absolute)
+  if (roots.some((root) => pathMatches(root, absolute) || pathMatches(root, canonical))) return true
   // Text embedding a path cannot establish which part was a pathname.
-  return roots.some((root) => value.includes(root)) ? undefined : false
+  return containsEmbeddedPath(path, roots, cwd) ? undefined : false
 }
 
 function completeArguments(bytes) {
