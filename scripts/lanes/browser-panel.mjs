@@ -36,6 +36,7 @@ import {
   pluginBundleEntries,
 } from '../lib/client-coverage.mjs'
 import { gateArtifactFromEnv } from './test-coverage.mjs'
+import { createUserSourceFixture } from '../lib/browser-user-source-fixture.mjs'
 import { failurePayload, redactUrl } from '../lib/browser-evidence.mjs'
 import {
   handleStartDialog,
@@ -45,7 +46,6 @@ import {
   writePageDiagnostics,
 } from '../lib/ui-capture-support.mjs'
 import { seedBrowserProject, seedPlanProject, seedSecondaryProject } from '../../tests/browser/fixtures.mjs'
-import { createUserSourceFixture } from '../../tests/browser/support/user-source-fixture.mjs'
 import { BROWSER_SCENARIO_RUNNERS, engageSession } from '../../tests/browser/scenarios.mjs'
 import { BROWSER_FAULTS } from '../../tests/browser/faults.mjs'
 import {
