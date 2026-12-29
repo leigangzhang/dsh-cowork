@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { watch, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
-import { join, relative, sep } from 'node:path'
-import { isDeepStrictEqual } from 'node:util'
+import { watch, closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join, parse, relative, resolve, sep } from 'node:path'
+import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { acquireLock } from '../dev/heavy-lock.mjs'
 import { gitHeadSha, sha256 } from './identity.mjs'
 
@@ -49,6 +49,96 @@ export function createBuildRun(cwd, runId) {
   mkdirSync(join(parent, assertRunId(runId)))
 }
 
+export const EVIDENCE_PATH = 'tests/acceptance/evidence/release.json'
+const RESERVED_DIRS = ['build', 'builds', 'gates', 'lanes', 'locks']
+export const MAX_EVIDENCE_BYTES = 64 * 1024 * 1024
+
+function outputKey(path) {
+  return path.normalize('NFC').toLowerCase()
+}
+
+function overlaps(left, right) {
+  const a = outputKey(left)
+  const b = outputKey(right)
+  return a === b || a.startsWith(b + sep) || b.startsWith(a + sep)
+}
+
+function inspectOutputPath(target, directory) {
+  const parts = target.slice(parse(target).root.length).split(sep)
+  let parent = parse(target).root
+  for (const [index, part] of parts.entries()) {
+    parent = join(parent, part)
+    const entry = lstatSync(parent, { throwIfNoEntry: false })
+    if (!entry) break
+    const file = !directory && index === parts.length - 1
+    if (file ? !entry.isFile() || entry.nlink !== 1 : !entry.isDirectory()) {
+      throw new Error(`unsafe output path: ${target}`)
+    }
+  }
+}
+
+export function outputPath(cwd, path, { directory = false, internal = false, reserved = [] } = {}) {
+  if (!path || path.split(sep).includes('..')) throw new Error('invalid output path')
+  const root = realpathSync(cwd)
+  let target = resolve(root, path)
+  if (target.startsWith('/tmp/') && realpathSync('/tmp') === '/private/tmp') target = '/private' + target
+  inspectOutputPath(target, directory)
+  const blocked = internal ? [...reserved] : [join(root, EVIDENCE_PATH), ...reserved]
+  if (!internal) blocked.push(...RESERVED_DIRS.map(name => join(root, '.dsh-cowork', name)))
+  if (blocked.some(item => overlaps(target, item))) throw new Error(`reserved output path: ${target}`)
+  return target
+}
+
+export function evidenceSnapshot(cwd) {
+  const root = realpathSync(cwd)
+  const path = join(root, EVIDENCE_PATH)
+  const parent = dirname(path)
+  outputPath(root, parent, { directory: true, internal: true })
+  const entry = lstatSync(path, { throwIfNoEntry: false, bigint: true })
+  if (!entry) return null
+  return {
+    sha256: sha256(readRegular(path, MAX_EVIDENCE_BYTES)),
+    device: String(entry.dev), inode: String(entry.ino), changed: String(entry.ctimeNs),
+  }
+}
+
+export function evidenceFiles(cwd, runId) {
+  const dir = buildDirectory(cwd, ['builds', assertRunId(runId)])
+  return {
+    stage: join(dir, 'evidence-stage.json'),
+    receipt: join(dir, 'evidence.json'),
+    candidate: join(dir, 'evidence-publication.json'),
+    target: join(realpathSync(cwd), EVIDENCE_PATH),
+  }
+}
+
+export function syncDirectory(path) {
+  const fd = openSync(path, 'r')
+  try {
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+export function durableWrite(path, bytes) {
+  const temporary = path + '.' + randomUUID()
+  const fd = openSync(temporary, 'wx')
+  try {
+    try {
+      writeFileSync(fd, bytes)
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
+    renameSync(temporary, path)
+  } catch (error) {
+    unlinkSync(temporary)
+    throw error
+  }
+  syncDirectory(dirname(path))
+}
+
 export function checkDeadline(deadline, signal) {
   if (signal?.aborted) throw new Error('build operation cancelled')
   if (performance.now() >= deadline) throw new Error('build deadline exceeded')
@@ -88,7 +178,7 @@ export function remainingTime(deadline, signal) {
   return Math.min(BUILD_TIMEOUT_MS, remaining)
 }
 
-function readRegular(path, limit = Infinity) {
+export function readRegular(path, limit = Infinity) {
   const before = lstatSync(path)
   if (!before.isFile() || before.size > limit || (limit !== Infinity && before.nlink !== 1)) throw new Error(`invalid build file: ${path}`)
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
@@ -427,17 +517,32 @@ const COMMAND_ENTRIES = new Map([
   ['tests/acceptance/reproductions/index.mjs', 'test-reproductions'],
 ])
 
-function commandOwner(command, runId) {
+function e2eOwner(args) {
+  const options = {
+    mode: { type: 'string', default: 'keyless' }, out: { type: 'string' },
+    scenario: { type: 'string', multiple: true }, fault: { type: 'string' },
+    keep: { type: 'boolean' }, 'allow-untested-host': { type: 'boolean' },
+  }
+  let parsed
+  try {
+    parsed = parseArgs({ args, options, strict: true, tokens: true })
+  } catch {
+    return null
+  }
+  const modes = parsed.tokens.filter(token => token.name === 'mode')
+  if (modes.length > 1 || (modes.length && modes[0].index !== 0)) return null
+  if (parsed.values.mode === 'live') return 'test-e2e-live'
+  return parsed.values.mode === 'keyless' ? 'test-e2e' : null
+}
+
+export function commandOwner(command, runId) {
   if (command === 'npm run build') return 'build'
-  if (command === `npm run release:build -- --run ${runId}`) return 'release-build'
+  if (runId && command === `npm run release:build -- --run ${runId}`) return 'release-build'
   if (/^node --test tests\/[^\s]+\.test\.mjs$/u.test(command)) return 'test-unit'
   const entry = command.replace(/^DSH_BROWSER_STRICT=1 (?=node scripts\/lanes\/browser-panel\.mjs)/u, '')
   const [binary, script, ...args] = entry.split(' ')
   if (binary !== 'node') return null
-  if (script === 'scripts/lanes/e2e.mjs') {
-    if (args[0] === '--mode' && args[1] === 'live') return 'test-e2e-live'
-    return args.includes('--mode') ? null : 'test-e2e'
-  }
+  if (script === 'scripts/lanes/e2e.mjs') return e2eOwner(args)
   return COMMAND_ENTRIES.get(script) ?? null
 }
 
@@ -464,11 +569,11 @@ function commandProblems(report) {
   return problems
 }
 
-function reuseMatches(report, row) {
+function reuseMatches(report, row, transcriptsRequired) {
   const { gateId, reusedFrom } = row
   const commands = report.commands?.filter?.(entry => entry?.gateId === gateId) ?? []
   if (reusedFrom !== undefined && (!REUSABLE_BUILD_CHECKS.has(gateId) || !reusedFrom || !validSource(reusedFrom, gateId))) return false
-  if (commands.length === 0) return gateId === 'check-transcripts'
+  if (commands.length === 0) return gateId === 'check-transcripts' && !transcriptsRequired
   if ((gateId === 'build' || gateId === 'release-build') && commands.length !== 1) return false
   return commands.every(entry => sameSource(entry.reusedFrom, reusedFrom))
 }
@@ -505,7 +610,10 @@ function checkHostEvidence(report, row) {
     && host.reusedFrom?.some?.(item => item?.gateId === latest && item.runId === report.runId && item.headSha === report.headSha)
 }
 
-export function buildEvidenceProblems(report) {
+export function buildEvidenceProblems(report, catalog) {
+  const transcriptsRequired = !Array.isArray(catalog?.invariants)
+    || !catalog.invariants.every(invariant => Array.isArray(invariant?.checks))
+    || requiresTranscriptClaims(catalog)
   const problems = commandProblems(report)
   if (!validArtifact(report.measurementArtifact, 'measurement')) problems.push('invalid measurementArtifact')
   if (!validArtifact(report.buildArtifact, 'release')) problems.push('invalid buildArtifact')
@@ -531,7 +639,7 @@ export function buildEvidenceProblems(report) {
     if (gateId.startsWith('test-host-smoke') && !completeSmoke(row)) problems.push(`buildChecks: missing smoke proof for ${gateId}`)
     if ((gateId.startsWith('test-host-smoke') || gateId === 'test-e2e' || gateId === 'test-e2e-floor')
         && !checkHostEvidence(report, row)) problems.push(`buildChecks: invalid host source for ${gateId}`)
-    if ((!row.host || gateId === 'test-e2e') && !reuseMatches(report, row)) problems.push(`buildChecks: invalid reuse source for ${gateId}`)
+    if ((!row.host || gateId === 'test-e2e') && !reuseMatches(report, row, transcriptsRequired)) problems.push(`buildChecks: invalid reuse source for ${gateId}`)
   }
   return problems
 }

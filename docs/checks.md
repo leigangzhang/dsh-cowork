@@ -47,6 +47,8 @@ Guard: require composed base sets, reject a gate outside every mode, and assert 
 
 Before publishing, release verification checks that the tag commit is on `main`, that it came from a merged pull request whose head passed the required check `Require all checks to pass`, that the main push CI for the commit did not fail, and that Heavy Nightly succeeded on that commit. A commit not produced by a merged PR fails closed. Release then runs only its own gates. Local publish is forbidden: `prepublishOnly` refuses to run outside the release workflow.
 
+[Record recovery](heavy-run.md#8-宿主矩阵地板与最新).
+
 Guard: in [tests/guards/checks-rules.test.mjs](../tests/guards/checks-rules.test.mjs), check main ancestry, merged-PR required-check, main push CI, Heavy Nightly, `gates release`, no PR-check reruns, and local-publish refusal; the dry-run guard lives in [release-workflow.test.mjs](../tests/guards/release-workflow.test.mjs).
 
 ## Rule 7 — Processes and locks belong to the runner

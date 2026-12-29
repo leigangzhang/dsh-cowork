@@ -822,19 +822,21 @@ function prepareGraph() {
         import { sha256 } from '${new URL('../../scripts/lib/identity.mjs', import.meta.url)}'
         const runId = process.env.DSH_GATE_RUN
         const bytes = JSON.stringify({runId: runId})
-        mkdirSync('tests/acceptance/evidence')
-        writeFileSync('tests/acceptance/evidence/release.json', bytes)
+        mkdirSync('tests/e2e')
+        writeFileSync('.dsh-cowork/builds/' + runId + '/evidence-stage.json', bytes)
         writeFileSync('.dsh-cowork/builds/' + runId + '/evidence.json', JSON.stringify({runId, sha256: sha256(bytes)}))
       `],
     }),
   ], { record: ['build', 'test-unit', 'test-budget', 'release-build', 'evidence-compose'] })
 }
 
-test('record mode prepares the compose lanes from the finished run', async () => {
+test('record prepares compose lanes but a partial graph cannot publish', async () => {
   const cwd = await prepareFixture('prepare')
   const result = await run(prepareGraph(), 'record', { cwd, runId: PREPARE_RUN, env: cleanEnv() })
-  assert.equal(result.exitCode, 0, JSON.stringify(result.ledger.gates.map(gate => [gate.id, gate.skipReason])))
+  assert.equal(result.exitCode, 1)
   assert.equal(result.ledger.gates.find((entry) => entry.id === 'evidence-compose').state, 'passed')
+  assert.equal(existsSync(join(cwd, 'tests/acceptance/evidence/release.json')), false)
+  assert.match(result.ledger.abortReason, /complete record ledger/)
   for (const gateId of ['build', 'unit', 'budget']) {
     assert.ok(existsSync(join(cwd, '.dsh-cowork/lanes', PREPARE_RUN, `${gateId}.json`)), `${gateId} lane was not derived`)
   }

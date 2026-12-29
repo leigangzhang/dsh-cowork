@@ -187,6 +187,8 @@ set -a; . ./.env; set +a
 npm run gates -- record
 ```
 
+record 隔离组装，阻塞检查、复核、摘要和账本落盘回读通过后才替换证据。替换前失败保留旧版。中断后核对账本、回执与正式摘要。仍为旧版则重录，若显示 COMMITTED 则核对后续故障。
+
 ## 9. 变异 nightly 与两机 runner
 
 [mutation-nightly.yml](../.github/workflows/mutation-nightly.yml) 在 mac-mini mutation runner（标签 `self-hosted`、`macOS`、`ARM64`、`mutation`、`mutation-hub`）与 macbook mutation runner（`self-hosted`、`macOS`、`ARM64`、`mutation`）上每晚冷跑分片；只由 `schedule`（cron `5 10 * * *`，本地 02:05/03:05）与 `workflow_dispatch` 触发；规则见 [tests/mutation.md](../tests/mutation.md)。

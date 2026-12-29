@@ -2,32 +2,15 @@
  * Ledger finalization and verdict: write the run ledger, compute its summary,
  * and write the job summary through the summary module.
  */
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
+import { durableWrite } from '../../scripts/lib/build-record.mjs'
+import { assertRecordLedger, ledgerBytes, publishEvidence } from '../../scripts/lib/evidence-publication.mjs'
 import { join } from 'node:path'
 import { BASE_EQUALS_HEAD_SKIP_REASON, readLedgers } from './ledger.mjs'
 import { writeJobSummaryForRun } from './summary.mjs'
 
 /** Ledger format version; bump on an incompatible field change. */
 const FORMAT_VERSION = 1
-
-/**
- * Write one file through a temporary sibling and rename, so a failed ledger
- * write never leaves a truncated ledger behind.
- *
- * @param {string} path Destination path.
- * @param {string} text Complete contents.
- * @returns {void}
- */
-function atomicWriteFile(path, text) {
-  const temporary = `${path}.tmp-${String(process.pid)}-${String(Date.now())}`
-  try {
-    writeFileSync(temporary, text)
-    renameSync(temporary, path)
-  } catch (error) {
-    rmSync(temporary, { force: true })
-    throw error
-  }
-}
 
 /** Build the ledger record for the current scheduler context. */
 export function buildRunLedger(ctx) {
@@ -67,11 +50,10 @@ export function buildRunLedger(ctx) {
 }
 
 /** Build, write, and summarize the run ledger, then return it with the exit code. */
-export function writeRunLedger(ctx) {
-  const ledger = buildRunLedger(ctx)
+export function writeRunLedger(ctx, ledger = buildRunLedger(ctx)) {
   mkdirSync(ctx.ledgerDir, { recursive: true })
   const ledgerPath = join(ctx.ledgerDir, `${ctx.runId}.json`)
-  atomicWriteFile(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`)
+  durableWrite(ledgerPath, ledgerBytes(ledger))
   writeJobSummaryForRun(ctx, ledger)
   const signal = typeof ctx.signalReceived === 'string' && ctx.signalReceived !== ''
   const result = {
@@ -85,6 +67,30 @@ export function writeRunLedger(ctx) {
 /** Build and write the run ledger, then return it with the verdict exit code. */
 export function finalizeRun(ctx) {
   return writeRunLedger(ctx)
+}
+
+export async function finalizeRecord(ctx, verifyEvidence) {
+  const ledger = buildRunLedger(ctx)
+  if (ledger.summary.verdict !== 'passed' || !ctx.selectedIds.has('evidence-compose')) {
+    return writeRunLedger(ctx, ledger)
+  }
+  if (ctx.selectedIds.size !== ctx.modeGateIds.length || ctx.pending.length || ctx.running.size || ctx.abortError) {
+    throw new Error('record needs a complete selection and settled gates')
+  }
+  assertRecordLedger(ctx.cwd, ledger)
+  const staged = verifyEvidence()
+  const ledgerPath = join(ctx.ledgerDir, ctx.runId + '.json')
+  await publishEvidence({
+    cwd: ctx.cwd, ledger, ledgerPath, staged, previous: ctx.evidenceSnapshot,
+    signal: ctx.buildAbort.signal, persist: value => writeRunLedger(ctx, value),
+    recheck: () => {
+      if (ctx.abortError || ctx.abortReason || ctx.signalReceived) throw new Error('record cancelled')
+      if (!verifyEvidence().bytes.equals(staged.bytes)) throw new Error('staged evidence changed')
+    },
+    committed: () => { ctx.committed = { ledger, ledgerPath, exitCode: 0 } },
+  })
+  ctx.log(`RECORDED ${staged.files.target}`)
+  return ctx.committed
 }
 
 /**

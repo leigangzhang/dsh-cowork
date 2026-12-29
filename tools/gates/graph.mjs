@@ -20,7 +20,7 @@
  * `gates-graph` guard proves that mechanically for every reusable gate.
  *
  * `reuse` is `'inputs'` for a channel whose result depends only on those files,
- * and `'never'` for a channel that measures the live machine (`test-budget`), writes
+ * and `'never'` for a channel that measures the live machine (`test-budget`), stages
  * the evidence (`evidence-compose`), or merges the current run's artifacts (`coverage-layered`,
  * `release-build`). An empty `inputs` list means the channel always reruns.
  */
@@ -727,13 +727,12 @@ export function singleGateIds(gate) {
  *
  * `evidence-verify` binds the recorded evidence to HEAD, the catalog, and the packed
  * tarball, and it owns the freshness check that the evidence is still current.
- * The `evidence-compose` gate writes `tests/acceptance/evidence/release.json`, which
- * leaves the worktree dirty, so the current worktree diff no longer matches the
- * identity the lanes recorded and `evidence:verify` can only pass after that
- * evidence-only change is committed. R1's order is `npm run gates -- record`
- * → commit the evidence-only change → `npm run gates -- release`; adding `evidence-verify`
- * back to `record` would make every record run fail at its last step. Every
- * gate now belongs to a base set and a mode; this list stays empty.
+ * The `evidence-compose` gate stages the report for its run. The runner replaces
+ * `tests/acceptance/evidence/release.json` after all blocking gates pass and the
+ * completed ledger is durable. The replacement changes the worktree diff, so
+ * `evidence:verify` needs the evidence-only commit. Run `npm run gates -- record`,
+ * commit the evidence-only change, then run `npm run gates -- release`.
+ * Every gate belongs to a base set and a mode, so this list stays empty.
  */
 export const STANDALONE_GATES = Object.freeze([])
 

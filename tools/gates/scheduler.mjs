@@ -39,14 +39,14 @@
  * on that HEAD takes their passing lanes instead of running them again.
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
-import { buildDirectory, createBuildRun, verifyBuildRecord, withBuildLock } from '../../scripts/lib/build-record.mjs'
-import { gitHeadSha, gitPorcelain, sha256 } from '../../scripts/lib/identity.mjs'
+import { existsSync, mkdirSync, readdirSync } from 'node:fs'
+import { assertRunId, createBuildRun, EVIDENCE_PATH, evidenceSnapshot, outputPath, verifyBuildRecord, withBuildLock } from '../../scripts/lib/build-record.mjs'
+import { catalogDigestOf, verifyStagedEvidence } from '../../scripts/evidence/evidence-compose.mjs'
 import { cpus } from 'node:os'
 import { join, resolve } from 'node:path'
 import { defaultFailFast } from './modes.mjs'
 import { validateGraph } from './graph-validation.mjs'
-import { finalizeRun } from './finalize.mjs'
+import { finalizeRecord, finalizeRun } from './finalize.mjs'
 import {
   BASE_EQUALS_HEAD_SKIP_REASON,
   LEDGER_HOME,
@@ -170,20 +170,38 @@ export async function runGates(options) {
   try {
     try {
       await runGateLoop(ctx)
-      if (ctx.builds.size === 0) return finalizeRun(ctx)
-      return await withBuildLock(ctx.cwd, () => {
-        verifyRunBuilds(ctx)
-        verifyPublishedEvidence(ctx)
-        return finalizeRun(ctx)
-      }, { signal: ctx.buildAbort.signal })
+      return await finishRun(ctx)
     } catch (error) {
+      if (ctx.committed) return committedFailure(ctx, error)
       return await abortRun(ctx, error)
     }
   } finally {
-    uninstallSignals()
-    ctx.processTree.stop()
-    ctx.processTree.clearRegistered?.()
+    try {
+      uninstallSignals()
+      ctx.processTree.stop()
+      ctx.processTree.clearRegistered?.()
+    } catch (error) {
+      if (!ctx.committed) throw error
+      committedFailure(ctx, error)
+    }
   }
+}
+
+async function finishRun(ctx) {
+  if (ctx.builds.size === 0 && !ctx.selectedIds.has('evidence-compose')) return finalizeRun(ctx)
+  const digest = ctx.records.get('evidence-compose')?.state === 'passed' ? await catalogDigestOf(ctx.cwd) : null
+  return withBuildLock(ctx.cwd, () => {
+    verifyRunBuilds(ctx)
+    if (ctx.mode !== 'record') return finalizeRun(ctx)
+    return finalizeRecord(ctx, () => verifyStagedEvidence(ctx.cwd, ctx.runId, ctx.previousEvidence, digest))
+  }, { signal: ctx.buildAbort.signal })
+}
+
+function committedFailure(ctx, error) {
+  ctx.committed.exitCode = 2
+  ctx.committed.aborted = true
+  ctx.errorLog(`COMMITTED ${ctx.runId}: post-publication failure: ${error.message}`)
+  return ctx.committed
 }
 
 /**
@@ -268,23 +286,58 @@ function verifyRunBuilds(ctx) {
   }
 }
 
-function verifyPublishedEvidence(ctx) {
-  if (ctx.records.get('evidence-compose')?.state === 'passed') {
-    const path = 'tests/acceptance/evidence/release.json'
-    const bytes = readFileSync(join(ctx.cwd, path))
-    const report = JSON.parse(bytes)
-    const receipt = JSON.parse(readFileSync(join(buildDirectory(ctx.cwd, ['builds', ctx.runId]), 'evidence.json')))
-    const changed = gitPorcelain(ctx.cwd)
-    if (receipt.runId !== ctx.runId || receipt.sha256 !== sha256(bytes) || gitHeadSha(ctx.cwd) !== ctx.identity.headSha || report.runId !== ctx.runId
-        || changed.some(row => row.slice(3) !== path)) throw new Error('record inputs changed after evidence publication')
+function recordOutputPaths(ctx) {
+  const { cwd, runId } = ctx
+  assertRunId(runId)
+  const defaultDir = join(cwd, ...LEDGER_HOME)
+  const ledgerDir = resolve(ctx.ledgerDir)
+  const ledger = join(ledgerDir, runId + '.json')
+  const runDir = join(ledgerDir, runId)
+  const internal = ledgerDir === defaultDir
+  const rawReports = join(defaultDir, runId)
+  for (const name of ['invariant-delta.json', 'budget.raw.json']) {
+    outputPath(cwd, join(rawReports, name), { internal: true })
+  }
+  outputPath(cwd, ledgerDir, { directory: true, internal, reserved: [join(cwd, EVIDENCE_PATH)] })
+  if (existsSync(ledger)) throw new Error('record output already exists')
+  outputPath(cwd, runDir, { directory: true, internal: true })
+  for (const gate of ctx.selection.gates) {
+    const log = join(runDir, gate.id + '.log')
+    if (existsSync(log)) throw new Error('record log output already exists')
+    outputPath(cwd, log, { internal: true })
+  }
+  return [join(cwd, EVIDENCE_PATH), ledger, runDir, rawReports]
+}
+
+function validateRecordOutputs(ctx) {
+  const { cwd, runId, env } = ctx
+  const reserved = recordOutputPaths(ctx)
+  if (ctx.commandsPath) {
+    for (const path of [ctx.commandsPath, ctx.commandsPath + '.' + runId]) {
+      outputPath(cwd, path, { reserved })
+      reserved.push(path)
+    }
+    if (existsSync(ctx.commandsPath + '.' + runId)) throw new Error('record command output already exists')
+  }
+  const dir = env.DSH_SUMMARY_DIR
+    ? outputPath(cwd, ctx.summaryDir, { directory: true, reserved })
+    : outputPath(cwd, ctx.summaryDir, { directory: true, internal: true })
+  for (const name of ['test-unit', 'fallow-health', 'fallow-gate', 'invariant-delta', 'static-budget-warnings', 'unit-budget-warnings']) {
+    outputPath(cwd, join(dir, name + '.json'), { internal: true })
+  }
+  if (env.DSH_SUMMARY_DIR) reserved.push(dir)
+  ctx.reservedOutputs = reserved
+  if (env.GITHUB_STEP_SUMMARY && env.DSH_JOB_SUMMARY_EXTERNAL !== '1') {
+    outputPath(cwd, resolve(env.GITHUB_STEP_SUMMARY), { reserved })
   }
 }
 
 function prepareBuildRun(ctx) {
+  if (ctx.mode === 'record') validateRecordOutputs(ctx)
   if (ctx.selectedIds.has('build') || ctx.selectedIds.has('release-build')) createBuildRun(ctx.cwd, ctx.runId)
   if (ctx.selectedIds.has('evidence-compose')) {
-    const path = join(ctx.cwd, 'tests/acceptance/evidence/release.json')
-    ctx.previousEvidence = existsSync(path) ? sha256(readFileSync(path)) : null
+    ctx.evidenceSnapshot = evidenceSnapshot(ctx.cwd)
+    ctx.previousEvidence = ctx.evidenceSnapshot?.sha256 ?? null
   }
 }
 

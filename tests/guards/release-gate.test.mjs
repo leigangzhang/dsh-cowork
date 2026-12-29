@@ -53,6 +53,39 @@ test('the release gate matches lane commands by their scripts/lanes paths', () =
   assert.ok(basenameOnly.problems.some((problem) => problem.includes('blocking lane keyless-e2e has no recorded command')), 'a bare basename must not satisfy the lane matcher')
 })
 
+test('only the executable entry can cover a lane, even with a matching path suffix', () => {
+  for (const command of [
+    'node other/e2e.mjs',
+    'node other/scripts/lanes/e2e.mjs',
+    'node scripts/lanes/e2e.mjs.bak',
+    'node other/e2e.mjs --out scripts/lanes/e2e.mjs',
+    'node scripts/lanes/e2e.mjs --mode live --mode keyless',
+    'node scripts/lanes/e2e.mjs --out /tmp/file --mode live',
+  ]) {
+    const { lanes } = laneCoverage([{ command, exitCode: 0 }])
+    assert.ok(lanes.every(lane => !lane.passed), command)
+  }
+  const { lanes } = laneCoverage([
+    { command: 'node scripts/lanes/e2e.mjs', exitCode: 0 },
+    { command: 'node scripts/lanes/e2e.mjs', exitCode: 1 },
+    { command: 'DSH_BROWSER_STRICT=1 node scripts/lanes/browser-panel.mjs', exitCode: 0 },
+    { command: 'node --test --test-reporter=tap tests/a.test.mjs', exitCode: 0 },
+  ])
+  assert.deepEqual(lanes.filter(lane => lane.passed).map(lane => lane.id), ['unit', 'browser'])
+})
+
+test('E2E mode options use the executable token, including equals syntax', () => {
+  const passed = args => laneCoverage([{ command: 'node scripts/lanes/e2e.mjs ' + args, exitCode: 0 }])
+    .lanes.filter(lane => lane.passed).map(lane => lane.id)
+  assert.deepEqual(passed('--mode=live --out /tmp/live.json'), ['live'])
+  assert.deepEqual(passed('--mode=keyless'), ['keyless-e2e'])
+  assert.deepEqual(passed('--mode keyless'), ['keyless-e2e'])
+  for (const args of ['--mode=bash', '--mode=unknown', '--mode=', '--mode', '--mode live --mode=keyless',
+    '--mode=live --mode=live', '--mode keyless --mode=bash', '--out x --mode=live']) {
+    assert.deepEqual(passed(args), [], args)
+  }
+})
+
 test('the release workflow runs the release aggregate after precheck and before publishing', () => {
   const workflow = read('.github/workflows/release.yml')
   const precheck = workflow.indexOf('scripts/ci/release-precheck.mjs')

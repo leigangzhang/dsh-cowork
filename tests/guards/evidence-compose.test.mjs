@@ -1,15 +1,20 @@
-import { HOST_CHECK_NAMES } from '../../scripts/lib/build-record.mjs'
+import { buildRunLedger, finalizeRecord } from '../../tools/gates/finalize.mjs'
+import { GRAPH } from '../../tools/gates/modes.mjs'
+import { BASE_EQUALS_HEAD_SKIP_REASON, collectIdentity, initialRecords } from '../../tools/gates/ledger.mjs'
+import { HOST_CHECK_NAMES, withBuildLock } from '../../scripts/lib/build-record.mjs'
 import { fixtureInputs, fixtureRecord } from './build-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { releaseEvidenceProblems } from '../../tools/invariant-evidence.mjs'
 import { laneCoverage } from '../../tools/release-gate.mjs'
 import {
+  catalogDigestOf,
+  verifyStagedEvidence,
   REQUIRED_LANES,
   composeReleaseEvidence,
   composeReport,
@@ -17,7 +22,7 @@ import {
   packArtifact,
   requiredLanes,
 } from '../../scripts/evidence/evidence-compose.mjs'
-import { gitDiffSha256, gitHeadSha } from '../../scripts/lib/identity.mjs'
+import { gitDiffSha256, gitHeadSha, sha256 } from '../../scripts/lib/identity.mjs'
 import { laneIdentity, readLaneResults, writeLaneResult } from '../../scripts/lib/lane-result.mjs'
 import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'
 
@@ -168,6 +173,7 @@ async function fixtureRepo({ runId = 'run-fixture', withLiveHost = false } = {})
   mkdirSync(join(dir, 'lib'), { recursive: true })
   writeFileSync(join(dir, 'lib/index.js'), 'export const built = 1\n')
   fixtureInputs(dir)
+  git(dir, ['commit', '--allow-empty', '-qm', 'base'])
   git(dir, ['add', '-A'])
   git(dir, ['commit', '-qm', 'fixture'])
   const { measurement, release } = await fixtureRecord(dir, runId)
@@ -187,16 +193,295 @@ async function fixtureRepo({ runId = 'run-fixture', withLiveHost = false } = {})
   return { dir, runId, identity, release, cleanup: () => rmSync(dir, { recursive: true, force: true }) }
 }
 
-test('compose binds both builds and the installed host package to release.json', async () => {
+async function stagedFixture(baseRef = null) {
+  const fixture = await fixtureRepo({ withLiveHost: true })
+  const keys = ['DSH_GATE_MODE', 'DSH_GATE_ID', 'DSH_GATE_RUN', 'DSH_PREVIOUS_EVIDENCE']
+  const saved = keys.map(key => process.env[key])
+  try {
+    writeHostLanes(fixture, 'a'.repeat(64), 'b'.repeat(64))
+    mkdirSync(join(fixture.dir, 'tests/e2e'))
+    if (baseRef) git(fixture.dir, ['update-ref', 'refs/remotes/origin/main', baseRef])
+    Object.assign(process.env, {
+      DSH_GATE_MODE: 'record', DSH_GATE_ID: 'evidence-compose', DSH_GATE_RUN: fixture.runId,
+      DSH_PREVIOUS_EVIDENCE: 'absent',
+    })
+    const report = await composeReleaseEvidence({
+      cwd: fixture.dir, runId: fixture.runId, checkRun: true,
+      pack: () => ({ artifactSha256: fixture.release.record.tarballSha256 }),
+      hostVersion: () => '0.2.1-rc.2', log: () => {},
+    })
+    assert.equal(existsSync(join(fixture.dir, 'tests/acceptance/evidence/release.json')), false)
+    const stage = join(fixture.dir, '.dsh-cowork/builds', fixture.runId, 'evidence-stage.json')
+    assert.deepEqual(JSON.parse(readFileSync(stage, 'utf8')), report)
+    return { ...fixture, report, stage }
+  } catch (error) {
+    fixture.cleanup()
+    throw error
+  } finally {
+    for (const [index, key] of keys.entries()) {
+      if (saved[index] === undefined) delete process.env[key]
+      else process.env[key] = saved[index]
+    }
+  }
+}
+
+test('a record child stages bytes without replacing the official report', async t => {
+  const fixture = await stagedFixture()
+  t.after(fixture.cleanup)
+})
+
+function publicationContext({ dir, runId, report }, base = 'HEAD') {
+  const ids = GRAPH.modes.record
+  const records = initialRecords(ids)
+  const gates = GRAPH.gates.filter(gate => ids.includes(gate.id))
+  for (const gate of gates) {
+    const record = records.get(gate.id)
+    const artifact = report.buildChecks.find(row => row.gateId === gate.id)?.artifact
+    Object.assign(record, gate.base === 'required' && base === 'HEAD'
+      ? { state: 'skipped', skipReason: BASE_EQUALS_HEAD_SKIP_REASON }
+      : { state: 'passed', exitCode: 0, buildIdentity: artifact ?? null })
+  }
+  Object.assign(records.get('evidence-compose'), { startedAt: report.generatedAt, finishedAt: report.generatedAt })
+  return {
+    cwd: dir, runId, mode: 'record', graph: GRAPH, records, modeGateIds: ids,
+    selectedIds: new Set(ids), selection: { gates }, pending: [], running: new Map(),
+    identity: collectIdentity(dir, base),
+    ledgerDir: join(dir, '.dsh-cowork/gates'), startedMs: Date.now(), startedAt: TIMESTAMP,
+    lock: { queueMs: 0 }, evidenceSnapshot: null, buildAbort: new AbortController(),
+    env: {}, log: () => {},
+  }
+}
+
+async function finalizeFixture(ctx) {
+  const digest = await catalogDigestOf(ctx.cwd)
+  return withBuildLock(ctx.cwd, () => finalizeRecord(ctx, () => verifyStagedEvidence(ctx.cwd, ctx.runId, null, digest)))
+}
+
+test('a different scheduling base has its own digest and permits a clean record', async t => {
+  const fixture = await stagedFixture()
+  t.after(fixture.cleanup)
+  const { dir, runId } = fixture
+  const earlier = git(dir, ['rev-parse', 'HEAD^'])
+  const ctx = publicationContext(fixture, earlier)
+  assert.notEqual(ctx.identity.diffSha256, fixture.report.diffSha256)
+  assert.equal(fixture.report.diffSha256, sha256(''))
+  const original = ctx.identity.diffSha256
+  ctx.identity.diffSha256 = fixture.report.diffSha256
+  await assert.rejects(finalizeFixture(ctx), /record ledger diff/)
+  ctx.identity.diffSha256 = original
+  const result = await finalizeFixture(ctx)
+  assert.equal(result.exitCode, 0)
+  assert.deepEqual(await composeReleaseEvidence({ cwd: dir, runId, checkRun: true, log: () => {} }), fixture.report)
+  rmSync(join(dir, 'tests/acceptance/evidence/release.json'))
+  assert.deepEqual(await composeReleaseEvidence({ cwd: dir, runId, checkRun: true, log: () => {} }), fixture.report)
+})
+
+async function legacyFixture(t, baseRef) {
+  const fixture = await stagedFixture(baseRef)
+  t.after(fixture.cleanup)
+  const ctx = publicationContext(fixture)
+  const ledger = buildRunLedger(ctx)
+  const ledgerPath = join(ctx.ledgerDir, fixture.runId + '.json')
+  const receiptPath = join(dirname(fixture.stage), 'evidence.json')
+  const target = join(fixture.dir, 'tests/acceptance/evidence/release.json')
+  const bytes = readFileSync(fixture.stage)
+  mkdirSync(ctx.ledgerDir, { recursive: true })
+  writeFileSync(ledgerPath, JSON.stringify(ledger, null, 2) + '\n')
+  writeFileSync(receiptPath, JSON.stringify({ runId: fixture.runId, sha256: sha256(bytes) }) + '\n')
+  rmSync(fixture.stage)
+  return { ...fixture, target, bytes, ledgerPath, receiptPath }
+}
+
+test('an old successful ledger alone cannot authorize a new official report', async t => {
+  const fixture = await legacyFixture(t)
+  const options = { cwd: fixture.dir, runId: fixture.runId, checkRun: true, log: () => {} }
+  await assert.rejects(composeReleaseEvidence(options), /historical evidence/)
+  assert.equal(existsSync(fixture.target), false)
+})
+
+for (const baseRef of ['HEAD', 'HEAD^', null]) {
+  test(`legacy replay retains its recorded base after origin/main moves from ${baseRef}`, async t => {
+    const fixture = await legacyFixture(t, baseRef)
+    const { dir, target, ledgerPath, receiptPath, bytes } = fixture
+    const ledger = readFileSync(ledgerPath)
+    const receipt = readFileSync(receiptPath)
+    const options = { cwd: dir, runId: fixture.runId, checkRun: true, log: () => {} }
+    mkdirSync(dirname(target), { recursive: true })
+    writeFileSync(target, bytes)
+    git(dir, ['add', 'tests/acceptance/evidence/release.json'])
+    const tree = git(dir, ['write-tree'])
+    const child = git(dir, ['commit-tree', tree, '-p', 'HEAD', '-m', 'evidence'])
+    git(dir, ['update-ref', 'refs/remotes/origin/main', child])
+    git(dir, ['reset', '--quiet', 'HEAD', '--', 'tests/acceptance/evidence/release.json'])
+    const inode = statSync(target).ino
+    assert.deepEqual(await composeReleaseEvidence(options), fixture.report)
+    assert.equal(statSync(target).ino, inode)
+    rmSync(target)
+    assert.deepEqual(await composeReleaseEvidence(options), fixture.report)
+    assert.deepEqual(readFileSync(target), bytes)
+    assert.deepEqual(readFileSync(ledgerPath), ledger)
+    assert.deepEqual(readFileSync(receiptPath), receipt)
+  })
+}
+
+test('a forged report digest or lane identity cannot authorize publication', async t => {
+  const fixture = await stagedFixture()
+  t.after(fixture.cleanup)
+  const ctx = publicationContext(fixture)
+  const original = readFileSync(fixture.stage)
+  const receipt = join(dirname(fixture.stage), 'evidence.json')
+  const originalReceipt = readFileSync(receipt)
+  const forged = JSON.stringify({ ...fixture.report, diffSha256: 'a'.repeat(64) }, null, 2) + '\n'
+  writeFileSync(fixture.stage, forged)
+  writeFileSync(receipt, JSON.stringify({ ...JSON.parse(originalReceipt), sha256: sha256(forged) }) + '\n')
+  await assert.rejects(finalizeFixture(ctx), /lane identity mismatch|inputs changed/)
+  writeFileSync(fixture.stage, original)
+  writeFileSync(receipt, originalReceipt)
+  const lane = join(fixture.dir, '.dsh-cowork/lanes', fixture.runId, 'test-browser.json')
+  const payload = JSON.parse(readFileSync(lane, 'utf8'))
+  payload.identity.diffSha256 = 'a'.repeat(64)
+  writeFileSync(lane, JSON.stringify(payload))
+  await assert.rejects(finalizeFixture(ctx), /diffSha256|worktree diff/)
+  assert.equal(existsSync(join(fixture.dir, 'tests/acceptance/evidence/release.json')), false)
+})
+
+test('default composition cannot write official evidence without publication authority', async t => {
+  const fixture = await fixtureRepo({ withLiveHost: true })
+  t.after(fixture.cleanup)
+  writeHostLanes(fixture, 'a'.repeat(64), 'b'.repeat(64))
+  const target = join(fixture.dir, 'tests/acceptance/evidence/release.json')
+  const opts = {
+    cwd: fixture.dir, runId: fixture.runId, log: () => {},
+    pack: () => ({ artifactSha256: fixture.release.record.tarballSha256 }),
+    hostVersion: () => '0.2.1-rc.2', catalogDigest: async () => 'd'.repeat(64),
+  }
+  await assert.rejects(composeReleaseEvidence(opts), /official evidence/)
+  assert.equal(existsSync(target), false)
+  mkdirSync(dirname(target), { recursive: true })
+  writeFileSync(target, 'old')
+  git(fixture.dir, ['add', 'tests/acceptance/evidence/release.json'])
+  git(fixture.dir, ['commit', '-qm', 'old'])
+  const inode = statSync(target).ino
+  await assert.rejects(composeReleaseEvidence({ ...opts, outPath: target }), /official evidence/)
+  assert.equal(readFileSync(target, 'utf8'), 'old')
+  assert.equal(statSync(target).ino, inode)
+  await assert.rejects(composeReleaseEvidence({ ...opts, checkRun: true }))
+  assert.equal(readFileSync(target, 'utf8'), 'old')
+})
+
+test('a staged report cannot supply its own version or clean status', async t => {
+  const fixture = await stagedFixture()
+  t.after(fixture.cleanup)
+  const receipt = join(dirname(fixture.stage), 'evidence.json')
+  const original = JSON.parse(readFileSync(receipt))
+  for (const mutation of [{ nodeVersion: 'v0' }, { dshVersion: 'fake' }, { porcelain: [' M fake'] }, { generatedAt: 'invalid' }, { baseSha: 'a'.repeat(40) }]) {
+    const bytes = JSON.stringify({ ...fixture.report, ...mutation }, null, 2) + '\n'
+    writeFileSync(fixture.stage, bytes)
+    writeFileSync(receipt, JSON.stringify({ ...original, sha256: sha256(bytes) }) + '\n')
+    await assert.rejects(finalizeFixture(publicationContext(fixture)), /changed|identity|version/)
+    assert.equal(existsSync(join(fixture.dir, 'tests/acceptance/evidence/release.json')), false)
+  }
+})
+
+test('old exports need a complete ledger even when every lane exists', async t => {
+  const fixture = await legacyFixture(t)
+  const opts = {
+    cwd: fixture.dir, runId: fixture.runId, outPath: 'export.json', checkRun: true, log: () => {},
+    pack: () => ({ artifactSha256: fixture.release.record.tarballSha256 }), hostVersion: () => '0.2.1-rc.2',
+  }
+  const ledger = JSON.parse(readFileSync(fixture.ledgerPath))
+  const missing = { ...ledger, gates: ledger.gates.filter(row => row.id !== 'check-repo-rules') }
+  writeFileSync(fixture.ledgerPath, JSON.stringify(missing, null, 2) + '\n')
+  await assert.rejects(composeReleaseEvidence(opts), /complete record ledger/)
+  assert.equal(existsSync(join(fixture.dir, 'export.json')), false)
+  writeFileSync(fixture.ledgerPath, JSON.stringify(ledger, null, 2) + '\n')
+  await composeReleaseEvidence(opts)
+  assert.equal(existsSync(join(fixture.dir, 'export.json')), true)
+  assert.equal(existsSync(fixture.target), false)
+})
+
+test('record publishes the staged bytes only after the complete ledger is on disk', async t => {
+  const fixture = await stagedFixture()
+  t.after(fixture.cleanup)
+  const ctx = publicationContext(fixture)
+  const result = await finalizeFixture(ctx)
+  assert.equal(result.exitCode, 0)
+  const ledger = JSON.parse(readFileSync(result.ledgerPath, 'utf8'))
+  assert.equal(ledger.summary.verdict, 'passed')
+  assert.equal(ledger.publication.sha256, sha256(readFileSync(fixture.stage)))
+  assert.deepEqual(readFileSync(join(fixture.dir, 'tests/acceptance/evidence/release.json')), readFileSync(fixture.stage))
+  assert.equal(JSON.parse(readFileSync(join(dirname(fixture.stage), 'evidence.json'))).committed, true)
+})
+
+test('completed record supports idempotent verification and a new publication attempt', async t => {
+  const fixture = await stagedFixture()
+  t.after(fixture.cleanup)
+  const ctx = publicationContext(fixture)
+  const result = await finalizeFixture(ctx)
+  const original = readFileSync(result.ledgerPath)
+  const target = join(fixture.dir, 'tests/acceptance/evidence/release.json')
+  const inode = statSync(target).ino
+  const replay = options => composeReleaseEvidence({ cwd: fixture.dir, runId: fixture.runId, checkRun: true, log: () => {}, ...options })
+  assert.deepEqual(await replay(), fixture.report)
+  assert.equal(statSync(target).ino, inode)
+  const exported = join(fixture.dir, '.dsh-cowork/export.json')
+  await replay({ outPath: exported })
+  assert.deepEqual(readFileSync(exported), readFileSync(target))
+  await assert.rejects(replay({ outPath: fixture.stage }), /reserved output/)
+  writeFileSync(join(fixture.dir, 'extra'), 'extra')
+  await assert.rejects(replay(), /inputs changed/)
+  rmSync(join(fixture.dir, 'extra'))
+  rmSync(target)
+  await replay()
+  assert.deepEqual(readFileSync(target), readFileSync(fixture.stage))
+  assert.deepEqual(readFileSync(result.ledgerPath), original)
+})
+
+test('cancellation after ledger persistence cannot promote an interrupted candidate', async t => {
+  const fixture = await stagedFixture()
+  t.after(fixture.cleanup)
+  const ctx = publicationContext(fixture)
+  const target = join(fixture.dir, 'tests/acceptance/evidence/release.json')
+  const digest = await catalogDigestOf(ctx.cwd)
+  const operation = withBuildLock(ctx.cwd, () => finalizeRecord(ctx, () => {
+    const staged = verifyStagedEvidence(ctx.cwd, ctx.runId, null, digest)
+    queueMicrotask(() => ctx.buildAbort.abort())
+    return staged
+  }))
+  await assert.rejects(operation, /cancelled/)
+  assert.equal(existsSync(target), false)
+  const ledger = JSON.parse(readFileSync(join(ctx.ledgerDir, ctx.runId + '.json'), 'utf8'))
+  assert.equal(ledger.summary.verdict, 'passed')
+  await assert.rejects(composeReleaseEvidence({ cwd: ctx.cwd, runId: ctx.runId, checkRun: true }), /not committed/)
+  assert.equal(existsSync(target), false)
+})
+
+test('a later blocking failure, a partial graph and a damaged candidate cannot publish', async t => {
+  const fixture = await stagedFixture()
+  t.after(fixture.cleanup)
+  const ctx = publicationContext(fixture)
+  const gate = ctx.records.get('check-repo-rules')
+  Object.assign(gate, { state: 'failed', exitCode: 1 })
+  assert.equal((await finalizeFixture(ctx)).exitCode, 1)
+  Object.assign(gate, { state: 'passed', exitCode: 0 })
+  ctx.selectedIds.delete('check-repo-rules')
+  await assert.rejects(finalizeFixture(ctx), /complete selection/)
+  ctx.selectedIds.add('check-repo-rules')
+  writeFileSync(fixture.stage, '{}')
+  await assert.rejects(finalizeFixture(ctx), /invalid staged evidence/)
+  assert.equal(existsSync(join(fixture.dir, 'tests/acceptance/evidence/release.json')), false)
+})
+
+test('compose binds both builds and the installed host package to exported evidence', async () => {
   const fixture = await fixtureRepo({ withLiveHost: true })
   try {
     writeHostLanes(fixture, 'a'.repeat(64), 'b'.repeat(64))
     const report = await composeReleaseEvidence({
       cwd: fixture.dir,
       runId: fixture.runId,
-      outPath: 'tests/acceptance/evidence/release.json',
+      outPath: 'export.json',
       pack: () => ({ artifactSha256: fixture.release.record.tarballSha256 }),
-      hostVersion: () => 'dsh-fixture',
+      hostVersion: () => '0.2.1-rc.2',
       catalogDigest: async () => 'd'.repeat(64),
       log: () => {},
     })
@@ -228,7 +513,7 @@ test('compose binds both builds and the installed host package to release.json',
     assert.deepEqual(report.budgets, BUDGET_SECTION)
     assert.deepEqual(report.summary.invariants, { holds: 1, violated: 0, unverified: 0 })
     assert.deepEqual(report.porcelain, [])
-    const written = JSON.parse(readFileSync(join(fixture.dir, 'tests/acceptance/evidence/release.json'), 'utf8'))
+    const written = JSON.parse(readFileSync(join(fixture.dir, 'export.json'), 'utf8'))
     assert.deepEqual(written, report)
   } finally {
     fixture.cleanup()
@@ -252,9 +537,9 @@ test('a live trace JSON beside a lane result never replaces the lane', async () 
     const report = await composeReleaseEvidence({
       cwd: fixture.dir,
       runId: fixture.runId,
-      outPath: 'tests/acceptance/evidence/release.json',
+      outPath: 'export.json',
       pack: () => ({ artifactSha256: fixture.release.record.tarballSha256 }),
-      hostVersion: () => 'dsh-fixture',
+      hostVersion: () => '0.2.1-rc.2',
       catalogDigest: async () => 'd'.repeat(64),
       log: () => {},
     })
@@ -384,9 +669,9 @@ async function composeLogs(fixture) {
   await composeReleaseEvidence({
     cwd: fixture.dir,
     runId: fixture.runId,
-    outPath: 'tests/acceptance/evidence/release.json',
+    outPath: 'export.json',
     pack: () => ({ artifactSha256: fixture.release.record.tarballSha256 }),
-    hostVersion: () => 'dsh-fixture',
+    hostVersion: () => '0.2.1-rc.2',
     catalogDigest: async () => 'd'.repeat(64),
     log: (message) => logs.push(message),
   })
@@ -493,9 +778,9 @@ test('an incomplete reuse record is refused before composing', async () => {
       composeReleaseEvidence({
         cwd: fixture.dir,
         runId: fixture.runId,
-        outPath: 'tests/acceptance/evidence/release.json',
+        outPath: 'export.json',
         pack: () => ({ artifactSha256: fixture.release.record.tarballSha256 }),
-        hostVersion: () => 'dsh-fixture',
+        hostVersion: () => '0.2.1-rc.2',
         catalogDigest: async () => 'd'.repeat(64),
         log: () => {},
       }),
@@ -630,9 +915,9 @@ test('compose refuses commands that do not cover every blocking lane and writes 
       composeReleaseEvidence({
         cwd: fixture.dir,
         runId: fixture.runId,
-        outPath: 'tests/acceptance/evidence/release.json',
+        outPath: 'export.json',
         pack: () => ({ artifactSha256: fixture.release.record.tarballSha256 }),
-        hostVersion: () => 'dsh-fixture',
+        hostVersion: () => '0.2.1-rc.2',
         catalogDigest: async () => 'd'.repeat(64),
         log: () => {},
       }),
@@ -695,7 +980,8 @@ test('the CLI refuses lanes whose identity disagrees, before packing', () => {
       }
       writeFileSync(join(directory, `${gateId}.json`), `${JSON.stringify(lane, null, 2)}\n`)
     }
-    const result = spawnSync(process.execPath, ['scripts/evidence/evidence-compose.mjs', '--run', runId, '--out', join(directory, 'release.json')], {
+    const output = join(directory, 'release.json')
+    const result = spawnSync(process.execPath, ['scripts/evidence/evidence-compose.mjs', '--run', runId], {
       cwd: repoRoot,
       env: withoutLaneEnvironment(process.env),
       encoding: 'utf8',
@@ -703,7 +989,7 @@ test('the CLI refuses lanes whose identity disagrees, before packing', () => {
     })
     assert.equal(result.status, 1)
     assert.match(result.stderr, /lane test-e2e: identity\.artifactSha256 does not match lane build/)
-    assert.equal(existsSync(join(directory, 'release.json')), false, 'the refusal writes no report')
+    assert.equal(existsSync(output), false, 'the refusal writes no report')
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }

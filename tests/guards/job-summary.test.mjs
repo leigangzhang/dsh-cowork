@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -38,6 +38,19 @@ const head = 'b'.repeat(40)
 function tempDir(prefix = 'cowork-job-summary-') {
   return mkdtempSync(join(tmpdir(), prefix))
 }
+
+test('a budget fragment cannot follow a link installed after preflight', t => {
+  const dir = tempDir()
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const target = join(dir, 'release.json')
+  const environment = { DSH_SUMMARY_DIR: dir }
+  for (const name of ['static-budget-warnings', 'unit-budget-warnings']) {
+    symlinkSync(target, join(dir, name + '.json'))
+    assert.throws(() => writeSummaryFragment(name, { job: 'static' }, { environment }), /output|fragment/)
+    assert.equal(existsSync(target), false)
+  }
+  assert.throws(() => writeSummaryFragment('../wrong', {}, { environment }), /fragment/)
+})
 
 test('the shared summary format renders status, inputs, table, details, and artifacts', () => {
   const text = renderJobSummary({

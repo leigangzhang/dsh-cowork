@@ -307,13 +307,13 @@ function commandProblems(report) {
  * @param {string} packageVersion Version from `package.json`.
  * @returns {string[]} Violations.
  */
-function identityProblems(report, packageVersion) {
+function identityProblems(report, packageVersion, catalog) {
   return [
     ...versionProblems(report, packageVersion),
     ...digestProblems(report),
     ...porcelainProblems(report),
     ...commandProblems(report),
-    ...(report.formatVersion === 2 ? buildEvidenceProblems(report) : []),
+    ...(report.formatVersion === 2 ? buildEvidenceProblems(report, catalog) : []),
   ]
 }
 
@@ -789,7 +789,7 @@ function structureProblems({ report, catalog, packageVersion }) {
   if (report === null || typeof report !== 'object' || Array.isArray(report)) {
     return ['release.json is missing; run `npm run evidence:record` from a clean tested worktree']
   }
-  const problems = identityProblems(report, packageVersion)
+  const problems = identityProblems(report, packageVersion, catalog)
   if (!Array.isArray(catalog?.invariants)) return [...problems, 'cannot judge release evidence without tests/acceptance/invariants.json']
   problems.push(...liveProblems(report, catalog), ...budgetProblems(report, catalog), ...rowsProblems(report, catalog), ...notRunProblems(report), ...hostMatrixProblems(report.hosts))
   const expected = evidenceSummary(catalog, report)
