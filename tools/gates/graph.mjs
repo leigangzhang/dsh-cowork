@@ -248,6 +248,8 @@ const HOST_LIBRARY = Object.freeze([
   'scripts/lib/pack-artifact.mjs',
   'scripts/build/checkout-paths.mjs',
   'scripts/lib/dsh-host-session.mjs',
+  'scripts/lib/live-host-ownership.mjs',
+  'tools/gates/process-tree.mjs',
   'scripts/lib/versions.mjs',
 ])
 
@@ -265,6 +267,7 @@ const E2E_SUPPORT_LIBRARY = Object.freeze([
   'scripts/lib/faults.mjs',
   'scripts/lib/lane-timeouts.mjs',
   'scripts/lib/live-budget.mjs',
+  'scripts/lib/live-runner.mjs',
   'scripts/lib/scripted-model.mjs',
   'scripts/lib/turns.mjs',
 ])

@@ -1,7 +1,10 @@
+import { once } from 'node:events'
+import { createConnection } from 'node:net'
+import { connectLiveRunner, prepareLiveEndpoint } from '../../scripts/lib/live-runner.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'
@@ -65,4 +68,31 @@ test('every live scenario declares its evaluation identity', () => {
     assert.match(evaluation.promptVersion.source, /snapshots\.json$/)
     assert.match(evaluation.toolVersion.constant, /^[A-Z_]+$/)
   }
+})
+
+test('a rejected peer cannot consume the live runner handshake', async (t) => {
+  const controller = new AbortController()
+  const endpoint = await prepareLiveEndpoint(controller.signal)
+  t.after(() => endpoint.close())
+  const path = endpoint.environment.DSH_LIVE_RUNNER_SOCKET
+  const invalid = createConnection(path)
+  await once(invalid, 'connect')
+  const closed = once(invalid, 'close')
+  invalid.write('x'.repeat(257))
+  await closed
+  const env = { ...endpoint.environment, DSH_GATE_ID: 'test-e2e-live' }
+  const lane = await connectLiveRunner(controller.signal, () => controller.abort(), env)
+  assert.equal(env.DSH_LIVE_RUNNER_ATTEMPT, undefined)
+  assert.equal(env.DSH_LIVE_RUNNER_SOCKET, undefined)
+  await lane.finish()
+  await endpoint.waitForEnd()
+  assert.equal(endpoint.completed, true)
+  await endpoint.close()
+  assert.equal(existsSync(path), false)
+})
+
+test('an incomplete live runner configuration fails before connecting', async () => {
+  const controller = new AbortController()
+  const env = { DSH_GATE_ID: 'test-e2e-live' }
+  await assert.rejects(connectLiveRunner(controller.signal, () => controller.abort(), env), /connection interrupted/)
 })

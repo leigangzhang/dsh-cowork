@@ -438,6 +438,52 @@ test('a prior HEAD that is not an ancestor is never reused', async () => {
   }
 })
 
+test('the production live entry refuses a zero exit without a handshake', async (t) => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  await writeFile(join(repo.cwd, 'package.json'), JSON.stringify({ scripts: { 'test:e2e:live': 'node -e ""' } }))
+  const live = gate('test-e2e-live', { command: 'npm', args: ['run', 'test:e2e:live'] })
+  const result = await runReuse(graphOf([live], { record: [live.id] }), 'record', repo)
+  assert.equal(states(result.ledger)[live.id], 'failed')
+})
+
+test('the production live entry requires confirmation and reuses only a completed run', async (t) => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const protocol = pathToFileURL(resolve(root, 'scripts/lib/live-runner.mjs')).href
+  await writeFile(join(repo.cwd, 'package.json'), JSON.stringify({ scripts: { 'test:e2e:live': 'node lane.mjs' } }))
+  await writeFile(join(repo.cwd, 'lane.mjs'), `
+    import { connectLiveRunner } from '${protocol}'
+    import { appendFileSync } from 'node:fs'
+    import { writeLaneResult } from '${pathToFileURL(resolve(root, 'scripts/lib/lane-result.mjs')).href}'
+    const control = new AbortController()
+    const peer = await connectLiveRunner(control.signal, () => control.abort())
+    appendFileSync(process.env.FIXTURE_LOG, 'started\\n')
+    writeLaneResult({
+      gateId: 'test-e2e-live',
+      command: { command: 'node lane.mjs', exitCode: 0, startedAt: new Date().toISOString(), finishedAt: new Date().toISOString() },
+      results: { marker: 'simulation' },
+    })
+    if (process.env.SKIP_CONFIRM === '1') process.exit(0)
+    await peer.finish()
+  `)
+  await gitIn(repo.cwd, ['add', 'package.json', 'lane.mjs'])
+  await gitIn(repo.cwd, ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'fixture'])
+  const live = gate('test-e2e-live', {
+    command: 'npm', args: ['run', 'test:e2e:live'], inputs: ['lane.mjs'], reuse: 'inputs',
+    resource: 'live', testGate: true,
+  })
+  const graph = graphOf([live], { record: [live.id] })
+  const versions = { ...REUSE_VERSIONS, modelVersion: 'fixture/v1' }
+  const first = await runReuse(graph, 'record', repo, { env: cleanEnv({ ...repo.env, SKIP_CONFIRM: '1' }), versions })
+  assert.equal(states(first.ledger)[live.id], 'failed')
+  const second = await runReuse(graph, 'record', repo, { versions })
+  assert.equal(states(second.ledger)[live.id], 'passed')
+  const third = await runReuse(graph, 'record', repo, { versions })
+  assert.equal(states(third.ledger)[live.id], 'reused')
+  assert.deepEqual(await channelRuns(repo), ['started', 'started'])
+})
+
 test('live reuses only while the model version is unchanged', async () => {
   const repo = await reuseRepo()
   try {
