@@ -411,12 +411,12 @@ function processGroupAlive(pid) {
  * @param {import('node:child_process').ChildProcess|null} child Host process.
  * @returns {Promise<void>}
  */
-function stopChild(child, shutdownTimeoutMs = SHUTDOWN_TIMEOUT_MS) {
+function stopChild(child, shutdownTimeoutMs = SHUTDOWN_TIMEOUT_MS, forceDeadline) {
   if (child === null) return Promise.resolve()
   const existing = hostStops.get(child)
   if (existing) return existing
   const stopLive = liveStops.get(child)
-  const stopping = stopLive ? stopLive(shutdownTimeoutMs) : stopProcess(child, shutdownTimeoutMs)
+  const stopping = stopLive ? stopLive(shutdownTimeoutMs, forceDeadline) : stopProcess(child, shutdownTimeoutMs)
   hostStops.set(child, stopping)
   return stopping
 }
@@ -440,8 +440,10 @@ async function stopProcess(child, shutdownTimeoutMs) {
 }
 
 /** Stop every host process currently owned by a starting or running session. */
-async function terminateActiveHostChildren() {
-  await Promise.all([...activeHostChildren].map((child) => stopChild(child)))
+async function terminateActiveHostChildren(forceDeadline) {
+  const results = await Promise.allSettled([...activeHostChildren].map(child => stopChild(child, SHUTDOWN_TIMEOUT_MS, forceDeadline)))
+  const failed = results.find(result => result.status === 'rejected')
+  if (failed) throw failed.reason
 }
 
 /**
@@ -465,16 +467,15 @@ export function installSignalCleanup(cleanup, options = {}) {
     options.onCancel?.()
     const code = SIGNAL_EXIT_CODES[signal] ?? 1
     process.exitCode = code
+    const deadline = performance.now() + forceExitMs
     const timer = setTimeout(() => process.exit(code), forceExitMs)
-    Promise.resolve()
-      .then(() => cleanup(signal))
-      .catch((error) => {
-        if (options.canLog?.() !== false) console.error(`cleanup after ${String(signal)} failed: ${error instanceof Error ? error.message : String(error)}`)
-      })
-      .then(() => terminateActiveHostChildren())
-      .catch((error) => {
-        if (options.canLog?.() !== false) console.error(`host cleanup after ${String(signal)} failed: ${error instanceof Error ? error.message : String(error)}`)
-      })
+    const report = (label, error) => {
+      if (options.canLog?.() !== false) console.error(`${label} after ${String(signal)} failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    const closeLane = Promise.resolve().then(() => cleanup(signal)).catch(error => report('cleanup', error))
+    const closeHosts = () => terminateActiveHostChildren(deadline).catch(error => report('host cleanup', error))
+    const stopping = options.signal ? Promise.allSettled([closeHosts(), closeLane]) : closeLane.then(closeHosts)
+    stopping
       .finally(() => {
         clearTimeout(timer)
         process.exit(code)

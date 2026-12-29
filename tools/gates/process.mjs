@@ -234,6 +234,7 @@ export function startGate(ctx, gate, beforeSpawn = () => {}, endpoint) {
     else throw failure
   })
   checkDeadline(deadline, ctx.buildAbort.signal)
+  endpoint?.checkStartup()
   const child = spawn(gate.command, args, {
     cwd: ctx.cwd,
     env: childEnv,

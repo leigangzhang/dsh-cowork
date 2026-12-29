@@ -69,6 +69,7 @@ export async function prepareLiveEndpoint(signal, deadline = Infinity) {
   const sockets = new Set()
   let peer
   let state = 'HELLO'
+  let receipt
   let failed = false
   let onFailure
   let ended
@@ -90,7 +91,8 @@ export async function prepareLiveEndpoint(signal, deadline = Infinity) {
     })
     readFrames(socket, message => {
       if (peer && peer !== socket) return false
-      if (!matches(message, attempt, state)) return false
+      const expected = state === 'RECEIVED' ? `RECEIVED ${receipt}` : state
+      if (!matches(message, attempt, expected)) return false
       if (state === 'HELLO') {
         peer = socket
         ended = once(socket, 'close').catch(fail)
@@ -105,7 +107,8 @@ export async function prepareLiveEndpoint(signal, deadline = Infinity) {
       } else if (state === 'DONE') {
         state = 'RECEIVED'
         timer = setTimeout(fail, FINISH_MS)
-        socket.write(frame(attempt, 'CONFIRM'))
+        receipt = randomUUID()
+        socket.write(frame(attempt, `CONFIRM ${receipt}`))
       } else if (state === 'RECEIVED') state = 'END'
       else return false
       return true
@@ -149,6 +152,10 @@ export async function prepareLiveEndpoint(signal, deadline = Infinity) {
     if (failed || performance.now() >= expires) throw new Error(FAILURE)
     return {
       environment: { [SOCKET]: path, [ATTEMPT]: attempt },
+      checkStartup() {
+        signal.throwIfAborted()
+        if (failed || closing || performance.now() >= expires) throw new Error('live startup deadline exceeded')
+      },
       attach(cancel) {
         onFailure = cancel
         if (failed || performance.now() >= expires) cancel()
@@ -189,6 +196,14 @@ export async function connectLiveRunner(signal, cancel, env = process.env) {
   socket.on('close', () => { if (state !== 'END') fail() })
   socket.on('end', () => { if (state !== 'END') fail() })
   readFrames(socket, message => {
+    if (state === 'CONFIRM') {
+      const [version, id, type, receipt] = message.split(' ')
+      if (version !== '1' || id !== attempt || type !== state || !/^[a-f0-9-]{36}$/u.test(receipt)) return false
+      if (!matches(message, attempt, `CONFIRM ${receipt}`)) return false
+      state = 'END'
+      socket.end(frame(attempt, `RECEIVED ${receipt}`))
+      return true
+    }
     if (!matches(message, attempt, state)) return false
     if (state === 'ACK') {
       state = 'GO'
@@ -196,9 +211,6 @@ export async function connectLiveRunner(signal, cancel, env = process.env) {
     } else if (state === 'GO') {
       state = 'RUNNING'
       socket.emit('live-go')
-    } else if (state === 'CONFIRM') {
-      state = 'END'
-      socket.end(frame(attempt, 'RECEIVED'))
     } else return false
     return true
   }, fail)

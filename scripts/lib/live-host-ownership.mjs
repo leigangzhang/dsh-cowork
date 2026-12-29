@@ -18,7 +18,10 @@ export function createLiveOwnership(child, { refresh = createProcessTree().refre
   let exited = false
   let stopped = false
   let failure
-  const onExit = () => { exited = true }
+  const onExit = () => {
+    exited = true
+    known.delete(leader)
+  }
   child.once('exit', onExit)
 
   async function sample() {
@@ -30,7 +33,7 @@ export function createLiveOwnership(child, { refresh = createProcessTree().refre
     }
     const parents = new Set([...known.keys()].filter(pid => sameProcess(current.get(pid), known.get(pid))))
     for (const row of rows) {
-      if (!live(row) || !parents.has(row.ppid) || known.has(row.pid)) continue
+      if (row.pid === leader || !live(row) || !parents.has(row.ppid) || known.has(row.pid)) continue
       known.set(row.pid, row)
       parents.add(row.pid)
     }
@@ -47,7 +50,7 @@ export function createLiveOwnership(child, { refresh = createProcessTree().refre
     const root = rows.find(row => row.pid === leader && live(row))
     const valid = members.every(row => sameProcess(row, known.get(row.pid)))
     const owned = valid && (exited ? !root : sameProcess(root, known.get(leader)) && root.pgid === leader)
-    const pids = rows.filter(row => row.pgid !== leader && sameProcess(row, known.get(row.pid))).map(row => row.pid)
+    const pids = rows.filter(row => row.pid !== leader && row.pgid !== leader && sameProcess(row, known.get(row.pid))).map(row => row.pid)
     if (members.length && owned) pids.push(-leader)
     if (members.length && !owned) failure = new Error('live host group ownership lost')
     if (!exited && !known.has(leader)) failure = new Error('live host leader identity unavailable')
@@ -61,7 +64,7 @@ export function createLiveOwnership(child, { refresh = createProcessTree().refre
       failure = error
       pids = []
     }
-    if (!exited && !pids.includes(-leader) && !pids.includes(leader)) child.kill(signal)
+    if (!exited && !pids.includes(-leader)) child.kill(signal)
     for (const pid of pids) {
       try { kill(pid, signal) }
       catch (error) { if (error.code !== 'ESRCH') failure = error }
@@ -80,17 +83,17 @@ export function createLiveOwnership(child, { refresh = createProcessTree().refre
     return false
   }
 
-  return async function stop(graceMs) {
+  return async function stop(graceMs, forceDeadline = performance.now() + 2 * graceMs) {
     if (stopped) return
     stopped = true
     clearInterval(timer)
-    const deadline = performance.now() + graceMs
+    const deadline = Math.min(performance.now() + graceMs, forceDeadline - graceMs)
     try {
       await initial
       await send('SIGTERM')
       if (!await waitUntil(deadline)) {
         await send('SIGKILL')
-        if (!await waitUntil(deadline + graceMs)) throw new Error('live host shutdown timed out')
+        if (!await waitUntil(Math.min(deadline + graceMs, forceDeadline))) throw new Error('live host shutdown timed out')
       }
       if (failure) throw failure
     } finally {

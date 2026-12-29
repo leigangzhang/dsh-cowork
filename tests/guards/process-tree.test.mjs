@@ -316,3 +316,22 @@ test('live ownership requires a registered member and rejects a leader reused ou
     assert.deepEqual(sent, reused ? [] : [-leader.pid])
   }
 })
+
+test('live ownership revokes a leader whose PID is reused in the same second during enumeration', async () => {
+  const leader = { pid: 42001, ppid: process.pid, pgid: 42001, stat: 'S', startTime: 'one' }
+  const child = Object.assign(new EventEmitter(), { pid: leader.pid })
+  const sent = []
+  const pending = Promise.withResolvers()
+  let sampling = false
+  const stop = createLiveOwnership(child, {
+    refresh: () => sampling ? pending.promise : sent.length ? [] : [leader],
+    kill: pid => { sent.push(pid); sampling = false },
+  })
+  await Promise.resolve()
+  sampling = true
+  const stopping = stop(100)
+  child.emit('exit')
+  pending.resolve([{ ...leader, pgid: 42009 }, { ...leader, pid: 42010, ppid: leader.pid, pgid: 42009 }])
+  await stopping
+  assert.deepEqual(sent, [])
+})
