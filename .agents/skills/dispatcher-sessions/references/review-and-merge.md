@@ -4,7 +4,8 @@ See [SKILL.md](../SKILL.md) for delivery and authorization and [code-review](../
 
 ## Independent review
 
-- The implementer never reviews its own change and never gives the final verdict. A reviewer subagent counts as independent when it has a fresh context and works read-only.
+- Reuse the same independent read-only Codex review session across review batches and rounds. Check its identity and role before each dispatch. Exclude anyone who implemented or repaired the Task. A reviewer subagent still requires fresh context and read-only access.
+- Give each new Task a full review. Bind the Task, base, head, diff SHA-256, reviewer identity and open findings to the current submission. Never carry a prior verdict into another Task or changed submission. If the reviewer participated in implementation or its role is unclear, stop and request an independent reviewer.
 - The review session publishes its own verdict. A read-only reviewer that cannot post has the dispatcher repost it, and the repost body names the source: `转贴自 <会话 id>`.
 - Check the review commit and marker head. Managed merges require the published marker and recorded pass.
 - Review the current PR head and its merge-commit evidence; a read-only reviewer that cannot run a check declares a static review instead of claiming someone else's run.
@@ -37,7 +38,7 @@ Apply [merge authorization](../SKILL.md#review-and-merge). The dispatcher verifi
 
 Use the [Task commands](../assets/dispatcher.md#managed-tasks) for managed merges and registration. For other PRs the dispatcher instructs the merge executor to run `gh pr merge <n> --merge --match-head-commit <sha>`. Reuse the Plan’s dedicated DSH merge session. DSH blocks merges from `【执行】` ([policy](../../../../src/domains/context/execution-policy.ts#L593), [guard](../../../../src/platform/execution-guard.ts#L230)). Codex executors may merge on instruction. Recheck on head changes. Never use `--auto` or admin. Record the merge commit in the dispatch log and verify it on the target, including `base-recheck` for `main`. Roll back through an authorized revert PR. Branch deletion, force push, and history rewrites are outside merge authorization.
 
-Hand off to the owner for check deletions or relaxations, budget changes outside the [standing timeout approval](dispatch.md#approval-boundary), changes to 人工决策 rows in `docs/KNOWN_ISSUES.md`, or a verdict neither published by the reviewer nor attributed with `转贴自 <会话 id>`. High-sensitivity approvals still apply. The AgentTeam captain follows the same conditions and hands off to the dispatcher or owner if the execution guard refuses the merge.
+Hand off to the owner for check deletions or relaxations, budget changes outside the [standing timeout approval](dispatch.md#approval-boundary), changes to `人工决策` rows in `docs/KNOWN_ISSUES.md`, or a verdict neither published by the reviewer nor attributed with `转贴自 <会话 id>`. High-sensitivity approvals still apply. The AgentTeam captain follows the same conditions and hands off to the dispatcher or owner if the execution guard refuses the merge.
 
 ## Failure and reporting
 

@@ -7,6 +7,8 @@ description: Use when choosing or following a run mode for a change in this repo
 
 This skill is the single home for the three run modes and the rules they share. It owns the mode choice, the shared rules, the context caps, permission modes, baseline sync, the host budget, and merge authorization. Operational details for each mode live in [references/dispatch.md](references/dispatch.md), [references/review-and-merge.md](references/review-and-merge.md), and [references/agent-team.md](references/agent-team.md); the executable dispatcher prompt is [assets/dispatcher.md](assets/dispatcher.md), and the stage fields live in [assets/stages/TEMPLATE.md](assets/stages/TEMPLATE.md).
 
+Write skill files in English. Use Chinese for user messages, stage reports, closeout reports, dispatch logs and board comments. Preserve the [fixed markers](assets/README.md#fixed-markers).
+
 ## Choose the mode
 
 | | Single session | Dispatcher + execution sessions | AgentTeam |
