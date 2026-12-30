@@ -625,29 +625,59 @@ function claimSession(ctx, gate, deadline, context, privateKey) {
   const participates = participatingRows(ctx).length > 0
   const selected = claimSources(ctx, gate.id)
   let entry
+  let pending
+  let ready = !ctx.nested
   let consumed = false
   const expires = Math.min(deadline, performance.now() + CLAIM_MS)
   const checkStartup = () => {
     ctx.buildAbort.signal.throwIfAborted()
     requireMatch(privateKey && performance.now() < expires, 'coverage claim deadline exceeded')
   }
+  const checkGate = () => {
+    checkStartup()
+    requireMatch(activeGate(ctx, entry), 'inactive coverage gate')
+  }
+  const issue = (socket, request) => {
+    checkGate()
+    requireMatch(!socket.destroyed && socket.writable, 'coverage claimant disconnected')
+    const sources = claimSources(ctx, gate.id, selected)
+    const payload = { request, sources, participates }
+    checkStartup()
+    const signature = sign(null, bytes(payload), privateKey).toString('base64')
+    privateKey = null
+    consumed = true
+    socket.end(bytes({ payload, signature }))
+    ctx.onClaim?.('issued')
+  }
   return {
     checkStartup,
     expires,
     activate(target) { entry = target },
     get completed() { return consumed },
-    revoke() { privateKey = null },
-    issue(request) {
-      checkStartup()
-      requireMatch(activeGate(ctx, entry), 'inactive coverage gate')
-      checkRequest(request, context)
-      const sources = claimSources(ctx, gate.id, selected)
-      const payload = { request, sources, participates }
-      checkStartup()
-      const signature = sign(null, bytes(payload), privateKey).toString('base64')
+    revoke() {
       privateKey = null
-      consumed = true
-      return bytes({ payload, signature })
+      pending?.socket.destroy()
+      pending = undefined
+    },
+    accept(socket, request) {
+      checkGate()
+      checkRequest(request, context)
+      requireMatch(!pending, 'duplicate coverage claim')
+      if (ready) return issue(socket, request)
+      pending = { socket, request }
+      const clear = () => { if (pending?.socket === socket) pending = undefined }
+      socket.once('close', clear)
+      socket.once('end', clear)
+      ctx.onClaim?.('pending')
+    },
+    release() {
+      if (ready) return
+      checkGate()
+      ready = true
+      if (!pending) return
+      const { socket, request } = pending
+      pending = undefined
+      if (!socket.destroyed) issue(socket, request)
     },
   }
 }
@@ -658,7 +688,7 @@ function claimServer(session, sockets) {
     sockets.add(socket)
     socket.setTimeout(CLAIM_MS, () => socket.destroy())
     socket.once('close', () => sockets.delete(socket))
-    receiveFrame(socket, request => socket.end(session.issue(request)), () => socket.destroy())
+    receiveFrame(socket, request => session.accept(socket, request), () => socket.destroy())
   })
 }
 
@@ -717,7 +747,7 @@ export async function prepareCoverageEndpoint(ctx, gate, deadline) {
     const endpoint = { path, context, publicKey: publicKey.export({ type: 'spki', format: 'pem' }) }
     return {
       environment: { [CLAIM]: JSON.stringify(endpoint) }, deadline,
-      checkStartup: session.checkStartup, activate: session.activate, revoke: session.revoke,
+      checkStartup: session.checkStartup, activate: session.activate, revoke: session.revoke, release: session.release,
       attach(cancel) { onFailure = cancel }, waitForEnd: () => Promise.resolve(), get completed() { return session.completed },
       close,
     }
