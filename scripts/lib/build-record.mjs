@@ -226,15 +226,21 @@ function frame(hash, bytes) {
   hash.update(length).update(bytes)
 }
 
-export function directoryDigest(directory) {
+function digestDirectory(directory, capture) {
   const files = filesUnder(directory)
   const hash = createHash('sha256')
   for (const file of files) {
     frame(hash, Buffer.from(file))
-    frame(hash, readRegular(join(directory, file)))
+    const bytes = readRegular(join(directory, file))
+    frame(hash, bytes)
+    if (capture?.has(file)) capture.set(file, bytes)
   }
   if (JSON.stringify(files) !== JSON.stringify(filesUnder(directory))) throw new Error('build file set changed')
   return { sha256: hash.digest('hex'), fileCount: files.length }
+}
+
+export function directoryDigest(directory) {
+  return digestDirectory(directory)
 }
 
 export function buildInputsDigest(cwd, mode) {
@@ -388,8 +394,8 @@ export function readBuildRecord(path) {
   return record
 }
 
-function verifyDirectory(path, record) {
-  const actual = directoryDigest(path)
+function verifyDirectory(path, record, capture) {
+  const actual = digestDirectory(path, capture)
   if (actual.sha256 !== record.artifactSha256 || actual.fileCount !== record.fileCount) {
     throw new Error('build artifact hash or file count mismatch')
   }
@@ -428,6 +434,28 @@ export function verifyBuildRecord(cwd, mode, runId = null, generation = null, re
 
 export function artifactIdentity(record) {
   return { mode: record.mode, digestVersion: record.digestVersion, sha256: record.artifactSha256, fileCount: record.fileCount }
+}
+
+/**
+ * Return the exact client bytes included in the verified measurement digest.
+ * A second read by path could observe different bytes between two valid checks.
+ * @returns {{script: Buffer, map: Buffer}}
+ * @throws If the directory, files, inputs, generation or artifact identity differ.
+ */
+export function readMeasurementClient(cwd, mapDirectory) {
+  const build = verifyBuildRecord(cwd, 'measurement')
+  if (mapDirectory !== join(build.packageRoot, 'lib')) throw new Error('wrong measurement client directory')
+  const capture = new Map([['client.js', null], ['client.js.map', null]])
+  verifyDirectory(mapDirectory, build.record, capture)
+  const script = capture.get('client.js')
+  const map = capture.get('client.js.map')
+  if (!script || !map) throw new Error('missing measurement client script or source map')
+  const current = recheckBuild(cwd, build)
+  if (current.packageRoot !== build.packageRoot || current.record.inputsSha256 !== build.record.inputsSha256
+      || !isDeepStrictEqual(artifactIdentity(current.record), artifactIdentity(build.record))) {
+    throw new Error('measurement client build identity changed')
+  }
+  return { script, map }
 }
 
 export function assertBrowserBuild(artifact, build, generation = build.record.generation) {
