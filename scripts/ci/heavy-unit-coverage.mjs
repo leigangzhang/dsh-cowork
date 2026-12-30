@@ -12,10 +12,12 @@
  * Usage: node scripts/ci/heavy-unit-coverage.mjs --unit-dir <dir> --artifact <json>
  *   [--github-output]
  */
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { appendFileSync, readdirSync, readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { randomUUID } from 'node:crypto'
+import { readUnitExport, importUnit, publishHandoff } from '../../tools/gates/coverage-bundle.mjs'
 import { checkCiUnitArtifact } from '../lib/heavy-contract.mjs'
 
 const COVERAGE_FILES = Object.freeze([
@@ -64,23 +66,14 @@ export function findUnitLedger(unitDir) {
   return found ?? null
 }
 
-function copyCoverage(unitDir, workspace) {
-  const copied = []
-  for (const rel of COVERAGE_FILES) {
-    const source = join(unitDir, rel)
-    if (!existsSync(source)) continue
-    const destination = join(workspace, rel)
-    mkdirSync(dirname(destination), { recursive: true })
-    copyFileSync(source, destination)
-    copied.push(rel)
-  }
-  return copied
-}
-
-function reuseDecision(unitDir, artifactPath) {
+function reuseDecision(unitDir, artifactPath, githubRunId) {
   const ledgerPath = findUnitLedger(unitDir)
   if (ledgerPath === null) return { reuse: false, reason: 'the unit job published no unit ledger' }
-  return checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir })
+  const decision = checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir, githubRunId })
+  if (!decision.reuse) return decision
+  const matching = ledgerPaths(unitDir).filter(path => checkCiUnitArtifact({ ledgerPath: path, artifactPath, unitDir, githubRunId }).reuse)
+  if (matching.length !== 1) return { reuse: false, reason: 'ambiguous CI unit ledgers' }
+  return decision
 }
 
 function normalizedReason(decision) {
@@ -128,9 +121,21 @@ function recordOutcome({ env, decision, reason, copied, runId }) {
  * @returns {{reuse: boolean, reason: string, copied: string[]}} Decision and copied files.
  */
 export function reuseUnitCoverage({ unitDir, artifactPath, workspace = process.cwd(), env = process.env, runId }) {
-  const decision = reuseDecision(unitDir, artifactPath)
+  const githubRunId = runIdOf(env, runId)
+  const handoff = randomUUID()
+  let decision = reuseDecision(unitDir, artifactPath, githubRunId)
+  if (decision.reuse) {
+    try {
+      const ledger = JSON.parse(readFileSync(findUnitLedger(unitDir)))
+      const ref = importUnit(workspace, readUnitExport(unitDir, ledger, githubRunId))
+      publishHandoff(workspace, handoff, githubRunId, ref, 'ci-run')
+    } catch (error) {
+      decision = { reuse: false, reason: error.message }
+    }
+  }
   const reason = normalizedReason(decision)
-  const copied = decision.reuse ? copyCoverage(unitDir, workspace) : []
+  const copied = decision.reuse ? [...COVERAGE_FILES] : []
+  appendFileSync(requiredEnv(env, 'GITHUB_ENV'), `DSH_COVERAGE_HANDOFF=${handoff}\n`)
   recordOutcome({ env, decision, reason, copied, runId })
   return { reuse: decision.reuse, reason, copied }
 }

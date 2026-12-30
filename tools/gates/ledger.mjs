@@ -10,10 +10,11 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, renameSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, renameSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { acceptCoverage, readCoverage, laneDigest, verifyLaneCoverage } from './coverage-bundle.mjs'
 import { collectGateArtifact } from '../../scripts/review/gate-artifact.mjs'
-import { artifactIdentity, checkDeadline, outputPath, readBuildReceipt, verifyBuildRecord, withBuildLock, writeBuildReceipt } from '../../scripts/lib/build-record.mjs'
+import { artifactIdentity, checkDeadline, outputPath, readBuildReceipt, readRegular, verifyBuildRecord, withBuildLock, writeBuildReceipt } from '../../scripts/lib/build-record.mjs'
 import { gitDiffSha256 } from '../../scripts/lib/identity.mjs'
 import { readLaneResults } from '../../scripts/lib/lane-result.mjs'
 import { isObject } from './graph-validation.mjs'
@@ -89,8 +90,8 @@ export function readLedgers(ledgerDir) {
   const ledgers = []
   for (const name of names) {
     try {
-      const parsed = JSON.parse(readFileSync(join(ledgerDir, name), 'utf8'))
-      if (ledgerStructureProblems(parsed).length === 0) ledgers.push(parsed)
+      const parsed = JSON.parse(readRegular(join(ledgerDir, name), 64 * 1024 * 1024))
+      if (name === parsed.runId + '.json' && ledgerStructureProblems(parsed).length === 0) ledgers.push(parsed)
     } catch {
       // A half-written ledger is skipped; the run that owns it rewrites it.
     }
@@ -233,6 +234,13 @@ function applyReuse(ctx, gate) {
   const lane = copyReuse(ctx, gate, decision)
   if (lane === undefined) return false
   checkDeadline(limits.deadline, limits.signal)
+  if (lane?.results?.coverageRef) {
+    const { coverageRef } = lane.results
+    const target = verifyLaneCoverage(ctx.cwd, lane, coverageRef, ctx.builds.get('build'))
+    readCoverage(ctx.cwd, target.manifest.origin, false)
+    if (laneDigest(ctx.cwd, decision.coverageRef) !== decision.coverageLaneSha256) throw new Error('source lane changed before reuse')
+    checkDeadline(limits.deadline, limits.signal)
+  }
   settleReuse(ctx, gate, decision, lane, limits)
   return true
 }
@@ -247,6 +255,8 @@ function copyReuse(ctx, gate, decision) {
       reusedFrom: decision.reusedFrom,
       key: decision.key,
       lane: decision.lane,
+      coverageRef: decision.coverageRef,
+      coverageLaneSha256: decision.coverageLaneSha256,
       generation: ctx.builds.get('build')?.record.generation,
       build: ctx.builds.get('build'),
       headSha: ctx.identity.headSha,
@@ -271,6 +281,8 @@ function settleReuse(ctx, gate, decision, lane, limits) {
     durationMs: 0,
     queueMs: 0,
     reusedFrom: decision.reusedFrom,
+    coverageRef: lane?.results?.coverageRef,
+    coverageLaneSha256: lane?.results?.coverageRef ? laneDigest(ctx.cwd, lane.results.coverageRef) : undefined,
     command: decision.command,
     reuseKey: decision.key.key,
     artifactSha256: artifactDependent ? ctx.reuseContext.artifactSha256 : null,
@@ -359,6 +371,7 @@ function acceptConsumer(ctx, gate) {
 export function acceptBuildResult(ctx, gate, deadline) {
   if (gate.id === 'build' || gate.id === 'release-build') acceptProducer(ctx, gate)
   else if (gate.requiresBuild && ctx.builds.size > 0) acceptConsumer(ctx, gate)
+  acceptCoverage(ctx, gate.id)
   if (gate.id === 'check-transcripts' || gate.id === 'test-budget') {
     writeBuildReceipt(ctx.cwd, ctx.runId, gate.id, verifyGateBuild(ctx, gate), { deadline, signal: ctx.buildAbort.signal })
   }

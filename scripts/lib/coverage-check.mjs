@@ -40,6 +40,7 @@ import {
   validateOwnershipMap,
 } from './coverage-owners.mjs'
 import { CLIENT_BROWSER_BLOCKED, CLIENT_BROWSER_TSX, coverageCompletenessFailures, coverageGateFailures } from './client-coverage.mjs'
+import { coverageSources, readCoverage, UNIT, BROWSER } from '../../tools/gates/coverage-bundle.mjs'
 import { browserFloorFileProblems } from '../../tools/coverage-gaps.mjs'
 import { runScript } from './cli-support.mjs'
 import { gitState } from './identity.mjs'
@@ -48,7 +49,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 
 const REPO_ROOT = resolve(here, '../..')
 
-const COVERAGE_PATHS = Object.freeze({
+export const COVERAGE_PATHS = Object.freeze({
   map: 'tools/coverage-map.json',
   debt: 'tools/coverage-debt.json',
   browserFloors: 'tools/coverage-browser-floors.json',
@@ -100,17 +101,17 @@ function loadOwnership({ cwd, paths, discovered }) {
   return { failures, validation }
 }
 
-function loadUnitLane({ cwd, paths }) {
+function loadUnitLane({ cwd, paths, reports }) {
   const failures = []
   let unitRecords = null
   try {
-    unitRecords = parseLcov(readFileSync(resolve(cwd, paths.unitReport), 'utf8'))
+    unitRecords = parseLcov(reports?.unit.files['unit.lcov'].toString() ?? readFileSync(resolve(cwd, paths.unitReport), 'utf8'))
   } catch (error) {
     failures.push(missingMessage(paths.unitReport, 'npm run test:unit', error))
   }
   let unitMeta = null
   try {
-    unitMeta = readJson(resolve(cwd, paths.unitMeta))
+    unitMeta = reports?.unitMeta ?? readJson(resolve(cwd, paths.unitMeta))
   } catch (error) {
     failures.push(missingMessage(paths.unitMeta, 'npm run test:unit', error))
   }
@@ -121,11 +122,11 @@ function browserFilesOf(client) {
   return Array.isArray(client?.files) ? client.files : []
 }
 
-function loadBrowserLane({ cwd, paths, expectedTsx }) {
+function loadBrowserLane({ cwd, paths, expectedTsx, reports }) {
   const failures = []
   let browserClient = null
   try {
-    browserClient = readJson(resolve(cwd, paths.browserClient))
+    browserClient = reports?.browserClient ?? readJson(resolve(cwd, paths.browserClient))
     if (!Array.isArray(browserClient?.files)) {
       failures.push(`${paths.browserClient} must carry a files array`)
     }
@@ -135,7 +136,7 @@ function loadBrowserLane({ cwd, paths, expectedTsx }) {
   }
   let browserLcov = null
   try {
-    browserLcov = parseLcov(readFileSync(resolve(cwd, paths.browserLcov), 'utf8'))
+    browserLcov = parseLcov(reports?.browser.files['browser.lcov'].toString() ?? readFileSync(resolve(cwd, paths.browserLcov), 'utf8'))
   } catch (error) {
     failures.push(missingMessage(paths.browserLcov, 'npm run test:browser', error))
   }
@@ -143,12 +144,12 @@ function loadBrowserLane({ cwd, paths, expectedTsx }) {
 }
 
 /** Load the map, reports, sidecars, and browser completeness failures. */
-function loadInputs({ cwd, paths, requireBrowser, expectedTsx, sourceFiles }) {
+function loadInputs({ cwd, paths, requireBrowser, expectedTsx, sourceFiles, reports }) {
   const discovered = sourceFiles ?? sourceFilesIn(cwd)
   const ownership = loadOwnership({ cwd, paths, discovered })
-  const unit = loadUnitLane({ cwd, paths })
+  const unit = loadUnitLane({ cwd, paths, reports })
   const browser = requireBrowser
-    ? loadBrowserLane({ cwd, paths, expectedTsx })
+    ? loadBrowserLane({ cwd, paths, expectedTsx, reports })
     : { failures: [], browserClient: null, browserLcov: null }
   return {
     failures: [...ownership.failures, ...unit.failures, ...browser.failures],
@@ -597,11 +598,12 @@ export function runCoverageCheck({
   acceptRegression = false,
   currentWorktree = null,
   paths = COVERAGE_PATHS,
+  reports,
   sourceFiles = null,
   expectedTsx = CLIENT_BROWSER_TSX,
   log = (message) => console.log(message),
 } = {}) {
-  const inputs = loadInputs({ cwd, paths, requireBrowser, expectedTsx, sourceFiles })
+  const inputs = loadInputs({ cwd, paths, requireBrowser, expectedTsx, sourceFiles, reports })
   const failures = [...inputs.failures]
   const liveWorktree = resolveWorktree({ cwd, currentWorktree, failures })
   if (liveWorktree !== null) {
@@ -646,7 +648,12 @@ async function main() {
     const { collectGateArtifact } = await import('../review/gate-artifact.mjs')
     expectedArtifact = collectGateArtifact(['--base', values.base], REPO_ROOT)
   }
+  const ids = values['require-browser'] ? [UNIT, BROWSER] : [UNIT]
+  const sources = coverageSources(REPO_ROOT, process.env, ids)
+  const unit = readCoverage(REPO_ROOT, sources[UNIT])
+  const browser = values['require-browser'] ? readCoverage(REPO_ROOT, sources[BROWSER]) : null
   const result = runCoverageCheck({
+    reports: { unit, browser, unitMeta: unit.meta, browserClient: browser?.meta },
     cwd: REPO_ROOT,
     requireBrowser: values['require-browser'],
     expectedArtifact,

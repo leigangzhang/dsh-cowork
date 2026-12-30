@@ -483,7 +483,7 @@ function settleCompletedGate(ctx, entry, record) {
 function successfulBuildGate(entry) {
   const { gate } = entry
   const success = entry.result.code === 0 && !entry.interrupted && !entry.timedOut && !entry.cleanupFailed
-  return success && (gate.requiresBuild || gate.id === 'build' || gate.id === 'release-build')
+  return success && (['test-unit', 'test-browser', 'coverage-layered'].includes(gate.id) || gate.requiresBuild || gate.id === 'build' || gate.id === 'release-build')
 }
 
 async function completeGate(ctx, entry) {

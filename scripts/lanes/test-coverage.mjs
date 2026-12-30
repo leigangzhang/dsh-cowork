@@ -34,6 +34,7 @@ import { availableParallelism } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { beginCoverage, finishCoverage, exportCoverage, publishStandalone, coveragePaths, UNIT } from '../../tools/gates/coverage-bundle.mjs'
 import { branchTotals, functionTotals, lineTotals, mergeLcovRecords, parseLcov, renderLcov, totalsOf } from '../lib/coverage-lcov.mjs'
 import { istanbulCoverageFromRecords } from '../lib/coverage-istanbul.mjs'
 import { failureTail, runScript } from '../lib/cli-support.mjs'
@@ -473,22 +474,24 @@ function publishCoverageFile(rawDir, destination, contents) {
 export async function runUnitCoverage({
   cwd = REPO_ROOT,
   testFiles = testFilesIn(join(cwd, 'tests')),
-  outputDir = COVERAGE_DIR,
+  outputDir,
   log = defaultLog,
   gateArtifact = gateArtifactFromEnv(),
   argsFor = unitCoverageArgs,
   jobs = resolveJobs(),
   environment = process.env,
+  attempt = outputDir === undefined ? beginCoverage(cwd, UNIT, environment) : null,
   isTTY = process.stdout.isTTY === true,
   progressWrite = (text) => process.stdout.write(text),
 } = {}) {
+  outputDir ??= attempt.dir
   mkdirSync(outputDir, { recursive: true })
   const reportPath = join(outputDir, 'unit.lcov')
   const metaPath = join(outputDir, 'unit.json')
   rmSync(reportPath, { force: true })
   rmSync(metaPath, { force: true })
-  const gateRun = environment.DSH_GATE_RUN?.trim() || null
-  const rawDir = join(outputDir, 'unit-raw', gateRun === null ? 'local' : resolveRunId(environment))
+  const gateRun = attempt?.ref.runId ?? (environment.DSH_GATE_RUN?.trim() || null)
+  const rawDir = join(outputDir, 'unit-raw', gateRun ?? 'local')
   rmSync(rawDir, { recursive: true, force: true })
   mkdirSync(rawDir, { recursive: true })
   rmSync(join(outputDir, 'istanbul'), { recursive: true, force: true })
@@ -573,7 +576,8 @@ export async function runUnitCoverage({
   }
   publishCoverageFile(rawDir, metaPath, `${JSON.stringify(meta, null, 2)}\n`)
   rmSync(rawDir, { recursive: true, force: true })
-  return { reportPath, metaPath, meta, records, tests }
+  const bundle = attempt ? finishCoverage(attempt) : null
+  return { reportPath, metaPath, meta, records, tests, bundle }
 }
 function percentage(covered, total) {
   return total === 0 ? '100.00' : ((covered / total) * 100).toFixed(2)
@@ -689,10 +693,12 @@ async function collectUnitRun(jobs, values) {
   }
 }
 
-async function runCoverageResult(values) {
-  const { runCoverageCheck } = await import('../lib/coverage-check.mjs')
+async function runCoverageResult(values, bundle) {
+  const { runCoverageCheck, COVERAGE_PATHS } = await import('../lib/coverage-check.mjs')
   return runCoverageCheck({
     cwd: REPO_ROOT,
+    paths: { ...COVERAGE_PATHS, ...coveragePaths(bundle) },
+    reports: { unit: bundle, unitMeta: bundle.meta },
     updateDebt: values['update-debt'],
     acceptRegression: values['accept-regression'],
   })
@@ -748,15 +754,16 @@ function reportCoverageFailures(result, values) {
   return false
 }
 
-function writeCoverageLane({ jobs, tests, meta }) {
+function writeCoverageLane({ jobs, tests, meta, bundle }) {
   writeLaneResult({
     cwd: REPO_ROOT,
     gateId: 'test-unit',
     identity: laneIdentity(REPO_ROOT),
-    runId: resolveRunId(),
+    runId: bundle.ref.runId,
     command: commandRecord({ cwd: REPO_ROOT }),
     results: {
       jobs,
+      coverageRef: bundle.ref,
       testFiles: serializableTests(tests, REPO_ROOT),
       totals: meta.totals,
       diagnostics: meta.diagnostics,
@@ -776,8 +783,8 @@ async function main() {
   const jobs = resolveJobs({ jobs: values.jobs })
   // Successful child output stays in the test runner, so publish warnings here.
   reportBudgetWarnings('unit', testFileBudgetWarnings(REPO_ROOT))
-  const { meta, tests, records } = await collectUnitRun(jobs, values)
-  const result = await runCoverageResult(values)
+  const { meta, tests, records, bundle } = await collectUnitRun(jobs, values)
+  const result = await runCoverageResult(values, bundle)
   const owned = ownerTotals(result.files)
   recordUnitSummary({ unit: unitOutcome({ meta, records, result, owned, jobs }) })
   printCoverageReport({
@@ -791,6 +798,15 @@ async function main() {
   })
   if (!reportCoverageFailures(result, values)) return
   if (values.summary) console.log('unit coverage: PASS')
-  writeCoverageLane({ jobs, tests, meta })
+  if (values['update-debt']) {
+    const { measureInputs } = await import('../../tools/gates/coverage-bundle.mjs')
+    if (measureInputs(REPO_ROOT).identity.inputs !== bundle.manifest.identity.inputs) {
+      console.log('Coverage debt changed. Run test:unit again to measure the updated inputs.')
+      return
+    }
+  }
+  writeCoverageLane({ jobs, tests, meta, bundle })
+  exportCoverage(REPO_ROOT, bundle)
+  if (!process.env.DSH_GATE_RUN) await publishStandalone(REPO_ROOT, [bundle.ref])
 }
 runScript(import.meta.url, main, 'test-coverage')

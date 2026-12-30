@@ -22,6 +22,8 @@ import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { collectChangeScope } from '../scripts/review/change-scope.mjs'
 import { collectGateArtifact } from '../scripts/review/gate-artifact.mjs'
 import { CLIENT_BROWSER_BLOCKED } from '../scripts/lib/client-coverage.mjs'
+import { coverageSources, readCoverage, UNIT, BROWSER, LAYER, claimRun } from './gates/coverage-bundle.mjs'
+import { randomUUID } from 'node:crypto'
 import { parseLcov, uncoveredLines } from '../scripts/lib/coverage-lcov.mjs'
 import { isTypeOnly, sourceFilesIn, validateOwnershipMap } from '../scripts/lib/coverage-owners.mjs'
 import { runScript } from '../scripts/lib/cli-support.mjs'
@@ -292,39 +294,56 @@ export function changedWorktreePaths(cwd, base) {
  */
 export function reportsMatchArtifact({ cwd = REPO_ROOT, artifact }) {
   if (artifact === null || typeof artifact !== 'object') return false
-  const layered = readOptionalJson(resolve(cwd, COVERAGE_GAP_PATHS.layered))
-  const unitMeta = readOptionalJson(resolve(cwd, COVERAGE_GAP_PATHS.unitMeta))
-  const browserClient = readOptionalJson(resolve(cwd, COVERAGE_GAP_PATHS.browserClient))
-  if (layered === null || unitMeta === null || browserClient === null) return false
-  if (!sameJson(layered.artifact, artifact)) return false
-  if (!sameJson(unitMeta.gateArtifact, artifact)) return false
-  if (!sameJson(browserClient.artifact?.gateArtifact, artifact)) return false
-  return existsSync(resolve(cwd, COVERAGE_GAP_PATHS.unitLcov))
-    && existsSync(resolve(cwd, COVERAGE_GAP_PATHS.browserLcov))
+  try {
+    const ref = coverageSources(cwd)[LAYER]
+    return !!matchingReports(cwd, ref, artifact)
+  } catch {
+    return false
+  }
 }
 
 function runLayeredCoverage({ cwd, base }) {
+  const runId = 'gaps-' + randomUUID()
+  claimRun(cwd, runId)
+  const env = { ...process.env }
+  for (const name of Object.keys(env)) {
+    if (/^DSH_(?:GATE_|BUILD_|COVERAGE_|SUMMARY_DIR|JOB_SUMMARY_EXTERNAL)/u.test(name)) delete env[name]
+  }
+  delete env.COVERAGE_GATE_ARTIFACT
+  delete env.GITHUB_STEP_SUMMARY
+  env.DSH_COVERAGE_RUN = runId
+  if (process.env.DSH_GATE_RUN) env.DSH_COVERAGE_NESTED = '1'
   const result = spawnSync(process.execPath, ['scripts/lanes/coverage-layered.mjs', '--base', base], {
     cwd,
     stdio: 'inherit',
     timeout: 60 * 60_000,
-    env: process.env,
+    env,
   })
   if (result.error !== undefined) throw result.error
-  return { status: result.status ?? 1 }
+  if (result.status !== 0) throw new Error('layered coverage failed')
+  const ref = readJson(resolve(cwd, '.dsh-cowork/gates', runId, 'layered-ref.json'))
+  if (ref.runId !== runId) throw new Error('wrong layered coverage run')
+  return { status: 0, ref }
 }
 
-function readReports(cwd) {
-  let unitRecords
-  let browserRecords
+function matchingReports(cwd, ref, artifact, pinned) {
   try {
-    unitRecords = parseLcov(readFileSync(resolve(cwd, COVERAGE_GAP_PATHS.unitLcov), 'utf8'))
-    browserRecords = parseLcov(readFileSync(resolve(cwd, COVERAGE_GAP_PATHS.browserLcov), 'utf8'))
-  } catch (error) {
-    throw new Error(`coverage reports are not readable; run npm run coverage:layered -- --base <ref>: ${error instanceof Error ? error.message : String(error)}`)
+    const layer = readCoverage(cwd, ref)
+    if (!sameJson(layer.meta.artifact, artifact)) return null
+    const sources = layer.meta.sources
+    for (const id of [UNIT, BROWSER]) {
+      if (pinned?.[id] && !sameJson(pinned[id], sources[id])) return null
+    }
+    const unit = readCoverage(cwd, sources[UNIT])
+    const browser = readCoverage(cwd, sources[BROWSER])
+    return {
+      unitRecords: parseLcov(unit.files['unit.lcov'].toString()),
+      browserRecords: parseLcov(browser.files['browser.lcov'].toString()),
+      coverageOk: layer.meta.ok,
+    }
+  } catch {
+    return null
   }
-  const layered = readOptionalJson(resolve(cwd, COVERAGE_GAP_PATHS.layered))
-  return { unitRecords, browserRecords, coverageOk: layered?.ok ?? null }
 }
 
 function shortSha(sha) {
@@ -357,13 +376,28 @@ export async function collectCoverageGaps({
 }) {
   const identity = artifact ?? collectGateArtifact(['--base', base], cwd)
   const paths = changedPaths ?? changedWorktreePaths(cwd, base)
-  const reused = reportsMatchArtifact({ cwd, artifact: identity })
+  const pinned = process.env.DSH_COVERAGE_SOURCES ? JSON.parse(process.env.DSH_COVERAGE_SOURCES) : null
+  const scheduled = process.env.DSH_GATE_RUN && process.env.DSH_COVERAGE_PARTICIPANTS === '1'
+  let sources = pinned
+  if (!sources) {
+    try {
+      sources = coverageSources(cwd)
+    } catch {
+      sources = {}
+    }
+  }
+  let ref = sources[LAYER]
+  const reused = ref ? !!matchingReports(cwd, ref, identity, pinned) : false
   let exitCode = 0
   if (!reused) {
+    if (scheduled) throw new Error('current layered coverage unavailable')
     const result = await runLayered({ cwd, base })
+    ref = result.ref
     exitCode = Number.isInteger(result?.status) ? result.status : 1
   }
-  const { unitRecords, browserRecords, coverageOk } = readReports(cwd)
+  const reports = matchingReports(cwd, ref, identity)
+  if (!reports) throw new Error('coverage reports are not readable for this run')
+  const { unitRecords, browserRecords, coverageOk } = reports
   if (coverageOk === false && exitCode === 0) exitCode = 1
   const manifest = readJson(resolve(cwd, COVERAGE_GAP_PATHS.manifest))
   const surfaces = surfaceKeys ?? await changedSurfaceKeys(paths)

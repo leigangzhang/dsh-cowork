@@ -10,6 +10,9 @@
  * are gone. The machine lock lives in `lock.mjs`.
  */
 
+import { randomUUID } from 'node:crypto'
+import { gateSources, UNIT, BROWSER, LAYER } from './coverage-bundle.mjs'
+
 import { spawn } from 'node:child_process'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
@@ -195,6 +198,17 @@ function gateEnvironment(ctx, gate, deadline) {
   if (gate.id === 'evidence-compose') childEnv.DSH_PREVIOUS_EVIDENCE = ctx.previousEvidence ?? 'absent'
   childEnv.DSH_GATE_MODE = ctx.mode
   childEnv.DSH_GATE_ID = gate.id
+  delete childEnv.DSH_COVERAGE_SOURCES
+  delete childEnv.DSH_COVERAGE_ATTEMPT
+  delete childEnv.DSH_COVERAGE_RUN
+  if ([UNIT, BROWSER, LAYER].includes(gate.id)) {
+    childEnv.DSH_COVERAGE_ATTEMPT = randomUUID()
+    ctx.records.get(gate.id).coverageAttempt = childEnv.DSH_COVERAGE_ATTEMPT
+  }
+  if ([LAYER, 'check-code-health', 'coverage-gaps'].includes(gate.id)) {
+    childEnv.DSH_COVERAGE_SOURCES = JSON.stringify(gateSources(ctx, gate.id))
+    childEnv.DSH_COVERAGE_PARTICIPANTS = [UNIT, BROWSER, LAYER].some(id => ctx.records.has(id) && ctx.records.get(id).state !== 'not-selected') ? '1' : '0'
+  }
   delete childEnv.GITHUB_STEP_SUMMARY
   delete childEnv.DSH_BUILD_DEADLINE_NS
   if (ctx.lock.held) childEnv.DSH_HEAVY_LOCK_HELD = '1'

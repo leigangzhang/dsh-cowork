@@ -355,9 +355,10 @@ const GATE_DECLARATIONS = [
     args: ['run', 'check:code-health', '--', '--base', '{base}'],
     base: 'required',
     summary: 'code-health',
+    after: ['test-unit'],
     inputs: [
       '.fallowrc.jsonc', 'tools/fallow-health-baseline.json', 'tools/fallow-dupes-baseline.json',
-      'tools/code-health/cli.mjs', 'tools/code-health/fallow-audit.mjs', 'tools/code-health/fallow-gate.mjs',
+      'tools/gates/coverage-bundle.mjs', 'tools/code-health/cli.mjs', 'tools/code-health/fallow-audit.mjs', 'tools/code-health/fallow-gate.mjs',
       'tools/code-health/fallow-script-support.mjs', 'scripts/lib/job-summary.mjs',
       'scripts/lib/gate-summary-fragments.mjs', 'scripts/lib/summary-format.mjs',
       'src/**', 'package.json', 'package-lock.json',
@@ -459,7 +460,7 @@ const GATE_DECLARATIONS = [
       'scripts/lanes/browser-panel.mjs', 'scripts/lanes/ui-capture.mjs',
       'scripts/lib/ui-capture-support.mjs', 'scripts/lib/browser-evidence.mjs',
       'scripts/lib/evidence-sanitize.mjs', 'scripts/lib/cli-support.mjs', 'scripts/cli-entry.mjs',
-      'scripts/lib/client-coverage.mjs', 'scripts/lib/coverage-check.mjs',
+      'tools/gates/coverage-bundle.mjs', 'scripts/lib/client-coverage.mjs', 'scripts/lib/coverage-check.mjs',
       'scripts/lib/coverage-lcov.mjs', 'scripts/lib/coverage-istanbul.mjs',
       'scripts/lib/coverage-owners.mjs',
       'scripts/lanes/test-coverage.mjs', 'scripts/lib/lane-environment.mjs',
@@ -582,12 +583,7 @@ const GATE_DECLARATIONS = [
     needs: ['build'],
     reuse: 'never',
   }),
-  // `coverage-layered` merges the coverage sidecars of the `test-unit` and `test-browser`
-  // gates of this run. It must not run either lane again: a record run that
-  // reuses both lanes would otherwise repeat them inside this gate and lose the
-  // saving that reuse claims (PLAN-V0.4 §3 G3). `record-lanes.mjs` rebinds a
-  // reused lane's sidecar to the current HEAD before this gate starts. The gate
-  // never reuses a previous result and declares no inputs.
+  // Merge only the accepted sources. A second measurement would invalidate reuse.
   gate('coverage-layered', '分层覆盖率合并', {
     args: ['run', 'coverage:layered', '--', '--base', '{base}'],
     base: 'identity-only',
@@ -638,13 +634,10 @@ const GATE_DECLARATIONS = [
     args: ['run', 'coverage:gaps', '--', '--base', '{base}'],
     base: 'required',
     timeoutMs: 45_000,
-    // The report reads coverage/layered.json. `coverage-layered` also binds the shared
-    // coverage/unit.json and coverage/client.json sidecars, so running the two
-    // together makes the second binder fail with "already carries a layered
-    // identity"; `test-browser` produces the browser report both of them read.
+    // Gaps reads the layer and its exact sources from this run.
     after: ['test-browser', 'coverage-layered'],
     allowFailure: true,
-    inputs: ['tools/coverage-gaps.mjs', 'tools/coverage-*.json'],
+    inputs: ['tools/coverage-gaps.mjs', 'tools/gates/coverage-bundle.mjs', 'tools/coverage-*.json'],
     testGate: true,
   }),
   gate('test-e2e-bash', 'bash 沙箱（观察）', {

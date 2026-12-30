@@ -3,7 +3,9 @@
  * and write the job summary through the summary module.
  */
 import { mkdirSync } from 'node:fs'
-import { durableWrite } from '../../scripts/lib/build-record.mjs'
+import { buildDirectory, durableWrite } from '../../scripts/lib/build-record.mjs'
+import { publishIndex, verifyAccepted, publishHandoff, unitExport, UNIT } from './coverage-bundle.mjs'
+import { sha256 } from '../../scripts/lib/identity.mjs'
 import { assertRecordLedger, ledgerBytes, publishEvidence } from '../../scripts/lib/evidence-publication.mjs'
 import { join } from 'node:path'
 import { BASE_EQUALS_HEAD_SKIP_REASON, readLedgers } from './ledger.mjs'
@@ -32,6 +34,9 @@ export function buildRunLedger(ctx) {
       artifactSha256: record.artifactSha256,
       buildIdentity: record.buildIdentity ?? null,
       attempts: record.attempts,
+      ...(record.coverageRef ? { coverageRef: record.coverageRef, coverageLaneSha256: record.coverageLaneSha256 } : {}),
+      ...(id === UNIT && ctx.mode === 'unit' && record.coverageRef && ctx.env.GITHUB_RUN_ID
+        ? { coverageExport: unitExport(ctx.cwd, record.coverageRef, ctx.env.GITHUB_RUN_ID) } : {}),
     }
   })
   const summary = summarizeRun(ctx, ledgerGates)
@@ -53,7 +58,12 @@ export function buildRunLedger(ctx) {
 export function writeRunLedger(ctx, ledger = buildRunLedger(ctx)) {
   mkdirSync(ctx.ledgerDir, { recursive: true })
   const ledgerPath = join(ctx.ledgerDir, `${ctx.runId}.json`)
-  durableWrite(ledgerPath, ledgerBytes(ledger))
+  const content = ledgerBytes(ledger)
+  durableWrite(ledgerPath, content)
+  if (ctx.coverageIndex && ctx.ledgerDir !== join(ctx.cwd, '.dsh-cowork', 'gates')) {
+    const dir = buildDirectory(ctx.cwd, ['gates', ctx.runId])
+    durableWrite(join(dir, 'coverage-ledger.json'), content)
+  }
   writeJobSummaryForRun(ctx, ledger)
   const signal = typeof ctx.signalReceived === 'string' && ctx.signalReceived !== ''
   const result = {
@@ -66,7 +76,14 @@ export function writeRunLedger(ctx, ledger = buildRunLedger(ctx)) {
 
 /** Build and write the run ledger, then return it with the verdict exit code. */
 export function finalizeRun(ctx) {
-  return writeRunLedger(ctx)
+  const result = writeRunLedger(ctx)
+  if (result.exitCode === 0 && ['unit', 'run'].includes(ctx.mode)) {
+    const refs = result.ledger.gates.filter(row => row.state === 'passed' && row.coverageRef).map(row => row.coverageRef)
+    if (ctx.env.DSH_COVERAGE_HANDOFF && ctx.mode === 'unit' && refs.length) {
+      publishHandoff(ctx.cwd, ctx.env.DSH_COVERAGE_HANDOFF, ctx.env.GITHUB_RUN_ID, refs[0], 'local')
+    } else if (refs.length) publishIndex(ctx.cwd, refs, sha256(ledgerBytes(result.ledger)))
+  }
+  return result
 }
 
 export async function finalizeRecord(ctx, verifyEvidence) {
@@ -85,6 +102,7 @@ export async function finalizeRecord(ctx, verifyEvidence) {
     signal: ctx.buildAbort.signal, persist: value => writeRunLedger(ctx, value),
     recheck: () => {
       if (ctx.abortError || ctx.abortReason || ctx.signalReceived) throw new Error('record cancelled')
+      verifyAccepted(ctx)
       if (!verifyEvidence().bytes.equals(staged.bytes)) throw new Error('staged evidence changed')
     },
     committed: () => { ctx.committed = { ledger, ledgerPath, exitCode: 0 } },

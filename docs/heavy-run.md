@@ -100,8 +100,8 @@ sequenceDiagram
 4. **Prepare visual baselines**：运行 [heavy-visual-baselines.mjs](../scripts/lib/heavy-visual-baselines.mjs)，从 §2 解析的 `LOCAL_REPO` 镜像基线到 workspace；缺失时给出路径与 `npm run dev:visual-update`。
 5. **Prepare pre-run identity**：用 [gate-artifact.mjs](../scripts/review/gate-artifact.mjs) 记录运行前的 head/base/diff/porcelain。
 6. **Download test-unit**：下载同一运行的 `unit` job 上传的 `test-unit` artifact 到临时目录。
-7. **Prepare unit coverage reuse**：运行 [heavy-unit-coverage.mjs](../scripts/ci/heavy-unit-coverage.mjs)，由 [heavy-contract.mjs](../scripts/lib/heavy-contract.mjs) 的 `check-unit` 比较 artifact 的 head、base、diff、干净工作树和通过的 `test-unit` gate。匹配时复制 `coverage/unit.*` 并记录 `HEAVY_UNIT_COVERAGE_SOURCE=ci-run` 与 `HEAVY_UNIT_COVERAGE_RUN_ID`；不匹配时记录原因，下一步本地补跑。
-8. **Run unit mode**（仅复用失败时）：`npm run gates -- unit --base "$BASE_SHA"`；本地补跑同样写入合并提交身份，供 layered 合并。
+7. **Prepare unit coverage reuse**：运行 [heavy-unit-coverage.mjs](../scripts/ci/heavy-unit-coverage.mjs)。[heavy-contract.mjs](../scripts/lib/heavy-contract.mjs) 校验同次 CI 的 unit ledger、合并提交身份及三份报告摘要，成功后按运行导入。缺件或不匹配时补跑 unit。
+8. **Run unit mode**（仅复用失败时）：`npm run gates -- unit --base "$BASE_SHA"`。本地结果与导入结果均通过本次交接标识交给 layered。
 9. **Run heavy mode**：`npm run gates -- heavy --base "$BASE_SHA" --commands-file "$HEAVY_COMMANDS_FILE"`，并设置 `DSH_HOST_SMOKE_STRICT=1`、`DSH_E2E_STRICT=1`、`DSH_BROWSER_STRICT=1`、`DSH_COVERAGE_MERGE_ONLY=1`。命令清单由 [tools/gates/modes.mjs](../tools/gates/modes.mjs) 的 `MODES.heavy` 拥有，不在 workflow 重复列出。
 10. **Prepare heavy result**：checkout 成功时运行 [publish-heavy.mjs](../scripts/ci/publish-heavy.mjs)，比较运行前后身份和当前 `main`，写出 `heavy-result.json` 并 staging 命令结果与 gap 报告。`test-e2e-bash` 只作观测；脏工作区、head/base/diff 不匹配、base 不再是 head 祖先、阻塞命令失败或 workflow 步骤 outcome 异常都会让结果不是 `pass`。
 11. **Upload heavy-result**：checkout 成功时上传 `heavy-result.json`、命令结果 JSONL、`coverage-gaps.txt` 和 `.dsh-cowork/gates/*.json` 与 `.dsh-cowork/gates/*/*.log`（含 spill 日志）；checkout 失败写内联摘要并保持失败。

@@ -25,7 +25,6 @@ import {
   deriveRecordLanes,
   findReusedGate,
   parseGateCommands,
-  rebindReusedCoverageSidecar,
   requiredRecordLanes,
   reuseKeyOf,
   reuseVersions,
@@ -307,68 +306,21 @@ test('a reuse record without the original HEAD is refused by the command reader 
   )
 })
 
-test('a reused coverage lane re-points its sidecar for the merge-only layered gate', async () => {
+test('a missing or invalid source cannot relabel a shared sidecar', async () => {
   const cwd = await makeRun('reuse-sidecar')
   await mkdir(join(cwd, 'coverage'), { recursive: true })
-  const oldHead = IDENTITY.headSha
-  const currentHead = 'f'.repeat(40)
-  await writeFile(join(cwd, 'coverage/unit.json'), JSON.stringify({
-    formatVersion: 1,
-    artifact: { head: oldHead, dirty: false, gitStatus: [] },
-    gateArtifact: { formatVersion: 1 },
-  }))
-  await writeFile(join(cwd, 'coverage/client.json'), JSON.stringify({
-    formatVersion: 1,
-    artifact: { head: oldHead, dirty: false, gitStatus: [], gateArtifact: { formatVersion: 1 } },
-    files: { kept: true },
-  }))
-  const laneFor = (gateId, results) => ({ identity: IDENTITY, command: command(`node ${gateId}`), results })
-  const reuse = (gateId) => ({ ...REUSED, gateId })
-
-  writeReusedLane({
-    cwd,
-    runId: RUN_ID,
-    gateId: 'test-browser',
-    reusedFrom: reuse('test-browser'),
-    key: { key: 'd'.repeat(64), files: 3 },
-    lane: laneFor('test-browser', { scenarios: [] }),
-    headSha: currentHead,
-    diffSha256: 'b'.repeat(64),
-  })
-  const client = JSON.parse(await readFile(join(cwd, 'coverage/client.json'), 'utf8'))
-  assert.equal(client.artifact.head, currentHead, 'the merge-only layered gate refuses another HEAD')
-  assert.equal(client.artifact.dirty, false)
-  assert.deepEqual(client.artifact.gitStatus, [])
-  assert.equal(client.artifact.gateArtifact, undefined, 'the previous layered binding must not survive')
-  assert.deepEqual(client.files, { kept: true }, 'the measured coverage data stays')
-  const unitBefore = JSON.parse(await readFile(join(cwd, 'coverage/unit.json'), 'utf8'))
-  assert.equal(unitBefore.artifact.head, oldHead, 'a different channel sidecar is untouched')
-
-  writeReusedLane({
-    cwd,
-    runId: RUN_ID,
-    gateId: 'test-unit',
-    reusedFrom: reuse('test-unit'),
-    key: { key: 'e'.repeat(64), files: 2 },
-    lane: laneFor('test-unit', { testFiles: { 'tests/tools/route.test.mjs': { ok: true } } }),
-    headSha: currentHead,
-    diffSha256: 'b'.repeat(64),
-  })
-  const unit = JSON.parse(await readFile(join(cwd, 'coverage/unit.json'), 'utf8'))
-  assert.equal(unit.artifact.head, currentHead)
-  assert.equal(unit.gateArtifact, undefined, 'the top-level layered binding must be removed')
-  assert.deepEqual(unit.artifact.gitStatus, [])
-})
-
-test('a missing or invalid coverage sidecar is left to the layered gate to report', async () => {
-  const cwd = await makeRun('reuse-sidecar-missing')
-  const headSha = 'f'.repeat(40)
-  assert.equal(rebindReusedCoverageSidecar({ cwd, gateId: 'test-browser', headSha }), false, 'an absent sidecar is not invented')
-  await mkdir(join(cwd, 'coverage'), { recursive: true })
-  await writeFile(join(cwd, 'coverage/client.json'), '{"formatVersion":1}\n')
-  assert.equal(rebindReusedCoverageSidecar({ cwd, gateId: 'test-browser', headSha }), false, 'a sidecar without an identity is not stamped')
-  await writeFile(join(cwd, 'coverage/unit.json'), '{"artifact":null}\n')
-  assert.equal(rebindReusedCoverageSidecar({ cwd, gateId: 'test-unit', headSha }), false)
+  for (const gateId of ['test-unit', 'test-browser']) {
+    const file = join(cwd, 'coverage', gateId === 'test-unit' ? 'unit.json' : 'client.json')
+    const original = JSON.stringify({ artifact: { head: IDENTITY.headSha }, gateArtifact: { formatVersion: 1 } })
+    await writeFile(file, original)
+    assert.throws(() => writeReusedLane({
+      cwd, runId: RUN_ID, gateId, reusedFrom: { ...REUSED, gateId },
+      key: { key: 'd'.repeat(64), files: 3 },
+      lane: { identity: IDENTITY, command: command('node fixture'), results: {} },
+      headSha: 'f'.repeat(40), diffSha256: 'b'.repeat(64),
+    }), /wrong lane reference/u)
+    assert.equal(await readFile(file, 'utf8'), original)
+  }
 })
 
 /** The commands one lane contributed, in compose's order. */
@@ -529,12 +481,17 @@ test('a reused lane retains the worktree digest when record has an earlier base'
   const opts = { cwd, timeout: 10_000 }
   const git = async (...args) => (await exec('git', args, opts)).stdout.trim()
   const base = await git('rev-parse', 'HEAD')
+  await mkdir(join(cwd, 'tests'))
+  await writeFile(join(cwd, 'src/fixture.ts'), 'export const value = 1\n')
+  await writeFile(join(cwd, 'tests/fixture.test.mjs'), "import '../src/fixture.ts'\n")
   await writeFile(join(cwd, '.gitignore'), '.dsh-cowork/\nlib/\nnode_modules/\n')
   await git('add', '-A')
   await git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'inputs')
-  const script = `import { writeLaneResult } from '${new URL('../../scripts/lib/lane-result.mjs', import.meta.url)}'
+  const script = `import { runUnitCoverage } from '${new URL('../../scripts/lanes/test-coverage.mjs', import.meta.url)}'
+    const { bundle } = await runUnitCoverage({ cwd: process.cwd(), jobs: 1 })
+    import { writeLaneResult } from '${new URL('../../scripts/lib/lane-result.mjs', import.meta.url)}'
     writeLaneResult({ cwd: process.cwd(), runId: process.env.DSH_GATE_RUN, gateId: 'test-unit',
-      command: ${JSON.stringify(command('node --test tests/fixture.test.mjs'))}, results: {} })`
+      command: ${JSON.stringify(command('node --test tests/fixture.test.mjs'))}, results: { coverageRef: bundle.ref } })`
   const gate = {
     ...GATES.find(item => item.id === 'test-unit'), command: process.execPath,
     args: ['--input-type=module', '-e', script], needs: [], after: [], inputs: ['package.json'],
@@ -545,7 +502,7 @@ test('a reused lane retains the worktree digest when record has an earlier base'
     processTreeOptions: { enumerate: async () => [], enumerateSync: () => [] },
   })
   const first = await run('first')
-  assert.equal(first.exitCode, 0)
+  assert.equal(first.exitCode, 0, JSON.stringify(first.ledger.gates))
   const second = await run('second')
   assert.equal(second.ledger.gates[0].state, 'reused')
   const lane = readLaneResults({ cwd, runId: 'second' }).get('test-unit')

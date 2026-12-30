@@ -71,6 +71,7 @@ List tools used by checks, gates, evidence scripts or CI with purpose and caller
 | [gates/process.mjs](gates/process.mjs) | Lock, process groups, spawn, capture, timeouts, termination. | [scheduler.mjs](gates/scheduler.mjs) |
 | [gates/host-floor.mjs](gates/host-floor.mjs) | Same-version floor-host reuse and copy. | [scheduler.mjs](gates/scheduler.mjs) |
 | [gates/record-lanes.mjs](gates/record-lanes.mjs) | Derives record-mode lanes without scripts. | [scheduler.mjs](gates/scheduler.mjs) |
+| [gates/coverage-bundle.mjs](gates/coverage-bundle.mjs) | Per-run coverage reports and verified inputs. | gates, coverage, code health |
 | [gates/rerun.mjs](gates/rerun.mjs) | Counted heavy-run rerun entry point. | [cli.mjs](gates/cli.mjs) |
 | [mutation-baseline.json](mutation-baseline.json) | Mutation score floors, equivalent entries, exceptions. | mutation tools, [check-invariants.mjs](check-invariants.mjs), [graph.mjs](gates/graph.mjs) |
 | [mutation-inputs.json](mutation-inputs.json) | Mutation input scope declarations. | mutation cache/project scripts |

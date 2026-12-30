@@ -7,6 +7,10 @@ import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
+import { measureInputs, readHandoff, readCoverage } from '../../tools/gates/coverage-bundle.mjs'
+import { sha256 } from '../../scripts/lib/identity.mjs'
+import { parseLcov } from '../../scripts/lib/coverage-lcov.mjs'
+import { istanbulCoverageFromRecords } from '../../scripts/lib/coverage-istanbul.mjs'
 import { findUnitLedger, reuseUnitCoverage } from '../../scripts/ci/heavy-unit-coverage.mjs'
 import { prepareRunner } from '../../scripts/ci/heavy-prepare.mjs'
 import { prepareVisualBaselines, summarizeVisualBaselines } from '../../scripts/lib/heavy-visual-baselines.mjs'
@@ -103,14 +107,34 @@ async function unitFixture({ reuse = true } = {}) {
   await mkdir(join(unitDir, '.dsh-cowork', 'gates'), { recursive: true })
   await mkdir(join(unitDir, 'coverage', 'istanbul'), { recursive: true })
   await mkdir(workspace)
+  const git = args => {
+    const result = spawnSync('git', args, { cwd: workspace })
+    assert.equal(result.status, 0, result.stderr.toString())
+  }
+  git(['init', '-q'])
+  await writeFile(join(workspace, '.gitignore'), 'coverage/\n.dsh-cowork/\n')
+  git(['add', '.gitignore'])
+  git(['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture'])
+  const source = { ...measureInputs(workspace).identity, runId: 'run-1' }
+  const head = source.headSha
+  const lcov = 'TN:\nSF:src/a.ts\nDA:1,1\nend_of_record\n'
+  const istanbul = JSON.stringify(istanbulCoverageFromRecords(parseLcov(lcov), { root: workspace }))
+  const meta = JSON.stringify({
+    lane: 'unit', formatVersion: 1, gateRun: source.runId, exitCode: 0,
+    artifact: { head, gitStatus: [], dirty: false },
+    istanbul: { files: 1, functions: 0, sha256: sha256(istanbul) },
+  })
+  const files = {}
+  for (const [name, data] of Object.entries({ 'unit.json': meta, 'unit.lcov': lcov, 'istanbul/coverage-final.json': istanbul })) {
+    await writeFile(join(unitDir, 'coverage', name), data)
+    files[name] = { size: Buffer.byteLength(data), sha256: sha256(data) }
+  }
+  const coverageExport = { githubRunId: '4242', source, files }
   await writeFile(join(unitDir, '.dsh-cowork', 'gates', 'run-1.json'), JSON.stringify({
-    mode: 'unit',
+    mode: 'unit', runId: source.runId, summary: { verdict: 'passed' },
     identity: { headSha: head, baseSha: base, diffSha256: diff, porcelain: [] },
-    gates: [{ id: 'test-unit', state: 'passed' }],
+    gates: [{ id: 'test-unit', state: 'passed', exitCode: 0, coverageExport }],
   }))
-  await writeFile(join(unitDir, 'coverage', 'unit.lcov'), 'TN:\n')
-  await writeFile(join(unitDir, 'coverage', 'unit.json'), '{}\n')
-  await writeFile(join(unitDir, 'coverage', 'istanbul', 'coverage-final.json'), '{}\n')
   const artifact = join(tmp, 'artifact.json')
   await writeFile(artifact, JSON.stringify({
     resolved: { headSha: head, baseSha: base },
@@ -137,12 +161,19 @@ test('heavy unit coverage copies a matching artifact and records the CI source',
     assert.match(result.stdout, /reused unit coverage from run 4242/)
     assert.match(await readFile(fixture.githubOutput, 'utf8'), /^reuse=true$/m)
     const outputEnv = await readFile(fixture.githubEnv, 'utf8')
+    const handoff = { ...env, HEAVY_UNIT_COVERAGE_SOURCE: 'ci-run', DSH_COVERAGE_HANDOFF: outputEnv.match(/^DSH_COVERAGE_HANDOFF=(.+)$/mu)[1] }
+    const ref = readHandoff(fixture.workspace, handoff)
+    const imported = readCoverage(fixture.workspace, ref)
+    assert.equal(imported.manifest.source.runId, 'run-1')
+    assert.throws(() => readHandoff(fixture.workspace, { ...handoff, GITHUB_RUN_ID: '4343' }), /handoff mismatch/)
+    await writeFile(join(imported.dir, 'unit.json'), '{}')
+    assert.throws(() => readHandoff(fixture.workspace, handoff), /file mismatch/)
     assert.match(outputEnv, /^HEAVY_UNIT_COVERAGE_SOURCE=ci-run$/m)
     assert.match(outputEnv, /^HEAVY_UNIT_COVERAGE_RUN_ID=4242$/m)
     assert.match(outputEnv, /^HEAVY_UNIT_COVERAGE_REASON=CI unit coverage identity matches this merge commit$/m)
-    assert.equal(await readFile(join(fixture.workspace, 'coverage', 'unit.lcov'), 'utf8'), 'TN:\n')
-    assert.equal(await readFile(join(fixture.workspace, 'coverage', 'unit.json'), 'utf8'), '{}\n')
-    assert.equal(await readFile(join(fixture.workspace, 'coverage', 'istanbul', 'coverage-final.json'), 'utf8'), '{}\n')
+    assert.equal(await readFile(join(fixture.workspace, 'coverage', 'unit.lcov'), 'utf8'), await readFile(join(fixture.unitDir, 'coverage', 'unit.lcov'), 'utf8'))
+    assert.equal(await readFile(join(fixture.workspace, 'coverage', 'unit.json'), 'utf8'), await readFile(join(fixture.unitDir, 'coverage', 'unit.json'), 'utf8'))
+    assert.equal(await readFile(join(fixture.workspace, 'coverage', 'istanbul', 'coverage-final.json'), 'utf8'), await readFile(join(fixture.unitDir, 'coverage', 'istanbul', 'coverage-final.json'), 'utf8'))
   } finally {
     await rm(fixture.tmp, { recursive: true, force: true })
   }
@@ -281,7 +312,7 @@ test('heavy unit coverage API finds the newest unit ledger and applies the reuse
       unitDir: missing.unitDir,
       artifactPath: missing.artifact,
       workspace: missing.workspace,
-      env: { ...process.env, GITHUB_ENV: missing.githubEnv },
+      env: { ...process.env, GITHUB_ENV: missing.githubEnv, GITHUB_RUN_ID: '4242' },
     })
     assert.equal(outcome.reuse, false)
     assert.match(outcome.reason, /the unit job published no unit ledger/)

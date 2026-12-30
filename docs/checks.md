@@ -39,9 +39,11 @@ Guard: check every gate declares its base, cleanup budget, and summary kind; rej
 
 ## Rule 5 — Modes compose from base sets
 
-A mode is the union of base gate sets. A mode never hand-lists gates, and a gate that belongs to no mode is removed. A guard pins the differences between modes, for example `pr = static ∪ health ∪ unit ∪ (heavy − observe)`. When the base equals HEAD, a gate that requires a base is recorded as skipped instead of silently running with an empty range.
+Modes compose base sets. Each gate belongs to a mode. The guard checks differences, including `pr = static ∪ health ∪ unit ∪ (heavy − observe)`. When the base equals HEAD, a gate that requires a base is recorded as skipped instead of silently running with an empty range.
 
-Guard: require composed base sets, reject a gate outside every mode, and assert the real base-equals-HEAD skip record.
+Code health waits for selected unit coverage. Reuse verifies the selected run’s reports.
+
+Guard: check composition, membership, and base-equals-HEAD skips.
 
 ## Rule 6 — Release validates, it does not rerun
 

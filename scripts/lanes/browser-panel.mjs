@@ -35,6 +35,7 @@ import {
   coverageCompletenessFailures,
   pluginBundleEntries,
 } from '../lib/client-coverage.mjs'
+import { beginCoverage, finishCoverage, exportCoverage, publishStandalone, BROWSER } from '../../tools/gates/coverage-bundle.mjs'
 import { gateArtifactFromEnv } from './test-coverage.mjs'
 import { failurePayload, redactUrl } from '../lib/browser-evidence.mjs'
 import {
@@ -360,10 +361,11 @@ function coverageOutput(artifact, report) {
   }
 }
 
+let coverageAttempt
+
 function writeCoverageFiles(output, report) {
-  mkdirSync(resolve(root, 'coverage'), { recursive: true })
-  writeFileSync(resolve(root, 'coverage', 'client.json'), `${JSON.stringify(output, null, 2)}\n`, 'utf8')
-  writeFileSync(resolve(root, 'coverage', 'browser.lcov'), clientCoverageLcov(report), 'utf8')
+  writeFileSync(resolve(coverageAttempt.dir, 'client.json'), `${JSON.stringify(output, null, 2)}\n`, 'utf8')
+  writeFileSync(resolve(coverageAttempt.dir, 'browser.lcov'), clientCoverageLcov(report), 'utf8')
 }
 
 /** Print the per-file coverage lines only in detail mode. */
@@ -927,14 +929,20 @@ function emptyState() {
  * @param {object} summary Full-lane run summary.
  * @returns {void}
  */
-function writeFullLaneResult(summary) {
-  return publishLaneResult({
+async function writeFullLaneResult(summary) {
+  const bundle = finishCoverage(coverageAttempt)
+  await publishLaneResult({
+    runId: bundle.ref.runId,
     cwd: root,
     gateId: 'test-browser',
     command: commandRecord({ cwd: root, envPrefix: STRICT ? ['DSH_BROWSER_STRICT=1'] : [] }),
-    results: summary,
+    results: { ...summary, coverageRef: bundle.ref },
     inputsSha256: hashInputs(root, ['package.json', 'tests/browser/manifest.json']),
   }, measurementBuild)
+  if (!process.env.DSH_COVERAGE_RUN) {
+    exportCoverage(root, bundle)
+    if (!process.env.DSH_GATE_RUN) await publishStandalone(root, [bundle.ref])
+  }
 }
 
 /** The compact scenario/check counts one full or targeted run reports. */
@@ -1185,6 +1193,7 @@ async function runLane(manifest, options) {
   measurementBuild = await consumerBuild(root)
   const tools = await laneTools()
   if (tools === null) return
+  coverageAttempt = beginCoverage(root, BROWSER)
   await runBrowserLane({ ...tools, manifest, ledger: contract.ledger, options })
 }
 

@@ -15,6 +15,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { withIstanbul } from '../gates/coverage-bundle.mjs'
 import { parseArgs } from 'node:util'
 import { readJobFragments, writeJobSummary, writeSummaryFragment } from '../../scripts/lib/job-summary.mjs'
 import { renderUnitSummary } from '../../scripts/lib/gate-summary-fragments.mjs'
@@ -140,10 +141,12 @@ function runCodeHealth({
   cwd = REPOSITORY_ROOT,
   base,
   audit,
-  coverage = COVERAGE_PATH,
+  coverage,
+  missing = false,
   stderr = (line) => process.stderr.write(`${line}\n`),
 } = {}) {
-  if (!existsSync(resolve(cwd, coverage))) {
+  if (!coverage) return withIstanbul(cwd, path => runCodeHealth({ cwd, base, audit, coverage: path ?? COVERAGE_PATH, stderr, missing: !path }))
+  if (missing || !existsSync(resolve(cwd, coverage))) {
     const reason = missingCoverageWarning(coverage)
     stderr(reason)
     return { exitCode: 0, degraded: true, reason }

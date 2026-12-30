@@ -1,3 +1,8 @@
+import { execFileSync } from 'node:child_process'
+import { beginCoverage, finishCoverage, publishIndex, UNIT, BROWSER, LAYER } from '../../tools/gates/coverage-bundle.mjs'
+import { gitState, sha256 } from '../../scripts/lib/identity.mjs'
+import { parseLcov } from '../../scripts/lib/coverage-lcov.mjs'
+import { istanbulCoverageFromRecords } from '../../scripts/lib/coverage-istanbul.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -29,6 +34,11 @@ function tempRepo() {
   mkdirSync(join(root, 'coverage'), { recursive: true })
   mkdirSync(join(root, 'tests', 'e2e'), { recursive: true })
   mkdirSync(join(root, 'src'), { recursive: true })
+  writeFileSync(join(root, '.gitignore'), 'coverage/\n.dsh-cowork/\n')
+  const git = args => execFileSync('git', args, { cwd: root })
+  git(['init', '-q'])
+  git(['add', '.gitignore'])
+  git(['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'base'])
   return { root, cleanup: () => rmSync(root, { recursive: true, force: true }) }
 }
 
@@ -37,18 +47,29 @@ function writeJson(path, value) {
 }
 
 function writeReusableReports(root, identity) {
-  writeJson(join(root, 'coverage', 'layered.json'), { artifact: identity, ok: true })
-  writeJson(join(root, 'coverage', 'unit.json'), { gateArtifact: identity })
-  writeJson(join(root, 'coverage', 'client.json'), { artifact: { gateArtifact: identity } })
-  writeFileSync(join(root, 'coverage', 'unit.lcov'), [
-    'TN:',
-    'SF:src/a.ts',
-    'DA:1,1',
-    'DA:2,0',
-    'end_of_record',
-    '',
-  ].join('\n'))
-  writeFileSync(join(root, 'coverage', 'browser.lcov'), 'TN:\n')
+  const unit = beginCoverage(root, UNIT, {})
+  const lcov = 'TN:\nSF:src/a.ts\nDA:1,1\nDA:2,0\nend_of_record\n'
+  const istanbul = JSON.stringify(istanbulCoverageFromRecords(parseLcov(lcov), { root }))
+  mkdirSync(join(unit.dir, 'istanbul'))
+  writeFileSync(join(unit.dir, 'istanbul/coverage-final.json'), istanbul)
+  writeFileSync(join(unit.dir, 'unit.lcov'), lcov)
+  writeJson(join(unit.dir, 'unit.json'), {
+    lane: 'unit', exitCode: 0, gateRun: unit.ref.runId, formatVersion: 1,
+    artifact: gitState(root), gateArtifact: identity,
+    istanbul: { files: 1, functions: 0, sha256: sha256(istanbul) },
+  })
+  const browser = beginCoverage(root, BROWSER, {})
+  writeFileSync(join(browser.dir, 'browser.lcov'), 'TN:\nSF:src/b.tsx\nDA:1,1\nend_of_record\n')
+  writeJson(join(browser.dir, 'client.json'), {
+    formatVersion: 1, files: [{ file: 'src/b.tsx' }],
+    artifact: { ...gitState(root), gateArtifact: identity, build: { generation: 'fixture' } },
+  })
+  const sources = { [UNIT]: finishCoverage(unit).ref, [BROWSER]: finishCoverage(browser).ref }
+  const layer = beginCoverage(root, LAYER, {})
+  writeJson(join(layer.dir, 'layered.json'), { artifact: identity, ok: true, sources })
+  const ref = finishCoverage(layer, sources).ref
+  publishIndex(root, [...Object.values(sources), ref])
+  return { ref, browser }
 }
 
 test('the static browser floor contract accepts complete floors and rejects every gap shape', () => {
@@ -115,13 +136,13 @@ test('changed-file gaps union declared lanes, name missing records, and skip typ
 test('report reuse requires the exact gate-artifact identity and both LCOV files', () => {
   const project = tempRepo()
   try {
-    writeReusableReports(project.root, artifact)
+    const { browser } = writeReusableReports(project.root, artifact)
     assert.equal(reportsMatchArtifact({ cwd: project.root, artifact }), true)
     assert.equal(reportsMatchArtifact({
       cwd: project.root,
       artifact: { ...artifact, porcelain: ['?? src/a.ts'] },
     }), false)
-    rmSync(join(project.root, 'coverage', 'browser.lcov'))
+    rmSync(join(browser.dir, 'browser.lcov'))
     assert.equal(reportsMatchArtifact({ cwd: project.root, artifact }), false)
   } finally {
     project.cleanup()
@@ -132,10 +153,10 @@ test('the gap report reuses matching reports, prints both lists, and only runs t
   const project = tempRepo()
   try {
     writeFileSync(join(project.root, 'src', 'a.ts'), 'export const a = 1\nexport const b = 2\n')
-    writeReusableReports(project.root, artifact)
     writeJson(join(project.root, 'tests', 'e2e', 'manifest.json'), {
       scenarios: [{ id: 'covered', mode: 'keyless', covers: ['tool:covered'] }],
     })
+    writeReusableReports(project.root, artifact)
     let runs = 0
     const reused = await collectCoverageGaps({
       base: 'main',
@@ -168,7 +189,7 @@ test('the gap report reuses matching reports, prints both lists, and only runs t
       surfaceKeys: ['tool:covered'],
       runLayered: () => {
         runs += 1
-        return { status: 0 }
+        return { status: 0, ref: writeReusableReports(project.root, changedIdentity).ref }
       },
     })
     assert.equal(runs, 1)

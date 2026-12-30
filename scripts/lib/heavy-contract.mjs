@@ -16,7 +16,8 @@
  * `test-unit` run.
  */
 
-import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs'
+import { readUnitExport } from '../../tools/gates/coverage-bundle.mjs'
+import { appendFileSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -57,14 +58,6 @@ function readJson(path) {
     return { value: JSON.parse(readFileSync(path, 'utf8')) }
   } catch (error) {
     return { error: `${path} is not readable JSON: ${error instanceof Error ? error.message : String(error)}` }
-  }
-}
-
-function isNonEmptyFile(path) {
-  try {
-    return existsSync(path) && statSync(path).isFile() && statSync(path).size > 0
-  } catch {
-    return false
   }
 }
 
@@ -132,12 +125,13 @@ function unitGateProblem(ledger) {
  * @param {string} unitDir Directory holding `coverage/unit.*`.
  * @returns {string[]} Blocking file problems.
  */
-function unitCoverageProblems(unitDir) {
-  const problems = []
-  for (const rel of ['coverage/unit.lcov', 'coverage/unit.json']) {
-    if (!isNonEmptyFile(resolve(unitDir, rel))) problems.push(`downloaded ${rel} is missing or empty`)
+function unitCoverageProblems(unitDir, ledger, githubRunId) {
+  try {
+    readUnitExport(unitDir, ledger, githubRunId)
+    return []
+  } catch (error) {
+    return [error.message]
   }
-  return problems
 }
 
 /**
@@ -153,7 +147,7 @@ function unitCoverageProblems(unitDir) {
  *   this job's pre-run gate artifact, and the directory holding `coverage/unit.*`.
  * @returns {string[]} Blocking reasons; an empty list allows reuse.
  */
-export function ciUnitIdentityProblems({ ledger, artifact, unitDir }) {
+export function ciUnitIdentityProblems({ ledger, artifact, unitDir, githubRunId = process.env.GITHUB_RUN_ID }) {
   if (!isRecord(ledger)) return ['CI unit ledger is not a JSON object']
   if (!isRecord(artifact)) return ['this job has no pre-run gate artifact to compare against']
   const problems = []
@@ -162,7 +156,7 @@ export function ciUnitIdentityProblems({ ledger, artifact, unitDir }) {
   problems.push(...identityProblems(ledger.identity, artifact))
   const gateProblem = unitGateProblem(ledger)
   if (gateProblem !== null) problems.push(gateProblem)
-  if (unitDir !== undefined) problems.push(...unitCoverageProblems(unitDir))
+  if (unitDir !== undefined) problems.push(...unitCoverageProblems(unitDir, ledger, githubRunId))
   return problems
 }
 
@@ -172,13 +166,14 @@ export function ciUnitIdentityProblems({ ledger, artifact, unitDir }) {
  * @param {{ledgerPath: string, artifactPath: string, unitDir?: string}} input Input paths.
  * @returns {{reuse: boolean, reason: string}} Decision and a single-line reason.
  */
-export function checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir }) {
+export function checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir, githubRunId }) {
   const ledger = readJson(ledgerPath)
   if (ledger.error !== undefined) return { reuse: false, reason: ledger.error }
   const artifact = readJson(artifactPath)
   if (artifact.error !== undefined) return { reuse: false, reason: artifact.error }
-  const problems = ciUnitIdentityProblems({ ledger: ledger.value, artifact: artifact.value, unitDir })
+  const problems = ciUnitIdentityProblems({ ledger: ledger.value, artifact: artifact.value, unitDir, githubRunId })
   if (problems.length > 0) return { reuse: false, reason: problems[0] }
+  if (!unitDir) return { reuse: false, reason: 'missing --unit-dir for complete coverage verification' }
   return { reuse: true, reason: 'CI unit coverage identity matches this merge commit' }
 }
 
