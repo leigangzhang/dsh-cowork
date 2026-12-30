@@ -9,6 +9,7 @@ import { acceptBuildResult, nowIso, recordGateCommand, reuseKeyFor, tryReuseGate
 import { isLiveEntry, prepareLiveEndpoint } from '../../scripts/lib/live-runner.mjs'
 import { cancelAndJoinLockAcquisition, cancelLockAcquisition, releaseMachineLock, requestLock } from './lock.mjs'
 import { reportPersistenceFailure, writeRunLedger } from './finalize.mjs'
+import { consumesCoverage, prepareCoverageEndpoint } from './coverage-bundle.mjs'
 import { withBuildLock } from '../../scripts/lib/build-record.mjs'
 import { printLedgerSummary } from './summary.mjs'
 import {
@@ -181,6 +182,7 @@ function settleRunningForAbort(ctx, cause) {
     clearEntryTimers(entry)
     Object.assign(record, abortEntryFields(entry, record))
     const failed = cause.gateId === entry.gate.id
+    discardCandidate(record)
     record.state = failed ? 'failed' : 'skipped'
     record.skipReason = failed ? cause.message : `abort: ${cause.message}`
     ctx.log(`${failed ? 'FAIL' : 'SKIP'} ${entry.gate.id} (${record.skipReason})`)
@@ -317,15 +319,22 @@ async function startReadyGates(ctx) {
       continue
     }
     if (barrier !== null) continue
-    if (isLiveEntry(gate)) await startLiveGate(ctx, gate)
+    if (isLiveEntry(gate) || consumesCoverage(gate.id)) await startWithEndpoint(ctx, gate)
     else startReadyGate(ctx, gate)
   }
 }
 
-async function startLiveGate(ctx, gate) {
+function prepareEndpoint(ctx, gate) {
+  if (isLiveEntry(gate)) return prepareLiveEndpoint(ctx.buildAbort.signal, ctx.reuseDeadlines.get(gate.id))
+  const deadline = ctx.reuseDeadlines.get(gate.id) ?? (gate.timeoutMs == null ? Infinity : performance.now() + gate.timeoutMs)
+  ctx.reuseDeadlines.set(gate.id, deadline)
+  return prepareCoverageEndpoint(ctx, gate, deadline)
+}
+
+async function startWithEndpoint(ctx, gate) {
   let endpoint
   try {
-    endpoint = await prepareLiveEndpoint(ctx.buildAbort.signal, ctx.reuseDeadlines.get(gate.id))
+    endpoint = await prepareEndpoint(ctx, gate)
     if (ctx.stopReason !== null || ctx.abortError !== null || gateStartBarrier(ctx, gate) !== null) {
       await endpoint.close()
       return
@@ -419,6 +428,7 @@ function settle(ctx, gate, state, reason) {
  * and fail-fast, then update the record and possibly the pending list.
  */
 function skipInterruptedGate(ctx, entry, record) {
+  discardCandidate(record)
   const reason = ctx.stopReason ?? 'fail-fast'
   record.state = 'skipped'
   record.skipReason = reason
@@ -427,13 +437,20 @@ function skipInterruptedGate(ctx, entry, record) {
 }
 
 function retryGate(ctx, entry, record) {
+  discardCandidate(record)
   flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (${failureDetail(entry.result)}, retrying)`, true)
   Object.assign(record, { startedAt: null, finishedAt: null, durationMs: null, exitCode: null, signal: null })
   ctx.pending.push(entry.gate)
   ctx.log(`RETRY ${entry.gate.id} (attempt ${String(record.attempts)})`)
 }
 
+function discardCandidate(record) {
+  delete record.coverageRef
+  delete record.coverageLaneSha256
+}
+
 function failGate(ctx, entry, record, detail = failureDetail(entry.result), reason = entry.result.error) {
+  discardCandidate(record)
   record.state = 'failed'
   if (reason !== undefined) record.skipReason = reason
   flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (${detail})`, true)
@@ -483,7 +500,7 @@ function settleCompletedGate(ctx, entry, record) {
 function successfulBuildGate(entry) {
   const { gate } = entry
   const success = entry.result.code === 0 && !entry.interrupted && !entry.timedOut && !entry.cleanupFailed
-  return success && (gate.requiresBuild || gate.id === 'build' || gate.id === 'release-build')
+  return success && (['test-unit', 'test-browser', 'coverage-layered'].includes(gate.id) || gate.requiresBuild || gate.id === 'build' || gate.id === 'release-build')
 }
 
 async function completeGate(ctx, entry) {

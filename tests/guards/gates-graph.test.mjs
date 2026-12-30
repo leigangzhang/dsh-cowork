@@ -826,6 +826,13 @@ test('fail-fast defaults on for CI aggregates and off for quick', () => {
   for (const mode of ['pr', 'record', 'static', 'unit', 'heavy', 'nightly', 'release']) assert.equal(defaultFailFast(mode), true)
 })
 
+test('code health waits for the selected unit gate but can run on its own', () => {
+  const health = GATES.find((gate) => gate.id === 'check-code-health')
+  assert.ok(health.after.includes('test-unit'))
+  assert.ok(!health.needs.includes('test-unit'))
+  assert.ok(selectGates(GRAPH, 'quick').gates.includes(health))
+})
+
 test('the layered gate merges the coverage lanes instead of rerunning them', () => {
   const layered = GATES.find((gate) => gate.id === 'coverage-layered')
   // Without this flag the command rebuilds `lib/` and reruns the unit and
@@ -888,7 +895,7 @@ test('the plan-named scheduling shape survives: budget alone, live on its own re
 })
 
 test('observation gates wait for the input they read', () => {
-  assert.deepEqual(GATES.find((gate) => gate.id === 'coverage-gaps').after, ['test-browser', 'coverage-layered'])
+  assert.deepEqual(GATES.find((gate) => gate.id === 'coverage-gaps').after, ['test-unit', 'test-browser', 'coverage-layered'])
   assert.deepEqual(GATES.find((gate) => gate.id === 'test-e2e-bash').needs, ['build'])
 })
 

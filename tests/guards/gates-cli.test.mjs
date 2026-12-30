@@ -178,9 +178,11 @@ test('--dry-run prints the selected gates and their layers for the real graph', 
   assert.equal(code, 0)
   assert.match(out, new RegExp(`gates pr \\(dry run\\): ${MODES.pr.length} selected, 0 not-selected, 0 skipped`, 'u'))
   assert.match(out, /failFast=on max=\d+/u)
-  const prLayerZero = MODES.pr.filter((id) => ['check-repo-rules', 'check-rules-self-test', 'check-invariant-delta', 'check-typescript', 'check-code-health', 'build', 'test-mutation'].includes(id))
+  const prLayerZero = MODES.pr.filter((id) => ['check-repo-rules', 'check-rules-self-test', 'check-invariant-delta', 'check-typescript', 'build', 'test-mutation'].includes(id))
   assert.match(out, new RegExp(`layer 0: ${prLayerZero.join(', ')}`, 'u'))
   assert.match(out, /layer 1: .*test-unit/u)
+  assert.match(out, /layer 4: .*coverage-gaps/u)
+  assert.match(out, /layer 2: .*check-code-health/u)
   assert.match(out, /layer 3: coverage-layered/u)
   assert.ok(!out.includes('evidence-compose'), 'record-only gates stay out of pr')
 })
@@ -216,7 +218,7 @@ test('single gates select exactly the required build and consumer', async () => 
   for (const [gate, producer] of [
     ['test-host-smoke', 'release-build'], ['test-host-smoke-floor', 'release-build'],
     ['test-browser', 'build'], ['test-e2e-bash', 'build'], ['test-e2e-live', 'build'],
-    ['test-unit', null], ['coverage-layered', null], ['release-verify', null],
+    ['test-unit', null], ['check-code-health', null], ['coverage-layered', null], ['release-verify', null],
   ]) {
     const plan = await runCli(['run', gate, '--dry-run'], { cwd: root })
     assert.equal(plan.code, 0, gate)
@@ -275,6 +277,7 @@ test('--dry-run schedules the heavy observation gates after their inputs', async
   }
   assert.equal(layers.get('build'), 0)
   assert.ok(layers.get('test-e2e-bash') > layers.get('build'), 'test-e2e-bash starts after build')
+  assert.equal(layers.has('test-unit'), false, 'heavy uses the externally supplied unit source')
   assert.ok(layers.get('coverage-gaps') > layers.get('test-browser'), 'coverage-gaps starts after browser')
   assert.ok(layers.get('coverage-gaps') > layers.get('coverage-layered'), 'coverage-gaps starts after layered coverage')
 })

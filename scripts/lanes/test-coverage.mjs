@@ -29,11 +29,14 @@
  * sets it. The gate itself never writes the baseline.
  */
 import { spawn } from 'node:child_process'
+import { superviseUnit } from '../../tools/gates/process.mjs'
+import { checkDeadline } from '../lib/build-record.mjs'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { startCoverage, independentEnvironment, finishCoverage, exportCoverage, publishStandalone, coveragePaths, UNIT } from '../../tools/gates/coverage-bundle.mjs'
 import { branchTotals, functionTotals, lineTotals, mergeLcovRecords, parseLcov, renderLcov, totalsOf } from '../lib/coverage-lcov.mjs'
 import { istanbulCoverageFromRecords } from '../lib/coverage-istanbul.mjs'
 import { failureTail, runScript } from '../lib/cli-support.mjs'
@@ -276,13 +279,27 @@ function canonicalRecords(records) {
  * @param {Record<string, string|undefined>} [input.environment] Parent environment.
  * @returns {Promise<{code: number|null, output: string}>} Exit status and combined output.
  */
-function runTestFile({ cwd, testFile, reportPath, tapPath, argsFor, environment = process.env }) {
+async function runTestFile({ cwd, testFile, reportPath, tapPath, argsFor, environment = process.env, control, index }) {
+  const slot = 'unit:' + String(index)
+  if (control) {
+    await control.relay?.(slot, 'reserve')
+    checkDeadline(control.deadline, control.signal)
+  }
+  const child = spawn(process.execPath, argsFor(testFile, reportPath, tapPath), {
+    cwd,
+    env: childTestEnvironment(environment),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  const result = collectTestOutput(child, cwd, testFile, control)
+  if (!control) return result
+  const [outcome, cleanup] = await Promise.allSettled([result, superviseUnit(control, child, slot)])
+  if (cleanup.status === 'rejected') throw cleanup.reason
+  if (outcome.status === 'rejected') throw outcome.reason
+  return outcome.value
+}
+
+function collectTestOutput(child, cwd, testFile, control) {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(process.execPath, argsFor(testFile, reportPath, tapPath), {
-      cwd,
-      env: childTestEnvironment(environment),
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
     let output = ''
     let overflow = false
     let timedOut = false
@@ -291,19 +308,27 @@ function runTestFile({ cwd, testFile, reportPath, tapPath, argsFor, environment 
       if (settled) return
       settled = true
       clearTimeout(timer)
+      control?.signal.removeEventListener('abort', cancel)
       callback(value)
     }
+    const cancel = () => finish(reject, control.signal.reason)
+    const stop = reason => {
+      if (control) control.cancel(new Error(reason))
+      else child.kill('SIGKILL')
+    }
     const collect = (chunk) => {
+      if (overflow) return
       output += chunk.toString('utf8')
       if (Buffer.byteLength(output, 'utf8') > MAX_CHILD_OUTPUT_BYTES) {
         overflow = true
-        child.kill('SIGKILL')
+        stop('unit coverage output limit exceeded')
       }
     }
     const timer = setTimeout(() => {
       timedOut = true
-      child.kill('SIGKILL')
+      stop('unit coverage timed out')
     }, TEST_FILE_TIMEOUT_MS)
+    control?.signal.addEventListener('abort', cancel, { once: true })
     child.stdout.on('data', collect)
     child.stderr.on('data', collect)
     child.on('error', (error) => finish(reject, error))
@@ -327,12 +352,12 @@ function runTestFile({ cwd, testFile, reportPath, tapPath, argsFor, environment 
  * @param {(item: T, index: number) => Promise<R>} worker Work function.
  * @returns {Promise<R[]>} Results in item order.
  */
-async function workerPool(items, limit, worker) {
+async function workerPool(items, limit, worker, control) {
   const results = new Array(items.length)
   let next = 0
   let firstError = null
   const consume = async () => {
-    while (firstError === null) {
+    while (firstError === null && !control?.signal.aborted) {
       const index = next
       next += 1
       if (index >= items.length) return
@@ -345,6 +370,7 @@ async function workerPool(items, limit, worker) {
   }
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, consume))
   if (firstError !== null) throw firstError
+  control?.signal.throwIfAborted()
   return results
 }
 
@@ -412,7 +438,7 @@ function classifyAttempt({ cwd, testFile, reportPath, tapPath, outcome }) {
   return failedFileOutcome({ relativeFile, reportPath, tapPath, outcome })
 }
 
-async function measureTestFile({ cwd, rawDir, moduleGroups, argsFor, environment, log, testFile, index }) {
+async function measureTestFile({ cwd, rawDir, moduleGroups, argsFor, environment, log, testFile, index, control }) {
   const group = moduleGroups.get(testModuleOf(testFile, cwd))
   const reportPath = join(rawDir, reportSlug(index, testFile, cwd))
   const tapPath = tapPathOf(reportPath)
@@ -420,9 +446,10 @@ async function measureTestFile({ cwd, rawDir, moduleGroups, argsFor, environment
   const startedAt = Date.now()
   let result
   try {
-    const outcome = await runTestFile({ cwd, testFile, reportPath, tapPath, argsFor, environment })
+    const outcome = await runTestFile({ cwd, testFile, reportPath, tapPath, argsFor, environment, control, index })
     result = classifyAttempt({ cwd, testFile, reportPath, tapPath, outcome })
   } catch (error) {
+    control?.signal.throwIfAborted()
     result = thrownFailure(relativeFile, error)
   }
   updateGroupTiming(group, startedAt, Date.now())
@@ -454,48 +481,7 @@ function publishCoverageFile(rawDir, destination, contents) {
   renameSync(temporary, destination)
 }
 
-/**
- * Run every test file in its own process and merge the LCOV reports.
- *
- * @param {object} [options]
- * @param {string} [options.cwd] Repository root.
- * @param {string[]} [options.testFiles] Override discovery; order is normalized by sorting.
- * @param {string} [options.outputDir] Report directory, including `unit-raw`.
- * @param {(message: string) => void} [options.log] Progress sink.
- * @param {object|null} [options.gateArtifact] Identity bound by the layered runner.
- * @param {(testFile: string, reportPath: string, tapPath: string) => string[]} [options.argsFor] Argv seam for the missing-report control.
- * @param {number} [options.jobs] Worker count; defaults to {@link resolveJobs}.
- * @param {boolean} [options.isTTY] Show single-line live progress only on a TTY.
- * @param {(text: string) => void} [options.progressWrite] Progress stream sink.
- * @returns {Promise<{reportPath: string, metaPath: string, meta: object, records: Map, tests: Map<string, Map<string, boolean>>}>}
- * @throws {Error} when a test process fails or writes no report.
- */
-export async function runUnitCoverage({
-  cwd = REPO_ROOT,
-  testFiles = testFilesIn(join(cwd, 'tests')),
-  outputDir = COVERAGE_DIR,
-  log = defaultLog,
-  gateArtifact = gateArtifactFromEnv(),
-  argsFor = unitCoverageArgs,
-  jobs = resolveJobs(),
-  environment = process.env,
-  isTTY = process.stdout.isTTY === true,
-  progressWrite = (text) => process.stdout.write(text),
-} = {}) {
-  mkdirSync(outputDir, { recursive: true })
-  const reportPath = join(outputDir, 'unit.lcov')
-  const metaPath = join(outputDir, 'unit.json')
-  rmSync(reportPath, { force: true })
-  rmSync(metaPath, { force: true })
-  const gateRun = environment.DSH_GATE_RUN?.trim() || null
-  const rawDir = join(outputDir, 'unit-raw', gateRun === null ? 'local' : resolveRunId(environment))
-  rmSync(rawDir, { recursive: true, force: true })
-  mkdirSync(rawDir, { recursive: true })
-  rmSync(join(outputDir, 'istanbul'), { recursive: true, force: true })
-  const startedAt = new Date()
-  const started = Date.now()
-  const ordered = [...testFiles].sort()
-  const moduleGroups = createModuleGroups(ordered, cwd)
+async function measureFiles({ ordered, jobs, cwd, rawDir, moduleGroups, argsFor, environment, log, isTTY, progressWrite, control }) {
   const showProgress = isTTY && environment.GITHUB_ACTIONS !== 'true' && log === defaultLog
   let progressDone = 0
   let progressShown = false
@@ -521,14 +507,79 @@ export async function runUnitCoverage({
       argsFor,
       environment,
       log: logLine,
+      control,
       testFile,
       index,
     })
     progressDone += 1
     renderProgress()
     return result
-  })
+  }, control)
   clearProgress()
+  return measured
+}
+
+async function prepareUnitOutput(cwd, outputDir, attempt, environment) {
+  if (outputDir === undefined) {
+    attempt ??= await startCoverage(cwd, UNIT, environment)
+    outputDir = attempt.dir
+    if (!attempt.scheduled) environment = independentEnvironment(environment)
+  }
+  mkdirSync(outputDir, { recursive: true })
+  const reportPath = join(outputDir, 'unit.lcov')
+  const metaPath = join(outputDir, 'unit.json')
+  rmSync(reportPath, { force: true })
+  rmSync(metaPath, { force: true })
+  const gateRun = attempt?.ref.runId ?? (environment.DSH_GATE_RUN?.trim() || null)
+  const rawDir = join(outputDir, 'unit-raw', gateRun ?? 'local')
+  rmSync(rawDir, { recursive: true, force: true })
+  mkdirSync(rawDir, { recursive: true })
+  rmSync(join(outputDir, 'istanbul'), { recursive: true, force: true })
+  return { outputDir, attempt, environment, reportPath, metaPath, rawDir, gateRun }
+}
+
+/**
+ * Run every test file in its own process and merge the LCOV reports.
+ *
+ * @param {object} [options]
+ * @param {string} [options.cwd] Repository root.
+ * @param {string[]} [options.testFiles] Override discovery; order is normalized by sorting.
+ * @param {string} [options.outputDir] Report directory, including `unit-raw`.
+ * @param {(message: string) => void} [options.log] Progress sink.
+ * @param {object|null} [options.gateArtifact] Identity bound by the layered runner.
+ * @param {(testFile: string, reportPath: string, tapPath: string) => string[]} [options.argsFor] Argv seam for the missing-report control.
+ * @param {number} [options.jobs] Worker count; defaults to {@link resolveJobs}.
+ * @param {boolean} [options.isTTY] Show single-line live progress only on a TTY.
+ * @param {(text: string) => void} [options.progressWrite] Progress stream sink.
+ * @returns {Promise<{reportPath: string, metaPath: string, meta: object, records: Map, tests: Map<string, Map<string, boolean>>}>}
+ * @throws {Error} when a test process fails or writes no report.
+ */
+export async function runUnitCoverage({
+  cwd = REPO_ROOT,
+  testFiles = testFilesIn(join(cwd, 'tests')),
+  outputDir,
+  log = defaultLog,
+  gateArtifact = gateArtifactFromEnv(),
+  argsFor = unitCoverageArgs,
+  jobs = resolveJobs(),
+  environment = process.env,
+  attempt,
+  control,
+  isTTY = process.stdout.isTTY === true,
+  progressWrite = (text) => process.stdout.write(text),
+} = {}) {
+  control?.signal.throwIfAborted()
+  const output = await prepareUnitOutput(cwd, outputDir, attempt, environment)
+  const { reportPath, metaPath, rawDir, gateRun } = output
+  outputDir = output.outputDir
+  attempt = output.attempt
+  environment = output.environment
+  const startedAt = new Date()
+  const started = Date.now()
+  const ordered = [...testFiles].sort()
+  const moduleGroups = createModuleGroups(ordered, cwd)
+  const measured = await measureFiles({ ordered, jobs, cwd, rawDir, moduleGroups, argsFor, environment, log, isTTY, progressWrite, control })
+  control?.signal.throwIfAborted()
   const failures = measured.filter((entry) => !entry.ok)
   if (failures.length > 0) throw new Error(failures.map((entry) => entry.error).join('\n'))
   const records = mergeLcovRecords(...measured.map((entry) => entry.record))
@@ -536,6 +587,7 @@ export async function runUnitCoverage({
   const tests = new Map(ordered.map((file, index) => [file, measured[index].tests]))
   const reportText = renderLcov(canonical)
   const diagnostics = totalsOf(records)
+  control?.signal.throwIfAborted()
   publishCoverageFile(rawDir, reportPath, reportText)
   const istanbul = istanbulCoverageFromRecords(records, { root: cwd })
   const istanbulEntries = Object.values(istanbul)
@@ -573,7 +625,9 @@ export async function runUnitCoverage({
   }
   publishCoverageFile(rawDir, metaPath, `${JSON.stringify(meta, null, 2)}\n`)
   rmSync(rawDir, { recursive: true, force: true })
-  return { reportPath, metaPath, meta, records, tests }
+  control?.signal.throwIfAborted()
+  const bundle = attempt ? finishCoverage(attempt) : null
+  return { reportPath, metaPath, meta, records, tests, bundle, scheduled: attempt?.scheduled }
 }
 function percentage(covered, total) {
   return total === 0 ? '100.00' : ((covered / total) * 100).toFixed(2)
@@ -689,10 +743,12 @@ async function collectUnitRun(jobs, values) {
   }
 }
 
-async function runCoverageResult(values) {
-  const { runCoverageCheck } = await import('../lib/coverage-check.mjs')
+async function runCoverageResult(values, bundle) {
+  const { runCoverageCheck, COVERAGE_PATHS } = await import('../lib/coverage-check.mjs')
   return runCoverageCheck({
     cwd: REPO_ROOT,
+    paths: { ...COVERAGE_PATHS, ...coveragePaths(bundle) },
+    reports: { unit: bundle, unitMeta: bundle.meta },
     updateDebt: values['update-debt'],
     acceptRegression: values['accept-regression'],
   })
@@ -748,15 +804,16 @@ function reportCoverageFailures(result, values) {
   return false
 }
 
-function writeCoverageLane({ jobs, tests, meta }) {
+export function writeCoverageLane({ jobs, tests, meta, bundle }) {
   writeLaneResult({
     cwd: REPO_ROOT,
     gateId: 'test-unit',
     identity: laneIdentity(REPO_ROOT),
-    runId: resolveRunId(),
+    runId: bundle.ref.runId,
     command: commandRecord({ cwd: REPO_ROOT }),
     results: {
       jobs,
+      coverageRef: bundle.ref,
       testFiles: serializableTests(tests, REPO_ROOT),
       totals: meta.totals,
       diagnostics: meta.diagnostics,
@@ -776,8 +833,8 @@ async function main() {
   const jobs = resolveJobs({ jobs: values.jobs })
   // Successful child output stays in the test runner, so publish warnings here.
   reportBudgetWarnings('unit', testFileBudgetWarnings(REPO_ROOT))
-  const { meta, tests, records } = await collectUnitRun(jobs, values)
-  const result = await runCoverageResult(values)
+  const { meta, tests, records, bundle, scheduled } = await collectUnitRun(jobs, values)
+  const result = await runCoverageResult(values, bundle)
   const owned = ownerTotals(result.files)
   recordUnitSummary({ unit: unitOutcome({ meta, records, result, owned, jobs }) })
   printCoverageReport({
@@ -791,6 +848,15 @@ async function main() {
   })
   if (!reportCoverageFailures(result, values)) return
   if (values.summary) console.log('unit coverage: PASS')
-  writeCoverageLane({ jobs, tests, meta })
+  if (values['update-debt']) {
+    const { measureInputs } = await import('../../tools/gates/coverage-bundle.mjs')
+    if (measureInputs(REPO_ROOT).identity.inputs !== bundle.manifest.identity.inputs) {
+      console.log('Coverage debt changed. Run test:unit again to measure the updated inputs.')
+      return
+    }
+  }
+  writeCoverageLane({ jobs, tests, meta, bundle })
+  exportCoverage(REPO_ROOT, bundle)
+  if (!scheduled) await publishStandalone(REPO_ROOT, [bundle.ref])
 }
 runScript(import.meta.url, main, 'test-coverage')

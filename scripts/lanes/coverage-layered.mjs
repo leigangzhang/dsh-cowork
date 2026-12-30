@@ -25,28 +25,25 @@
  * The browser lane is strict here: a missing `dsh`, Chromium, or Playwright is a
  * failure, never a skip that could be mistaken for a green layered gate.
  */
-import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { runCoverageChild, withCoverageControl } from '../../tools/gates/process.mjs'
+import { readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { consumerBuild } from '../build/build-artifact.mjs'
 import { collectGateArtifact } from '../review/gate-artifact.mjs'
 import { runScript, failureTail } from '../lib/cli-support.mjs'
 import { buildLayeredReport, mergeCoverage, printLayeredSummary, writeLayeredReport } from '../lib/coverage-merge.mjs'
+import { beginCoverage, startCoverage, independentEnvironment, coverageSources, readCoverage, laneSnapshot, verifyLaneCoverage, publishStandalone, exportCoverage, finishCoverage, verifyInputs, UNIT, BROWSER, LAYER } from '../../tools/gates/coverage-bundle.mjs'
+import { durableWrite } from '../lib/build-record.mjs'
+import { publishCoverageFile } from '../lib/lane-result.mjs'
 import { runCoverageCheck } from '../lib/coverage-check.mjs'
-import { REPO_ROOT, resolveJobs, runUnitCoverage } from './test-coverage.mjs'
+import { REPO_ROOT, resolveJobs, runUnitCoverage, writeCoverageLane } from './test-coverage.mjs'
 
 const BROWSER_TIMEOUT_MS = 15 * 60_000
 const MAX_BUFFER = 64 * 1024 * 1024
-const BUILD_TIMEOUT_MS = 5 * 60_000
 /** Environment flag that turns the heavy aggregate's layered gate into a merge. */
 export const MERGE_ONLY_ENV = 'DSH_COVERAGE_MERGE_ONLY'
-/** Lane sidecars a merge-only run adopts and binds to the layered identity. */
-const MERGE_ONLY_LANES = Object.freeze([
-  Object.freeze({ rel: 'coverage/unit.json', lcov: 'coverage/unit.lcov', lane: 'unit' }),
-  Object.freeze({ rel: 'coverage/client.json', lcov: 'coverage/browser.lcov', lane: 'browser' }),
-])
-
 /**
  * Whether the caller asked for the merge-only heavy mode.
  *
@@ -67,7 +64,7 @@ export function mergeOnlyRequested(environment = process.env) {
  * different identity is refused instead of being overwritten.
  *
  * @param {{cwd: string, rel: string, lane: 'unit'|'browser', artifact: object}} input Sidecar and identity.
- * @returns {object} The rewritten sidecar.
+ * @returns {object} The private binding, leaving the measurement intact.
  * @throws {Error} When the sidecar is missing, was measured elsewhere, or is already bound elsewhere.
  */
 export function bindStandaloneLane({ cwd, rel, lane, artifact }) {
@@ -90,24 +87,7 @@ export function bindStandaloneLane({ cwd, rel, lane, artifact }) {
   if (bound !== undefined && bound !== null) throw new Error(`${rel} already carries a layered identity`)
   if (lane === 'unit') parsed.gateArtifact = artifact
   else parsed.artifact = { ...parsed.artifact, gateArtifact: artifact }
-  writeFileSync(path, `${JSON.stringify(parsed, null, 2)}\n`)
   return parsed
-}
-
-/**
- * Refuse a merge-only run unless both lanes produced a non-empty report.
- *
- * @param {string} cwd Repository root.
- * @returns {void}
- * @throws {Error} When a report file is missing or empty.
- */
-function requireMergeOnlyReports(cwd) {
-  for (const lane of MERGE_ONLY_LANES) {
-    const lcov = resolve(cwd, lane.lcov)
-    if (!existsSync(lcov) || statSync(lcov).size === 0) {
-      throw new Error(`${lane.lcov} is missing or empty; run the ${lane.lane} lane before the merge-only layered gate`)
-    }
-  }
 }
 
 function requireBase(values) {
@@ -117,37 +97,36 @@ function requireBase(values) {
   return values.base
 }
 
-function runBrowserLane(artifact) {
-  const result = spawnSync(process.execPath, ['scripts/lanes/browser-panel.mjs'], {
-    cwd: REPO_ROOT,
-    encoding: 'utf8',
-    timeout: BROWSER_TIMEOUT_MS,
+async function runBrowserLane(artifact, runId, attemptId, build, control) {
+  const result = await runCoverageChild({
+    cwd: REPO_ROOT, runId, gateId: BROWSER, attemptId, nested: 'browser',
+    args: ['scripts/lanes/browser-panel.mjs'],
+    timeout: BROWSER_TIMEOUT_MS, control,
     maxBuffer: MAX_BUFFER,
     env: {
-      ...process.env,
+      ...independentEnvironment(process.env),
       DSH_BROWSER_STRICT: '1',
+      DSH_BUILD_GENERATION: build.record.generation,
       COVERAGE_GATE_ARTIFACT: JSON.stringify(artifact),
     },
   })
-  if (result.error !== undefined) throw result.error
   if (result.status !== 0) {
     throw new Error(`browser lane failed (exit ${String(result.status)})\n${failureTail(result, 40)}`)
   }
 }
 
-function readBrowserClient() {
-  try {
-    return JSON.parse(readFileSync(resolve(REPO_ROOT, 'coverage/client.json'), 'utf8'))
-  } catch {
-    return null
-  }
-}
-
 /** Report and fail when the unit gate itself is red; the browser cost is not paid. */
-async function runUnitGate(artifact) {
-  const unit = await runUnitCoverage({ cwd: REPO_ROOT, gateArtifact: artifact, jobs: resolveJobs() })
-  const check = runCoverageCheck({ cwd: REPO_ROOT })
-  if (check.ok) return { unit, check }
+async function runUnitGate(artifact, runId, control) {
+  const attempt = beginCoverage(REPO_ROOT, UNIT, { runId })
+  const jobs = resolveJobs()
+  const unit = await runUnitCoverage({ cwd: REPO_ROOT, gateArtifact: artifact, jobs, attempt, control })
+  control.signal.throwIfAborted()
+  const check = runCoverageCheck({ cwd: REPO_ROOT, reports: { unit: unit.bundle, unitMeta: unit.meta } })
+  if (check.ok) {
+    control.signal.throwIfAborted()
+    writeCoverageLane({ ...unit, jobs })
+    return { unit, check }
+  }
   const report = buildLayeredReport({ artifact, unitMeta: unit.meta, browserClient: null, check })
   writeLayeredReport(REPO_ROOT, report)
   printLayeredSummary(report)
@@ -156,10 +135,17 @@ async function runUnitGate(artifact) {
 }
 
 /** Run the browser lane and keep its client report, or fail with the partial report written. */
-function runBrowserGate(artifact, unit, unitCheck) {
+async function runBrowserGate(artifact, unit, unitCheck, build, control) {
   try {
-    runBrowserLane(artifact)
-    return readBrowserClient()
+    const runId = unit.bundle.ref.runId
+    const attemptId = randomUUID()
+    await runBrowserLane(artifact, runId, attemptId, build, control)
+    const { lane, digest } = laneSnapshot(REPO_ROOT, { runId, gateId: BROWSER })
+    const ref = lane.results.coverageRef
+    if (ref?.attemptId !== attemptId || ref.runId !== runId || ref.gateId !== BROWSER) throw new Error('wrong browser attempt')
+    const bundle = verifyLaneCoverage(REPO_ROOT, lane, ref, build)
+    if (!isDeepStrictEqual(bundle.meta.artifact.gateArtifact, artifact)) throw new Error('wrong browser artifact')
+    return { ...bundle, laneSha256: digest }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     const check = { ok: false, files: unitCheck.files, failures: [`browser lane failed: ${message}`], browser: null }
@@ -171,52 +157,57 @@ function runBrowserGate(artifact, unit, unitCheck) {
   }
 }
 
-/**
- * Write the merged layered report and publish its failures.
- *
- * @param {object} artifact Gate artifact both lanes were bound to.
- * @returns {void}
- */
-function mergeLayered(artifact) {
-  const merged = mergeCoverage({ cwd: REPO_ROOT, expectedArtifact: artifact })
+async function mergeLayered(artifact, attempt, sources, standalone = false, browserLaneSha256, control) {
+  const unit = readCoverage(REPO_ROOT, sources[UNIT])
+  const browser = readCoverage(REPO_ROOT, sources[BROWSER])
+  const merged = mergeCoverage({ cwd: REPO_ROOT, expectedArtifact: artifact, unit, browser, scheduled: attempt.scheduled })
   for (const failure of merged.failures) console.error(`coverage: ${failure}`)
-  if (!merged.ok) process.exitCode = 1
-}
-
-/**
- * Merge the two standalone lane reports without running either lane.
- *
- * @param {string} base Verified base to bind the layered identity to.
- * @returns {void}
- */
-function mergeOnlyLanes(base) {
-  let artifact
-  try {
-    artifact = collectGateArtifact(['--base', base], REPO_ROOT)
-    requireMergeOnlyReports(REPO_ROOT)
-    for (const lane of MERGE_ONLY_LANES) bindStandaloneLane({ cwd: REPO_ROOT, rel: lane.rel, lane: lane.lane, artifact })
-  } catch (error) {
-    console.error(`coverage: ${error instanceof Error ? error.message : String(error)}`)
+  if (!merged.ok) {
     process.exitCode = 1
     return
   }
-  mergeLayered(artifact)
+  const pair = { [UNIT]: unit.ref, [BROWSER]: browser.ref }
+  const report = { ...merged.report, sources: pair }
+  durableWrite(join(attempt.dir, 'layered.json'), JSON.stringify(report) + '\n')
+  const layer = finishCoverage(attempt, pair)
+  const resultPath = join(REPO_ROOT, '.dsh-cowork', 'gates', layer.ref.runId, 'layered-ref.json')
+  const receipt = attempt.nested ? { ...layer.ref, browserLaneSha256 } : layer.ref
+  publishCoverageFile(resultPath, Buffer.from(JSON.stringify(receipt)), control?.signal)
+  if (standalone) {
+    exportCoverage(REPO_ROOT, unit)
+    exportCoverage(REPO_ROOT, browser)
+  }
+  exportCoverage(REPO_ROOT, layer)
+  if (!attempt.scheduled && !attempt.nested) {
+    await publishStandalone(REPO_ROOT, standalone ? [unit.ref, browser.ref, layer.ref] : [layer.ref], browserLaneSha256, control)
+  }
 }
 
-/**
- * Run both lanes against one artifact and merge their reports.
- *
- * @param {string} base Verified base to bind the layered identity to.
- * @returns {Promise<void>}
- */
 async function runLanes(base) {
   const artifact = collectGateArtifact(['--base', base], REPO_ROOT)
-  process.env.COVERAGE_GATE_ARTIFACT = JSON.stringify(artifact)
+  const attempt = await startCoverage(REPO_ROOT, LAYER)
+  if (attempt.scheduled) return measureLayered(artifact, attempt)
+  return withCoverageControl(attempt, control => measureLayered(artifact, attempt, control))
+}
+
+async function measureLayered(artifact, attempt, control) {
+  if (mergeOnlyRequested()) {
+    const sources = attempt.scheduled ? attempt.sources : coverageSources(REPO_ROOT, process.env, [UNIT, BROWSER])
+    return mergeLayered(artifact, attempt, sources, false, undefined, control)
+  }
+  if (attempt.scheduled) throw new Error('scheduled coverage requires merge-only mode')
+  delete process.env.DSH_GATE_MODE
+  delete process.env.DSH_GATE_RUN
+  delete process.env.DSH_BUILD_GENERATION
   const build = await consumerBuild(REPO_ROOT)
-  process.env.DSH_BUILD_GENERATION = build.record.generation
-  const unitGate = await runUnitGate(artifact)
-  runBrowserGate(artifact, unitGate.unit, unitGate.check)
-  mergeLayered(artifact)
+  control.signal.throwIfAborted()
+  const unitGate = await runUnitGate(artifact, attempt.ref.runId, control)
+  control.signal.throwIfAborted()
+  verifyInputs(REPO_ROOT, attempt.start)
+  control.signal.throwIfAborted()
+  const browser = await runBrowserGate(artifact, unitGate.unit, unitGate.check, build, control)
+  control.signal.throwIfAborted()
+  await mergeLayered(artifact, attempt, { [UNIT]: unitGate.unit.bundle.ref, [BROWSER]: browser.ref }, true, browser.laneSha256, control)
 }
 
 async function main() {
@@ -234,10 +225,6 @@ async function main() {
   const base = requireBase(values)
   // The heavy aggregate runs `browser` and the unit lane as separate gates; in
   // merge-only mode this command must not rerun either lane nor rebuild `lib/`.
-  if (mergeOnlyRequested()) {
-    mergeOnlyLanes(base)
-    return
-  }
   await runLanes(base)
 }
 

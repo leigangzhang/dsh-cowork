@@ -35,6 +35,8 @@ import {
   coverageCompletenessFailures,
   pluginBundleEntries,
 } from '../lib/client-coverage.mjs'
+import { coverageResources, withCoverageControl } from '../../tools/gates/process.mjs'
+import { startCoverage, finishCoverage, exportCoverage, publishStandalone, BROWSER } from '../../tools/gates/coverage-bundle.mjs'
 import { gateArtifactFromEnv } from './test-coverage.mjs'
 import { failurePayload, redactUrl } from '../lib/browser-evidence.mjs'
 import {
@@ -361,10 +363,11 @@ function coverageOutput(artifact, report) {
   }
 }
 
+let coverageAttempt
+
 function writeCoverageFiles(output, report) {
-  mkdirSync(resolve(root, 'coverage'), { recursive: true })
-  writeFileSync(resolve(root, 'coverage', 'client.json'), `${JSON.stringify(output, null, 2)}\n`, 'utf8')
-  writeFileSync(resolve(root, 'coverage', 'browser.lcov'), clientCoverageLcov(report), 'utf8')
+  writeFileSync(resolve(coverageAttempt.dir, 'client.json'), `${JSON.stringify(output, null, 2)}\n`, 'utf8')
+  writeFileSync(resolve(coverageAttempt.dir, 'browser.lcov'), clientCoverageLcov(report), 'utf8')
 }
 
 /** Print the per-file coverage lines only in detail mode. */
@@ -619,20 +622,34 @@ function timeoutAfter(promise, ms, message) {
   ]).finally(() => clearTimeout(timer))
 }
 
-async function closeBrowserResource(browser, errors) {
+async function closeBrowserResource(browser, errors, owner) {
   try {
-    await timeoutAfter(browser.close(), BROWSER_CLOSE_TIMEOUT_MS, `browser.close timed out after ${String(BROWSER_CLOSE_TIMEOUT_MS)}ms`)
+    const close = async () => {
+      try {
+        if (owner) await timeoutAfter(owner.beforeClose(browser), BROWSER_KILL_WAIT_MS, 'browser ownership unconfirmed')
+      }
+      finally { await browser.close() }
+    }
+    await timeoutAfter(close(), BROWSER_CLOSE_TIMEOUT_MS, `browser.close timed out after ${String(BROWSER_CLOSE_TIMEOUT_MS)}ms`)
+    if (owner) await owner.closed()
   } catch (error) {
-    const forced = await forceKillBrowser(browser)
+    const forced = owner ? false : await forceKillBrowser(browser)
     const outcome = forced ? 'force-terminated the browser process group' : 'failed to force-terminate the browser process'
     errors.push({ message: `browser: ${errorText(error)}; ${outcome}`, fatal: !forced })
+  } finally {
+    owner?.dispose()
   }
+}
+
+async function closeLaunchedBrowser(resources, errors) {
+  const browser = resources.browser ?? await resources.launch.catch(() => null)
+  if (browser) await closeBrowserResource(browser, errors, resources.owner?.browser)
 }
 
 async function disposeLaneResources(resources) {
   const errors = []
   const tasks = []
-  if (resources.browser !== undefined) tasks.push(closeBrowserResource(resources.browser, errors))
+  if (resources.browser || resources.launch) tasks.push(closeLaunchedBrowser(resources, errors))
   if (resources.host !== undefined) tasks.push(closeResource('host', () => resources.host.stop(), errors))
   if (resources.planHost !== undefined) tasks.push(closeResource('plan host', () => resources.planHost.stop(), errors))
   if (resources.model !== undefined) tasks.push(closeResource('model', () => resources.model.close(), errors))
@@ -763,6 +780,7 @@ async function startLane({ chromium, primaryRepo, secondaryRepo, emptyRepo, plan
     patchRepoPath: primaryRepo,
     cwd: primaryRepo,
     profileName: 'cowork-browser',
+    ownership: resources.owner?.host('host'), signal: resources.control?.signal,
     prefix: 'cowork-browser-host-',
     fixturePackageRoot: createUserSourceFixture(resources.laneRoot),
     env: { DEEPSEEK_API_KEY: 'browser-scripted-key' },
@@ -778,6 +796,7 @@ async function startLane({ chromium, primaryRepo, secondaryRepo, emptyRepo, plan
       patchRepoPath: planRepo,
       cwd: planRepo,
       profileName: 'cowork-browser-plan',
+      ownership: resources.owner?.host('planHost'), signal: resources.control?.signal,
       prefix: 'cowork-browser-plan-host-',
       env: { DEEPSEEK_API_KEY: 'browser-scripted-key' },
       patchOptions: { superAgent: true, extraEntries: scriptedEntries(model) },
@@ -785,8 +804,14 @@ async function startLane({ chromium, primaryRepo, secondaryRepo, emptyRepo, plan
     resources.planHost = planHost
     planFixtures = await preparePlanFixtures(planHost, planRepo, planEmptyRepo)
   }
-  const browser = await chromium.launch({ headless: !HEADFUL })
+  await resources.owner?.browser.reserve()
+  resources.control?.signal.throwIfAborted()
+  const launch = () => chromium.launch({ headless: !HEADFUL })
+  if (resources.owner) resources.launch = resources.owner.browser.launch(launch)
+  const browser = await (resources.launch ?? launch())
   resources.browser = browser
+  await resources.owner?.browser.start(browser)
+  resources.control?.signal.throwIfAborted()
   const page = await openBrowserPage(browser, host, state)
   // A blank Session renders no conversation views (and no view tabs); the
   // lane starts the primary Session once so the work-item tab has a home.
@@ -928,14 +953,20 @@ function emptyState() {
  * @param {object} summary Full-lane run summary.
  * @returns {void}
  */
-function writeFullLaneResult(summary) {
-  return publishLaneResult({
+async function writeFullLaneResult(summary) {
+  const bundle = finishCoverage(coverageAttempt)
+  await publishLaneResult({
+    runId: bundle.ref.runId,
     cwd: root,
     gateId: 'test-browser',
     command: commandRecord({ cwd: root, envPrefix: STRICT ? ['DSH_BROWSER_STRICT=1'] : [] }),
-    results: summary,
+    results: { ...summary, coverageRef: bundle.ref },
     inputsSha256: hashInputs(root, ['package.json', 'tests/browser/manifest.json']),
   }, measurementBuild)
+  if (!coverageAttempt.nested) {
+    exportCoverage(root, bundle)
+    if (!coverageAttempt.scheduled) await publishStandalone(root, [bundle.ref])
+  }
 }
 
 /** The compact scenario/check counts one full or targeted run reports. */
@@ -1115,12 +1146,16 @@ function selectTarget(manifest, options) {
  * @param {object} input Lane inputs and optional `deps` for failure-path tests.
  * @returns {Promise<void>}
  */
-export async function runBrowserLane({ chromium, probe, manifest, ledger, options, deps = {} }) {
+export async function runBrowserLane({ chromium, probe, manifest, ledger, options, deps = {}, control }) {
   const { fault, target } = selectTarget(manifest, options)
   const targeted = fault !== undefined || target !== undefined
   const directories = laneDirectories(targeted ? 'cowork-browser-target-' : 'cowork-browser-lane-')
   const resources = createLaneResources(directories.laneRoot)
-  const uninstall = installSignalCleanup(() => resources.dispose())
+  if (control) {
+    resources.control = control
+    resources.owner = coverageResources(coverageAttempt, control)
+  }
+  const uninstall = installSignalCleanup(() => resources.dispose(), { signal: control?.signal })
   try {
     if (targeted) {
       await targetedLane({ chromium, directories, resources, probe, manifest, ledger, target, fault, options, deps })
@@ -1182,10 +1217,18 @@ async function laneTools() {
 async function runLane(manifest, options) {
   const contract = laneContract(manifest)
   if (!contractAccepted(contract)) return
+  coverageAttempt = await startCoverage(root, BROWSER)
+  if (!coverageAttempt.scheduled) {
+    delete process.env.DSH_GATE_MODE
+    delete process.env.DSH_GATE_RUN
+    if (!coverageAttempt.nested) delete process.env.DSH_BUILD_GENERATION
+  }
   measurementBuild = await consumerBuild(root)
   const tools = await laneTools()
   if (tools === null) return
-  await runBrowserLane({ ...tools, manifest, ledger: contract.ledger, options })
+  const input = { ...tools, manifest, ledger: contract.ledger, options }
+  if (coverageAttempt.nested) return withCoverageControl(coverageAttempt, control => runBrowserLane({ ...input, control }))
+  await runBrowserLane(input)
 }
 
 async function main() {

@@ -776,29 +776,31 @@ async function prepareFixture(name, { budgetReport = true } = {}) {
   fixtureInputs(cwd)
   await exec('git', ['add', '.'], { cwd })
   await exec('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'base'], { cwd })
-  const lanes = {
-    'test-unit': { testFiles: { 'tests/tools/route.test.mjs': { 'a route test works': true } } },
-    'test-e2e': {},
-    'test-browser': {},
-    'test-e2e-live': {},
-    'test-negative-controls': {},
-    'test-reproductions': {},
-    'check-transcripts': {},
-  }
-  for (const [gateId, results] of Object.entries(lanes)) {
-    writeLaneResult({
-      cwd,
-      gateId,
-      runId: PREPARE_RUN,
-      identity: gateId === 'test-unit' ? laneIdentity(cwd) : PREPARE_IDENTITY,
-      command: { command: `node ${gateId}.mjs`, exitCode: 0, ...PREPARE_TIMES },
-      results,
-    })
-  }
-  if (budgetReport) {
-    await mkdir(join(cwd, '.dsh-cowork/gates', PREPARE_RUN), { recursive: true })
-    await writeFile(join(cwd, '.dsh-cowork/gates', PREPARE_RUN, 'budget.raw.json'), '{"metrics":{}}\n')
-  }
+  await mkdir(join(cwd, 'tests/tools'))
+  await writeFile(join(cwd, 'src/fixture.ts'), 'export const value = 1\n')
+  await writeFile(join(cwd, 'tests/tools/route.test.mjs'), "import '../../src/fixture.ts'\n")
+  await writeFile(join(cwd, 'scripts/unit.mjs'), `
+    import { runUnitCoverage } from '${new URL('../../scripts/lanes/test-coverage.mjs', import.meta.url)}'
+    import { writeLaneResult, laneIdentity } from '${new URL('../../scripts/lib/lane-result.mjs', import.meta.url)}'
+    import { writeFileSync } from 'node:fs'
+    const cwd = process.cwd()
+    const runId = process.env.DSH_GATE_RUN
+    const { bundle } = await runUnitCoverage({ cwd, jobs: 1 })
+    const lanes = {
+      'test-unit': { coverageRef: bundle.ref, testFiles: { 'tests/tools/route.test.mjs': { 'a route test works': true } } },
+      'test-e2e': {}, 'test-browser': {}, 'test-e2e-live': {}, 'test-negative-controls': {},
+      'test-reproductions': {}, 'check-transcripts': {},
+    }
+    for (const [gateId, results] of Object.entries(lanes)) {
+      writeLaneResult({ cwd, gateId, runId, results,
+        identity: gateId === 'test-unit' ? laneIdentity(cwd) : ${JSON.stringify(PREPARE_IDENTITY)},
+        command: { command: 'node ' + gateId + '.mjs', exitCode: 0, ...${JSON.stringify(PREPARE_TIMES)} },
+      })
+    }
+    if (${budgetReport}) writeFileSync('.dsh-cowork/gates/' + runId + '/budget.raw.json', '{"metrics":{}}')
+  `)
+  await exec('git', ['add', '.'], { cwd })
+  await exec('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'inputs'], { cwd })
   return cwd
 }
 
@@ -812,7 +814,7 @@ function fixtureBuildGate(id, spec = {}) {
 function prepareGraph() {
   return graphOf([
     fixtureBuildGate('build'),
-    gate('test-unit'),
+    gate('test-unit', { args: ['scripts/unit.mjs'] }),
     gate('test-budget'),
     fixtureBuildGate('release-build', { needs: ['build', 'test-unit', 'test-budget'] }),
     gate('evidence-compose', {
@@ -834,7 +836,7 @@ test('record prepares compose lanes but a partial graph cannot publish', async (
   const cwd = await prepareFixture('prepare')
   const result = await run(prepareGraph(), 'record', { cwd, runId: PREPARE_RUN, env: cleanEnv() })
   assert.equal(result.exitCode, 1)
-  assert.equal(result.ledger.gates.find((entry) => entry.id === 'evidence-compose').state, 'passed')
+  assert.equal(result.ledger.gates.find((entry) => entry.id === 'evidence-compose').state, 'passed', JSON.stringify(result.ledger.gates))
   assert.equal(existsSync(join(cwd, 'tests/acceptance/evidence/release.json')), false)
   assert.match(result.ledger.abortReason, /complete record ledger/)
   for (const gateId of ['build', 'unit', 'budget']) {
@@ -1144,7 +1146,9 @@ for (let i = 0; i < 80; i += 1) {
 })
 
 test('unit mode aggregates summary fragments once, and external ownership writes no unit summary', async () => {
+  const cwd = await prepareFixture('summary')
   const fragmentScript = await fixture('unit-summary-fragment.mjs', `
+await import(process.cwd() + '/scripts/unit.mjs')
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 mkdirSync(process.env.DSH_SUMMARY_DIR, { recursive: true })
@@ -1166,8 +1170,8 @@ writeFileSync(join(process.env.DSH_SUMMARY_DIR, 'test-unit.json'), JSON.stringif
   const dir = await mkdtemp(join(tmpdir(), 'gates-unit-summary-'))
   try {
     const summaryPath = join(dir, 'owned.md')
-    const owned = await run(graph, 'unit', { env: cleanEnv({ GITHUB_STEP_SUMMARY: summaryPath }) })
-    assert.equal(owned.exitCode, 0)
+    const owned = await run(graph, 'unit', { cwd, env: cleanEnv({ GITHUB_STEP_SUMMARY: summaryPath }) })
+    assert.equal(owned.exitCode, 0, JSON.stringify(owned.ledger.gates))
     const summary = await readFile(summaryPath, 'utf8')
     assert.equal((summary.match(/^## Run unit tests with coverage$/gmu) ?? []).length, 1)
     assert.match(summary, /^- `test-unit`$/mu)
@@ -1175,10 +1179,11 @@ writeFileSync(join(process.env.DSH_SUMMARY_DIR, 'test-unit.json'), JSON.stringif
 
     const externalPath = join(dir, 'external.md')
     const external = await run(graph, 'unit', {
-      env: cleanEnv({ GITHUB_STEP_SUMMARY: externalPath, DSH_JOB_SUMMARY_EXTERNAL: '1' }),
+      cwd, env: cleanEnv({ GITHUB_STEP_SUMMARY: externalPath, DSH_JOB_SUMMARY_EXTERNAL: '1' }),
     })
     assert.equal(external.exitCode, 0)
     assert.equal(existsSync(externalPath), false, 'an external owner suppresses the runner unit summary')
+    await rm(cwd, { recursive: true, force: true })
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

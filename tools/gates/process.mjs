@@ -10,6 +10,11 @@
  * are gone. The machine lock lives in `lock.mjs`.
  */
 
+import { UNIT, BROWSER, LAYER, prepareCoverageEndpoint, COVERAGE_CONTROL as CONTROL, coverageIpc, sendCoverageMessage, captureBrowserLaunch, browserProcesses, trackMembers, resourceAlive, sameResource as sameIdentity, verifiedUnitTargets, recordMembers, liveRow, registerResource, closeResourceRegistration, verifiedParent } from './coverage-bundle.mjs'
+import { createProcessTree } from './process-tree.mjs'
+import { DEFAULT_GATE_CLEANUP_BUDGET_MS } from './graph.mjs'
+import { setTimeout as sleep } from 'node:timers/promises'
+
 import { spawn } from 'node:child_process'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
@@ -195,6 +200,15 @@ function gateEnvironment(ctx, gate, deadline) {
   if (gate.id === 'evidence-compose') childEnv.DSH_PREVIOUS_EVIDENCE = ctx.previousEvidence ?? 'absent'
   childEnv.DSH_GATE_MODE = ctx.mode
   childEnv.DSH_GATE_ID = gate.id
+  delete childEnv.DSH_COVERAGE_CLAIM
+  delete childEnv.DSH_COVERAGE_PARTICIPANTS
+  delete childEnv.DSH_COVERAGE_SOURCES
+  delete childEnv.DSH_COVERAGE_ATTEMPT
+  delete childEnv.DSH_COVERAGE_RUN
+  delete childEnv.DSH_COVERAGE_NESTED
+  if ([UNIT, BROWSER, LAYER].includes(gate.id)) {
+    childEnv.DSH_COVERAGE_ATTEMPT = ctx.records.get(gate.id).coverageAttempt
+  }
   delete childEnv.GITHUB_STEP_SUMMARY
   delete childEnv.DSH_BUILD_DEADLINE_NS
   if (ctx.lock.held) childEnv.DSH_HEAVY_LOCK_HELD = '1'
@@ -259,6 +273,7 @@ export function startGate(ctx, gate, beforeSpawn = () => {}, endpoint) {
     ctx.lock.registerTarget?.({ kind: 'group', id: child.pid })
     ctx.processTree?.registerGate(gate.id, child.pid)
   }
+  if (endpoint?.activate) child.once('spawn', () => endpoint.activate(entry))
   child.once('exit', (code, signal) => noteChildExit(ctx, entry, code, signal))
   child.once('close', (code, signal) => noteChildClose(ctx, entry, code, signal))
   child.once('error', (error) => noteChildError(ctx, entry, error))
@@ -311,13 +326,16 @@ function settleClosedEntry(entry) {
   entry.resolveSettled?.()
 }
 
+function clearGateDeadline(entry) {
+  if (entry.timeoutHandle !== undefined) clearTimeout(entry.timeoutHandle)
+  entry.timeoutHandle = undefined
+}
+
 /** Record the gate process exit without waiting for its stdio pipes to close. */
 function noteChildExit(ctx, entry, code, signal) {
+  entry.endpoint?.revoke?.()
   entry.exitInfo = { code, signal }
-  if (entry.timeoutHandle !== undefined) {
-    clearTimeout(entry.timeoutHandle)
-    entry.timeoutHandle = undefined
-  }
+  clearGateDeadline(entry)
   const groupAlive = entry.groupActive && processGroupAlive(entry.child.pid)
   ctx.processTree?.markLeaderExited(entry.gate.id, groupAlive)
   if (entry.groupActive && !groupAlive) markGroupEmpty(ctx, entry)
@@ -392,6 +410,7 @@ async function liveAfterNormalExit(ctx, entry) {
 
 /** Record the child close event and settle when cleanup permits. */
 function noteChildClose(ctx, entry, code, signal) {
+  entry.endpoint?.revoke?.()
   if (entry.closeInfo !== undefined) return
   clearPipeFallback(entry)
   entry.closeInfo = { code, signal }
@@ -400,6 +419,7 @@ function noteChildClose(ctx, entry, code, signal) {
 
 /** Record a spawn error as a failed gate result. */
 function noteChildError(ctx, entry, error) {
+  entry.endpoint?.revoke?.()
   if (entry.result !== undefined) return
   clearEntryTimers(entry)
   entry.errorResult = { code: 1, signal: null, error: error.message }
@@ -411,8 +431,7 @@ function noteChildError(ctx, entry, error) {
 
 /** Clear the timeout and pipe-fallback handles for one entry. */
 function clearEntryTimers(entry) {
-  if (entry.timeoutHandle !== undefined) clearTimeout(entry.timeoutHandle)
-  entry.timeoutHandle = undefined
+  clearGateDeadline(entry)
 }
 
 function clearPipeFallback(entry) {
@@ -719,4 +738,566 @@ function armGateTimeout(ctx, entry) {
 /** Signal number for a termination signal name. */
 export function signalNumber(signal) {
   return SIGNAL_NUMBERS[signal] ?? 15
+}
+
+// A nested lane owns its child, independently of the gate scheduler.
+const COVERAGE_GRACE = cleanupGraceMs({ cleanupBudgetMs: DEFAULT_GATE_CLEANUP_BUDGET_MS })
+const STOP_SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP']
+
+function localDeadline(value) {
+  if (value === undefined) return Infinity
+  return performance.now() + Number(BigInt(value) - process.hrtime.bigint()) / 1e6
+}
+
+function remainingMs(deadline) {
+  return Math.max(0, deadline - performance.now())
+}
+
+function coverageControl({ timeout, deadlineNs, nested, parent, ref }) {
+  const deadline = Math.min(performance.now() + (timeout ?? Infinity), localDeadline(deadlineNs), parent?.deadline ?? Infinity)
+  const controller = new AbortController()
+  const control = { signal: controller.signal, deadline, stopAt: Infinity }
+  const ipc = nested && ref ? coverageIpc(ref, control, COVERAGE_GRACE, TIMEOUT_EXIT_FALLBACK_MS) : null
+  control.relay = ipc?.relay ?? parent?.relay
+  const stop = (error, start = performance.now()) => {
+    control.stopAt = Math.min(start, control.stopAt, deadline)
+    controller.abort(error)
+  }
+  control.cancel = stop
+  return { control, stop, ipc }
+}
+
+function watchCoverageControl({ control, stop }, { parent, nested }) {
+  const cancel = () => stop(new Error('coverage child cancelled'))
+  const forward = () => stop(parent.signal.reason, parent.stopAt)
+  if (parent?.signal.aborted) forward()
+  parent?.signal.addEventListener('abort', forward, { once: true })
+  const receive = message => {
+    if (message?.channel !== CONTROL) return
+    if (control.terminalAck) {
+      process.exitCode = 1
+      stop(new Error('unexpected coverage IPC after terminal acknowledgement'))
+    } else if (message.type === 'cancel') {
+      stop(new Error('coverage child cancelled'), localDeadline(message.started))
+    }
+  }
+  const timer = Number.isFinite(control.deadline) ? setTimeout(() => {
+    stop(new Error('coverage child timed out'), control.deadline)
+  }, remainingMs(control.deadline)) : null
+  for (const signal of STOP_SIGNALS) process.on(signal, cancel)
+  const lost = () => {
+    process.exitCode = 1
+    stop(new Error('coverage IPC disconnected'))
+  }
+  const onError = error => {
+    process.exitCode = 1
+    stop(error)
+  }
+  if (nested) {
+    process.on('message', receive)
+    process.on('disconnect', lost)
+    process.on('error', onError)
+    if (!process.connected) lost()
+  }
+  return finished => {
+    clearTimeout(timer)
+    parent?.signal.removeEventListener('abort', forward)
+    for (const signal of STOP_SIGNALS) process.off(signal, cancel)
+    const release = () => {
+      process.off('message', receive)
+      process.off('disconnect', lost)
+      process.off('error', onError)
+    }
+    if (finished) process.once('exit', release)
+    else release()
+  }
+}
+
+export async function withCoverageControl(options, operation) {
+  const scope = coverageControl(options)
+  const unwatch = watchCoverageControl(scope, options)
+  let finished = false
+  try {
+    checkDeadline(scope.control.deadline, scope.control.signal)
+    const result = await operation(scope.control)
+    if (scope.ipc && !process.exitCode) {
+      await scope.ipc.finish()
+      finished = true
+    }
+    return result
+  } finally {
+    unwatch(finished)
+  }
+}
+
+function onlyOwnedMembers(rows, root) {
+  return rows.every(row => row.stat.startsWith('Z') || row.pgid !== root.pgid || sameIdentity(row, root))
+}
+
+function registerChild(child, rows) {
+  const root = liveRow(rows, child.pid)
+  if (!root || root.ppid !== process.pid || root.pgid !== child.pid || child.exitCode !== null || child.signalCode !== null) {
+    throw new Error('coverage child identity unavailable')
+  }
+  return root
+}
+
+function confirmChild(child, root, rows) {
+  return child.exitCode === null && child.signalCode === null && sameIdentity(liveRow(rows, child.pid), root)
+}
+
+function captureChildOutput(child, maxBuffer, stop) {
+  const streams = { stdout: [], stderr: [] }
+  if (!maxBuffer) return streams
+  for (const [name, chunks] of Object.entries(streams)) {
+    let size = 0
+    child[name].on('data', chunk => {
+      size += chunk.length
+      if (size > maxBuffer) stop(new Error('coverage child output limit exceeded'))
+      else chunks.push(chunk)
+    })
+  }
+  return streams
+}
+
+function waitUntil(task, deadline) {
+  const controller = new AbortController()
+  const timer = sleep(remainingMs(deadline), undefined, { signal: controller.signal })
+  return Promise.race([task, timer]).finally(() => controller.abort())
+}
+
+function deadlineRace(task, deadline, reason) {
+  const controller = new AbortController()
+  const timer = sleep(remainingMs(deadline), undefined, { signal: controller.signal }).then(() => {
+    throw new Error(reason)
+  })
+  return Promise.race([task, timer]).finally(() => controller.abort())
+}
+
+function ownedHost(child, root, rows) {
+  if (!confirmChild(child, root, rows)) throw new Error('coverage host ownership lost')
+  return root
+}
+
+async function terminateHost(child, root, tree, exit, graceMs, deadline) {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  ownedHost(child, root, await tree.refresh())
+  child.kill('SIGTERM')
+  const escalate = Math.min(deadline - TIMEOUT_EXIT_FALLBACK_MS, performance.now() + graceMs)
+  await waitUntil(exit, escalate)
+  if (child.exitCode === null && child.signalCode === null) {
+    const rows = await deadlineRace(tree.refresh(), deadline - TIMEOUT_EXIT_FALLBACK_MS, 'coverage host verification timed out')
+    if (child.exitCode !== null || child.signalCode !== null) return
+    ownedHost(child, root, rows)
+    if (!onlyOwnedMembers(rows, root)) throw new Error('coverage host group unconfirmed')
+    child.kill('SIGKILL')
+    await deadlineRace(exit, deadline, 'coverage host exit unconfirmed')
+  }
+}
+
+function hostOwner(slot, register, control) {
+  const tree = createProcessTree()
+  let root
+  let child
+  let exit
+  return {
+    reserve: () => register(slot, 'reserve'),
+    async start(handle) {
+      child = handle
+      exit = new Promise(resolve => child.once('exit', resolve))
+      root = registerChild(child, await tree.refresh())
+      await register(slot, 'started', child.pid)
+    },
+    async stop(graceMs, forceDeadline) {
+      if (!root || !child) throw new Error('coverage host launch unconfirmed')
+      const deadline = Math.min(forceDeadline ?? Infinity, control.stopAt + graceMs * 2, performance.now() + graceMs * 2)
+      await terminateHost(child, root, tree, exit, graceMs, deadline)
+      const rows = await deadlineRace(tree.refresh(), deadline, 'coverage host confirmation timed out')
+      if (rows.some(row => !row.stat.startsWith('Z') && row.pgid === root.pgid)) throw new Error('coverage host group still active')
+      await register(slot, 'closed')
+    },
+  }
+}
+
+function chromiumOwner(register) {
+  let resource
+  let child
+  let duplicate = false
+  let exited = false
+  let closed = false
+  const tree = createProcessTree({
+    onSample: rows => { if (resource) trackMembers(resource, rows) },
+    log: () => { if (resource) resource.unknown = true },
+  })
+  function capture(handle) {
+    if (child) {
+      duplicate = true
+      return
+    }
+    child = handle
+    child.once('exit', () => { exited = true })
+    child.once('close', () => { closed = true })
+  }
+  async function verify(browser) {
+    if (!child || duplicate) throw new Error('Chromium launch unconfirmed')
+    const { pid, pids } = await browserProcesses(browser)
+    const rows = await tree.refresh()
+    const owner = registerChild(child, rows)
+    if (owner.pid !== pid || resource && !sameIdentity(owner, resource.owner)) throw new Error('Chromium identity mismatch')
+    resource ??= { owner, members: new Map() }
+    trackMembers(resource, rows)
+    if (pids.some(id => id !== pid && !resource.members.has(id))) throw new Error('Chromium member unconfirmed')
+  }
+  return {
+    reserve: () => register('chromium', 'reserve'),
+    launch: run => captureBrowserLaunch(run, capture),
+    async start(browser) {
+      await verify(browser)
+      await register('chromium', 'started', child.pid)
+      tree.start()
+    },
+    async beforeClose(browser) {
+      try {
+        await verify(browser)
+      } catch (error) {
+        if (resource) resource.unknown = true
+        throw error
+      }
+    },
+    async closed() {
+      tree.stop()
+      const rows = await tree.refresh()
+      if (!resource || !exited || !closed || resourceAlive(resource, rows)) throw new Error('Chromium exit unconfirmed')
+      await register('chromium', 'closed')
+    },
+    dispose: () => tree.stop(),
+  }
+}
+
+export function coverageResources(attempt, control) {
+  const register = control.relay
+  return { host: slot => hostOwner(slot, register, control), browser: chromiumOwner(register) }
+}
+
+function childRegistration(state, message, rows) {
+  const { child, resources, root } = state
+  if (!confirmChild(child, root, rows) || !state.endpoint.completed) throw new Error('unverified coverage owner')
+  const { slot, phase, pid } = message
+  if (phase === 'reserve') {
+    if (resources.has(slot)) throw new Error('duplicate coverage resource')
+    resources.set(slot, { phase })
+    return
+  }
+  if (phase === 'started') {
+    const parent = verifiedParent(root, resources, message.parentSlot, rows)
+    return registerResource(resources, slot, pid, parent, rows)
+  }
+  if (phase === 'closed') return closeResourceRegistration(resources, slot, rows)
+  throw new Error('invalid coverage resource phase')
+}
+
+function confirmTerminal(state, rows) {
+  if (state.failure || !state.endpoint.completed || state.resources.size || !confirmChild(state.child, state.root, rows)) {
+    throw new Error('coverage IPC terminal unconfirmed')
+  }
+  state.terminal = true
+}
+
+function observeChildResources(state, options, stop) {
+  const { child, tree } = state
+  let sequence = 0
+  child.on('message', message => {
+    if (message?.channel !== CONTROL) return
+    if (message.runId !== options.runId || message.attemptId !== options.attemptId || message.sequence !== ++sequence) {
+      stop(new Error('wrong coverage resource registration'))
+      return
+    }
+    const accept = async () => {
+      const rows = await tree.refresh()
+      if (state.unobserved) throw new Error('coverage child enumeration unconfirmed')
+      if (state.terminal) throw new Error('unexpected coverage IPC after terminal')
+      if (message.type === 'terminal') {
+        confirmTerminal(state, rows)
+      } else {
+        if (message.type !== 'resource') throw new Error('invalid coverage IPC message')
+        childRegistration(state, message, rows)
+        if (state.relay) await state.relay(message.slot, message.phase, message.pid, 'browser-child')
+      }
+      if (state.unobserved) throw new Error('coverage child enumeration unconfirmed')
+      await sendCoverageMessage(child, { channel: CONTROL, type: 'ack', sequence: message.sequence })
+    }
+    state.registrations = state.registrations.then(accept).catch(stop)
+  })
+}
+
+function childLifecycle(child, endpoint, control, options) {
+  const resources = new Map()
+  const failObservation = () => {
+    state.unobserved = true
+    state.cancel(new Error('coverage child enumeration failed'))
+  }
+  const tree = createProcessTree({
+    log: failObservation,
+    onSample: rows => {
+      try { recordMembers(resources, rows) }
+      catch { failObservation() }
+    },
+  })
+  const state = { child, endpoint, tree, resources, registrations: Promise.resolve(), relay: control.relay }
+  const stop = error => {
+    if (state.failure) return
+    state.failure = error
+    state.started = Math.min(control.stopAt, state.disconnected ?? Infinity, performance.now(), control.deadline)
+    endpoint.revoke()
+    state.closing = endpoint.close().catch(cause => { state.closeError = cause })
+    state.stop.resolve()
+  }
+  state.cancel = stop
+  state.stop = Promise.withResolvers()
+  state.exited = Promise.withResolvers()
+  state.closed = Promise.withResolvers()
+  child.on('error', error => {
+    stop(error)
+    if (!child.pid) state.exited.resolve()
+  })
+  child.once('disconnect', () => {
+    if (state.exit || state.failure) return
+    const error = new Error('coverage IPC disconnected before exit')
+    if (!state.terminal) return stop(error)
+    state.disconnected = performance.now()
+    state.disconnectTimer = setTimeout(() => stop(error), TIMEOUT_EXIT_FALLBACK_MS)
+  })
+  child.once('exit', (code, signal) => {
+    clearTimeout(state.disconnectTimer)
+    state.exit = { code, signal }
+    endpoint.revoke()
+    state.exited.resolve()
+  })
+  child.once('close', () => state.closed.resolve())
+  state.output = captureChildOutput(child, options.maxBuffer, stop)
+  const cancel = () => stop(control.signal.reason)
+  control.signal.addEventListener('abort', cancel, { once: true })
+  state.dispose = () => {
+    control.signal.removeEventListener('abort', cancel)
+    clearTimeout(state.disconnectTimer)
+    tree.stop()
+  }
+  endpoint.attach(() => stop(new Error('coverage child authorization expired')))
+  observeChildResources(state, options, stop)
+  return state
+}
+
+async function signalOwnedChild(state, signal, deadline) {
+  if (state.exit || !state.root) return
+  const tree = state.resource ? state.tree : createProcessTree()
+  const rows = await deadlineRace(tree.refresh(), deadline, 'coverage child identity check timed out')
+  if (state.exit) return
+  if (!confirmChild(state.child, state.root, rows)) throw new Error('coverage child ownership lost')
+  // A TERM handler can spawn a new worker after the first sample.
+  if (state.resource && signal === 'SIGKILL') signalVerifiedMembers(state.resource, rows, signal)
+  state.child.kill(signal)
+}
+
+async function stopCoverageChild(state) {
+  const end = state.started + COVERAGE_GRACE
+  const escalate = end - TIMEOUT_EXIT_FALLBACK_MS
+  if (!state.exit && state.root) {
+    if (state.child.connected) {
+      sendCoverageMessage(state.child, { channel: CONTROL, type: 'cancel', started: deadlineValue(state.started) })
+        .catch(error => { state.closeError ??= error })
+    }
+    await signalOwnedChild(state, 'SIGTERM', escalate)
+  }
+  if (!state.exit) {
+    const sampleAt = state.resource
+      ? state.started + DEFAULT_GATE_CLEANUP_BUDGET_MS
+      : escalate - TIMEOUT_EXIT_FALLBACK_MS
+    await waitUntil(state.exited.promise, sampleAt)
+    if (!state.exit) await signalOwnedChild(state, 'SIGKILL', escalate)
+  }
+  await deadlineRace(state.exited.promise, end, 'coverage child exit unconfirmed')
+}
+
+async function signalUnitMembers(state, signal, deadline) {
+  const rows = await deadlineRace(state.tree.refresh(), deadline, 'coverage unit ownership unconfirmed')
+  if (state.exit || !confirmChild(state.child, state.root, rows)) return false
+  return signalVerifiedMembers(state.resource, rows, signal)
+}
+
+function signalVerifiedMembers(resource, rows, signal) {
+  const members = verifiedUnitTargets(resource, rows)
+  for (const pid of members) {
+    try { process.kill(pid, signal) }
+    catch (error) {
+      if (error.code !== 'ESRCH') throw error
+    }
+  }
+  return members.length > 0
+}
+
+async function stopUnit(state, control) {
+  const end = control.stopAt + COVERAGE_GRACE
+  const escalate = end - TIMEOUT_EXIT_FALLBACK_MS
+  if (!state.root || !await signalUnitMembers(state, 'SIGTERM', escalate)) {
+    state.started = control.stopAt
+    return stopCoverageChild(state)
+  }
+  await waitUntil(state.exited.promise, control.stopAt + DEFAULT_GATE_CLEANUP_BUDGET_MS)
+  if (!state.exit) {
+    await signalUnitMembers(state, 'SIGKILL', escalate)
+    await signalOwnedChild(state, 'SIGTERM', escalate)
+    await waitUntil(state.exited.promise, escalate - TIMEOUT_EXIT_FALLBACK_MS)
+  }
+  if (!state.exit) await signalOwnedChild(state, 'SIGKILL', escalate)
+  await deadlineRace(state.exited.promise, end, 'coverage unit exit unconfirmed')
+}
+
+async function settleUnit(state, control) {
+  if (!state.exit && control.signal.aborted) await stopUnit(state, control)
+  const end = Math.min(control.stopAt, control.deadline, performance.now()) + COVERAGE_GRACE
+  await closeCoveragePipes(state, end)
+  const rows = await deadlineRace(state.tree.refresh(), end, 'coverage unit exit unconfirmed')
+  if (!state.root || resourceAlive(state.resource, rows)) throw new Error('coverage unit resources unconfirmed')
+}
+
+async function registerUnit(state, control, slot) {
+  const { child } = state
+  const rows = await state.tree.refresh()
+  const root = liveRow(rows, child.pid)
+  if (!root || root.ppid !== process.pid || root.pgid !== liveRow(rows, process.pid)?.pgid) {
+    throw new Error('coverage unit identity unavailable')
+  }
+  state.root = root
+  state.resource = { owner: root, members: new Map() }
+  trackMembers(state.resource, rows)
+  state.tree.start()
+  await control.relay?.(slot, 'started', child.pid)
+}
+
+export async function superviseUnit(control, child, slot) {
+  const state = { child, exited: Promise.withResolvers(), closed: Promise.withResolvers() }
+  const stopped = Promise.withResolvers()
+  const cancel = () => stopped.resolve()
+  state.tree = createProcessTree({
+    onSample: rows => { if (state.resource) trackMembers(state.resource, rows) },
+    log: () => control.cancel(new Error('coverage unit enumeration failed')),
+  })
+  child.once('exit', () => {
+    state.exit = true
+    state.exited.resolve()
+  })
+  child.once('close', () => state.closed.resolve())
+  child.once('error', control.cancel)
+  control.signal.addEventListener('abort', cancel, { once: true })
+  try {
+    await registerUnit(state, control, slot).catch(control.cancel)
+    if (!control.signal.aborted) await Promise.race([state.exited.promise, stopped.promise])
+    await settleUnit(state, control)
+    await control.relay?.(slot, 'closed')
+    control.signal.throwIfAborted()
+  } catch (error) {
+    control.cancel(error)
+    destroyGateStreams(state)
+    if (!state.exit) child.unref()
+    throw error
+  } finally {
+    state.tree.stop()
+    control.signal.removeEventListener('abort', cancel)
+  }
+}
+
+async function closeCoveragePipes(state, end) {
+  try {
+    await deadlineRace(state.closed.promise, Math.min(end, performance.now() + TIMEOUT_EXIT_FALLBACK_MS), 'coverage child pipes remained open')
+  } catch (error) {
+    destroyGateStreams(state)
+    throw error
+  }
+}
+
+async function confirmCoverageExit(state, end) {
+  state.tree.stop()
+  await deadlineRace(state.registrations, end, 'coverage resource registration incomplete')
+  const rows = await deadlineRace(state.tree.refresh(), end, 'coverage exit confirmation timed out')
+  if (state.unobserved || state.resources.size || rows.some(row => !row.stat.startsWith('Z') && row.pgid === state.child.pid)) {
+    throw new Error('coverage child resources remain unconfirmed')
+  }
+  if (state.closeError) throw state.closeError
+}
+
+async function settleCoverageChild(state, end) {
+  if (state.failure && !state.exit && state.child.pid) await stopCoverageChild(state)
+  const closed = state.closing ?? state.endpoint.close()
+  await deadlineRace(Promise.all([closed, closeCoveragePipes(state, end)]), end, 'coverage child cleanup timed out')
+  await confirmCoverageExit(state, end)
+}
+
+async function finishCoverageChild(state, control) {
+  await Promise.race([state.exited.promise, state.stop.promise])
+  const end = Math.min(state.started ?? performance.now(), control.stopAt, control.deadline) + COVERAGE_GRACE
+  try {
+    await settleCoverageChild(state, end)
+  } catch (error) {
+    destroyGateStreams(state)
+    if (!state.failure) throw error
+    throw new Error(state.failure.message + '; ' + error.message, { cause: error })
+  }
+  if (state.failure) throw state.failure
+  checkDeadline(control.deadline, control.signal)
+  if (state.exit.code === 0 && !state.terminal) throw new Error('coverage IPC terminal missing')
+  if (state.terminal && state.exit.code !== 0) throw new Error('coverage IPC disconnected before successful exit')
+  return { status: state.exit.code, signal: state.exit.signal,
+    stdout: Buffer.concat(state.output.stdout).toString(), stderr: Buffer.concat(state.output.stderr).toString() }
+}
+
+async function launchCoverageChild(options, control, endpoint, entry) {
+  const { cwd, args, env, maxBuffer } = options
+  await control.relay?.('browser-child', 'reserve')
+  checkDeadline(control.deadline, control.signal)
+  const child = spawn(process.execPath, args, {
+    cwd, env: { ...env, ...endpoint.environment }, detached: true,
+    stdio: maxBuffer ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'inherit', 'inherit', 'ipc'],
+  })
+  const state = childLifecycle(child, endpoint, control, options)
+  try {
+    try {
+      const rows = await state.tree.refresh()
+      state.root = registerChild(child, rows)
+      await control.relay?.('browser-child', 'started', child.pid)
+      endpoint.checkStartup()
+      state.tree.start()
+      endpoint.activate(entry)
+    } catch (error) {
+      state.cancel(error)
+    }
+    const outcome = await finishCoverageChild(state, control)
+    await control.relay?.('browser-child', 'closed')
+    return outcome
+  } finally {
+    state.dispose()
+    if (child.connected) child.disconnect()
+    if (!state.exit) child.unref()
+  }
+}
+
+export async function runCoverageChild(options) {
+  const { cwd, runId, gateId, attemptId, nested, timeout, control } = options
+  const deadline = Math.min(control?.deadline ?? Infinity, performance.now() + timeout)
+  const gate = { id: gateId }
+  const entry = { gate }
+  const ctx = {
+    cwd, runId, mode: 'nested', nested, coverageAttempt: attemptId, records: new Map(),
+    running: new Map([[gateId, entry]]), buildAbort: new AbortController(),
+  }
+  const invoke = async owner => {
+    const endpoint = await prepareCoverageEndpoint(ctx, gate, deadline)
+    try {
+      endpoint.checkStartup()
+      checkDeadline(deadline, owner.signal)
+      return await launchCoverageChild(options, owner, endpoint, entry)
+    } finally {
+      await endpoint.close()
+    }
+  }
+  return withCoverageControl({ timeout, parent: control }, invoke)
 }

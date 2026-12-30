@@ -727,7 +727,7 @@ function installHostPackage({ layout, hostEnv, dsh, fixturePackageRoot, build })
 }
 
 /** Spawn the host process and attach its bounded output. */
-function spawnHostProcess({ layout, hostEnv, dsh }) {
+function spawnHostProcess({ layout, hostEnv, dsh, ownership }) {
   const child = spawn(dsh, ['--profile', layout.profileName, '--patch', layout.patchPath, '--port', '0', '--no-open'], {
     cwd: layout.cwd,
     env: hostEnv,
@@ -735,7 +735,8 @@ function spawnHostProcess({ layout, hostEnv, dsh }) {
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   activeHostChildren.add(child)
-  if (layout.live && child.pid) {
+  if (ownership) liveStops.set(child, ownership.stop)
+  else if (layout.live && child.pid) {
     const stop = createLiveOwnership(child)
     liveStops.set(child, stop)
   }
@@ -817,8 +818,11 @@ export async function startDshHost(options = {}) {
     if (options.signal) await yieldToEvents()
     options.signal?.throwIfAborted()
     if (stopPromise !== null) throw new Error('host session already stopped')
-    connection = spawnHostProcess({ layout, hostEnv, dsh })
+    if (options.ownership) await options.ownership.reserve()
+    options.signal?.throwIfAborted()
+    connection = spawnHostProcess({ layout, hostEnv, dsh, ownership: options.ownership })
     host.child = connection.child
+    if (options.ownership) await options.ownership.start(connection.child)
     const auth = await authenticateHost(connection)
     options.signal?.throwIfAborted()
     host.origin = auth.origin

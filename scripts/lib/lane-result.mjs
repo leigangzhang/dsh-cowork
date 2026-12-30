@@ -29,11 +29,11 @@
  * partial result; rewriting the same payload is idempotent.
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { HOST_ROLES } from './dsh-host-session.mjs'
-import { assertRunId, verifyBuildRecord, withBuildLock } from './build-record.mjs'
+import { assertRunId, buildDirectory, readRegular, verifyBuildRecord, withBuildLock } from './build-record.mjs'
 import { gitDiffSha256, gitHeadSha, sha256 } from './identity.mjs'
 
 /** The lane result format this module reads and writes. */
@@ -415,6 +415,36 @@ export async function publishLaneResult(input, build, signal) {
   }, { signal })
 }
 
+function publishCoverageLane(cwd, result, path, signal) {
+  const { gateId, runId, results: { coverageRef: ref } } = result
+  if (ref.runId !== runId || ref.gateId !== gateId || !/^[a-f0-9-]{36}$/u.test(ref.attemptId)) {
+    throw new Error('wrong coverage lane identity')
+  }
+  buildDirectory(cwd, ['lanes', runId], true)
+  const content = Buffer.from(JSON.stringify(result, null, 2) + '\n')
+  publishCoverageFile(path, content, signal)
+}
+
+export function publishCoverageFile(path, content, signal) {
+  const temporary = path + '.tmp-' + randomUUID()
+  signal?.throwIfAborted()
+  writeFileSync(temporary, content, { flag: 'wx' })
+  const owner = lstatSync(temporary, { bigint: true })
+  if (!owner.isFile() || owner.nlink !== 1n) throw new Error('invalid coverage staging file')
+  try {
+    signal?.throwIfAborted()
+    linkSync(temporary, path)
+  } finally {
+    const actual = lstatSync(temporary, { bigint: true })
+    if (actual.dev !== owner.dev || actual.ino !== owner.ino) throw new Error('coverage staging replaced')
+    unlinkSync(temporary)
+  }
+  const final = lstatSync(path, { bigint: true })
+  if (final.dev !== owner.dev || final.ino !== owner.ino || !readRegular(path, content.length).equals(content)) {
+    throw new Error('coverage file changed during publication')
+  }
+}
+
 export function writeLaneResult({
   cwd = process.cwd(),
   gateId,
@@ -445,6 +475,10 @@ export function writeLaneResult({
   const problems = laneResultProblems(result, { gateId, runId })
   if (problems.length > 0) throw new Error(`${gateId}: invalid lane result:\n${problems.join('\n')}`)
   const path = laneResultPath(cwd, runId, gateId)
+  if (results.coverageRef) {
+    publishCoverageLane(cwd, result, path, signal)
+    return { path, result }
+  }
   mkdirSync(dirname(path), { recursive: true })
   const temporary = `${path}.tmp-${randomUUID()}`
   signal?.throwIfAborted()

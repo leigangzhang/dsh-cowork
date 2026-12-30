@@ -44,6 +44,7 @@ import { assertRunId, createBuildRun, EVIDENCE_PATH, evidenceSnapshot, outputPat
 import { catalogDigestOf, verifyStagedEvidence } from '../../scripts/evidence/evidence-compose.mjs'
 import { cpus } from 'node:os'
 import { join, resolve } from 'node:path'
+import { claimRun, coverageIndex, verifyAccepted } from './coverage-bundle.mjs'
 import { defaultFailFast } from './modes.mjs'
 import { validateGraph } from './graph-validation.mjs'
 import { finalizeRecord, finalizeRun } from './finalize.mjs'
@@ -188,10 +189,11 @@ export async function runGates(options) {
 }
 
 async function finishRun(ctx) {
-  if (ctx.builds.size === 0 && !ctx.selectedIds.has('evidence-compose')) return finalizeRun(ctx)
+  if (ctx.builds.size === 0 && !ctx.selectedIds.has('evidence-compose') && !ctx.coverageIndex) return finalizeRun(ctx)
   const digest = ctx.records.get('evidence-compose')?.state === 'passed' ? await catalogDigestOf(ctx.cwd) : null
   return withBuildLock(ctx.cwd, () => {
     verifyRunBuilds(ctx)
+    verifyAccepted(ctx)
     if (ctx.mode !== 'record') return finalizeRun(ctx)
     return finalizeRecord(ctx, () => verifyStagedEvidence(ctx.cwd, ctx.runId, ctx.previousEvidence, digest))
   }, { signal: ctx.buildAbort.signal })
@@ -354,6 +356,10 @@ function prepareRun(options) {
   const startedMs = Date.now()
   const reuseContext = buildReuseContext(mode, selection, identity, run, graph, options)
   const ctx = buildRunContext({ options, graph, mode, modeGateIds, run, selection, identity, startedMs, reuseContext })
+  if (selection.gates.some(gate => ['test-unit', 'test-browser', 'coverage-layered', 'coverage-gaps', 'check-code-health'].includes(gate.id))) {
+    ctx.coverageIndex = coverageIndex(run.cwd)
+    claimRun(run.cwd, run.runId, run.ledgerDir)
+  }
   prepareBuildRun(ctx)
   attachRunReporting(ctx)
   if (mode === 'record') mkdirSync(join(run.ledgerDir, run.runId), { recursive: true })

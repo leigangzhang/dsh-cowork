@@ -10,12 +10,13 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, renameSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { linkSync, lstatSync, mkdirSync, mkdtempSync, renameSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { acceptCoverage, readCoverage, laneSnapshot, verifyLaneCoverage, UNIT, BROWSER } from './coverage-bundle.mjs'
 import { collectGateArtifact } from '../../scripts/review/gate-artifact.mjs'
-import { artifactIdentity, checkDeadline, outputPath, readBuildReceipt, verifyBuildRecord, withBuildLock, writeBuildReceipt } from '../../scripts/lib/build-record.mjs'
+import { artifactIdentity, buildDirectory, checkDeadline, outputPath, readBuildReceipt, readRegular, verifyBuildRecord, withBuildLock, writeBuildReceipt } from '../../scripts/lib/build-record.mjs'
 import { gitDiffSha256 } from '../../scripts/lib/identity.mjs'
-import { readLaneResults } from '../../scripts/lib/lane-result.mjs'
+import { laneResultPath, readLaneResults } from '../../scripts/lib/lane-result.mjs'
 import { isObject } from './graph-validation.mjs'
 import {
   createReuseContext,
@@ -89,8 +90,8 @@ export function readLedgers(ledgerDir) {
   const ledgers = []
   for (const name of names) {
     try {
-      const parsed = JSON.parse(readFileSync(join(ledgerDir, name), 'utf8'))
-      if (ledgerStructureProblems(parsed).length === 0) ledgers.push(parsed)
+      const parsed = JSON.parse(readRegular(join(ledgerDir, name), 64 * 1024 * 1024))
+      if (name === parsed.runId + '.json' && ledgerStructureProblems(parsed).length === 0) ledgers.push(parsed)
     } catch {
       // A half-written ledger is skipped; the run that owns it rewrites it.
     }
@@ -230,36 +231,79 @@ function applyReuse(ctx, gate) {
   const limits = { deadline: ctx.reuseDeadlines.get(gate.id), signal: ctx.buildAbort.signal }
   checkDeadline(limits.deadline, limits.signal)
   if (gate.id === 'build') writeBuildReceipt(ctx.cwd, ctx.runId, gate.id, ctx.builds.get('build'), limits)
-  const lane = copyReuse(ctx, gate, decision)
-  if (lane === undefined) return false
+  const candidate = copyReuse(ctx, gate, decision, limits)
+  if (candidate === undefined) return false
   checkDeadline(limits.deadline, limits.signal)
-  settleReuse(ctx, gate, decision, lane, limits)
+  settleReuse(ctx, gate, decision, candidate, limits)
   return true
 }
 
-function copyReuse(ctx, gate, decision) {
-  let lane = null
+function verifyRestoredCoverage(ctx, decision, candidate, limits, root) {
+  const ref = candidate.results.coverageRef
+  const actual = laneSnapshot(root, ref)
+  if (!actual.content.equals(Buffer.from(JSON.stringify(candidate, null, 2) + '\n'))) throw new Error('target lane changed before reuse')
+  const build = ref.gateId === BROWSER ? verifyBuildRecord(ctx.cwd, 'measurement', null, ctx.builds.get('build').record.generation) : null
+  const target = verifyLaneCoverage(ctx.cwd, actual.lane, ref, build)
+  readCoverage(ctx.cwd, target.manifest.origin, false)
+  const source = laneSnapshot(ctx.cwd, decision.coverageRef)
+  if (source.digest !== decision.coverageLaneSha256) throw new Error('source lane changed before reuse')
+  checkDeadline(limits.deadline, limits.signal)
+  return { lane: actual.lane, digest: actual.digest }
+}
+
+function sameFile(path, owner) {
+  const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false })
+  return stat && stat.isFile() && stat.dev === owner.dev && stat.ino === owner.ino
+}
+
+function publishReusedLane(ctx, decision, lane, staging, limits) {
+  const { gateId, runId } = lane
+  const staged = laneResultPath(staging, runId, gateId)
+  const target = join(buildDirectory(ctx.cwd, ['lanes', runId], true), gateId + '.json')
+  const owner = lstatSync(staged, { bigint: true })
+  verifyRestoredCoverage(ctx, decision, lane, limits, staging)
+  linkSync(staged, target)
   try {
-    lane = writeReusedLane({
+    if (!sameFile(target, owner) || !sameFile(staged, owner)) throw new Error('reused lane ownership changed')
+    unlinkSync(staged)
+    return verifyRestoredCoverage(ctx, decision, lane, limits, ctx.cwd)
+  } catch (error) {
+    if (sameFile(target, owner)) unlinkSync(target)
+    else if (lstatSync(target, { throwIfNoEntry: false })) throw new Error('unsafe reused lane replacement', { cause: error })
+    throw error
+  }
+}
+
+function copyReuse(ctx, gate, decision, limits) {
+  const coverage = gate.id === UNIT || gate.id === BROWSER
+  try {
+    const staging = coverage ? mkdtempSync(join(buildDirectory(ctx.cwd, ['gates', ctx.runId]), 'reuse-')) : undefined
+    const lane = writeReusedLane({
+      staging,
       cwd: ctx.cwd,
       runId: ctx.runId,
       gateId: gate.id,
       reusedFrom: decision.reusedFrom,
       key: decision.key,
       lane: decision.lane,
+      coverageRef: decision.coverageRef,
+      coverageLaneSha256: decision.coverageLaneSha256,
       generation: ctx.builds.get('build')?.record.generation,
       build: ctx.builds.get('build'),
       headSha: ctx.identity.headSha,
       diffSha256: gitDiffSha256(ctx.cwd),
     })
+    if (!coverage) return { lane }
+    return publishReusedLane(ctx, decision, lane, staging, limits)
   } catch (error) {
+    checkDeadline(limits.deadline, limits.signal)
+    if (coverage && lstatSync(laneResultPath(ctx.cwd, ctx.runId, gate.id), { throwIfNoEntry: false })) throw error
     ctx.log(`WARN reuse ${gate.id} failed (${error.message}); rerunning`)
     return undefined
   }
-  return lane
 }
 
-function settleReuse(ctx, gate, decision, lane, limits) {
+function settleReuse(ctx, gate, decision, { lane, digest }, limits) {
   const finishedAt = nowIso()
   const artifactDependent = ctx.reuseContext.artifactDependent.has(gate.id)
   const record = ctx.records.get(gate.id)
@@ -271,6 +315,8 @@ function settleReuse(ctx, gate, decision, lane, limits) {
     durationMs: 0,
     queueMs: 0,
     reusedFrom: decision.reusedFrom,
+    coverageRef: lane?.results?.coverageRef,
+    coverageLaneSha256: digest,
     command: decision.command,
     reuseKey: decision.key.key,
     artifactSha256: artifactDependent ? ctx.reuseContext.artifactSha256 : null,
@@ -359,6 +405,7 @@ function acceptConsumer(ctx, gate) {
 export function acceptBuildResult(ctx, gate, deadline) {
   if (gate.id === 'build' || gate.id === 'release-build') acceptProducer(ctx, gate)
   else if (gate.requiresBuild && ctx.builds.size > 0) acceptConsumer(ctx, gate)
+  acceptCoverage(ctx, gate.id)
   if (gate.id === 'check-transcripts' || gate.id === 'test-budget') {
     writeBuildReceipt(ctx.cwd, ctx.runId, gate.id, verifyGateBuild(ctx, gate), { deadline, signal: ctx.buildAbort.signal })
   }
