@@ -31,7 +31,7 @@
 - `cancel <WS> <request.json>`：调用 `sc.cancel(request)`；只在用户要求停止某个执行会话时使用。
 - `models <WS>`：输出有界的模型目录 JSON；过长时减少条目并写明总数，不截断字符串。
 - `model <WS> <sessionId> <provider> <model> <effort>`：设置模型档位并回读 `model/selection`；档位必填，拒绝 `default`，不一致或字段缺失 exit 3。
-- `queue-clear <WS> <sessionId> (--request-id <id> | --all)`：按请求删除指定 `next-turn` 排队消息，或显式 `--all` 清空整队；两者互斥，省略参数或同时给出都按用法错误退出且不碰宿主。`--all` 会删掉用户和其他任务的消息，必须先得到用户当次授权；没有排队项时输出空列表并成功，已被消费的记为 `skipped`。
+- `queue-clear <WS> <sessionId> (--request-id <id> | --all)`：按请求删除指定 `next-turn` 排队消息，或显式 `--all` 清空所有 `next-turn` 项，保留 `next-step`；两者互斥，缺少选择器、缺少 ID 或同时给出两者都按用法错误退出且不碰宿主。以 `--` 开头的字面 ID 必须用 `--request-id=<id>`。`--all` 会删掉用户和其他任务的消息，必须先得到用户当次授权；没有排队项时输出空列表并成功，已被消费的记为 `skipped`。
 - `permission <WS> <sessionId> <preset> [caller]`：设置权限 preset 并回读 `permissions.currentValue`；与请求值不一致时 exit 3。
 
 所有子命令接受可选的 `--timeout-ms <n>`，或用环境变量 `DSH_ORCH_CALL_TIMEOUT_MS`（参数优先，默认 30000 毫秒，非法值 exit 1）。
@@ -58,7 +58,20 @@
    `node .agents/skills/dispatcher-sessions/scripts/api-digest.mjs --root <检出路径> --budget 40000 --out <项目根>/.dsh-cowork/orchestration/<run>/digests/<阶段 id>.md <目录或文件>...`
 4. 只引用仓库里真实存在的命令、门禁 id 和工作流；不确定时只写检查目标（例如「PR 已合并」），不写具体命令，也不要把计划中的检查写成已存在。
 5. 投递前用 `inspect` 输出里的 `lastTurnEndSeq` 作为 seq（从未有回合时用 0）；投递任务文件后，用 `node .agents/skills/dispatcher-sessions/scripts/event-watch.mjs --wait-idle <sessionId> --after-seq <seq>` 等待该任务结束，避免快速任务在首次检查前结束而被当作起始基线。
-   投递命令：`node .agents/skills/dispatcher-sessions/scripts/dsh-orch.mjs prompt <WS> <sessionId> <阶段任务文件>`；使用阶段任务的幂等键作为 `requestId`；输出 `accepted: true` 后结束本轮，等事件唤醒。
+   投递命令：`node .agents/skills/dispatcher-sessions/scripts/dsh-orch.mjs prompt <WS> <sessionId> <阶段任务文件> <requestId>`；使用阶段任务的幂等键作为 `requestId`；输出 `accepted: true` 后结束本轮，等事件唤醒。
+
+## Managed Tasks
+
+Use these commands only with a verified Plan snapshot and current leases. Substitute the actual identifiers and full SHAs. A Task uses its recorded checkout and Plan branch. Check ownership and scope before dispatch. Stop on a mismatch or missing evidence.
+
+- The coordinator checks `npm run dev:plan -- show <KEY> --json`, `npm run dev:plan -- lease show <KEY> --json` and `npm run dev:plan -- gate list <KEY> --json`. Check dependencies, approvals and open questions. The authorized coordinator obtains a Plan lease with `npm run dev:plan -- lease acquire <KEY> --scope plan --session <S> --json` and renews it with `npm run dev:plan -- lease renew <KEY> --scope plan --session <S> --generation <N>`. Use the returned generation for Plan writes. For a pending decision, supply at least two distinct options. For example, use `npm run dev:plan -- gate open <KEY> --task <TASK> --question <question> --option yes --option no --plan-session <S> --plan-generation <N>`. Record the owner's answer with `npm run dev:plan -- gate answer <KEY> --gate <ID> --answer <answer> --by <owner> --plan-session <S> --plan-generation <N>`.
+- The Plan lease holder records the assignment with `npm run dev:plan -- dispatch <KEY> --task <TASK> --session <worker> --plan-session <S> --plan-generation <N> --key <request> --json`. Read back the Task generation. Send the prompt separately. If delivery is uncertain, inspect the assignment and queue before any authorized retry. Reuse the original key for the same request.
+- In the Task checkout, pipe the draft JSON into `npm run dev:plan -- handoff <KEY> <TASK> <ID> <RUN_ID> <SHA256>` with the pinned ledger digest. Use the validated Markdown for handoff. This preview leaves the assignment and submission unchanged.
+- The Task lease holder submits the range for review with `npm run dev:plan -- done <KEY> --task <TASK> --session <worker> --generation <taskGeneration> --head <SHA> --base <SHA> --json`. Check the returned sequence and `in_review` state. Request independent review immediately alongside CI. See [Review and merge](../references/review-and-merge.md#merge-handoff) for registration and delivery.
+
+For a managed Task, the Plan lease holder checks the published verdict against the latest submission, then runs `npm run dev:plan -- review <KEY> --task <TASK> --head <SHA> --base <SHA> --verdict <verdict> --model <model> --reviewer-session <reviewer> --plan-session <S> --plan-generation <N>`. Record `pass` or `needs_revision`. Escalate `reject` to the owner. A new submission needs its own published pass even for a small fix. Limit that review to the changed lines.
+
+For managed Tasks the designated merge executor must hold the current Plan lease. After authorization the executor runs `npm run dev:plan -- merge <KEY> --task <TASK> --pr <PR> --plan-session <S> --plan-generation <N>` only after the checks and explicit instruction. This command performs the merge. For an already merged PR use `npm run dev:plan -- merge register <KEY> --task <TASK> --pr <PR> --plan-session <S> --plan-generation <N>` with the original key if present. Stop on missing evidence. If the executor lacks the lease, stop for coordination.
 
 ## 五、评审与合并
 

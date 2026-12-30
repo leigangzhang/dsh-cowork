@@ -1068,9 +1068,10 @@ function parseQueueClearToken(args, index, usage) {
   const arg = args[index]
   if (arg === '--all') return { kind: 'all', nextIndex: index }
   if (arg === '--request-id' || arg.startsWith('--request-id=')) {
-    const value = arg === '--request-id' ? args[index + 1] : arg.slice('--request-id='.length)
-    if (value === undefined || value === '') throw new OrchestrationError(usage, EXIT.usage)
-    return { kind: 'request', value, nextIndex: arg === '--request-id' ? index + 1 : index }
+    const separate = arg === '--request-id'
+    const value = separate ? args[index + 1] : arg.slice('--request-id='.length)
+    if (!value || (separate && value.startsWith('--'))) throw new OrchestrationError(usage, EXIT.usage)
+    return { kind: 'request', value, nextIndex: separate ? index + 1 : index }
   }
   throw new OrchestrationError(usage, EXIT.usage)
 }
@@ -1282,6 +1283,11 @@ function commandContext(deps, timeoutMs) {
 export async function runCommand(command, args, deps = {}) {
   const handler = HANDLERS[command]
   if (handler === undefined) throw new OrchestrationError(COMMANDS, EXIT.usage)
+  // A timeout option must not disappear between a selector and its missing ID.
+  const selector = command === 'queue-clear' ? args.indexOf('--request-id', 2) : -1
+  if (selector >= 0 && args[selector + 1]?.startsWith('--timeout-ms')) {
+    throw new OrchestrationError('Use --request-id=<id> for an ID starting with --', EXIT.usage)
+  }
   const resolved = resolveCallTimeout(args, deps.env ?? process.env)
   return handler(resolved.args, commandContext(deps, resolved.timeoutMs))
 }
