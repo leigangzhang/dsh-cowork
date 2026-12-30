@@ -32,6 +32,9 @@ async function context(t) {
   for (const [name, options] of Object.entries(mapping.options)) {
     const field = setup.customFields.find((entry) => entry.name === name)
     field.options = Object.entries(options).map(([value, id]) => ({ id, value }))
+    if (name === 'sensitivity') {
+      field.options = [{ id: options.low, value: '低' }, { id: options.high, value: '高' }]
+    }
   }
   const server = await createFakeItsaPlan({
     ...local,
@@ -48,6 +51,7 @@ async function doctor(ctx, args = ['--json'], key = 'PT') {
   let stdout = ''
   let stderr = ''
   const code = await runCli(['doctor', key, ...args], {
+    doctorDiagnostics: ctx.doctorDiagnostics,
     cwd: ctx.root, env: ctx.env, clock: ctx.clock, resolveCheckoutRoot: () => assert.fail('unexpected Git root lookup'),
     stdout: { write: (text) => { stdout += text } },
     stderr: { write: (text) => { stderr += text } },
@@ -320,7 +324,10 @@ test('invalid board data and unconfirmed approvals retain distinct outcomes', as
   const unconfirmed = await doctor(ctx)
   assert.deepEqual(unconfirmed.rows.get('approvals').tasks, [{ key: 'PT-1', status: 'unconfirmed' }])
   ctx.server.state.initiatives[2].description = ''
+  ctx.doctorDiagnostics = { options: {}, boardErrors: Object.create(null) }
   const invalid = await doctor(ctx)
+  assert.deepEqual({ ...ctx.doctorDiagnostics.boardErrors }, { empty_goal: 1, invalid_value: 1 })
+  assert.ok(!invalid.stdout.includes('empty_goal'))
   assert.equal(invalid.rows.get('comparison').reason, 'invalid_board')
   assert.equal(invalid.rows.get('approvals').status, 'skip')
 })
@@ -353,6 +360,35 @@ test('a pending merge intent is counted without retrying the merge', () => withT
   assert.equal(result.rows.get('mergeIntents').status, 'warn')
   assert.equal(result.rows.get('mergeIntents').count, before.mergeIntents.length)
 }))
+
+test('sensitivity requires unique IDs and exact Chinese labels', async (t) => {
+  const ctx = await context(t)
+  const field = ctx.server.state.setup.customFields.find(({ name }) => name === 'sensitivity')
+  const [low, high] = field.options
+  ctx.doctorDiagnostics = { options: {}, boardErrors: Object.create(null) }
+  const cases = [
+    ['correct', [high, low], 'ok', 'ok'],
+    ['swapped', [{ ...low, value: '高' }, { ...high, value: '低' }], 'fail', 'fail'],
+    ['missing', [low], 'ok', 'fail'],
+    ['duplicate', [low, low, high], 'fail', 'ok'],
+    ['internal key', [{ ...low, value: 'low' }, high], 'fail', 'ok'],
+    ['trailing space', [low, { ...high, value: '高 ' }], 'ok', 'fail'],
+  ]
+  for (const [label, options, lowStatus, highStatus] of cases) {
+    field.options = options
+    const { rows } = await doctor(ctx)
+    assert.equal(rows.get('option.sensitivity.low').status, lowStatus, label)
+    assert.equal(rows.get('option.sensitivity.high').status, highStatus, label)
+    assert.equal(rows.get('option.resources.visual').status, 'ok', label)
+    const { options: findings } = ctx.doctorDiagnostics
+    assert.deepEqual(findings['option.sensitivity.low'], {
+      match: label === 'duplicate' ? 'duplicate' : 'unique', nameMatches: lowStatus === 'ok',
+    })
+    assert.deepEqual(findings['option.sensitivity.high'], {
+      match: label === 'missing' ? 'missing' : 'unique', nameMatches: highStatus === 'ok',
+    })
+  }
+})
 
 test('all independent drift findings survive earlier failures', async (t) => {
   const ctx = await context(t)

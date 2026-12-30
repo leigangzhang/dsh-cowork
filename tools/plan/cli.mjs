@@ -590,6 +590,7 @@ export async function runCli(argv, options = {}) {
     clock: options.clock ?? (() => new Date()),
     env: options.env ?? process.env,
     gh: options.gh, git: options.git,
+    doctorDiagnostics: options.doctorDiagnostics,
   }
   let parsed
   try {

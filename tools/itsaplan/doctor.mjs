@@ -154,9 +154,12 @@ function checkStore(rows, root, key, snapshot, clock) {
   result(rows, 'index', verifyStore(snapshot, path, { clock }).status === 'ok', '运行 index 检查快照与事件链')
 }
 
+function matchesById(list, id) {
+  return Array.isArray(list) ? list.filter((item) => item?.id === id) : []
+}
+
 function byId(list, id) {
-  if (!Array.isArray(list)) return null
-  const matches = list.filter((item) => item?.id === id)
+  const matches = matchesById(list, id)
   return matches.length === 1 ? matches[0] : null
 }
 
@@ -168,27 +171,37 @@ function checkColumns(rows, setup, { project, columns }) {
   }
 }
 
-function checkFields(rows, setup, { fields, issueTypeId, options }) {
+function checkFields(rows, setup, { fields, issueTypeId, options }, diagnostics) {
   for (const [name, id] of Object.entries(fields)) {
     const field = byId(setup?.customFields, id)
     result(rows, 'field.' + name, field?.name === name && field.fieldType === FIELD_TYPES[name] &&
       (field.issueTypeId === null || field.issueTypeId === issueTypeId), '核对字段名称、类型和适用范围')
-    if (options[name]) checkOptions(rows, name, field?.options, options[name])
+    if (options[name]) checkOptions(rows, name, field?.options, options[name], diagnostics)
   }
 }
 
-function checkDefinitions(rows, setup, mapping) {
+function checkDefinitions(rows, setup, mapping, diagnostics) {
   const { project, issueTypeId } = mapping
   result(rows, 'project', setup.project?.id === project.id && setup.project.key === project.key, '核对项目标识')
   const type = byId(setup.issueTypes, issueTypeId)
   result(rows, 'issueType', type?.projectId === project.id && type.name === 'Task', '核对 Task 类型及所属项目')
   checkColumns(rows, setup, mapping)
-  checkFields(rows, setup, mapping)
+  checkFields(rows, setup, mapping, diagnostics)
 }
 
-function checkOptions(rows, group, options, expected) {
+const SENSITIVITY_LABELS = { low: '低', high: '高' }
+
+function checkOptions(rows, group, options, expected, diagnostics) {
   for (const [name, id] of Object.entries(expected)) {
-    result(rows, 'option.' + group + '.' + name, byId(options, id)?.value === name, '核对选项标识及名称')
+    const matches = matchesById(options, id)
+    const label = group === 'sensitivity' ? SENSITIVITY_LABELS[name] : name
+    const nameMatches = matches.length === 1 && matches[0].value === label
+    const check = 'option.' + group + '.' + name
+    result(rows, check, nameMatches, '核对选项标识及名称')
+    if (diagnostics) {
+      const match = ['missing', 'unique'][matches.length] ?? 'duplicate'
+      diagnostics.options[check] = { match, nameMatches }
+    }
   }
 }
 
@@ -240,10 +253,10 @@ function belongsToProject(initiative, project) {
     initiative.projects.some((entry) => entry?.id === project.id && entry.key === project.key)
 }
 
-async function checkBoard(rows, client, mapping, plan) {
+async function checkBoard(rows, client, mapping, plan, diagnostics) {
   const setup = await remoteRead(rows, ['project', 'columns', 'issueType', 'fields', 'options'],
     () => client.getProject(mapping.project.key))
-  if (setup !== null) checkDefinitions(rows, setup, mapping)
+  if (setup !== null) checkDefinitions(rows, setup, mapping, diagnostics)
   const initiative = await remoteRead(rows, ['initiative'], () => client.getInitiative(plan.initiativeId))
   if (initiative !== null) {
     result(rows, 'initiative', initiative.id === plan.initiativeId && !!initiative.title &&
@@ -302,13 +315,20 @@ async function readComparison(rows, client, mapping, plan, existing, root, clock
   }
 }
 
-async function compareBoard(rows, client, mapping, plan, snapshot, root, clock) {
+async function compareBoard(rows, client, mapping, plan, snapshot, root, io) {
   if (!snapshot) return skip(rows, ['comparison', 'approvals'], '先验证本地快照')
   const existing = { exists: true, snapshot }
-  const board = await readComparison(rows, client, mapping, plan, existing, root, clock)
+  const board = await readComparison(rows, client, mapping, plan, existing, root, io.clock)
   if (!board) return
   if (board.staleError) return comparisonFailure(rows, 'unstable_board', '核对两次读取的一致性')
-  if (board.issues.some(({ severity }) => severity === 'error')) {
+  const errors = board.issues.filter(({ severity }) => severity === 'error')
+  if (errors.length) {
+    if (io.doctorDiagnostics) {
+      for (const { code } of errors) {
+        const counts = io.doctorDiagnostics.boardErrors
+        counts[code] = (counts[code] ?? 0) + 1
+      }
+    }
     return comparisonFailure(rows, 'invalid_board', '核对看板数据完整性及快照约束')
   }
   const diff = snapshotDiff(existing, board.snapshot)
@@ -336,8 +356,8 @@ async function checkRemote(rows, parsed, io, mapping, plan, snapshot, root) {
   if (parsed.offline || !plan) return skip(rows, REMOTE, parsed.offline ? '离线模式' : '先修复映射与登记')
   const client = await connect(rows, io, mapping)
   if (!client) return skip(rows, REMOTE.slice(2), '先完成身份验证')
-  await checkBoard(rows, client, mapping, plan)
-  await compareBoard(rows, client, mapping, { ...plan, key: parsed.key }, snapshot, root, io.clock)
+  await checkBoard(rows, client, mapping, plan, io.doctorDiagnostics)
+  await compareBoard(rows, client, mapping, { ...plan, key: parsed.key }, snapshot, root, io)
 }
 
 export async function runDoctor(root, parsed, io) {
