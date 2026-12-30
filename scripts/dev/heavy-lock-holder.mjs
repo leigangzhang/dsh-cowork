@@ -76,6 +76,34 @@ function announceLocked(closeInput) {
   }
 }
 
+function observeWaiting() {
+  if (!process.connected) return undefined
+  let reported = false
+  return (name, { holderPid }) => {
+    if (name !== 'busy' || reported || !Number.isSafeInteger(holderPid)) return
+    reported = true
+    report({ type: 'waiting', holderPid })
+  }
+}
+
+function listenForTargets(register) {
+  let buffer = ''
+  process.stdin.setEncoding('utf8')
+  process.stdin.on('data', (chunk) => {
+    buffer += chunk
+    for (;;) {
+      const newline = buffer.indexOf('\n')
+      if (newline < 0) break
+      const line = buffer.slice(0, newline)
+      buffer = buffer.slice(newline + 1)
+      const target = parseTargetLine(line)
+      if (target === null) continue
+      register(target)
+      report({ type: 'registered', target })
+    }
+  })
+}
+
 async function main() {
   process.stderr.on('error', ignoreStreamError)
   const waitSeconds = parseHolderWait(process.argv.slice(2))
@@ -88,9 +116,7 @@ async function main() {
   let acquired = false
   let cancelCode = null
   let timer = null
-  let buffer = ''
   let finishing = false
-  let waitingReported = false
 
   const clearTimer = () => {
     if (timer !== null) {
@@ -162,20 +188,9 @@ async function main() {
     signalHandlers.set(signal, handler)
     process.on(signal, handler)
   }
-  process.stdin.setEncoding('utf8')
-  process.stdin.on('data', (chunk) => {
-    buffer += chunk
-    for (;;) {
-      const newline = buffer.indexOf('\n')
-      if (newline < 0) break
-      const line = buffer.slice(0, newline)
-      buffer = buffer.slice(newline + 1)
-      const target = parseTargetLine(line)
-      if (target === null) continue
-      targets.set(`${target.kind}:${String(target.id)}`, target)
-      ensureTimer()
-      report({ type: 'registered', target })
-    }
+  listenForTargets((target) => {
+    targets.set(`${target.kind}:${String(target.id)}`, target)
+    ensureTimer()
   })
   process.stdin.on('end', () => closeInput('eof'))
   process.stdin.on('error', () => closeInput('stdin'))
@@ -184,11 +199,7 @@ async function main() {
 
   let held
   try {
-    const checkpoint = process.connected ? (name, { holderPid }) => {
-      if (name !== 'busy' || waitingReported || !Number.isSafeInteger(holderPid)) return
-      waitingReported = true
-      report({ type: 'waiting', holderPid })
-    } : undefined
+    const checkpoint = observeWaiting()
     held = await acquireLock(lockPath, ['heavy-lock-holder'], { waitSeconds, signal: controller.signal, checkpoint })
   } catch (error) {
     clearTimer()
