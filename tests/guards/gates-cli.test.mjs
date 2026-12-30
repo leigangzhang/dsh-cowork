@@ -100,7 +100,7 @@ test('bare record refuses a missing remote tracking ref before writing or spawni
   const cwd = await mkdtemp(join(tmpdir(), 'record-base-'))
   t.after(() => rm(cwd, { recursive: true, force: true }))
   const gitAt = (...args) => exec('git', args, { cwd })
-  await gitAt('init', '-qb', 'main')
+  await gitAt('init', '-q', '-b', 'main')
   await gitAt('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '--allow-empty', '-qm', 'root')
   const gateId = 'change'
   const command = gate(gateId, { timeoutMs: 10_000, args: ['-e', 'require("node:fs").writeFileSync("started", "")'] })
@@ -120,7 +120,7 @@ test('record pins the merge base of diverging histories and honors an explicit b
   t.after(() => rm(cwd, { recursive: true, force: true }))
   const gitAt = async (...args) => (await exec('git', args, { cwd })).stdout.trim()
   const commit = name => gitAt('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '--allow-empty', '-qm', name)
-  await gitAt('init', '-qb', 'main')
+  await gitAt('init', '-q', '-b', 'main')
   await commit('root')
   const base = await gitAt('rev-parse', 'HEAD')
   await gitAt('switch', '-qc', 'remote')

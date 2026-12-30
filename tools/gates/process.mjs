@@ -322,13 +322,16 @@ function clearGateDeadline(entry) {
   entry.timeoutHandle = undefined
 }
 
-/** Record the gate process exit without waiting for its stdio pipes to close. */
-function noteChildExit(ctx, entry, code, signal) {
-  entry.endpoint?.revoke?.()
-  entry.exitInfo = { code, signal }
+function checkExitDeadline(ctx, entry) {
   if (performance.now() >= entry.deadline) timeoutGate(ctx, entry)
   // Live confirmation still needs EOF after the leader exits.
   if (!isLiveEntry(entry.gate) || entry.endpoint?.completed) clearGateDeadline(entry)
+}
+
+function noteChildExit(ctx, entry, code, signal) {
+  entry.endpoint?.revoke?.()
+  entry.exitInfo = { code, signal }
+  checkExitDeadline(ctx, entry)
   const groupAlive = entry.groupActive && processGroupAlive(entry.child.pid)
   ctx.processTree?.markLeaderExited(entry.gate.id, groupAlive)
   if (entry.groupActive && !groupAlive) markGroupEmpty(ctx, entry)
@@ -444,11 +447,15 @@ function terminationFallbackResult(entry) {
   return code !== null || signal !== null ? { code, signal } : { code: null, signal: 'SIGKILL' }
 }
 
-/**
- * Bound how long a gate may keep its output pipes open. Exit status (or an
- * empty process group) supplies the result; the fallback timer destroys the
- * pipes and settles the gate.
- */
+/** Treat a missing live EOF as a cleanup failure unless the gate deadline won. */
+function expireLiveConfirmation(ctx, entry) {
+  if (!isLiveEntry(entry.gate) || !entry.endpoint || entry.endpoint.completed) return
+  if (performance.now() >= entry.deadline) timeoutGate(ctx, entry)
+  else entry.cleanupFailed = true
+  beginTermination(ctx, entry)
+}
+
+/** Bound the wait for pipes held by descendants after the leader exits. */
 function armTerminationFallback(ctx, entry) {
   if (entry.terminationFallbackHandle !== undefined) return
   entry.terminationFallbackHandle = setTimeout(() => {
@@ -468,11 +475,7 @@ function armTerminationFallback(ctx, entry) {
       entry.closeInfo = terminationFallbackResult(entry)
       destroyGateStreams(entry)
     }
-    if (isLiveEntry(entry.gate) && entry.endpoint && !entry.endpoint.completed) {
-      if (performance.now() >= entry.deadline) timeoutGate(ctx, entry)
-      else entry.cleanupFailed = true
-      beginTermination(ctx, entry)
-    }
+    expireLiveConfirmation(ctx, entry)
     maybeSettleEntry(ctx, entry)
   }, ctx.timeoutExitFallbackMs)
 }

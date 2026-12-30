@@ -390,6 +390,17 @@ function resolveRecordBase(cwd) {
   return { main, head, base }
 }
 
+function collectRunIdentity(run) {
+  if (run.base !== undefined) return collectIdentity(run.cwd, run.base)
+  const snapshot = resolveRecordBase(run.cwd)
+  run.base = snapshot.base
+  const identity = collectIdentity(run.cwd, run.base)
+  if (identity.headSha !== snapshot.head || recordHead(run.cwd) !== snapshot.head || recordMain(run.cwd) !== snapshot.main) {
+    throw recordBaseError(`${MAIN_REF} or HEAD changed during identity collection`)
+  }
+  return identity
+}
+
 function prepareRun(options) {
   const graph = options.graph
   validateGraph(graph)
@@ -397,14 +408,9 @@ function prepareRun(options) {
   const modeGateIds = graph.modes[mode]
   if (!Array.isArray(modeGateIds)) throw new Error(`unknown gate mode "${mode}"`)
   const run = resolveRunOptions(options, mode)
-  const snapshot = run.base === undefined ? resolveRecordBase(run.cwd) : null
-  if (snapshot) run.base = snapshot.base
+  const identity = collectRunIdentity(run)
   const selection = selectGates(graph, mode, { affected: options.affected ?? null, skip: options.skip ?? [] })
   assertVisualBaselinesReady({ cwd: run.cwd, gates: selection.gates })
-  const identity = collectIdentity(run.cwd, run.base)
-  if (snapshot && (identity.headSha !== snapshot.head || recordHead(run.cwd) !== snapshot.head || recordMain(run.cwd) !== snapshot.main)) {
-    throw recordBaseError(`${MAIN_REF} or HEAD changed during identity collection`)
-  }
   const startedMs = Date.now()
   const reuseContext = buildReuseContext(mode, selection, identity, run, graph, options)
   const ctx = buildRunContext({ options, graph, mode, modeGateIds, run, selection, identity, startedMs, reuseContext })

@@ -193,7 +193,7 @@ function runRequest(mode, values) {
   return {
     command: 'run',
     mode,
-    base: mode === 'record' ? values.base : values.base ?? 'HEAD',
+    base: modeBase(mode, values.base),
     affected: values.affected,
     failFast: !values['no-fail-fast'] && defaultFailFast(mode),
     max,
@@ -202,6 +202,10 @@ function runRequest(mode, values) {
     commandsFile: values['commands-file'],
     reuse: values['no-reuse'] ? false : undefined,
   }
+}
+
+function modeBase(mode, base) {
+  return mode === 'record' ? base : base ?? 'HEAD'
 }
 
 /**
