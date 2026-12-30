@@ -1,6 +1,6 @@
 # Guard tests index
 
-Guards reject invalid fixtures and accept the live tree. List each once. `index-coverage` checks entries and paths. Run `node --test <file>`.
+List each guard once. `index-coverage` checks entries and paths. Run `node --test <file>`.
 
 | Guard | What it proves |
 |---|---|
@@ -10,6 +10,7 @@ Guards reject invalid fixtures and accept the live tree. List each once. `index-
 | [build-lock-concurrency.test.mjs](build-lock-concurrency.test.mjs) | Concurrent builds, cancellation, failed publication and generation changes. |
 | [build-record.test.mjs](build-record.test.mjs) | Build records reject tampered outputs, links and invalid receipts. |
 | [browser-cleanup.test.mjs](browser-cleanup.test.mjs) | Browser-panel failures and signals close browser and host groups. |
+| [browser-panel-startup.test.mjs](browser-panel-startup.test.mjs) | Panel startup diagnostics omit page data. |
 | [change-scope.test.mjs](change-scope.test.mjs) | Scope separates path states and rejects unknown bases. |
 | [checks-rules.test.mjs](checks-rules.test.mjs) | Check-system rules and pending-violation ratchets. |
 | [ci-workflow.test.mjs](ci-workflow.test.mjs) | CI workflow jobs, triggers, permissions, graph, pinned actions. |
