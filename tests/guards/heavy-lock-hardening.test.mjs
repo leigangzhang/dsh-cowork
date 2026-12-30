@@ -30,6 +30,7 @@ import {
   cleanupFixtureRepo, initFixtureRepo, cleanEnv, gate, graphOf, gateFile, runModuleFile,
   waitFor, waitForFile, waitForGone, waitForLockRecord, readPidFile, killSpawned, killFixture,
   waitChildClose, waitPidGone, exitedPid, takeoverHelperSource, contenderSource, observeChild,
+  startLockOwner, signalOwnedGroup, settleFixture,
   stubbornGateSource, residualGateSource, detachedPipeGateSource, runnerSource, rowsFromPidFiles,
   EMPTY_TREE,
 } from '../support/heavy-lock-fixtures.mjs'
@@ -306,9 +307,11 @@ async function spawnContenders(dir, lockPath, script, count, rounds) {
     writeFileSync(out, '')
     const child = spawn(node, [script], {
       env: cleanEnv({ LOCK_PATH: lockPath, OUT: out, ROUNDS: String(rounds), RESUME: join(dir, 'resume') }),
-      stdio: 'ignore',
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     })
-    children.push({ ...observeChild(child), out })
+    const contender = { ...observeChild(child), out }
+    child.on('message', (event) => { event.at = performance.now() })
+    children.push(contender)
   }
   return children
 }
@@ -334,15 +337,94 @@ function liveContenders(children, killed) {
     item.child.exitCode === null && item.child.signalCode === null && !killed.has(item))
 }
 
-async function killRandomContenders(children, killed, nextRandom) {
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const alive = liveContenders(children, killed)
-    if (alive.length <= 2) continue
-    const pick = alive[Math.floor(nextRandom() * alive.length)]
-    killSpawned(pick.child)
-    killed.add(pick)
-    assert.equal((await pick.close()).signal, 'SIGKILL')
+async function killRandomContender(children, killed, nextRandom) {
+  const alive = liveContenders(children, killed)
+  const pick = alive[Math.floor(nextRandom() * alive.length)]
+  killSpawned(pick.child)
+  killed.add(pick)
+  assert.equal((await pick.close()).signal, 'SIGKILL')
+  return pick
+}
+
+async function nextWindow(children, killed, finished) {
+  let holder
+  let held
+  await waitFor(() => {
+    for (const item of liveContenders(children, killed)) {
+      const next = item.events.find((event) => event.type === 'held' && !finished.has(event))
+      if (next) {
+        holder = item
+        held = next
+        return true
+      }
+    }
+    return false
+  }, 5_000, 'no new entrant acquired the contested lock')
+  finished.add(held)
+  return { holder, held }
+}
+
+function confirmsAttempt(event, request, token) {
+  return event.type === 'busy' && event.owner === request.owner
+    && event.ownerRound === request.ownerRound && event.sample === request.sample && event.token === token
+}
+
+test('busy evidence must belong to the current holder, round and sample', () => {
+  const request = { owner: 31, ownerRound: 1, sample: 3 }
+  const valid = { type: 'busy', ...request, token: 'fixture' }
+  assert.equal(confirmsAttempt(valid, request, 'fixture'), true)
+  for (const change of [{ owner: 32 }, { ownerRound: 0 }, { sample: 2 }, { token: 'old' }, { type: 'held' }]) {
+    assert.equal(confirmsAttempt({ ...valid, ...change }, request, 'fixture'), false)
   }
+})
+
+async function sampleWindow(holder, held, peers, sample, localBusy) {
+  const request = { owner: holder.child.pid, ownerRound: held.round, sample }
+  const acknowledged = (event) => confirmsAttempt(event, request, held.token)
+  for (const peer of peers) peer.child.send(request)
+  if (peers.length) {
+    await waitFor(() => peers.some((peer) => peer.events.some(acknowledged)), 5_000, 'no fresh busy checkpoint')
+  } else {
+    await waitFor(() => localBusy(request), 5_000, 'last holder had no competing waiter')
+  }
+  holder.child.send(request)
+  await waitFor(() => holder.events.some((event) => event.type === 'sampled'
+    && event.round === held.round && event.sample === sample), 5_000, 'holder did not verify token')
+}
+
+async function checkWindow({ holder, held }, peers, lockPath, onFirstSample) {
+  const controller = new AbortController()
+  const busy = new Set()
+  const auxiliaryStart = performance.now()
+  const noPeers = peers.length === 0
+  const lastWait = noPeers ? acquireLock(lockPath, ['last competitor'], {
+    signal: controller.signal, waitSeconds: 15,
+    checkpoint: (name, { holderPid }) => {
+      if (name === 'busy' && holderPid === holder.child.pid) busy.add(performance.now())
+    },
+  }).then(async (lock) => {
+    await lock.release()
+    return new Error('auxiliary waiter acquired the lock')
+  }, (error) => error) : undefined
+  let previous = performance.now()
+  let count = 0
+  try {
+    for (let sample = 0; sample < 6; sample += 1) {
+      const live = peers.filter(({ child }) => child.exitCode === null && child.signalCode === null)
+      await sampleWindow(holder, held, live, sample, () => [...busy].some((at) => at > previous))
+      previous = performance.now()
+      count += 1
+      if (sample === 0 && await onFirstSample() === holder) break
+    }
+  } finally {
+    if (lastWait) {
+      controller.abort()
+      assert.match((await lastWait).message, /acquisition cancelled/u)
+    }
+  }
+  const auxiliaryMs = lastWait ? performance.now() - auxiliaryStart : 0
+  assert.ok(auxiliaryMs < 15_000)
+  return { count, auxiliaryMs }
 }
 
 async function collectContenderExits(children, killed) {
@@ -362,7 +444,7 @@ function assertContenderOutcomes(children, killed, rounds) {
   }
 }
 
-test('random contention and claim or holder kills never lose the lock or leave stale claims', { timeout: 25_000 }, async () => {
+test('random contention and claim or holder kills never lose the lock or leave stale claims', { timeout: 25_000 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'heavy-lock-random-'))
   const lockPath = join(dir, 'heavy.lock')
   const script = await gateFile(dir, 'contender.mjs', contenderSource())
@@ -380,12 +462,32 @@ test('random contention and claim or holder kills never lose the lock or leave s
     await killClaimHolders(dir, children, killed)
     assert.ok(killed.size > 0, 'test did not kill a claim holder')
     writeFileSync(join(dir, 'resume.claim'), 'go')
-    await waitFor(() => liveContenders(children, killed).some(({ child, out }) =>
-      existsSync(out + '.held') && JSON.parse(readFileSync(lockPath, 'utf8')).pid === child.pid
-    ), 5_000, 'no contender acquired the lock after claim kills')
-    await killRandomContenders(children, killed, nextRandom)
-    writeFileSync(join(dir, 'resume.held'), 'go')
+    const finished = new Set()
+    let selections = 0
+    const completed = (item) => item.events.filter((event) => event.type === 'released').length
+    while (liveContenders(children, killed).some((item) => completed(item) < rounds)) {
+      const window = await nextWindow(children, killed, finished)
+      const { holder, held } = window
+      const peers = liveContenders(children, killed).filter((item) => item !== holder && completed(item) < rounds)
+      const { count: samples, auxiliaryMs } = await checkWindow(window, peers, lockPath, async () => {
+        if (selections === 2) return undefined
+        selections += 1
+        const pick = await killRandomContender(children, killed, nextRandom)
+        t.diagnostic(`random selection ${selections} ${pick.child.pid} ${pick === holder ? 'holder' : 'peer'}`)
+        return pick
+      })
+      const interrupted = killed.has(holder)
+      if (!interrupted) {
+        assert.equal(samples, 6)
+        await waitFor(() => completed(holder) > held.round, 5_000, 'holder did not release its lock')
+      }
+      assert.ok(held.waitMs < 15_000)
+      t.diagnostic(`contention window ${JSON.stringify({ pid: holder.child.pid, round: held.round,
+        waitMs: held.waitMs, durationMs: performance.now() - held.at, samples, interrupted, auxiliaryMs, last: peers.length === 0 })}`)
+    }
+    assert.equal(selections, 2)
     await collectContenderExits(children, killed)
+    for (const item of liveContenders(children, killed)) assert.equal(completed(item), rounds)
     assertContenderOutcomes(children, killed, rounds)
     const cleanup = await acquireLock(lockPath, ['cleanup'], { waitSeconds: 5 })
     await cleanup.release()
@@ -593,6 +695,54 @@ test('oversized legacy records keep a live leading pid and treat dead or unreada
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('lost ownership never authorizes a signal against a matching PID and start time', () => {
+  for (const role of ['target', 'waiter']) {
+    const group = 100_001
+    const start = 'darwin:Mon Dec 28 00:00:00 2026'
+    for (const fault of ['reuse', 'missing', 'exit', 'group', 'parent-exit', 'query']) {
+      const owner = { pid: group, start, exitCode: null, signalCode: null }
+      const target = { pid: group + 1, start }
+      if (fault === 'reuse' || fault === 'parent-exit') owner.exited = true
+      if (fault === 'missing') target.start = null
+      const signals = []
+      const inspect = (pid) => {
+        if (fault === 'exit') owner.exited = true
+        if (fault === 'query') return undefined
+        return { start, group: fault === 'group' && pid === target.pid ? group + 2 : group }
+      }
+      assert.equal(signalOwnedGroup(owner, target, inspect, (...args) => signals.push(args)), false, role + ':' + fault)
+      assert.deepEqual(signals, [])
+    }
+  }
+})
+
+test('unconfirmed cleanup retains the fixture and preserves the initial error', async () => {
+  const original = new Error('first assertion')
+  const uncertain = new Error('waiter ownership unavailable')
+  const cleaned = []
+  await assert.rejects(settleFixture(original, [
+    () => { throw uncertain },
+    () => cleaned.push('holder'),
+  ], () => cleaned.push('removed')), (error) => {
+    assert.deepEqual(error.errors, [original, uncertain])
+    return true
+  })
+  assert.deepEqual(cleaned, ['holder'])
+})
+
+test('a signal-resistant target triggers owned group cleanup and retains its stale lock', { timeout: 15_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'heavy-owner-refuses-'))
+  const lockPath = join(dir, 'heavy.lock')
+  const holder = startLockOwner(repo, lockPath, { refuseSignal: true })
+  const { owner, target } = await holder.ready()
+  await assert.rejects(holder.stop(), /timed out waiting for child close/u)
+  await waitPidGone(owner)
+  await waitPidGone(target)
+  assert.equal(existsSync(lockPath), true)
+  // The deliberately abandoned fixture is only removed after both exits are verified.
+  await rm(dir, { recursive: true, force: true })
 })
 
 function spawnTarget() {

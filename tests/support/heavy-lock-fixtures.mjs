@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import {
   existsSync,
   lstatSync,
@@ -13,10 +13,10 @@ import { chmod, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { acquireLock, holderIsAlive, probeTargetAlive, readPsProcessStart, LOCK_MAX_BYTES } from '../../scripts/dev/heavy-lock.mjs'
+import { acquireLock, holderIsAlive, probeTargetAlive, readProcessStart, readPsProcessStart, LOCK_MAX_BYTES } from '../../scripts/dev/heavy-lock.mjs'
 import { runGates } from '../../tools/gates/scheduler.mjs'
 import { formatResidualTargets, writeTargetRegistration } from '../../tools/gates/lock.mjs'
-import { assertSafePid, killIfAlive, TEST_PGID } from '../support/fixture-process.mjs'
+import { assertSafePid, killIfAlive, TEST_PGID, parseTestPgid } from '../support/fixture-process.mjs'
 import { withDeadline } from '../support/deadline.mjs'
 
 /** Shared fixtures for heavy-lock guard tests. */
@@ -191,6 +191,104 @@ export function observeChild(child) {
   }
 }
 
+function groupOf(pid) {
+  const result = spawnSync('ps', ['-o', 'pgid=', '-p', String(pid)], { encoding: 'utf8', timeout: 1_000 })
+  return parseTestPgid(result)
+}
+
+/** A matching PID and start time cannot restore authority after a parent exits. */
+function maySignalGroup(owner, target, inspect) {
+  const live = () => owner.exitCode === null && owner.signalCode === null && !owner.exited
+  if (!live() || !target?.start || target.exited || !owner.start) return false
+  const parent = inspect(owner.pid)
+  const child = inspect(target.pid)
+  return live() && !target.exited && parent?.start === owner.start && child?.start === target.start
+    && parent.group === owner.pid && child.group === owner.pid
+}
+
+export function signalOwnedGroup(owner, target, inspect = inspectProcess, signal = process.kill) {
+  if (!maySignalGroup(owner, target, inspect)) return false
+  signal(-assertSafePid(owner.pid), 'SIGKILL')
+  return true
+}
+
+function inspectProcess(pid) {
+  return { start: readProcessStart(pid), group: groupOf(pid) }
+}
+
+export function startLockOwner(cwd, lockPath, { refuseSignal = false } = {}) {
+  const targetSource = `
+process.on('SIGTERM', () => {
+  console.log('stopped')
+  if (!${refuseSignal}) process.exit(0)
+})
+process.stdin.on('end', () => process.exit(0))
+process.stdin.resume()
+console.log('ready', process.pid)
+`
+  const wrapper = observeChild(spawn(node, [resolve(root, 'scripts/dev/heavy-lock.mjs'), '--wait', '5', '--', node, '-e', targetSource], {
+    cwd, env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }), detached: true, stdio: ['pipe', 'pipe', 'ignore'],
+  }))
+  const { child } = wrapper
+  let output = ''
+  let target
+  let stopping
+  child.stdout.on('data', (chunk) => { output += chunk })
+  child.stdin.on('error', (error) => { if (error.code !== 'EPIPE') child.emit('error', error) })
+  const owner = { pid: assertSafePid(child.pid), start: readProcessStart(child.pid),
+    get exitCode() { return child.exitCode }, get signalCode() { return child.signalCode } }
+  child.once('exit', () => { owner.exited = true })
+
+  async function ready() {
+    await waitFor(() => /^ready \d+\n/u.test(output), 5_000, 'wrapper target did not report readiness')
+    const pid = assertSafePid(Number(output.split(/\s+/u)[1]), 'target PID')
+    target = { pid, start: readProcessStart(pid) }
+    assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).pid, owner.pid)
+    assert.equal(child.exitCode, null)
+    return { owner: owner.pid, target: pid }
+  }
+
+  async function finish() {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
+    try {
+      assert.deepEqual(await wrapper.close(), { code: 0, signal: null })
+      if (target) {
+        assert.match(output, /stopped\n/u)
+        await waitPidGone(target.pid, 3_000)
+        target.exited = true
+      }
+      await waitForGone(lockPath, 3_000)
+    } catch (error) {
+      // The inherited stdin is an independent control channel even if the wrapper exits.
+      const errors = [error]
+      try {
+        signalOwnedGroup(owner, target)
+      } catch (signalError) {
+        errors.push(signalError)
+      } finally {
+        child.stdin.end()
+      }
+      const exits = await Promise.allSettled([wrapper.exit(), target && waitPidGone(target.pid, 3_000)])
+      for (const result of exits) if (result.status === 'rejected') errors.push(result.reason)
+      if (errors.length > 1) throw new AggregateError(errors, 'wrapper cleanup failed')
+      throw error
+    }
+  }
+  return { ready, stop: () => { stopping ??= finish(); return stopping } }
+}
+
+/** Keep the primary assertion visible even if multiple independent cleanups fail. */
+export async function settleFixture(primary, cleanups, remove) {
+  const results = await Promise.allSettled(cleanups.map(async (cleanup) => cleanup()))
+  const errors = primary ? [primary] : []
+  for (const result of results) if (result.status === 'rejected') errors.push(result.reason)
+  if (results.every((result) => result.status === 'fulfilled')) {
+    try { await remove() } catch (error) { errors.push(error) }
+  }
+  if (errors.length === 1) throw errors[0]
+  if (errors.length > 1) throw new AggregateError(errors, 'fixture failed during cleanup')
+}
+
 export function killSpawned(child) {
   if (child === undefined || child.pid === undefined) return
   if (child.exitCode !== null || child.signalCode !== null) return
@@ -282,30 +380,41 @@ async function pause(event) {
   writeFileSync(out + '.' + event, String(process.pid))
   while (!existsSync(barrier)) await new Promise((resolve) => setTimeout(resolve, 10))
 }
+let probe
+process.on('message', (message) => { probe = message })
 for (let round = 0; round < rounds; round += 1) {
+  const started = performance.now()
+  process.send({ type: 'attempt', round })
   const lock = await acquireLock(lockPath, ['contender', String(process.pid)], {
     waitSeconds: 15,
-    checkpoint: async (name) => {
+    checkpoint: async (name, { holderPid }) => {
       if (name === 'claim-acquired') await pause('claim')
+      if (name === 'busy' && probe?.owner === holderPid) {
+        const token = JSON.parse(readFileSync(lockPath, 'utf8')).token
+        process.send({ type: 'busy', ...probe, token })
+        probe = undefined
+      }
     },
   })
+  const waitMs = performance.now() - started
   appendFileSync(out, 'ENTER ' + lock.token + ' ' + String(process.pid) + '\\n')
+  process.send({ type: 'held', round, waitMs, token: lock.token })
   let lost = false
-  await pause('held')
   for (let sample = 0; sample < 6; sample += 1) {
-    let token = null
-    try {
-      token = JSON.parse(readFileSync(lockPath, 'utf8')).token
-    } catch {
-      token = null
+    while (probe?.sample !== sample || probe.ownerRound !== round) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
     }
+    probe = undefined
+    const token = JSON.parse(readFileSync(lockPath, 'utf8')).token
     if (token !== lock.token) {
       lost = true
       break
     }
+    process.send({ type: 'sampled', round, sample })
   }
   appendFileSync(out, (lost ? 'LOST ' : 'HELD ') + lock.token + ' ' + String(process.pid) + '\\n')
   await lock.release()
+  process.send({ type: 'released', round, lost })
 }
 process.exit(0)
 `

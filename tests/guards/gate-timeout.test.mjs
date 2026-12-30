@@ -2,7 +2,7 @@ import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { observeChild, killSpawned, waitChildClose } from '../support/heavy-lock-fixtures.mjs'
+import { observeChild, killSpawned, startLockOwner, settleFixture, waitPidGone } from '../support/heavy-lock-fixtures.mjs'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -627,28 +627,6 @@ test('a timed-out gate whose heavy-lock wrapper holds the lock still releases it
   }
 })
 
-async function waitForFileState(path, present, timeoutMs = 5_000) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline && existsSync(path) !== present) {
-    await new Promise((resolveWait) => setTimeout(resolveWait, 25))
-  }
-  return existsSync(path) === present
-}
-
-async function waitForLockText(path, timeoutMs = 5_000) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    try {
-      const text = readFileSync(path, 'utf8')
-      if (text.trim() !== '') return text
-    } catch {
-      // The holder has not written the lock file yet.
-    }
-    await new Promise((resolveWait) => setTimeout(resolveWait, 25))
-  }
-  throw new Error(`holder did not write a lock record at ${path}`)
-}
-
 async function waitForGatesReady(runner) {
   const ready = await runner.event('gates-ready')
   assert.ok(ready.signals, 'runner reported ready before the SIGTERM handler was installed')
@@ -686,68 +664,118 @@ const result = await runGates({
   onReady: withLockObserver(() => {
     const ready = process.listenerCount('SIGHUP') > 0 && process.listenerCount('SIGINT') > 0 && process.listenerCount('SIGTERM') > 0
     process.send({ type: 'gates-ready', signals: ready })
-  }, (event) => process.send(event)),
+  }, (event) => {
+    if (process.env.DROP_WAITING !== '1' || event.type !== 'waiting') process.send(event)
+  }),
 })
 process.exitCode = result.exitCode
+if (process.env.HOLD_RUNNER === '1') {
+  process.on('SIGINT', () => {})
+  process.send({ type: 'held-runner' })
+  setInterval(() => {}, 1000)
+}
 `
 }
 
 const lockDigest = (path) => createHash('sha256').update(readFileSync(path)).digest('hex')
 
-async function withLockWaiter(dropSigterm, check) {
+async function stopRunner(runner, close) {
+  if (!runner) return
+  const { child } = runner
+  if (child.exitCode === null && child.signalCode === null) child.kill('SIGINT')
+  let failure
+  try {
+    await close()
+  } catch (error) {
+    failure = error
+    killSpawned(child)
+    await runner.close()
+  }
+  const spawned = runner.events.find((event) => event.type === 'spawn')
+  if (spawned) await waitPidGone(assertSafePid(spawned.pid), 3_000)
+  else throw new Error('waiter identity unavailable')
+  if (failure) throw failure
+}
+
+async function withLockWaiter(dropSigterm, check, fault = '') {
   const dir = await mkdtemp(join(tmpdir(), 'gate-lock-wait-'))
   const lockPath = join(dir, 'heavy.lock')
   const ledgerDir = join(dir, 'ledgers')
   const started = join(dir, 'started')
-  const target = "process.on('SIGTERM', () => { console.log('stopped'); process.exitCode = 0; clearInterval(timer) }); const timer = setInterval(() => {}, 1000); console.log('ready', process.pid)"
-  const holder = observeChild(spawn(node, [lockScript, '--wait', '5', '--', node, '-e', target], {
-    cwd: repo, env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }), stdio: ['ignore', 'pipe', 'ignore'], detached: true,
-  }))
-  let output = ''
-  holder.child.stdout.on('data', (chunk) => { output += chunk })
+  const holder = startLockOwner(repo, lockPath)
   let runner
+  let failure
   try {
     const childScript = join(dir, 'lock-wait-runner.mjs')
     await writeFile(childScript, lockWaitRunnerSource(new URL('../../tools/gates/scheduler.mjs', import.meta.url).href))
-    await withDeadline(new Promise((resolveReady) => {
-      const ready = () => {
-        if (/^ready \d+\n/u.test(output)) resolveReady()
-      }
-      holder.child.stdout.on('data', ready)
-      ready()
-    }), 5_000, 'wrapper target did not report readiness')
-    const targetPid = assertSafePid(Number(output.split(/\s+/u)[1]), 'target PID')
-    assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).pid, holder.child.pid)
+    const identity = await holder.ready()
     const digest = lockDigest(lockPath)
+    const env = cleanEnv({ REPO: repo, LOCK_PATH: lockPath, LEDGER_DIR: ledgerDir, STARTED: started,
+      DROP_SIGTERM: dropSigterm ? '1' : '0', DROP_WAITING: fault === 'drop' ? '1' : '0',
+      HOLD_RUNNER: fault === 'hold' ? '1' : '0' })
     runner = observeChild(spawn(node, [childScript], {
-      cwd: repo, env: cleanEnv({ REPO: repo, LOCK_PATH: lockPath, LEDGER_DIR: ledgerDir, STARTED: started, DROP_SIGTERM: dropSigterm ? '1' : '0' }),
-      stdio: ['ignore', 'ignore', 'pipe', 'ipc'], detached: true,
+      cwd: repo, env, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], detached: true,
     }))
     let stderr = ''
     runner.child.stderr.on('data', (chunk) => { stderr += chunk })
-    await check(runner, ledgerDir, holder.child.pid, () => stderr)
+    await check(runner, ledgerDir, identity.owner, () => stderr, { ...identity, dir })
     assert.equal(existsSync(started), false)
     assert.equal(existsSync(lockPath), true, 'the runner removed the other process lock')
     assert.equal(lockDigest(lockPath), digest)
-    holder.child.kill('SIGTERM')
-    assert.deepEqual(await holder.close(5_000), { code: 0, signal: null })
-    assert.match(output, /stopped\n/u)
-    assert.equal(await waitUntilGone(targetPid), true)
-    assert.equal(await waitForFileState(lockPath, false, 3_000), true, 'the machine lock survived after the holder exited')
+  } catch (error) {
+    failure = error
   } finally {
-    if (runner) {
-      if (runner.child.exitCode === null && runner.child.signalCode === null) runner.child.kill('SIGINT')
-      await runner.close(5_000)
-      const spawned = runner.events.find((event) => event.type === 'spawn')
-      if (spawned) assert.equal(await waitUntilGone(assertSafePid(spawned.pid)), true, 'detached waiter survived')
-    }
-    if (holder.child.exitCode === null && holder.child.signalCode === null) {
-      process.kill(-assertSafePid(holder.child.pid), 'SIGKILL')
-      await holder.close(5_000)
-    }
-    await rm(dir, { recursive: true, force: true })
+    await settleFixture(failure, [() => stopRunner(runner, () => runner.close()), holder.stop],
+      () => rm(dir, { recursive: true, force: true }))
   }
 }
+
+async function assertOwnerGone({ owner, target, dir }) {
+  await waitPidGone(owner)
+  await waitPidGone(target)
+  assert.equal(existsSync(dir), false)
+}
+
+test('an abort assertion before SIGTERM still reaps the wrapper and its target', { timeout: 15_000 }, async () => {
+  let identity
+  await assert.rejects(abortWhileWaiting(({ lockDir, ...ids }) => {
+    identity = { ...ids, dir: lockDir }
+    assert.fail('injected abort assertion')
+  }), /injected abort assertion/u)
+  await assertOwnerGone(identity)
+})
+
+test('missing waiting notification still reaps the independent lock owner', { timeout: 15_000 }, async () => {
+  let identity
+  await assert.rejects(withLockWaiter(false, async (runner, _ledger, _owner, _stderr, ids) => {
+    identity = ids
+    await waitForGatesReady(runner)
+    await runner.event('spawn')
+    await runner.event('waiting')
+  }, 'drop'), /timed out waiting for waiting/u)
+  await assertOwnerGone(identity)
+})
+
+test('runner close timeout preserves the first failure and still reaps the wrapper', { timeout: 15_000 }, async () => {
+  let identity
+  await assert.rejects(withLockWaiter(false, async (runner, _ledger, _owner, _stderr, ids) => {
+    identity = ids
+    await waitForGatesReady(runner)
+    await runner.event('waiting')
+    runner.child.kill('SIGTERM')
+    await runner.event('held-runner')
+    assert.fail('injected runner assertion')
+  }, 'hold'), (error) => {
+    assert.ok(error instanceof AggregateError)
+    assert.match(error.errors[0].message, /injected runner assertion/u)
+    assert.match(error.errors[1].message, /timed out waiting for child close/u)
+    return true
+  })
+  await waitPidGone(identity.owner)
+  await waitPidGone(identity.target)
+  assert.equal(existsSync(identity.dir), true)
+  await rm(identity.dir, { recursive: true, force: true })
+})
 
 function lockSpawnFailureRunnerSource(runnerUrl) {
   return `
@@ -926,6 +954,8 @@ test('a reuse-input read error aborts the run, drains a live gate group, release
     assert.match(byId.get('live-synthetic').skipReason, /abort:/u)
     assert.equal(await waitUntilGone(childPid), true, `child ${String(childPid)} survived the abort`)
     assert.equal(await waitUntilGone(grandchildPid), true, `grandchild ${String(grandchildPid)} survived the abort`)
+    childPid = undefined
+    grandchildPid = undefined
     assert.equal(existsSync(lockPath), false, 'the machine lock outlived the aborted run')
     assert.ok(logs.join('\n').includes('FAILED'), 'the abort path did not print the failed summary')
     const next = await runGates({
@@ -995,6 +1025,8 @@ test('a gate log write error aborts the run, drains the live gate group, release
     assert.match(entry.skipReason, /log/u)
     assert.equal(await waitUntilGone(childPid), true, `child ${String(childPid)} survived the log error abort`)
     assert.equal(await waitUntilGone(grandchildPid), true, `grandchild ${String(grandchildPid)} survived the log error abort`)
+    childPid = undefined
+    grandchildPid = undefined
     assert.equal(existsSync(lockPath), false, 'the machine lock outlived the aborted run')
     assert.ok(logs.join('\n').includes('FAILED'), 'the abort path did not print the failed summary')
     const next = await runGates({
@@ -1017,6 +1049,10 @@ test('a gate log write error aborts the run, drains the live gate group, release
 })
 
 test('the same abort while waiting for the machine lock cancels and joins the waiter without touching the holder lock', { timeout: 20_000 }, async () => {
+  await abortWhileWaiting()
+})
+
+async function abortWhileWaiting(onReady) {
   const cwd = await abortRepo('lock-wait')
   const lockDir = await mkdtemp(join(tmpdir(), 'gate-abort-wait-lock-'))
   const lockPath = join(lockDir, 'heavy.lock')
@@ -1026,16 +1062,14 @@ test('the same abort while waiting for the machine lock cancels and joins the wa
   const ledgerDir = join(pidDir, 'ledgers')
   const runId = 'run-lock-wait-abort'
   const script = await fixture('abort-lock-wait.mjs', LIVE_TREE_GATE)
-  const holder = spawn(
-    process.execPath,
-    [lockScript, '--wait', '5', '--', process.execPath, '-e', 'setInterval(() => {}, 1000)'],
-    { cwd: repo, env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }), stdio: 'ignore', detached: true },
-  )
+  const holder = startLockOwner(repo, lockPath)
+  let failure
   let childPid
   let grandchildPid
   try {
-    assert.equal(await waitForFileState(lockPath, true), true, 'the holder did not acquire the machine lock')
-    const holderText = await waitForLockText(lockPath)
+    const identity = await holder.ready()
+    const holderText = lockDigest(lockPath)
+    if (onReady) onReady({ ...identity, lockDir })
     await mkdir(join(ledgerDir, runId, 'no-lock.log'), { recursive: true })
     const graph = graphOf([
       gate('waiting-lock', { resource: 'host' }),
@@ -1072,11 +1106,11 @@ test('the same abort while waiting for the machine lock cancels and joins the wa
     assert.match(byId.get('waiting-lock').skipReason, /abort:/u)
     assert.equal(await waitUntilGone(childPid), true)
     assert.equal(await waitUntilGone(grandchildPid), true)
+    childPid = undefined
+    grandchildPid = undefined
     assert.equal(existsSync(lockPath), true, 'the aborted waiter removed the live holder lock')
-    assert.equal(readFileSync(lockPath, 'utf8'), holderText, 'the aborted waiter rewrote the live holder lock')
-    holder.kill('SIGTERM')
-    await waitChildClose(holder, 5_000)
-    assert.equal(await waitForFileState(lockPath, false, 3_000), true, 'the holder lock survived its exit')
+    assert.equal(lockDigest(lockPath), holderText, 'the aborted waiter rewrote the live holder lock')
+    await holder.stop()
     const next = await runGates({
       graph: graphOf([gate('next', { resource: 'host' })], { quick: ['next'] }),
       mode: 'quick',
@@ -1088,11 +1122,10 @@ test('the same abort while waiting for the machine lock cancels and joins the wa
       log: () => {},
     })
     assert.equal(next.exitCode, 0, 'the next runner could not take the lock after the cancelled waiter joined')
+  } catch (error) {
+    failure = error
   } finally {
-    await killLiveFixture(childPid, grandchildPid)
-    killSpawned(holder)
-    await rm(cwd, { recursive: true, force: true })
-    await rm(lockDir, { recursive: true, force: true })
-    await rm(pidDir, { recursive: true, force: true })
+    await settleFixture(failure, [() => killLiveFixture(childPid, grandchildPid), holder.stop],
+      () => Promise.all([cwd, lockDir, pidDir].map((path) => rm(path, { recursive: true, force: true }))))
   }
-})
+}
