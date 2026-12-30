@@ -291,18 +291,19 @@ function register(state, op, stage, options) {
     replace(state, 'registrations', taskId, { identity: { ...source.identity, stage: result.stage, assignmentId: null }, reserved: false })
     return null
   }
+  const eventSeq = state.eventHead.data.seq + 1
   mergeEvents(state, stage, options)
   const releasedAt = stage.observedAt
   replace(state, 'leases', 'task:' + taskId, { ...taskLease, releasedAt })
   replace(state, 'assignments', 'assigned', { ...assignment, releasedAt })
   const merged = { task_id: taskId, submission_seq: 2, pr: 17, head, merge_commit: commit,
-    merged_at: releasedAt, merged_event_seq: 1 }
+    merged_at: releasedAt, merged_event_seq: eventSeq }
   const { checksum, ...data } = JSON.parse(original.binding)
   merged.binding = bindingFor(merged, { ...data, mergedAt: remoteRead.mergedAt })
   replace(state, 'merges', taskId, { ...merged, command: null })
-  Object.assign(result, { eventSeq: 1, commit, pr: 17, submissionSeq: 2 })
+  Object.assign(result, { eventSeq, commit, pr: 17, submissionSeq: 2 })
   if (options.stateOnly) replace(state, 'taskStates', 'PT-8', { taskId: 'PT-8', status: 'pending' })
-  return digest([result, { ...fields, type: 'done', from: 'merge_ready', to: 'done', commit, seq: 1 }])
+  return digest([result, { ...fields, type: 'done', from: 'merge_ready', to: 'done', commit, seq: eventSeq }])
 }
 
 function recordScene(index, observation) {
@@ -428,18 +429,23 @@ function fixture(options = {}) {
   return clone(f)
 }
 
-function success(f) {
+function verify(f) {
   const inputs = encode(f)
   const original = inputs.map(input => hash(input))
-  const { issues, summaries } = verifyManagedEvidence(...inputs)
+  const result = verifyManagedEvidence(...inputs)
+  assert.deepEqual(inputs.map(input => hash(input)), original)
+  return result
+}
+
+function success(f) {
+  const { issues, summaries } = verify(f)
   assert.deepEqual(issues, [])
   assert.equal(summaries.length, 1)
-  assert.deepEqual(inputs.map(input => hash(input)), original)
   return summaries[0]
 }
 
 function rejects(f, code) {
-  const { issues, summaries } = verifyManagedEvidence(...encode(f))
+  const { issues, summaries } = verify(f)
   assert.equal(summaries.length, 0)
   assert.ok(issues.length)
   if (code) assert.equal(issues[0].code, code)
@@ -686,9 +692,9 @@ test('a prior version stays distinct from the active snapshot and scope requires
   rejects(f)
   const tasks = [task(taskId), task('PT-5'), task('PT-6'), task('PT-8')]
   tasks[0].scope = ['missing/path/']
-  rejects(fixture({ tasks }))
+  rejects(fixture({ tasks }), 'invalid_snapshot')
   tasks[0].scope = ['file.txt']
-  success(fixture({ tasks, ready: ['PT-5','PT-6','PT-8'] }))
+  rejects(fixture({ tasks, ready: ['PT-5','PT-6','PT-8'] }), 'invalid_snapshot')
 })
 
 test('a failed review can be replaced as a pair without registering again', () => {
@@ -717,30 +723,168 @@ function unrelated() {
   Object.assign(source, { branch, root, taskId: id, operationId: 'other', assignmentId: 'other-assignment',
     intentDigest: digest(original), git: { ...source.git, branch, root }, repositoryBinding })
   const otherAssignment = { assignmentId: source.assignmentId, taskId: id, releasedAt: null }
+  const otherCommit = 'd'.repeat(40)
+  const read = { ...remoteRead, branch, pr: 18, commit: otherCommit }
   Object.assign(op.live, { git: source.git, assignment: otherAssignment, remote: { ...remote,
-    view: { ...remoteRead, branch, pr: 18 }, rest: { ...remoteRead, branch, pr: 18 } } })
+    view: read, rest: { ...read }, commit: otherCommit, tip: otherCommit, chain: [otherCommit, baseSha] } })
   Object.assign(op.live.current, { operationId: 'other', assignmentId: source.assignmentId, request: null })
   return op
 }
 
-test('unrelated intent warnings and answered gates survive registration and diagnostics sort by task', () => {
+function withOther(change = () => {}, kind = 'merge') {
   const other = unrelated()
-  const gate = { gateId: 'G1', taskId: 'PT-5', question: 'Proceed?', options: ['yes'], openedBy: 'agent',
+  const gate = { gateId: 'G1', taskId: 'PT-5', question: 'Proceed?', options: ['yes', 'no'], openedBy: 'agent',
     openedAt: at(1), answer: 'yes', answeredBy: 'owner', answeredAt: at(2), open: false }
   const issues = [{ severity: 'warning', code: 'merge_in_progress', path: 'merge_intents:PT-5',
     message: 'task PT-5 has a pending merge intent; rerun merge to finish' }]
   const setup = ([{ state }]) => {
+    const submitted = { ...submission, taskId: 'PT-5', assignmentId: 'other-assignment' }
+    const reviewed = { ...localReview, taskId: 'PT-5' }
+    other.origin.source.reviewDigest = digest([submitted, reviewed, marker])
+    replace(state, 'submissions', 'PT-5:2', submitted)
+    replace(state, 'reviews', 'PT-5:2', reviewed)
     replace(state, 'gates', 'G1', gate)
     replace(state, 'intents', 'other', { origin: other.origin })
     replace(state, 'assignments', 'other-assignment', other.live.assignment)
     replace(state, 'leases', 'task:PT-5', taskLease)
     replace(state, 'taskStates', 'PT-5', { taskId: 'PT-5', status: 'merge_ready' })
+    change(state, other)
   }
-  const f = fixture({ other, setup, issues, ready: ['PT-6', 'PT-8'] })
+  return fixture({ other, setup, issues, kind, ready: ['PT-6', 'PT-8'] })
+}
+
+test('unrelated intent warnings and answered gates survive registration and diagnostics sort by task', () => {
+  const f = withOther()
   const result = verifyManagedEvidence(...encode(f))
   assert.deepEqual(result.issues, [])
   assert.deepEqual(result.summaries.map(s => s.blocked), [false, true])
   for (const op of f.pack.operations) op.live.current.taskLease = { ...taskLease, session: 'unexpected' }
   f.pack.operations.reverse()
   assert.deepEqual(verifyManagedEvidence(...encode(f)).issues.map(i => i.taskId), [taskId, 'PT-5'])
+})
+
+test('the full inventory rejects a copied merge even when both stores are independently anchored', () => {
+  const merge = fixture().pack.stores[0].state.merges[0]
+  rejects(fixture({ setup: ([, idle]) => idle.state.merges.push(merge) }))
+})
+
+test('historical merges require the latest passing review, binding and exactly one done event', async t => {
+  const history = fixture().pack.stores[0].state
+  const other = unrelated()
+  const id = other.taskId
+  const setup = ([{ state }]) => {
+    const { checksum, ...binding } = JSON.parse(other.origin.original.binding)
+    const { command, ...row } = history.merges[0].data
+    const merge = { ...row, task_id: id, pr: 18, merge_commit: baseSha }
+    const result = { ok: true, command: 'merge', key: planKey, taskId: id, pr: 18, head, mergeCommit: baseSha,
+      submissionSeq: 2, mergedAt: merge.merged_at, status: 'done' }
+    merge.binding = bindingFor(merge, { ...binding, key: 'historical', mergedAt: at(5) })
+    merge.command = { key: 'historical', request: binding.request, requestHash: binding.requestHash, result }
+    replace(state, 'merges', id, merge)
+    replace(state, 'submissions', id + ':2', { ...submission, taskId: id, assignmentId: 'other-assignment' })
+    replace(state, 'reviews', id + ':2', { ...localReview, taskId: id })
+    const { hash: previous, ...event } = history.events[0].data
+    event.payload = { ...event.payload, taskId: id, note: baseSha }
+    const hashValue = hash('0'.repeat(64) + canonicalJson(event))
+    state.events.push(record('events', '1', { ...event, hash: hashValue }))
+    state.eventHead = record('eventHead', 'events_head', { seq: 1, hash: hashValue })
+    replace(state, 'taskStates', id, { taskId: id, status: 'done' })
+  }
+  assert.equal(success(fixture({ setup, ready: ['PT-6', 'PT-8'] })).blocked, false)
+  for (const [name, path, change] of [
+    ['missing review', 'reviews', state => replace(state, 'reviews', id + ':2', null)],
+    ['rejected review', 'review', state => replace(state, 'reviews', id + ':2', { ...localReview, taskId: id, verdict: 'needs_revision' })],
+    ['wrong sequence', 'review', state => replace(state, 'reviews', id + ':2', { ...localReview, taskId: id, seq: 1 })],
+    ['newer submission', 'submissions', state => replace(state, 'submissions', id + ':3', { ...submission, taskId: id, seq: 3 })],
+    ['wrong head', 'submission', state => replace(state, 'submissions', id + ':2', { ...submission, taskId: id, head: baseSha })],
+    ['review before submission', 'review.time', state => replace(state, 'reviews', id + ':2', { ...localReview, taskId: id, reviewedAt: at(0) })],
+    ['review after marker', 'review.time', state => replace(state, 'reviews', id + ':2', { ...localReview, taskId: id, reviewedAt: at(4) })],
+    ['wrong event', 'event', state => replace(state, 'events', '1', { ...state.events[0].data, at: at(4) })],
+  ]) {
+    await t.test(name, () => {
+      const f = fixture({ ready: ['PT-6', 'PT-8'], setup: stores => {
+        setup(stores)
+        change(stores[0].state)
+      } })
+      assert.deepEqual(verify(f), { issues: [{ path, code: 'mismatch' }], summaries: [] })
+    })
+  }
+  rejects(fixture({ setup: stores => {
+    setup(stores)
+    const state = stores[0].state
+    const merge = state.merges[0].data
+    merge.command.result.mergeCommit = commit
+    replace(state, 'merges', id, merge)
+  } }))
+  for (const kind of ['submissions', 'merges']) {
+    rejects(fixture({ phase: 0, setup: stores => {
+      setup(stores)
+      replace(stores[0].state, kind, kind === 'merges' ? id : id + ':2', null)
+    } }))
+  }
+})
+
+test('open gates block only the affected intent and duplicate parents cannot prove a merge', async t => {
+  const open = taskId => state => replace(state, 'gates', 'G1', {
+    ...state.gates[0].data, taskId, open: true, answer: null, answeredBy: null, answeredAt: null,
+  })
+  await t.test('unrelated gate', () => {
+    const valid = verify(withOther(open('PT-8'), 'create'))
+    assert.deepEqual(valid.issues, [])
+    assert.deepEqual(valid.summaries.map(s => [s.taskId, s.blocked]), [[taskId, false], ['PT-5', true]])
+  })
+  const duplicate = (_, op) => {
+    const remote = op.live.remote
+    remote.parents = remote.localParents = [head, head]
+    remote.chain = [remote.commit, head]
+  }
+  for (const [name, path, change] of [
+    ['task gate', 'openGates', open('PT-5')],
+    ['plan gate', 'openGates', open(null)],
+    ['duplicate parents', 'parents', duplicate],
+  ]) {
+    await t.test(name, () => {
+      const { issues, summaries } = verify(withOther(change, 'create'))
+      const blocked = { planKey, taskId: 'PT-5', operationId: 'other', phase: 'intent', path, code: 'mismatch' }
+      assert.deepEqual(issues, [blocked])
+      assert.deepEqual(summaries.map(s => [s.taskId, s.blocked]), [[taskId, false]])
+    })
+  }
+})
+
+test('active intent and gate checks survive recomputation of all commitments', () => {
+  for (const change of [
+    (_, op) => { op.origin.source.git.complete = op.live.git.complete = false },
+    (_, op) => { op.origin.repositoryBinding.head = baseSha },
+    (_, op) => { op.origin.source.stage = op.live.current.stage = 'running' },
+    (state, op) => {
+      const { original, source } = op.origin
+      const { checksum, ...binding } = JSON.parse(original.binding)
+      original.head = binding.review.headSha = baseSha
+      original.review_marker = canonicalJson(binding.review)
+      original.binding = bindingFor(original, binding)
+      source.intentDigest = digest(original)
+    },
+    state => replace(state, 'submissions', 'PT-5:3', { ...submission, taskId: 'PT-5', seq: 3 }),
+    state => replace(state, 'submissions', 'PT-5:2', null),
+    state => replace(state, 'reviews', 'PT-5:2', null),
+    (_, op) => {
+      const { original, source } = op.origin
+      const { checksum, ...binding } = JSON.parse(original.binding)
+      original.plan_session = binding.request.planSession = 'wrong'
+      binding.requestHash = digest(binding.request)
+      original.binding = bindingFor(original, binding)
+      source.intentDigest = digest(original)
+    },
+    (_, op) => {
+      for (const read of [op.live.remote.view, op.live.remote.rest]) read.pr = 19
+    },
+    ...[['yes'], ['yes', 'yes']].map(options => state => {
+      replace(state, 'gates', 'G1', { ...state.gates[0].data, options })
+    }),
+  ]) {
+    const { issues, summaries } = verifyManagedEvidence(...encode(withOther(change)))
+    assert.ok(issues.length)
+    assert.ok(!summaries.some(s => s.taskId === 'PT-5'))
+  }
 })

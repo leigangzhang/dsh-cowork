@@ -1,312 +1,45 @@
 import { createHash } from 'node:crypto'
-import { posix } from 'node:path'
-import { isLowerHexSha, isUtcTimestamp, PLAN_KEY_PATTERN } from './format.mjs'
 import { bindingFor, digest, readBinding } from './merge-binding.mjs'
 import { canonicalJson, compareCodePoints, validateSnapshot } from './snapshot.mjs'
 import { checkRecovery, resolveTarget } from './worktree.mjs'
 
-const protocol = 'pt-managed-evidence/v3'
-const KiB = 1024
-const phases = ['takeover', 'registration', 'closure']
-const collections = 'registrations intents leases assignments submissions reviews merges events approvals receipts gates recoveries taskStates closures'.split(' ')
-const singles = ['eventHead', 'snapshotMeta']
+import { Invalid, check, parseInputs, isTaskKey, sha, protocol, phases, collections, singles, operation } from './managed-evidence-input.mjs'
+
 const statuses = 'pending ready reserved dispatched running reported in_review merge_ready done blocked suspect replanning cancelled'.split(' ')
 const rawHash = value => createHash('sha256').update(value).digest('hex')
 const same = (a, b) => canonicalJson(a) === canonicalJson(b)
 const pick = (obj, keys) => Object.fromEntries(keys.split(' ').map(k => [k, obj[k]]))
-const text = value => typeof value === 'string' && value.trim() && !value.includes('\0')
-const positive = n => Number.isSafeInteger(n) && n > 0
-const time = s => isUtcTimestamp(s) && new Date(s).toISOString() === s
-const sha = s => isLowerHexSha(s) && s !== '0'.repeat(40)
-const absolute = s => text(s) && s !== '/' && posix.isAbsolute(s) && posix.normalize(s) === s && !s.endsWith('/')
 const tagged = (kind, value) => digest({ protocol, kind, value })
-const allRows = [...collections, ...singles].sort(compareCodePoints)
-
-class Invalid extends Error {
-  constructor(path, code) {
-    super(code)
-    this.issue = { path, code }
-  }
-}
-
-function check(condition, path, code = 'mismatch') {
-  if (!condition) throw new Invalid(path, code)
-}
+const kinds = collections.concat(singles).sort(compareCodePoints)
 
 function equal(a, b, path, code) {
   check(same(a, b), path, code)
 }
 
+const match = (v, fields, path) => equal(v, { ...v, ...fields }, path)
+
 function ordered(values, key, path) {
-  let previous = null
-  for (const value of values) {
-    const id = key(value)
-    check(previous === null || compareCodePoints(previous, id) < 0, path, 'order_or_duplicate')
-    previous = id
-  }
+  const ids = values.map(key)
+  check(ids.every((id,i) => !i || compareCodePoints(ids[i-1], id) < 0), path, 'order_or_duplicate')
 }
 
-function unique(values, key, path) {
-  check(new Set(values.map(key)).size === values.length, path, 'duplicate')
-}
+const unique = (values, key, path) => check(new Set(values.map(key)).size === values.length, path, 'duplicate')
 
-// Count before allocating containers. Decode keys before checking uniqueness,
-// including inside the two CLI outputs, which need not be canonical JSON.
-function token(cursor) {
-  cursor.pattern.lastIndex = cursor.offset
-  const match = cursor.pattern.exec(cursor.input)
-  check(match, cursor.path, 'invalid_json')
-  cursor.offset = cursor.pattern.lastIndex
-  return match[1]
-}
-
-function stringValue(raw, path, limit) {
-  check(raw.startsWith('"'), path, 'invalid_json')
-  const value = JSON.parse(raw)
-  check(!/[\uD800-\uDFFF]/u.test(value) && Buffer.byteLength(value) <= limit, path, 'invalid_text')
-  return value
-}
-
-function members(cursor, depth, object) {
-  const close = object ? '}' : ']'
-  const result = object ? Object.create(null) : []
-  let next = token(cursor)
-  let count = 0
-  while (next !== close) {
-    check(++count <= (object ? 64 : 4096), cursor.path, 'member_limit')
-    const key = object ? stringValue(next, cursor.path, 96) : count - 1
-    check(!Object.hasOwn(result, key), cursor.path, 'duplicate_key')
-    if (object) {
-      check(token(cursor) === ':', cursor.path, 'invalid_json')
-      next = token(cursor)
-    }
-    result[key] = parseValue(cursor, next, depth, key)
-    next = token(cursor)
-    if (next === close) break
-    check(next === ',', cursor.path, 'invalid_json')
-    next = token(cursor)
-    check(next !== close, cursor.path, 'invalid_json')
-  }
-  return result
-}
-
-function parseValue(cursor, raw, depth, key) {
-  check(++cursor.budget.count <= 32768 && depth <= 16, cursor.path, 'value_limit')
-  if (raw === '{' || raw === '[') return members(cursor, depth + 1, raw === '{')
-  if (raw[0] === '"') return stringValue(raw, cursor.path, cursor.limits[key] ?? 4096)
-  if (['null','true','false'].includes(raw)) return JSON.parse(raw)
-  const number = Number(raw)
-  check(Number.isSafeInteger(number) && String(number) === raw && number >= 0, cursor.path, 'invalid_number')
-  return number
-}
-
-function parse(input, path, budget, canonical = true, limits = {}) {
-  const pattern = /[ \t\r\n]*("(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|[\[\]{}:,]|null|true|false|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)/uy
-  const cursor = { input, path, pattern, offset: 0, budget, limits }
-  const result = parseValue(cursor, token(cursor), 1, '')
-  check(/^[ \t\r\n]*$/u.test(input.slice(cursor.offset)), path, 'extra_output')
-  if (canonical) check(canonicalJson(result) === input, path, 'noncanonical')
-  return result
-}
-
-function decode(input, path, limit, budget) {
-  check(input instanceof Uint8Array && input.byteLength <= limit, path, 'input_limit')
-  let source
-  try {
-    source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(input)
-  } catch {
-    throw new Invalid(path, 'invalid_utf8')
-  }
-  return parse(source, path, budget, true, { document: 256 * KiB, binding: 64 * KiB, stdout: 64 * KiB })
-}
-
-const primitives = {
-  text, positive, time, sha, absolute, historical: isUtcTimestamp,
-  count: Number.isSafeInteger, bool: v => typeof v === 'boolean',
-  hash: v => typeof v === 'string' && /^[a-f0-9]{64}$/u.test(v),
-  key: v => text(v) && PLAN_KEY_PATTERN.test(v),
-  task: v => text(v) && /^[A-Za-z0-9][A-Za-z0-9_]*-?[1-9][0-9]*$/u.test(v),
-  raw: v => typeof v === 'string', nil: v => v === null,
-}
-
-// Bare fields require text. ? permits null, [] denotes arrays.
-const repo = 'repository commonDir:absolute'
-const operation = 'operationId recoveryId'
-const scope = 'planKey:key taskId:task ' + operation
-const identity = repo + ' planKey:key taskId:task branch root:absolute'
-const registration = identity + ' baseSha:sha operationId creationId gitDir:absolute device:count inode:positive stage assignmentId?'
-const stepKeys = 'storeId ' + scope + ' phase previousSequence:positive previousDigest:hash sequence:positive'
-const rowTypes = { merges: 'merge', receipts: 'receipt', assignments: 'assignment', leases: 'lease', events: 'event' }
-const subject = 'taskId:task seq:positive'
-const reading = operation + ' roundId qualificationDigest:hash'
-const original = 'kind operationId key? generation:positive session planKey:key taskId:task branch head:sha creationId'
-const proof = 'snapshotRef:ref sequence:positive confirmedDigest:hash'
-const targetFields = 'host repoId:positive repo base branch'
-const schemas = {
-  get managed() { return this.source + ' baseSha:sha gitDir:absolute device:count inode:positive' },
-  snapshot: 'protocol ' + repo + ' inventory:entry[] chain:chain[] stores:store[] operations:operation[] planSnapshots:document[] pending:pending? proposal:proposal? reviewReadings:verification?',
-  trusted: 'protocol ' + repo + ' sourceId checkedAt:time confirmed:point pending:pending? inventoryDigest:hash snapshotRefs:ref[] verifiedReadings:readings?',
-  point: 'sequence:positive digest:hash inventoryDigest:hash confirmedAt:time',
-  ref: repo + ' planKey:key storeId schemaVersion:positive documentVersion:positive snapshotSequence:positive capturedAt:time checksum documentDigest:hash',
-  entry: 'planKey:key storeId path:absolute schemaVersion:positive lastSequence:positive lastCommitDigest:hash? stateDigest:hash snapshotRef:ref',
-  identity: 'planKey:key storeId path:absolute schemaVersion:positive',
-  document: 'ref:ref document:encoded',
-  chain: 'sequence:positive inventory:entry[] confirmedAt:time digest:hash',
-  next: 'previousSequence:positive previousDigest:hash sequence:positive marker:marker inventory:entry[] inventoryDigest:hash confirmedAt:time digest:hash',
-  pending: 'marker:marker proposalDigest:hash candidateInventory:entry[] candidateDigest:hash',
-  marker: repo + ' ' + stepKeys + ' intentDigest:hash authorityDigest:hash receiptDigest:hash sceneDigest:hash resultDigest:hash? eventDigest:hash? verificationDigest:hash? stateDigest:hash proposalDigest:hash snapshotRef:ref',
-  link: 'repository sequence:positive recoveryId phase',
-  proposal: 'repository ' + stepKeys + ' proposedAt:time snapshotRef:ref stageRecord:stage changes:change[]',
-  change: 'collection id before:row? after:row?',
-  store: 'identity:identity commits:commit[] state:state',
-  commit: 'marker:marker commitDigest:hash appliedProposal:proposal',
-  state: [...collections.map(k => k + ':row[]'), ...singles.map(k => k + ':row')].join(' '),
-  row: 'kind id digest:hash data:record',
-  operation: 'kind ' + scope + '? origin:origin takeover:stage? registration:stage? verification:verification? closure:stage? live:scene',
-  origin: 'mode source:source repositoryBinding:mapping target:target original:original history:history',
-  history: 'sequence:positive previousDigest:hash registrationDigest:hash',
-  target: 'planKey:key taskId:task branch number ref planRef baseSha:sha main:absolute relativePath root:absolute',
-  mapping: repo + ' main:absolute root:absolute branch head:sha host repoId:positive repo',
-  source: identity + ' head:sha creationId? creationOperationId? operationId session generation:positive intentDigest:hash mode origin frozen:bool stage assignmentId? managedHistory:bool git:git identity:registration? repositoryBinding:mapping sequence:positive previousDigest:hash registrationDigest:hash reviewDigest:hash? reservation:reservation? removal:removal?',
-  registration: registration,
-  reservation: 'id creationId operationId session generation:positive taskId:task root:absolute baseSha:sha assignmentId:nil delivered:bool taskLease:nil',
-  removal: 'approval:deletion registration:registration observed:removalScene request:deleteRequest receipt:deleteReceipt',
-  deletion: registration + ' creationOperationId id purpose session generation:positive head:sha sequence:positive inventoryDigest:hash expiresAt:time consumed:bool',
-  deleteRequest: 'repository planKey:key taskId:task creationId root:absolute operationId',
-  deleteReceipt: 'operationId creationId creationOperationId approvalId approvalDigest:hash inventoryDigest:hash head:sha consumedAt:time',
-  removalScene: 'identity:registration unique:bool head:sha now:time sequence:positive window:window inventory:manifest authority:holder git:clean leases:nil[] assignments:nil[] intents:nil[] operations:nil[] merge:terminal? initialization:initialization?',
-  holder: 'session generation:positive',
-  clean: 'linked:bool clean:bool locked:bool detached:bool submodules:bool sparse:bool hiddenIndex:bool inProgress:bool',
-  terminal: 'head:sha commit:sha planKey:key taskId:task branch creationId onPlanHistory:bool',
-  initialization: 'operationId failed:bool ended:bool',
-  original: 'kind task_id:task intent_id pr:positive head:sha review_marker:encoded review_submitted_at:historical plan_session started_at:historical idempotency_key? binding:encoded',
-  create: original + ' reservationId',
-  remove: original + ' approvalId inventoryDigest:hash',
-  binding: 'request:request requestHash:hash target:remoteTarget seq:positive key? intentId? review:review submittedAt:historical checksum:hash',
-  request: 'command key:key taskId:task pr:positive planSession planGeneration:positive',
-  remoteTarget: targetFields,
-  review: 'markerVersion verdict headSha:sha reviewer model',
-  stage: 'marker:link observedAt:time scene:scene intent:original? authority:authority receipt:receipt result:result? events:event[] snapshotRef:ref',
-  scene: 'observedAt:time identity:registration? git:git inventory:manifest head:sha remote:remote? disk:bool gitListed:bool current:current assignment:assignment? lease:lease window:window',
-  git: 'complete:bool unique:bool branch root:absolute head:sha',
-  manifest: 'complete:bool includesIgnored:bool items:item[]',
-  item: 'path source type ignored:bool before:hash? after:hash operation? link? target:absolute? targetId?',
-  current: 'stage assignmentId? creationId? operationId reservationId? delivered:bool taskLease:lease? request:recoveryRequest? frozen:bool bound:bool stepVerified:bool',
-  recoveryRequest: 'recoveryId session generation:positive key? approvalId',
-  window: 'exclusive:bool complete:bool writersStopped:bool childrenStopped:bool ancestorsOutside:bool processesStopped:bool',
-  remote: 'view:remoteRead rest:remoteRead commit:sha complete:bool shallow:bool parents:sha[] localParents:sha[] chain:sha[] tip:sha',
-  remoteRead: targetFields + ' pr:positive head:sha state mergedAt:historical',
-  authority: 'id ' + identity + ' creationId? mode session generation:positive head:sha purpose ' + operation + ' successor nextGeneration:positive intentDigest:hash previousSequence:positive sequence:positive approvalId repositoryDigest:hash sourceDigest:hash inventoryDigest:hash issuedAt:time expiresAt:time action',
-  receipt: 'recoveryId operationId approvalId approvalDigest:hash intentDigest:hash generation:positive sequence:positive consumedAt:time marker:link',
-  result: 'operationId taskId:task intentDigest:hash recoveryId stage creationId? eventSeq:positive? head:sha commit:sha? submissionSeq:positive? pr:positive?',
-  lease: 'session generation:positive recoveryId? acquiredAt:time expiresAt:time releasedAt:time?',
-  assignment: 'assignmentId taskId:task releasedAt:time?',
-  merge: 'task_id:task submission_seq:positive pr:positive head:sha merge_commit:sha merged_at:time merged_event_seq:positive binding:encoded command:command?',
-  command: 'key request:request requestHash:hash result:commandResult',
-  commandResult: 'ok:bool command key taskId:task pr:positive head:sha mergeCommit:sha submissionSeq:positive mergedAt:time status',
-  event: 'seq:positive at:historical projectId type actor payload:payload hash:hash',
-  transition: 'taskId:task from to cause note:raw?',
-  release: 'assignmentId reason',
-  taskStates: 'taskId:task status',
-  eventHead: 'seq:count hash:hash',
-  snapshotMeta: 'plan_key:key snapshot_checksum snapshot_content_digest',
-  gates: 'gateId taskId:task? question options:text[] openedBy openedAt:historical answer? answeredBy? answeredAt:historical? open:bool',
-  submissions: subject + ' head:sha assignmentId submittedAt:historical',
-  reviews: subject + ' verdict reviewedAt:historical',
-  intents: 'origin:origin',
-  registrations: 'identity:registration reserved:bool',
-  approvals: 'authority:authority consumed:bool',
-  recoveries: 'recoveryId operationId phase sequence:positive intentDigest:hash stageDigest:hash origin:origin result:result? projectionDigest:hash?',
-  closures: 'recoveryId operationId verificationDigest:hash marker:link',
-  verification: reading + ' confirmed:point storeId snapshotRef:ref qualification:qualification resultDigest:hash eventDigest:hash gateList:reading index:reading checkedAt:time',
-  qualification: 'recoveryId successor generation:positive lease:lease authorityDigest:hash receiptDigest:hash frozen:bool confirmed:point snapshotRef:ref',
-  reading: 'exitCode:count stdout:encoded stdoutDigest:hash binding:readingBinding',
-  readingBinding: repo + ' planKey:key storeId path:absolute ' + proof + ' stateDigest:hash ' + reading + ' command ordinal:positive observedAt:time stdoutDigest:hash exitCode:count',
-  readings: reading + ' ' + proof + ' checkedAt:time gateDigest:hash indexDigest:hash',
-  gateOutput: 'ok:bool command key database gates:gates[]',
-  indexOutput: 'ok:bool key issues:warning[]',
-  warning: 'severity code path message',
-}
-
-function variant(type, value, parent) {
-  if (type === 'record') return rowTypes[parent.kind] ?? parent.kind
-  if (type === 'chain' && value.marker) return 'next'
-  if (type === 'source' && value.mode === 'managed') return 'managed'
-  if (type === 'original') return { merge: 'original', create: 'create', remove: 'remove' }[value.kind]
-  if (type === 'payload') return { 'task.status_changed': 'transition', 'assignment.released': 'release' }[parent.type]
-  return type
-}
-
-function fields(name, value) {
-  check(Object.hasOwn(schemas, name), name, 'type')
-  let spec = schemas[name]
-  if (name === 'remoteRead' && Object.hasOwn(value, 'commit')) spec += ' commit:raw?'
-  if (name === 'review' && value.markerVersion === 'v2') spec += ' baseSha:sha diffSha:hash'
-  if (name === 'binding' && value.mergedAt) spec += ' mergedAt:historical'
-  if (name === 'request' && value.command === 'merge.register') spec += ' target:remoteTarget seq:positive head:sha'
-  return spec.split(' ')
-}
-
-function shape(type, value, path, parent, ctx) {
-  if (type.endsWith('?')) {
-    if (value === null) return
-    type = type.slice(0, -1)
-  }
-  if (type.endsWith('[]')) {
-    check(Array.isArray(value), path, 'array')
-    value.forEach((item, i) => shape(type.slice(0, -2), item, path + '[' + i + ']', parent, ctx))
-    return
-  }
-  if (type === 'encoded') return encoded(value, path, parent, ctx)
-  if (Object.hasOwn(primitives, type)) return check(primitives[type](value), path, 'scalar')
-  check(value && typeof value === 'object' && !Array.isArray(value), path, 'object')
-  const spec = fields(variant(type, value, parent), value)
-  check(spec.length === Object.keys(value).length, path, 'fields')
-  for (const field of spec) {
-    const [key, kind = 'text'] = field.replace(/^(\w+)\?$/u, '$1:text?').split(':')
-    check(Object.hasOwn(value, key), path + '.' + key, 'missing')
-    shape(kind, value[key], path + '.' + key, value, ctx)
-  }
-}
-
-function encoded(value, path, parent, { budget, documents }) {
-  const cli = Object.hasOwn(parent, 'stdout')
-  const item = parse(value, path, budget, !cli)
-  if (cli) return shape(['gateOutput', 'indexOutput'][parent.binding.ordinal - 1], item, path)
-  if (parent.ref) return documents.set(parent.ref, item)
-  shape(parent.review_marker === value ? 'review' : 'binding', item, path)
-}
-
-function parseInputs(snapshot, trusted) {
-  const budget = { count: 0 }
-  const documents = new Map()
-  const pack = decode(snapshot, 'snapshot', 2 * KiB * KiB, budget)
-  shape('snapshot', pack, 'snapshot', null, { budget, documents })
-  const anchor = decode(trusted, 'trusted', 128 * KiB, { count: 0 })
-  shape('trusted', anchor, 'trusted')
-  check(pack.protocol === protocol && anchor.protocol === protocol, 'protocol', 'version')
-  check(pack.stores.length <= 64 && pack.chain.length <= 256, 'snapshot', 'capacity')
-  return { pack, anchor, documents }
-}
-
-function row(kind, id, data) {
-  return { id, kind, data, digest: tagged(kind, { id, data }) }
-}
-
-function rows(state, collection) {
-  return singles.includes(collection) ? [state[collection]] : state[collection]
-}
+const repoKeys = 'repository commonDir'
+const holderOf = lease => pick(lease, 'session generation')
+const opKeys = 'planKey taskId operationId'
+const row = (kind, id, data) => ({ id, kind, data, digest: tagged(kind, { id, data }) })
+const rows = (state, kind) => [].concat(state[kind])
+const byId = r => r.id
+const byStore = (list, id) => list.find(r => r.storeId === id)
+const dataOf = r => r.data
+const findRow = (list, id) => list.find(r => r.id === id) ?? null
+const dataAt = (state, kind, id) => findRow(state[kind], id)?.data ?? null
+const planLease = state => dataAt(state, 'leases', 'plan')
 
 function stateDigest(state) {
-  const projection = {}
-  for (const kind of allRows) {
-    projection[kind] = rows(state, kind).map(r => pick(r, 'id kind data'))
-  }
-  return tagged('state', projection)
-}
-
-function dataAt(state, kind, id) {
-  return rows(state, kind).find(r => r.id === id)?.data ?? null
+  const entries = kinds.map(k => [k, rows(state, k).map(r => pick(r, 'id kind data'))])
+  return tagged('state', Object.fromEntries(entries))
 }
 
 function setRow(state, kind, id, data) {
@@ -319,36 +52,36 @@ function setRow(state, kind, id, data) {
   state[kind] = list.sort((a, b) => kind === 'events' ? a.data.seq - b.data.seq : compareCodePoints(a.id, b.id))
 }
 
-function verifyDocument({ ref, document }, ctx, entry) {
-  const plan = ctx.documents.get(ref)
-  const result = validateSnapshot(plan, { expectedKey: entry.planKey })
-  check(result.ok && !result.issues.some(i => i.code === 'path_missing'), 'planSnapshots.document', 'invalid_snapshot')
-  check(plan.tasks.every(t => primitives.task(t.key)), 'planSnapshots.tasks')
-  equal(ref, { ...ref, ...pick(ctx.anchor, 'repository commonDir'), ...pick(entry, 'planKey storeId'), schemaVersion: 1,
+function verifyDocument({ ref, document }, { anchor, documents }, first) {
+  const entry = byStore(first.inventory, ref.storeId)
+  const plan = documents.get(ref)
+  // v3 has no path evidence.
+  check(validateSnapshot(plan, { expectedKey: entry.planKey }).ok &&
+    plan.tasks.every(t => !t.scope.length && isTaskKey(t.key)), 'document', 'invalid_snapshot')
+  match(ref, { ...pick(anchor, repoKeys), ...pick(entry, 'planKey storeId'), schemaVersion: 1,
     documentVersion: plan.source.documentVersion, checksum: plan.checksum, documentDigest: rawHash(document) }, 'snapshotRef')
-  check(ref.capturedAt <= ctx.pack.chain[0].confirmedAt && ref.snapshotSequence <= entry.lastSequence, 'snapshotRef')
+  check(ref.capturedAt <= first.confirmedAt && ref.snapshotSequence <= entry.lastSequence, 'snapshotRef')
 }
 
-function checkInventory(ctx) {
-  const { pack, anchor } = ctx
-  const initial = pack.chain[0]
-  check(initial && !initial.marker && pack.stores.length, 'chain', 'missing_origin')
-  const { inventory } = initial
+function inventoryOf(ctx) {
+  const { pack, anchor, documents } = ctx
+  const [first] = pack.chain
+  check(first && !first.marker && pack.stores.length, 'chain')
+  const { inventory } = first
   ordered(inventory, r => r.planKey, 'inventory')
-  for (const key of ['storeId', 'path']) unique(inventory, r => r[key], key)
+  for (const k of ['storeId', 'path']) unique(inventory, r => r[k], k)
   equal(pack.planSnapshots.map(d => d.ref), anchor.snapshotRefs, 'planSnapshots')
   equal(pack.stores.map(s => s.identity), inventory.map(r => pick(r, 'planKey storeId path schemaVersion')), 'stores')
   ordered(anchor.snapshotRefs, r => r.storeId + '\0' + String(r.snapshotSequence).padStart(16, '0'), 'snapshotRefs')
   for (const doc of pack.planSnapshots) {
-    const { storeId } = doc.ref
-    verifyDocument(doc, ctx, inventory.find(r => r.storeId === storeId))
-    ctx.documents.set(storeId, doc.ref)
+    verifyDocument(doc, ctx, first)
+    documents.set(doc.ref.storeId, doc.ref)
   }
-  for (const entry of inventory) {
-    check(entry.schemaVersion === 7 && entry.lastCommitDigest === null && entry.lastSequence === initial.sequence, 'inventory')
-    const ref = ctx.documents.get(entry.storeId)
-    equal(ref, entry.snapshotRef, 'snapshotRef')
-    ctx.documents.set(entry.storeId, ctx.documents.get(ref))
+  for (const e of inventory) {
+    check(e.schemaVersion === 7 && !e.lastCommitDigest && e.lastSequence === first.sequence, 'inventory')
+    const ref = documents.get(e.storeId)
+    equal(ref, e.snapshotRef, 'snapshotRef')
+    documents.set(e.storeId, documents.get(ref))
   }
 }
 
@@ -363,31 +96,55 @@ function eventHead(events, projectId) {
   return { seq: events.length, hash }
 }
 
-function checkGate({ id, data: gate }, tasks) {
-  const { taskId, open, answer, answeredBy, answeredAt } = gate
-  check(id === gate.gateId && /^G[1-9]\d*$/u.test(id), 'gates.id')
-  check(!taskId || tasks.has(taskId), 'gates.taskId')
-  check(open ? !answer && !answeredBy && !answeredAt : gate.options.includes(answer) && answeredBy && answeredAt, 'gates.answer')
+function bound(row) {
+  const binding = readBinding(row)
+  check(['v1', 'v2'].includes(binding?.review.markerVersion), 'binding')
+  return binding
+}
+
+function checkMerge(state, key, { id, data: { command, ...m } }) {
+  const binding = bound(m)
+  const { request, seq, mergedAt } = binding
+  const { head, merge_commit: commit, merged_at: at } = m
+  check(request.key === key && m.task_id === id && head !== commit, 'binding')
+  orderedTimes([mergedAt, at])
+  if (request.command === 'merge.register') match(request, { target: binding.target, seq, head }, 'request')
+  equal(command, binding.key ? { ...pick(binding, 'key request requestHash'), result: {
+    ok: true, ...pick(request, 'key command taskId pr'), head, mergeCommit: commit,
+    submissionSeq: seq, mergedAt: at, status: 'done' } } : null, 'command')
+  checkPass(reviewRows(state, id, binding, 'submission'), id, head, mergedAt)
+  const event = state.events[m.merged_event_seq - 1]?.data
+  check(event && event.at === at, 'event')
+  equal(event.payload, { taskId: id, from: 'merge_ready', to: 'done', cause: 'merged', note: commit }, 'event')
+  check(dataAt(state, 'taskStates', id)?.status === 'done', 'task')
+}
+
+function checkGate({ id, data: g }, tasks) {
+  check(g.options.length >= 2, 'options')
+  unique(g.options, x => x, 'options')
+  check(id === g.gateId && /^G[1-9]\d*$/u.test(id), 'gateId')
+  check(!g.taskId || tasks.has(g.taskId), 'taskId')
+  check([g.answer, g.answeredBy, g.answeredAt].every(v => !!v !== g.open), 'answer')
+  check(g.open || g.options.includes(g.answer), 'answer')
 }
 
 function checkState(state, entry, plan) {
-  for (const kind of allRows) {
+  for (const kind of kinds) {
     const list = rows(state, kind)
-    if (kind !== 'events') ordered(list, r => r.id, kind)
+    if (kind !== 'events') ordered(list, byId, kind)
     for (const r of list) equal(r, row(kind, r.id, r.data), kind, 'row_digest')
   }
   const { key, checksum } = plan
-  equal(state.snapshotMeta, row('snapshotMeta', 'snapshot_meta', {
-    plan_key: key, snapshot_checksum: checksum, snapshot_content_digest: checksum,
-  }), 'snapshotMeta')
+  const meta = { plan_key: key, snapshot_checksum: checksum, snapshot_content_digest: checksum }
+  equal(state.snapshotMeta, row('snapshotMeta', 'snapshot_meta', meta), 'snapshotMeta')
   const tasks = new Set(plan.tasks.map(t => t.key))
-  check(tasks.size === state.taskStates.length, 'taskStates')
-  for (const r of state.taskStates) {
-    check(tasks.has(r.id) && r.id === r.data.taskId && statuses.includes(r.data.status), 'taskStates')
-  }
-  for (const r of state.gates) checkGate(r, tasks)
-  const head = eventHead(state.events, plan.source.project)
-  equal(state.eventHead, row('eventHead', 'events_head', head), 'eventHead')
+  equal(state.taskStates.map(byId), [...tasks].sort(compareCodePoints), 'taskStates')
+  for (const { id, data } of state.taskStates) check(id === data.taskId && statuses.includes(data.status), 'taskStates')
+  for (const gate of state.gates) checkGate(gate, tasks)
+  const done = state.events.filter(({ data }) => data.payload.from === 'merge_ready' && data.payload.to === 'done')
+  equal(done.length, state.merges.length, 'events')
+  for (const m of state.merges) checkMerge(state, key, m)
+  equal(state.eventHead, row('eventHead', 'events_head', eventHead(state.events, plan.source.project)), 'eventHead')
   check(entry.stateDigest === stateDigest(state), 'stateDigest')
 }
 
@@ -406,44 +163,44 @@ function candidate(previous, marker, inventory) {
   return { marker, proposalDigest: marker.proposalDigest, candidateInventory: list, candidateDigest }
 }
 
-function checkChain(ctx) {
-  const { pack, anchor } = ctx
-  const first = pack.chain[0]
+function checkChain({ anchor, pack: { chain, pending } }) {
+  const [first, ...rest] = chain
   let current = point(anchor, first.sequence, first.inventory, null, first.confirmedAt)
   check(first.digest === current.digest, 'chain.digest')
   const steps = []
-  for (const next of pack.chain.slice(1)) {
-    check(next.marker && next.sequence === current.sequence + 1, 'chain.sequence')
-    check(next.confirmedAt >= current.confirmedAt, 'chain.confirmedAt')
-    const inventory = pack.chain[steps.length].inventory
-    const pending = candidate(current, next.marker, inventory)
-    const previous = current
+  for (const next of rest) {
     const { sequence, confirmedAt, marker } = next
-    current = point(anchor, sequence, pending.candidateInventory, pending.candidateDigest, confirmedAt)
+    const previous = current
+    check(marker && sequence === previous.sequence + 1 && confirmedAt >= previous.confirmedAt, 'chain.sequence')
+    const inventory = chain[steps.length].inventory
+    const pending = candidate(previous, marker, inventory)
+    const { candidateInventory, candidateDigest } = pending
+    current = point(anchor, sequence, candidateInventory, candidateDigest, confirmedAt)
     steps.push({ previous, inventory, pending, confirmedAt, point: current })
-    equal(next, { ...current, inventory: pending.candidateInventory, marker,
+    equal(next, { ...current, inventory: candidateInventory, marker,
       previousSequence: previous.sequence, previousDigest: previous.digest }, 'chain')
   }
-  equal(anchor.confirmed, current, 'trusted.confirmed')
-  equal(anchor.inventoryDigest, current.inventoryDigest, 'trusted.inventoryDigest')
-  check(current.confirmedAt <= anchor.checkedAt, 'trusted.checkedAt')
-  equal(pack.pending, anchor.pending, 'pending')
-  const inventory = pack.chain.at(-1).inventory
-  if (pack.pending) {
-    equal(pack.pending, candidate(current, pack.pending.marker, inventory), 'pending')
-    steps.push({ previous: current, inventory, pending: pack.pending, confirmedAt: null })
+  equal(anchor.confirmed, current, 'confirmed')
+  check(anchor.inventoryDigest === current.inventoryDigest, 'inventoryDigest')
+  check(current.confirmedAt <= anchor.checkedAt, 'checkedAt')
+  equal(pending, anchor.pending, 'pending')
+  if (pending) {
+    const { inventory } = chain.at(-1)
+    equal(pending, candidate(current, pending.marker, inventory), 'pending')
+    steps.push({ previous: current, inventory, pending, confirmedAt: null })
   }
   return steps
 }
 
 function diff(before, after) {
   const changes = []
-  for (const collection of allRows) {
-    const old = new Map(rows(before, collection).map(r => [r.id, r]))
-    const next = new Map(rows(after, collection).map(r => [r.id, r]))
-    for (const id of [...new Set([...old.keys(), ...next.keys()])].sort(compareCodePoints)) {
-      const a = old.get(id) ?? null
-      const b = next.get(id) ?? null
+  for (const collection of kinds) {
+    const old = rows(before, collection)
+    const next = rows(after, collection)
+    const ids = new Set(old.concat(next).map(byId))
+    for (const id of [...ids].sort(compareCodePoints)) {
+      const a = findRow(old, id)
+      const b = findRow(next, id)
       if (!same(a, b)) changes.push({ collection, id, before: a, after: b })
     }
   }
@@ -452,142 +209,175 @@ function diff(before, after) {
 
 function reverse(state, proposal) {
   const before = structuredClone(state)
-  ordered(proposal.changes, change => change.collection + '\0' + change.id, 'changes')
   for (const change of proposal.changes) {
     const { collection, id, after } = change
-    check(allRows.includes(collection), 'changes.collection')
-    equal(rows(before, collection).find(r => r.id === id) ?? null, after, 'changes.after')
+    check(kinds.includes(collection), 'collection')
+    equal(findRow(rows(before, collection), id), after, 'after')
     setRow(before, collection, id, change.before?.data ?? null)
   }
   return before
 }
 
-function locateCommit(ctx, step, commits) {
-  const { marker, candidateDigest } = step.pending
-  const store = ctx.stores.get(marker.storeId)
-  check(store && marker.sequence === step.previous.sequence + 1, 'marker.sequence')
-  const commit = commits.get(marker.sequence)
-  if (!commit) {
-    check(!step.confirmedAt && ctx.pack.proposal, 'proposal', 'missing_commit')
-    return { ...step, store, proposal: ctx.pack.proposal, status: 'uncommitted' }
-  }
-  check(commit.store === store && commit.commitDigest === candidateDigest, 'commits')
-  equal(commit.marker, marker, 'commits.marker')
-  commits.delete(marker.sequence)
-  return { ...step, store, proposal: commit.appliedProposal, status: step.confirmedAt ? 'confirmed' : 'unconfirmed' }
-}
-
-function commitIndex(stores) {
-  const commits = new Map()
-  for (const store of stores) {
-    let last = 0
-    for (const commit of store.commits) {
-      const { sequence } = commit.marker
-      check(sequence > last && !commits.has(sequence), 'commits', 'duplicate')
-      commits.set(sequence, { store, ...commit })
-      last = sequence
+function bindCommits({ pack, documents }, steps) {
+  const commits = pack.stores.flatMap(({ identity, commits }) => {
+    ordered(commits, c => String(c.marker.sequence).padStart(16, '0'), 'commits')
+    return commits.map(c => ({ ...c, storeId: identity.storeId }))
+  }).sort((a,b) => a.marker.sequence - b.marker.sequence)
+  equal(steps.length, commits.length + Number(!!pack.proposal), 'commits')
+  const records = steps.map((step, i) => {
+    const { marker, candidateDigest } = step.pending
+    const c = commits[i]
+    check(marker.sequence === step.previous.sequence + 1, 'marker.sequence')
+    if (!c) {
+      check(!step.confirmedAt, 'proposal', 'missing_commit')
+      return { ...step, proposal: pack.proposal, status: 'uncommitted' }
     }
-  }
-  return commits
-}
-
-function bindCommits(ctx, steps) {
-  const { pack } = ctx
-  const commits = commitIndex(pack.stores)
-  const records = steps.map(step => locateCommit(ctx, step, commits))
+    equal([c.storeId, c.commitDigest, c.marker], [marker.storeId, candidateDigest, marker], 'commits')
+    return { ...step, proposal: c.appliedProposal, status: step.confirmedAt ? 'confirmed' : 'unconfirmed' }
+  })
   const last = records.at(-1)
-  check(commits.size === 0 && (pack.proposal !== null) === (last?.status === 'uncommitted'), 'commits')
   const inventory = last?.status === 'unconfirmed' ? last.pending.candidateInventory : pack.chain.at(-1).inventory
   equal(pack.inventory, inventory, 'inventory')
   const states = new Map(pack.stores.map(s => [s.identity.storeId, s.state]))
-  for (const record of records.toReversed()) {
-    const { storeId } = record.store.identity
-    const actual = states.get(storeId)
-    record.after = record.status === 'uncommitted' ? null : actual
-    record.before = record.after ? reverse(actual, record.proposal) : actual
-    states.set(storeId, record.before)
+  const verify = e => checkState(states.get(e.storeId), e, documents.get(e.storeId))
+  inventory.forEach(verify)
+  for (const r of records.toReversed()) {
+    const { storeId } = r.pending.marker
+    const state = states.get(storeId)
+    r.after = r.status === 'uncommitted' ? null : state
+    r.before = r.after ? reverse(state, r.proposal) : state
+    states.set(storeId, r.before)
   }
-  checkOwnership(ctx, states)
-  for (const entry of pack.chain[0].inventory) checkState(states.get(entry.storeId), entry, ctx.documents.get(entry.storeId))
+  checkOwnership(pack, states)
+  pack.chain[0].inventory.forEach(verify)
   return records
 }
 
-function checkOwnership(ctx, states) {
-  const ops = ctx.pack.operations
-  const ids = ops.map(op => op.origin.source.identity).filter(Boolean)
+function checkOwnership({ operations, stores }, states) {
+  const ids = operations.map(op => op.origin.source.identity).filter(Boolean)
   for (const key of ['creationId', 'operationId', 'gitDir']) unique(ids, id => id[key], key)
   unique(ids, id => id.device + ':' + id.inode, 'inode')
-  const tasks = [...states.values()].flatMap(s => s.taskStates)
-  for (const [storeId, state] of states) {
-    const { planKey } = ctx.stores.get(storeId).identity
-    const owned = ops.filter(op => op.planKey === planKey)
-    equal(state.intents.map(r => r.id), owned.map(op => op.operationId).sort(compareCodePoints), 'intents')
-    const expected = owned.filter(op => op.origin.mode === 'managed').map(op => row('registrations', op.taskId, {
-      identity: op.origin.source.identity, reserved: op.kind === 'create',
-    })).sort((a,b) => compareCodePoints(a.id,b.id))
-    equal(state.registrations, expected, 'registrations')
+  unique(stores.flatMap(s => s.state.taskStates), r => r.id.replace(/-(?=\d+$)/u, ''), 'taskId')
+  unique(stores.flatMap(s => s.state.merges), r => r.data.merge_commit, 'merge_commit')
+  for (const { identity } of stores) {
+    const state = states.get(identity.storeId)
+    const owned = operations.filter(op => op.planKey === identity.planKey)
+    equal(state.intents.length, owned.length, 'intents')
+    for (const op of owned) {
+      equal(dataAt(state, 'intents', op.operationId), { origin: op.origin }, 'intent')
+      if (op.kind === 'merge') check(!dataAt(state, 'merges', op.taskId), 'merges')
+      if (!op.recoveryId) equal(holderOf(op.origin.source), holderOf(planLease(state)), 'holder')
+    }
+    const managed = owned.filter(op => op.origin.mode === 'managed')
+    equal(state.registrations.length, managed.length, 'registrations')
+    for (const op of managed) equal(dataAt(state, 'registrations', op.taskId),
+      { identity: op.origin.source.identity, reserved: op.kind === 'create' }, 'registrations')
     check(!state.recoveries.length && !state.closures.length && !state.receipts.length, 'history')
   }
-  unique(tasks, r => r.id.replace(/-(?=\d+$)/u, ''), 'taskId')
+}
+
+function reviewRows(state, taskId, binding, missing = 'reviews') {
+  const id = taskId + ':' + binding.seq
+  const submission = dataAt(state, 'submissions', id)
+  const localReview = dataAt(state, 'reviews', id)
+  check(submission, missing)
+  check(localReview, 'reviews')
+  check(!state.submissions.some(({ data }) => data.taskId === taskId && data.seq > binding.seq), 'submissions')
+  return { submission, localReview, marker: pick(binding, 'submittedAt review'), binding }
 }
 
 function mergeRows(state, op) {
-  const binding = readBinding(op.origin.original)
-  check(binding?.request.command === 'merge' && binding.intentId === op.operationId, 'intent.binding')
-  const id = op.taskId + ':' + binding.seq
-  const submission = dataAt(state, 'submissions', id)
-  const localReview = dataAt(state, 'reviews', id)
-  const marker = { submittedAt: binding.submittedAt, review: binding.review }
-  check(submission && localReview, 'reviews')
-  check(state.submissions.every(r => r.data.taskId !== op.taskId || r.data.seq <= binding.seq), 'submissions')
-  return { submission, localReview, marker, openGates: state.gates.filter(r => r.data.open), binding }
+  const b = bound(op.origin.original)
+  check(b.request.command === 'merge' && b.intentId === op.operationId, 'intent.binding')
+  return { ...reviewRows(state, op.taskId, b), openGates: state.gates.filter(r => r.data.open) }
+}
+
+function checkPass({ submission: s, localReview: r, marker, binding }, taskId, head, mergedAt, assignmentId = s.assignmentId) {
+  orderedTimes([s.submittedAt, r.reviewedAt, marker.submittedAt, mergedAt])
+  const subject = { taskId, seq: binding.seq }
+  match(s, { ...subject, head, assignmentId }, 'submission')
+  match(r, { ...subject, verdict: 'pass' }, 'review')
+}
+
+function checkIntent(state, op) {
+  check(!op.recoveryId && !op.verification && !op.live.current.request && !phases.some(k => op[k]), 'operation')
+  check(op.kind === 'merge', 'intent')
+  const evidence = mergeRows(state, op)
+  const { binding: b, openGates, submission, localReview, marker } = evidence
+  const { source, target, original } = op.origin
+  const { taskId, head, assignmentId, session, generation } = source
+  check(original.head === head && source.stage === 'merge_ready' && assignmentId, 'identity')
+  match(b.request, { key: op.planKey, taskId, planSession: session, planGeneration: generation }, 'identity')
+  equal(b.target, { ...pick(source.repositoryBinding, 'host repoId repo branch'),
+    base: target.planRef.slice('refs/remotes/origin/'.length) }, 'target')
+  const { view } = op.live.remote
+  match(view, { ...b.target, pr: original.pr, head, state: 'MERGED' }, 'remote')
+  checkPass(evidence, taskId, head, view.mergedAt, assignmentId)
+  check(!openGates.some(({ data }) => !data.taskId || data.taskId === taskId), 'openGates')
+  check(source.reviewDigest === digest([submission, localReview, marker]), 'reviewDigest')
+  check(dataAt(state, 'taskStates', taskId)?.status === source.stage, 'taskStates')
+}
+
+function orderedTimes(times) {
+  const stamps = times.map(Date.parse)
+  check(stamps.every((t,i) => !i || t >= stamps[i-1]), 'review.time')
 }
 
 function checkOrigin(ctx, op, entry) {
-  const { source, target, history, mode, original } = op.origin
-  const tasks = ctx.documents.get(entry.storeId).tasks
-  const others = ctx.pack.operations.filter(item => item !== op).map(item => item.origin.target)
-  const resolved = resolveTarget({ ...target, tasks, planRefs: [{ ref: target.planRef, tip: target.baseSha }],
-    conflicts: { complete: true, branches: [], worktrees: others, registrations: others, occupied: [], symlinks: [] } })
-  check(resolved.ok, 'origin.target')
-  equal(target, resolved.value, 'origin.target')
-  equal(history, pick(source, 'sequence previousDigest registrationDigest'), 'origin.history')
-  equal(source, { ...source, ...pick(ctx.anchor, 'repository commonDir'), ...pick(target, 'root branch'),
-    ...pick(op, 'operationId taskId planKey'), mode, origin: mode, frozen: true, managedHistory: mode === 'managed',
-    sequence: ctx.pack.chain[0].sequence, intentDigest: digest(original) }, 'origin.source')
-  check(['ordinary', 'managed'].includes(mode) && original.kind === op.kind, 'origin.mode')
-  equal([!!source.reservation, !!source.removal], [op.kind === 'create', op.kind === 'remove'], 'origin.source')
+  const { source, target, history, mode, original, repositoryBinding } = op.origin
+  const others = ctx.pack.operations.filter(o => o !== op).map(o => o.origin.target)
+  equal(target, resolveTarget({ ...target, tasks: ctx.documents.get(entry.storeId).tasks,
+    planRefs: [{ ref: target.planRef, tip: target.baseSha }],
+    conflicts: { complete: true, branches: [], worktrees: others, registrations: others, occupied: [], symlinks: [] } }).value, 'target')
+  const repo = pick(ctx.anchor, repoKeys)
+  const location = pick(target, 'root branch')
+  match(source, { ...history, ...repo, ...location, ...pick(op, opKeys),
+    repositoryBinding, mode, origin: mode, frozen: true, managedHistory: mode === 'managed',
+    sequence: ctx.pack.chain[0].sequence, intentDigest: digest(original) }, 'source')
+  check(original.kind === op.kind && ['ordinary', 'managed'].includes(mode), 'mode')
+  equal([!!source.reservation, !!source.removal], [op.kind === 'create', op.kind === 'remove'], 'source')
+  if (op.recoveryId) return
+  const { head, identity: id } = source
+  match(repositoryBinding, { ...repo, ...location, head, main: target.main }, 'mapping')
+  equal(source.git, { ...location, head, complete: true, unique: true }, 'git')
+  if (mode === 'ordinary') return check(!id && !source.creationId && !source.creationOperationId, 'identity')
+  match(id, { ...repo, ...pick(target, 'planKey taskId branch root baseSha'),
+    ...pick(source, 'creationId stage assignmentId'), operationId: source.creationOperationId }, 'identity')
 }
 
 function checkScene(op, scene, registered, state) {
-  const { source, original } = op.origin
-  const { current, remote } = scene
-  const { kind, operationId, taskId } = op
-  equal(pick(scene, 'identity git head'), pick(source, 'identity git head'), 'scene.identity')
+  const { origin: { source, original }, kind, operationId, taskId } = op
+  const { current, remote, assignment } = scene
+  match(scene, pick(source, 'identity git head'), 'identity')
   check(Object.values(scene.window).every(Boolean), 'scene.window')
   ordered(scene.inventory.items, item => item.path, 'scene.inventory')
   const terminal = { merge: 'done', create: 'preparation_recorded', remove: 'removed' }
   const assignmentId = !registered && kind === 'merge' ? source.assignmentId : null
-  equal(current, { ...current, stage: registered ? terminal[kind] : source.stage, assignmentId,
+  match(current, { stage: registered ? terminal[kind] : source.stage, assignmentId,
     creationId: source.creationId, operationId, reservationId: original.reservationId ?? null,
-    delivered: false, frozen: true, bound: true, stepVerified: true }, 'scene.current')
+    delivered: false, frozen: true, bound: true, stepVerified: true }, 'current')
   const present = kind !== 'remove'
-  equal([scene.disk, scene.gitListed, !!remote], [present, present, kind === 'merge'], 'scene.disk')
+  equal([scene.disk, scene.gitListed, !!remote], [present, present, kind === 'merge'], 'disk')
   if (remote) checkRemote(remote, scene.observedAt)
-  if (!assignmentId) return equal([scene.assignment, current.taskLease], [null, null], 'scene.assignment')
-  const lease = dataAt(state, 'leases', 'task:' + taskId)
-  check(lease && lease.releasedAt === null, 'scene.taskLease')
-  equal(scene.assignment, { assignmentId, taskId, releasedAt: null }, 'scene.assignment')
-  equal([scene.assignment, current.taskLease], [dataAt(state, 'assignments', assignmentId), lease], 'scene.assignment')
+  const lease = current.taskLease
+  if (!assignmentId) return check(!assignment && !lease, 'assignment')
+  equal(assignment, { assignmentId, taskId, releasedAt: null }, 'assignment')
+  equal(assignment, dataAt(state, 'assignments', assignmentId), 'assignment')
+  equal(lease, dataAt(state, 'leases', 'task:' + taskId), 'lease')
+  check(lease?.releasedAt === null, 'lease')
 }
 
 function checkRemote(remote, observedAt) {
   const { view, rest, commit, chain, parents } = remote
   equal({ ...view, commit }, { ...rest, commit }, 'scene.remote')
-  for (const read of [view, rest]) if (sha(read.commit)) equal(read.commit, commit, 'scene.remote.commit')
-  check(sha(view.commit) || sha(rest.commit), 'scene.remote.commit')
-  check(chain[chain.indexOf(commit) + 1] === parents[0], 'scene.remote.chain')
-  check(Date.parse(view.mergedAt) <= Date.parse(observedAt), 'scene.remote.mergedAt')
+  const commits = [view.commit, rest.commit].filter(sha)
+  check(commits.length && commits.every(c => c === commit), 'commit')
+  equal(remote.localParents, parents, 'parents')
+  check(remote.complete && !remote.shallow && parents.length === 2 && parents[1] === view.head &&
+    parents[0] !== view.head && !parents.includes(commit), 'parents')
+  check(chain[0] === remote.tip && chain[chain.indexOf(commit) + 1] === parents[0], 'chain')
+  unique(chain, x => x, 'chain')
+  check(Date.parse(view.mergedAt) <= Date.parse(observedAt), 'mergedAt')
 }
 
 function leaseAt(lease, at) {
@@ -595,67 +385,55 @@ function leaseAt(lease, at) {
 }
 
 function checkAuthority(op, stage, previous) {
-  const { scene, authority: a, receipt, observedAt } = stage
-  const { source, original } = op.origin
+  const { scene, authority: a, receipt, observedAt, marker } = stage
+  const { kind, origin: { source, original } } = op
   const { id, successor, sequence, nextGeneration, recoveryId } = a
-  const key = op.kind === 'merge' ? original.idempotency_key : original.key
-  check(key === null && scene.current.request.key === null, 'request.key', 'cross_generation_key')
-  check(nextGeneration === source.generation + 1, 'authority.nextGeneration', 'generation')
-  equal(a, { ...a, ...pick(source, 'repository commonDir creationId root mode operationId session generation planKey taskId branch head intentDigest'),
-    action: 'register_' + op.kind, purpose: 'recover_' + op.kind, recoveryId: op.recoveryId }, 'authority')
-  check(a.issuedAt <= observedAt && observedAt < a.expiresAt, 'authority.expiresAt')
+  check((kind === 'merge' ? original.idempotency_key : original.key) === null, 'request.key', 'cross_generation_key')
+  check(nextGeneration === source.generation + 1, 'nextGeneration', 'generation')
+  match(a, { ...pick(source, 'repository commonDir creationId root mode operationId session generation planKey taskId branch head intentDigest'),
+    action: 'register_' + kind, purpose: 'recover_' + kind, recoveryId: op.recoveryId }, 'authority')
+  check(a.issuedAt <= observedAt && observedAt < a.expiresAt, 'expiresAt')
   equal(scene.current.request, { recoveryId, session: successor, generation: nextGeneration, key: null, approvalId: id }, 'request')
   const old = scene.lease
-  if (stage.marker.phase !== 'takeover') {
-    check(leaseAt(old, observedAt) && old.recoveryId === recoveryId, 'lease')
-    return
-  }
-  equal([a.previousSequence, sequence], [previous.sequence, previous.sequence + 1], 'authority.sequence')
-  equal(pick(old, 'session generation'), pick(source, 'session generation'), 'lease.holder')
+  if (marker.phase !== 'takeover') return check(leaseAt(old, observedAt) && old.recoveryId === recoveryId, 'lease')
+  equal([a.previousSequence, sequence], [previous.sequence, previous.sequence + 1], 'sequence')
+  equal(holderOf(old), holderOf(source), 'lease.holder')
   check(old.releasedAt === null && old.acquiredAt < old.expiresAt && old.expiresAt <= observedAt, 'lease')
   equal(receipt, { recoveryId, operationId: op.operationId, approvalId: id, approvalDigest: digest(a),
-    intentDigest: a.intentDigest, generation: nextGeneration, sequence, consumedAt: observedAt, marker: stage.marker }, 'receipt')
-}
-
-function projectTakeover(op, record, planLease, evidence) {
-  const { previous, proposal, confirmedAt } = record
-  const { scene, authority, receipt } = proposal.stageRecord
-  const { source, original } = op.origin
-  const { issuedAt, action, ...scope } = authority
-  const approval = { ...scope, consumed: !!confirmedAt }
-  const current = confirmedAt ? record.point : previous
-  const latest = pick(current, 'sequence digest')
-  const history = { ...pick(source, 'repository commonDir'), allPlans: true, complete: true, independent: true, continuous: true,
-    origin: { ...op.origin.history, digest: digest(source) }, latest, anchor: latest }
-  const observed = { ...scene, ...source, ...scene.current, registration: scene.identity, unique: true,
-    now: scene.observedAt, sequence: latest.sequence, registrationDigest: latest.digest, exclusiveRecoveryId: op.recoveryId,
-    inventoryDigest: scope.inventoryDigest, activeIntentCount: 1, results: [], events: [], ...evidence }
-  const sceneDigest = digest({ ...pick(scene, 'identity git head disk gitListed remote'), inventoryDigest: scope.inventoryDigest })
-  const checkpoint = { ...scope, stage: confirmedAt ? 'confirmed' : 'pending', committed: !!confirmedAt,
-    confirmed: !!confirmedAt, registered: false, original, approvalDigest: digest({ ...approval, consumed: false }),
-    sceneDigest, resultDigest: null }
-  const receipts = confirmedAt ? [{ ...receipt, approvalDigest: checkpoint.approvalDigest }] : []
-  const independent = { ...checkpoint, latest: latest.sequence, continuous: true, unique: true }
-  const checked = checkRecovery({ ownership: { ...op.origin, history }, intent: original, approval, observed,
-    lease: confirmedAt ? planLease : scene.lease, checkpoint: { record: checkpoint, independent, receipts } })
-  check(checked.ok, 'takeover', checked.code)
-  return sceneDigest
+    intentDigest: a.intentDigest, generation: nextGeneration, sequence, consumedAt: observedAt, marker }, 'receipt')
 }
 
 function takeover(state, op, record) {
-  const { stageRecord: stage } = record.proposal
-  const { authority: a, receipt, scene } = stage
-  equal(dataAt(state, 'intents', op.operationId), { origin: op.origin }, 'intents')
+  const { scene, authority: a, receipt, observedAt } = record.proposal.stageRecord
+  const { recoveryId, taskId, kind, origin } = op
   equal(dataAt(state, 'approvals', a.id), { authority: a, consumed: false }, 'approvals')
-  check(!dataAt(state, 'receipts', op.recoveryId) && !dataAt(state, 'recoveries', op.recoveryId), 'receipt')
-  const next = { session: a.successor, generation: a.nextGeneration, recoveryId: op.recoveryId,
-    acquiredAt: stage.observedAt, expiresAt: a.expiresAt, releasedAt: null }
-  const evidence = op.kind === 'merge' ? mergeRows(state, op) : {}
-  const sceneDigest = projectTakeover(op, record, next, evidence)
+  const next = { session: a.successor, generation: a.nextGeneration, recoveryId,
+    acquiredAt: observedAt, expiresAt: a.expiresAt, releasedAt: null }
+  const evidence = kind === 'merge' ? mergeRows(state, op) : {}
   setRow(state, 'leases', 'plan', next)
   setRow(state, 'approvals', a.id, { authority: a, consumed: true })
-  setRow(state, 'receipts', op.recoveryId, receipt)
-  if (op.kind === 'create') setRow(state, 'registrations', op.taskId, { identity: scene.identity, reserved: false })
+  setRow(state, 'receipts', recoveryId, receipt)
+  if (kind === 'create') setRow(state, 'registrations', taskId, { identity: scene.identity, reserved: false })
+
+  const { issuedAt, action, ...scope } = a
+  const { source, original } = origin
+  const consumed = !!record.confirmedAt
+  const approval = { ...scope, consumed }
+  const latest = pick(record.point ?? record.previous, 'sequence digest')
+  const history = { ...pick(source, repoKeys), allPlans: true, complete: true, independent: true, continuous: true,
+    origin: { ...origin.history, digest: digest(source) }, latest, anchor: latest }
+  const observed = { ...scene, ...source, ...scene.current, registration: scene.identity, unique: true,
+    now: observedAt, sequence: latest.sequence, registrationDigest: latest.digest, exclusiveRecoveryId: recoveryId,
+    inventoryDigest: scope.inventoryDigest, activeIntentCount: 1, results: [], events: [], ...evidence }
+  const sceneDigest = digest(pick(observed, 'identity git head disk gitListed remote inventoryDigest'))
+  const checkpoint = { ...scope, stage: consumed ? 'confirmed' : 'pending', committed: consumed,
+    confirmed: consumed, registered: false, original, approvalDigest: digest({ ...scope, consumed: false }),
+    sceneDigest, resultDigest: null }
+  const receipts = consumed ? [{ ...receipt, approvalDigest: checkpoint.approvalDigest }] : []
+  const independent = { ...checkpoint, latest: latest.sequence, continuous: true, unique: true }
+  const checked = checkRecovery({ ownership: { ...origin, history }, intent: original, approval, observed,
+    lease: consumed ? next : scene.lease, checkpoint: { record: checkpoint, independent, receipts } })
+  check(checked.ok, 'takeover', checked.code)
   return sceneDigest
 }
 
@@ -681,10 +459,9 @@ function transition(state, fields, taskId, from, to, cause, note) {
 
 function mergeRegistration(state, op, stage, plan) {
   const { taskId } = op
-  const { source, original } = op.origin
-  const { binding, submission } = mergeRows(state, op)
+  const { binding, submission: { assignmentId, head } } = mergeRows(state, op)
   const { commit, view } = stage.scene.remote
-  const { assignmentId } = submission
+  const { seq, request: { pr } } = binding
   const at = stage.observedAt
   const fields = { at, actor: 'plugin', projectId: plan.source.project }
   const eventSeq = state.eventHead.data.seq + 1
@@ -696,121 +473,116 @@ function mergeRegistration(state, op, stage, plan) {
   setRow(state, 'leases', key, { ...dataAt(state, 'leases', key), releasedAt: at })
   for (const task of readyTasks(state, plan)) transition(state, fields, task.key, 'pending', 'ready', 'deps_met', null)
   const { checksum, ...prior } = binding
-  const merge = { task_id: taskId, submission_seq: binding.seq, pr: original.pr, head: source.head,
+  const merge = { task_id: taskId, submission_seq: seq, pr, head,
     merge_commit: commit, merged_at: at, merged_event_seq: eventSeq }
   merge.binding = bindingFor(merge, { ...prior, mergedAt: view.mergedAt })
   setRow(state, 'merges', taskId, { ...merge, command: null })
-  return { eventSeq, commit, pr: original.pr, submissionSeq: binding.seq }
+  return { eventSeq, commit, pr, submissionSeq: seq }
 }
 
 function register(state, op, stage, plan) {
-  const { operationId, recoveryId, taskId, kind } = op
-  const { head, intentDigest, creationId } = op.origin.source
+  const { operationId, taskId, kind } = op
+  const { source } = op.origin
   const start = state.events.length
   const extra = kind === 'merge' ? mergeRegistration(state, op, stage, plan)
     : { eventSeq: null, commit: null, pr: null, submissionSeq: null }
-  const fields = { operationId, recoveryId, taskId, intentDigest, creationId }
-  const result = { ...fields, head, stage: stage.scene.current.stage, ...extra }
-  const events = state.events.slice(start).map(r => r.data)
-  equal(stage.events, events, 'registration.events', 'event_mismatch')
-  equal(stage.result, result, 'registration.result')
+  const fields = { ...pick(op, 'operationId recoveryId taskId'), ...pick(source, 'intentDigest creationId') }
+  const result = { ...fields, head: source.head, stage: stage.scene.current.stage, ...extra }
+  const events = state.events.slice(start).map(dataOf)
+  equal(stage.events, events, 'events', 'event_mismatch')
+  equal(stage.result, result, 'result')
   setRow(state, 'intents', operationId, null)
   if (kind !== 'merge') {
     const identity = { ...stage.scene.identity, stage: result.stage, assignmentId: null }
     setRow(state, 'registrations', taskId, { identity, reserved: false })
     return null
   }
-  const event = { ...fields, seq: events[0].seq, type: 'done', from: 'merge_ready', to: 'done', commit: events[0].payload.note }
+  const event = { ...fields, seq: extra.eventSeq, type: 'done', from: 'merge_ready', to: 'done', commit: extra.commit }
   return digest([result, event])
 }
 
-function checkReading(v, entry, command, ordinal, output) {
-  const { binding, stdout, exitCode, stdoutDigest } = ordinal === 1 ? v.gateList : v.index
-  equal(binding, { ...binding, ...pick(v.snapshotRef, 'repository commonDir planKey storeId'), ...pick(entry, 'path stateDigest'),
-    ...pick(v, 'recoveryId operationId roundId snapshotRef qualificationDigest'), sequence: v.confirmed.sequence,
-    confirmedDigest: v.confirmed.digest, command, ordinal, stdoutDigest: rawHash(stdout), exitCode: 0 }, 'reading.binding')
-  check(exitCode === 0 && stdoutDigest === binding.stdoutDigest, 'reading.stdout')
-  equal(JSON.parse(stdout), output, 'reading.output')
-  return digest([stdoutDigest, exitCode, binding])
-}
-
-function checkReview(ctx, op, record, v) {
+function verifyReview(ctx, op, [, record, close]) {
+  const v = op.verification
+  if (!v) return check(!close, 'verification')
+  check(record?.confirmedAt, 'verification')
   const { after: state, pending, confirmedAt, point: confirmed } = record
+  const { gateList, index, checkedAt } = v
+  const { sequence, digest: confirmedDigest } = confirmed
   const { authority, receipt, result, events, snapshotRef } = record.proposal.stageRecord
-  const entry = pending.candidateInventory.find(r => r.storeId === snapshotRef.storeId)
+  const entry = byStore(pending.candidateInventory, snapshotRef.storeId)
   const q = { recoveryId: op.recoveryId, successor: authority.successor, generation: authority.nextGeneration,
-    lease: dataAt(state, 'leases', 'plan'), authorityDigest: digest(authority), receiptDigest: digest(receipt),
+    lease: planLease(state), authorityDigest: digest(authority), receiptDigest: digest(receipt),
     frozen: true, confirmed, snapshotRef }
-  equal(v, { ...v, ...pick(op, operation), confirmed, storeId: entry.storeId, snapshotRef,
+  match(v, { ...pick(op, operation), confirmed, storeId: entry.storeId, snapshotRef,
     qualification: q, qualificationDigest: digest(q), resultDigest: digest(result), eventDigest: digest(events) }, 'verification')
-  const gates = state.gates.map(r => r.data).sort((a,b) => Number(a.gateId.slice(1)) - Number(b.gateId.slice(1)))
   const key = op.planKey
-  const gateDigest = checkReading(v, entry, 'gate.list', 1, { ok: true, key, command: 'gate.list', database: 'present', gates })
+  function read({ binding, stdout, exitCode, stdoutDigest }, command, ordinal, output) {
+    match(binding, { ...pick(snapshotRef, 'repository commonDir planKey storeId'), ...pick(entry, 'path stateDigest'),
+      ...pick(v, 'recoveryId operationId roundId snapshotRef qualificationDigest'), sequence, confirmedDigest,
+      command, ordinal, stdoutDigest: rawHash(stdout), exitCode: 0 }, 'binding')
+    check(exitCode === 0 && stdoutDigest === binding.stdoutDigest, 'stdout')
+    equal(JSON.parse(stdout), output, 'output')
+    return digest([stdoutDigest, exitCode, binding])
+  }
+  const gates = state.gates.map(dataOf).sort((a,b) => Number(a.gateId.slice(1)) - Number(b.gateId.slice(1)))
+  const gateDigest = read(gateList, 'gate.list', 1, { ok: true, key, command: 'gate.list', database: 'present', gates })
   const issues = state.intents.map(({ data }) => {
     const id = data.origin.source.taskId
     return { severity: 'warning', code: 'merge_in_progress', path: 'merge_intents:' + id,
       message: 'task ' + id + ' has a pending merge intent; rerun merge to finish' }
   })
-  const indexDigest = checkReading(v, entry, 'index', 2, { ok: true, key, issues })
-  const times = [confirmedAt, v.gateList.binding.observedAt, v.index.binding.observedAt, v.checkedAt, ctx.anchor.checkedAt]
-  check(times.every((t,i) => !i || t >= times[i-1]), 'verification.checkedAt')
-  check(leaseAt(q.lease, confirmedAt) && leaseAt(q.lease, v.checkedAt) && v.checkedAt < authority.expiresAt, 'qualification')
-  return { ...pick(v, 'operationId recoveryId roundId qualificationDigest checkedAt snapshotRef'),
-    sequence: confirmed.sequence, confirmedDigest: confirmed.digest, gateDigest, indexDigest }
+  const indexDigest = read(index, 'index', 2, { ok: true, key, issues })
+  orderedTimes([confirmedAt, gateList.binding.observedAt, index.binding.observedAt, checkedAt, ctx.anchor.checkedAt])
+  check(leaseAt(q.lease, confirmedAt) && leaseAt(q.lease, checkedAt) && checkedAt < authority.expiresAt, 'qualification')
+  if (close) check(checkedAt <= close.proposal.proposedAt, 'closure')
+  if (close?.confirmedAt) return
+  equal(ctx.pack.reviewReadings, v, 'reviewReadings')
+  equal(ctx.anchor.verifiedReadings, { ...pick(v, 'operationId recoveryId roundId qualificationDigest checkedAt snapshotRef'),
+    sequence, confirmedDigest, gateDigest, indexDigest }, 'verifiedReadings')
 }
 
-function verifyReview(ctx, op, steps) {
-  const close = steps[2]
-  if (!op.verification) return check(!close, 'verification')
-  check(steps[1]?.confirmedAt, 'verification')
-  const readings = checkReview(ctx, op, steps[1], op.verification)
-  if (!close?.confirmedAt) {
-    equal(ctx.pack.reviewReadings, op.verification, 'reviewReadings')
-    equal(ctx.anchor.verifiedReadings, readings, 'trusted.verifiedReadings')
-  }
-  if (close) check(op.verification.checkedAt <= close.proposal.proposedAt, 'closure')
+function applyStage(state, op, step, index, plan) {
+  const stage = step.proposal.stageRecord
+  const { scene, authority, marker, result, events } = stage
+  const { recoveryId, operationId } = op
+  const sceneDigest = index ? digest(scene) : takeover(state, op, step)
+  const projectionDigest = index === 1 ? register(state, op, stage, plan) : null
+  const verificationDigest = index === 2 ? digest(op.verification) : null
+  if (index === 2) setRow(state, 'closures', recoveryId, { recoveryId, operationId, verificationDigest, marker })
+  setRow(state, 'recoveries', recoveryId, { ...pick(marker, 'phase sequence recoveryId'), operationId,
+    intentDigest: authority.intentDigest, stageDigest: digest(stage), origin: op.origin, result, projectionDigest })
+  return { sceneDigest, resultDigest: result && digest(result),
+    eventDigest: index === 1 ? digest(events) : null, verificationDigest }
 }
 
 function checkStage(ctx, op, step, index, first) {
-  const { proposal, before, previous, store, confirmedAt, pending } = step
+  const { proposal, before, previous, confirmedAt, pending, after } = step
   const { stageRecord: stage, proposedAt } = proposal
-  const { scene, authority, receipt, result, events, snapshotRef, marker } = stage
+  const { scene, authority, receipt, marker } = stage
   const { repository, checkedAt, commonDir } = ctx.anchor
-  const { storeId } = store.identity
+  const { storeId } = pending.marker
+  const { recoveryId } = op
   const phase = phases[index]
-  equal(snapshotRef, step.inventory.find(r => r.storeId === storeId).snapshotRef, 'snapshotRef')
-  equal(marker, { repository, sequence: previous.sequence + 1, recoveryId: op.recoveryId, phase }, 'stage.marker')
-  equal(stage.intent, index === 2 ? null : op.origin.original, 'stage.intent')
-  equal(op[phase], step.after ? stage : null, phase)
-  equal([stage.observedAt, scene.observedAt], [proposedAt, proposedAt], 'observedAt')
+  const { snapshotRef } = byStore(step.inventory, storeId)
+  equal(marker, { repository, sequence: previous.sequence + 1, recoveryId, phase }, 'marker')
+  match(stage, { snapshotRef, intent: index === 2 ? null : op.origin.original, observedAt: proposedAt,
+    ...(index === 1 ? {} : { result: null, events: [] }) }, 'stage')
+  equal(op[phase], after ? stage : null, phase)
+  equal(scene.observedAt, proposedAt, 'observedAt')
   check(previous.confirmedAt <= proposedAt && proposedAt <= (confirmedAt ?? checkedAt), 'proposedAt')
   checkScene(op, scene, index > 0, before)
   checkAuthority(op, stage, previous)
-  equal([authority, receipt, scene.remote], [first.authority, first.receipt, first.scene.remote], 'stage.history')
-  equal(scene.lease, dataAt(before, 'leases', 'plan'), 'scene.lease')
-  if (index !== 1) check(!result && !events.length, 'stage.result')
-  const common = { ...marker, storeId, ...pick(op, 'planKey taskId operationId'),
+  equal([authority, receipt, scene.remote], [first.authority, first.receipt, first.scene.remote], 'history')
+  equal(scene.lease, planLease(before), 'lease')
+  const common = { ...marker, storeId, ...pick(op, opKeys),
     previousSequence: previous.sequence, previousDigest: previous.digest, snapshotRef }
   const state = structuredClone(before)
-  const effects = applyStage(ctx, state, op, step, index)
+  const effects = applyStage(state, op, step, index, ctx.documents.get(storeId))
   equal(proposal, { ...common, proposedAt, stageRecord: stage, changes: diff(before, state) }, 'proposal', 'changes')
   equal(pending.marker, { ...common, commonDir, ...effects, intentDigest: authority.intentDigest,
     authorityDigest: digest(authority), receiptDigest: digest(receipt), stateDigest: stateDigest(state),
     proposalDigest: digest(proposal) }, 'marker')
-  if (step.after) equal(step.after, state, 'state')
-}
-
-function applyStage(ctx, state, op, step, index) {
-  const stage = step.proposal.stageRecord
-  const { marker, result, events, scene } = stage
-  const { recoveryId, operationId } = op
-  const sceneDigest = index ? digest(scene) : takeover(state, op, step)
-  const projectionDigest = index === 1 ? register(state, op, stage, ctx.documents.get(step.store.identity.storeId)) : null
-  const verificationDigest = index === 2 ? digest(op.verification) : null
-  if (index === 2) setRow(state, 'closures', recoveryId, { recoveryId, operationId, verificationDigest, marker })
-  setRow(state, 'recoveries', recoveryId, { ...pick(marker, 'phase sequence recoveryId'), operationId,
-    intentDigest: stage.authority.intentDigest, stageDigest: digest(stage), origin: op.origin, result, projectionDigest })
-  return { sceneDigest, resultDigest: result && digest(result), eventDigest: index === 1 ? digest(events) : null, verificationDigest }
+  if (after) equal(after, state, 'state')
 }
 
 function verifyStages(ctx, op, steps) {
@@ -819,65 +591,59 @@ function verifyStages(ctx, op, steps) {
   for (const key of phases.slice(steps.length)) check(op[key] === null, key)
   verifyReview(ctx, op, steps)
   const { live } = op
-  equal(pick(live, 'remote inventory'), pick(first.scene, 'remote inventory'), 'live')
-  equal(live.current.request, first.scene.current.request, 'live.request')
+  match(live, { ...pick(first.scene, 'remote inventory'),
+    current: { ...live.current, request: first.scene.current.request } }, 'live')
   if (op.closure && steps.at(-1).confirmedAt) return
-  check(live.observedAt < first.authority.expiresAt, 'authority.expiresAt')
-  if (op.takeover) check(leaseAt(live.lease, live.observedAt), 'live.lease')
+  check(live.observedAt < first.authority.expiresAt, 'expiresAt')
+  if (op.takeover) check(leaseAt(live.lease, live.observedAt), 'lease')
 }
 
-function verifyOperation(ctx, op, steps) {
-  const entry = ctx.pack.inventory.find(r => r.planKey === op.planKey)
+function verifyOperation(ctx, op, steps, phase) {
+  const { pack, anchor } = ctx
+  const last = steps.at(-1)
+  const entry = pack.inventory.find(r => r.planKey === op.planKey)
   check(entry && steps.length <= 3, 'operation')
   checkOrigin(ctx, op, entry)
-  const { live, operationId, taskId } = op
-  const last = steps.at(-1)
-  const state = ctx.stores.get(entry.storeId).state
-  check(live.observedAt === ctx.anchor.checkedAt, 'live.observedAt')
+  const { live } = op
+  const { state } = pack.stores.find(s => s.identity.storeId === entry.storeId)
+  check(live.observedAt === anchor.checkedAt, 'observedAt')
   checkScene(op, live, !!op.registration, state)
-  equal(live.lease, dataAt(state, 'leases', 'plan'), 'live.lease')
-  equal(dataAt(state, 'intents', operationId), op.registration ? null : { origin: op.origin }, 'intents')
+  equal(live.lease, planLease(state), 'lease')
   if (last) verifyStages(ctx, op, steps)
-  else check(![op.recoveryId, op.verification, live.current.request, op.takeover, op.registration, op.closure].some(Boolean), 'operation')
-  return { operationId, taskId, phase: last?.pending.marker.phase ?? 'intent', status: last?.status ?? 'active',
-    confirmed: ctx.anchor.confirmed, blocked: !op.closure || !last.confirmedAt, evidenceDigest: digest(op) }
+  else checkIntent(state, op)
+  return { ...pick(op, 'operationId taskId'), phase, status: last?.status ?? 'active',
+    confirmed: anchor.confirmed, blocked: !op.closure || !last.confirmedAt, evidenceDigest: digest(op) }
 }
 
 function verifyAll(ctx) {
   const { pack, anchor } = ctx
   check(anchor.sourceId === 'synthetic-independent-v1', 'trusted.sourceId')
-  equal(pick(pack, 'repository commonDir'), pick(anchor, 'repository commonDir'), 'repository')
-  checkInventory(ctx)
-  ctx.stores = new Map(pack.stores.map(s => [s.identity.storeId, s]))
+  equal(pick(pack, repoKeys), pick(anchor, repoKeys), 'repository')
+  inventoryOf(ctx)
   const records = bindCommits(ctx, checkChain(ctx))
-  for (const e of pack.inventory) checkState(ctx.stores.get(e.storeId).state, e, ctx.documents.get(e.storeId))
   const ops = pack.operations
-  unique(ops, op => op.operationId, 'operations')
-  unique(ops, op => op.taskId, 'taskId')
-  unique(ops.filter(op => op.recoveryId), op => op.recoveryId, 'recoveryId')
-  check(records.every(r => ops.some(op => op.operationId === r.pending.marker.operationId)), 'commits')
-  const active = ops.filter(op => op.verification && !(op.closure && !pack.pending))
-  check(active.length <= 1 && !!active.length === !!pack.reviewReadings && !!pack.reviewReadings === !!anchor.verifiedReadings, 'reviewReadings')
+  for (const k of ['operationId', 'taskId', 'recoveryId']) unique(ops.filter(o => o[k]), o => o[k], k)
+  check(records.every(r => ops.some(o => o.operationId === r.pending.marker.operationId)), 'commits')
+  const active = ops.filter(o => o.verification && !(o.closure && !pack.pending))
+  const count = Number(!!pack.reviewReadings)
+  check(active.length === count && count === Number(!!anchor.verifiedReadings), 'reviewReadings')
   const issues = []
   const summaries = []
-  for (const op of ops) {
+  const key = o => o.planKey + '\0' + o.taskId
+  for (const op of ops.toSorted((a,b) => compareCodePoints(key(a), key(b)))) {
     const steps = records.filter(r => r.pending.marker.operationId === op.operationId)
+    const phase = steps.at(-1)?.pending.marker.phase ?? 'intent'
     try {
-      summaries.push(verifyOperation(ctx, op, steps))
+      summaries.push(verifyOperation(ctx, op, steps, phase))
     } catch (error) {
       if (!(error instanceof Invalid)) throw error
-      issues.push({ ...pick(op, 'planKey taskId operationId'), phase: steps.at(-1)?.pending.marker.phase ?? 'intent', ...error.issue })
+      issues.push({ ...pick(op, opKeys), phase, ...error.issue })
     }
   }
-  const key = r => [r.planKey,r.taskId,r.operationId,r.phase,r.path,r.code].join('\0')
-  const order = (a,b) => compareCodePoints(key(a), key(b))
-  return { issues: issues.sort(order), summaries: summaries.sort(order) }
+  return { issues, summaries }
 }
 
-/** Compare bounded UTF-8 evidence with a separately authenticated reference.
- * The caller owns freshness and provenance. Diagnostics confer no authority.
- * Neither input is mutated. No external state is read or written.
- */
+/** Verify synthetic evidence against an independent reference without I/O. */
 export function verifyManagedEvidence(snapshot, trusted) {
   try {
     return verifyAll(parseInputs(snapshot, trusted))

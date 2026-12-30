@@ -97,4 +97,4 @@ Index tools used by checks, gates, evidence or CI by role and caller. Exclude te
 | [publish.json](publish.json) | Markdown visibility. | [doc-gate-engine.mjs](doc-gate-engine.mjs), [check-invariants.mjs](check-invariants.mjs) |
 |[plan/render.mjs](plan/render.mjs), [plan/cli-render.mjs](plan/cli-render.mjs)|Static DAG| `dev:plan` |
 |[plan/worktree.mjs](plan/worktree.mjs)|Worktrees|[plan-worktree.test.mjs](../tests/guards/plan-worktree.test.mjs)|
-|[plan/managed-evidence.mjs](plan/managed-evidence.mjs)|Evidence|[plan-managed-evidence.test.mjs](../tests/guards/plan-managed-evidence.test.mjs)|
+|[plan/managed-evidence.mjs](plan/managed-evidence.mjs), [plan/managed-evidence-input.mjs](plan/managed-evidence-input.mjs)|Evidence|[plan-managed-evidence.test.mjs](../tests/guards/plan-managed-evidence.test.mjs)|
