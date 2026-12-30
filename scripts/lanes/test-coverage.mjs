@@ -455,6 +455,43 @@ function publishCoverageFile(rawDir, destination, contents) {
   renameSync(temporary, destination)
 }
 
+async function measureFiles({ ordered, jobs, cwd, rawDir, moduleGroups, argsFor, environment, log, isTTY, progressWrite }) {
+  const showProgress = isTTY && environment.GITHUB_ACTIONS !== 'true' && log === defaultLog
+  let progressDone = 0
+  let progressShown = false
+  const clearProgress = () => {
+    if (!progressShown) return
+    progressWrite('\r\x1b[K')
+    progressShown = false
+  }
+  const logLine = (line) => {
+    clearProgress()
+    log(line)
+  }
+  const renderProgress = () => {
+    if (!showProgress) return
+    progressWrite(`\r\x1b[Kunit coverage: ${String(progressDone)}/${String(ordered.length)} test files`)
+    progressShown = true
+  }
+  const measured = await workerPool(ordered, jobs, async (testFile, index) => {
+    const result = await measureTestFile({
+      cwd,
+      rawDir,
+      moduleGroups,
+      argsFor,
+      environment,
+      log: logLine,
+      testFile,
+      index,
+    })
+    progressDone += 1
+    renderProgress()
+    return result
+  })
+  clearProgress()
+  return measured
+}
+
 /**
  * Run every test file in its own process and merge the LCOV reports.
  *
@@ -499,39 +536,7 @@ export async function runUnitCoverage({
   const started = Date.now()
   const ordered = [...testFiles].sort()
   const moduleGroups = createModuleGroups(ordered, cwd)
-  const showProgress = isTTY && environment.GITHUB_ACTIONS !== 'true' && log === defaultLog
-  let progressDone = 0
-  let progressShown = false
-  const clearProgress = () => {
-    if (!progressShown) return
-    progressWrite('\r\x1b[K')
-    progressShown = false
-  }
-  const logLine = (line) => {
-    clearProgress()
-    log(line)
-  }
-  const renderProgress = () => {
-    if (!showProgress) return
-    progressWrite(`\r\x1b[Kunit coverage: ${String(progressDone)}/${String(ordered.length)} test files`)
-    progressShown = true
-  }
-  const measured = await workerPool(ordered, jobs, async (testFile, index) => {
-    const result = await measureTestFile({
-      cwd,
-      rawDir,
-      moduleGroups,
-      argsFor,
-      environment,
-      log: logLine,
-      testFile,
-      index,
-    })
-    progressDone += 1
-    renderProgress()
-    return result
-  })
-  clearProgress()
+  const measured = await measureFiles({ ordered, jobs, cwd, rawDir, moduleGroups, argsFor, environment, log, isTTY, progressWrite })
   const failures = measured.filter((entry) => !entry.ok)
   if (failures.length > 0) throw new Error(failures.map((entry) => entry.error).join('\n'))
   const records = mergeLcovRecords(...measured.map((entry) => entry.record))

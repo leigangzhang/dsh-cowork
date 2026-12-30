@@ -211,21 +211,30 @@ export function exportCoverage(cwd, bundle) {
   writeFiles(dir, Object.fromEntries(ordered.map(name => [name, bundle.files[name]])))
 }
 
+function verifyBrowserLane(lane, build, current, bundle) {
+  requireMatch(build && lane.identity.artifactSha256 === build.record.artifactSha256, 'missing browser build')
+  if (current) requireMatch(lane.identity.generation === build.record.generation, 'wrong browser generation')
+  if (!bundle.manifest.origin) requireMatch(!lane.identity.originalGeneration, 'wrong original generation')
+  assertBrowserBuild(bundle.meta.artifact, build, lane.identity.originalGeneration ?? lane.identity.generation)
+}
+
+function verifyLaneSource(lane, ref, { identity, source, origin }) {
+  requireMatch(identity.headSha === lane.identity.headSha && identity.diffSha256 === lane.identity.diffSha256, 'coverage lane identity mismatch')
+  if (origin) {
+    requireMatch(lane.reusedFrom?.runId === origin.runId && lane.reusedFrom.headSha === source.headSha, 'wrong measurement run')
+  } else {
+    requireMatch(source.runId === ref.runId && !lane.reusedFrom, 'wrong measurement run')
+  }
+}
+
 export function verifyLaneCoverage(cwd, lane, ref, build, current = true) {
   requireMatch(ref && lane?.runId === ref.runId && lane.gateId === ref.gateId && isDeepStrictEqual(lane.results?.coverageRef, ref), 'wrong lane reference')
   const bundle = readCoverage(cwd, ref, current)
-  const { identity, source, origin } = bundle.manifest
-  requireMatch(identity.headSha === lane.identity.headSha && identity.diffSha256 === lane.identity.diffSha256, 'coverage lane identity mismatch')
-  requireMatch(origin ? lane.reusedFrom?.runId === origin.runId && lane.reusedFrom.headSha === source.headSha : source.runId === ref.runId && !lane.reusedFrom, 'wrong measurement run')
+  verifyLaneSource(lane, ref, bundle.manifest)
   if (ref.gateId === UNIT) {
     requireMatch(lane.identity.artifactSha256 === null && lane.identity.generation === null, 'unit has unexpected build identity')
   }
-  if (ref.gateId === BROWSER) {
-    requireMatch(build && lane.identity.artifactSha256 === build.record.artifactSha256, 'missing browser build')
-    if (current) requireMatch(lane.identity.generation === build.record.generation, 'wrong browser generation')
-    if (!origin) requireMatch(!lane.identity.originalGeneration, 'wrong original generation')
-    assertBrowserBuild(bundle.meta.artifact, build, lane.identity.originalGeneration ?? lane.identity.generation)
-  }
+  if (ref.gateId === BROWSER) verifyBrowserLane(lane, build, current, bundle)
   return bundle
 }
 
@@ -348,17 +357,18 @@ export function coveragePaths(unit, browser) {
   return paths
 }
 
+function acceptLayer(ctx, record) {
+  const ref = readJson(join(buildDirectory(ctx.cwd, ['gates', ctx.runId]), 'layered-ref.json'))
+  requireMatch(ref.gateId === LAYER && ref.runId === ctx.runId && ref.attemptId === record.coverageAttempt, 'wrong layered attempt')
+  const layer = readCoverage(ctx.cwd, ref)
+  const sources = gateSources(ctx, LAYER)
+  for (const id of [UNIT, BROWSER]) requireMatch(isDeepStrictEqual(layer.meta.sources[id], sources[id]), 'layer source mismatch')
+  record.coverageRef = layer.ref
+}
+
 export function acceptCoverage(ctx, gateId) {
   const record = ctx.records.get(gateId)
-  if (gateId === LAYER) {
-    const ref = readJson(join(buildDirectory(ctx.cwd, ['gates', ctx.runId]), 'layered-ref.json'))
-    requireMatch(ref.gateId === LAYER && ref.runId === ctx.runId && ref.attemptId === record.coverageAttempt, 'wrong layered attempt')
-    const layer = readCoverage(ctx.cwd, ref)
-    const sources = gateSources(ctx, LAYER)
-    for (const id of [UNIT, BROWSER]) requireMatch(isDeepStrictEqual(layer.meta.sources[id], sources[id]), 'layer source mismatch')
-    record.coverageRef = layer.ref
-    return
-  }
+  if (gateId === LAYER) return acceptLayer(ctx, record)
   if (gateId !== UNIT && gateId !== BROWSER) return
   const path = join(buildDirectory(ctx.cwd, ['lanes', ctx.runId]), gateId + '.json')
   const lane = JSON.parse(readRegular(path, MAX_FILE))
@@ -394,18 +404,19 @@ function independentSource(ctx, id, gateId) {
   return ref
 }
 
+function sourceForGate(ctx, id, gateId) {
+  const row = ctx.records.get(id)
+  if (!row || row.state === 'not-selected') return independentSource(ctx, id, gateId)
+  if (row.coverageRef) readCoverage(ctx.cwd, row.coverageRef)
+  return row.coverageRef ?? null
+}
+
 export function gateSources(ctx, gateId) {
   const sources = {}
   for (const id of [UNIT, BROWSER, LAYER]) {
     if (gateId === 'check-code-health' && id !== UNIT) continue
     if (gateId === LAYER && id === LAYER) continue
-    const row = ctx.records.get(id)
-    if (!row || row.state === 'not-selected') {
-      sources[id] = independentSource(ctx, id, gateId)
-      continue
-    }
-    sources[id] = row.coverageRef ?? null
-    if (row.coverageRef) readCoverage(ctx.cwd, row.coverageRef)
+    sources[id] = sourceForGate(ctx, id, gateId)
   }
   return sources
 }
@@ -429,13 +440,24 @@ export function unitExport(cwd, ref, githubRunId) {
   return { githubRunId, source: bundle.manifest.source, files: bundle.manifest.files }
 }
 
-export function readUnitExport(unitDir, ledger, githubRunId) {
+function passingUnitRow(ledger) {
   const rows = ledger.gates.filter(row => row.id === UNIT)
-  const proof = rows[0]?.coverageExport
   requireMatch(rows.length === 1 && rows[0].state === 'passed' && !ledger.abortReason && ledger.summary?.verdict === 'passed', 'missing passing unit ledger')
-  requireMatch(proof && githubRunId && proof.githubRunId === githubRunId && proof.source.runId === ledger.runId && proof.source.headSha === ledger.identity.headSha && !proof.source.porcelain.length, 'wrong CI unit identity')
-  requireMatch(rows[0].exitCode === 0 && !rows[0].signal && !rows[0].reusedFrom, 'invalid CI unit result')
+  const [row] = rows
+  requireMatch(row.exitCode === 0 && !row.signal && !row.reusedFrom, 'invalid CI unit result')
+  return row
+}
+
+function unitProof(ledger, githubRunId) {
+  const proof = passingUnitRow(ledger).coverageExport
+  requireMatch(proof && githubRunId && proof.githubRunId === githubRunId, 'wrong CI unit identity')
+  requireMatch(proof.source.runId === ledger.runId && proof.source.headSha === ledger.identity.headSha && !proof.source.porcelain.length, 'wrong CI unit identity')
   requireMatch(/^[a-f0-9]{64}$/u.test(proof.source.inputs) && /^[a-f0-9]{64}$/u.test(proof.source.diffSha256), 'missing CI input digest')
+  return proof
+}
+
+export function readUnitExport(unitDir, ledger, githubRunId) {
+  const proof = unitProof(ledger, githubRunId)
   const files = readFiles(checkedPath(unitDir, 'coverage'), UNIT)
   requireMatch(isDeepStrictEqual(describe(files), proof.files), 'CI coverage digest mismatch')
   validateFiles(files, { gateId: UNIT, source: proof.source })
