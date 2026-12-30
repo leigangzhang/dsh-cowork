@@ -114,7 +114,7 @@ export async function waitFor(predicate, timeoutMs, message) {
     if (await predicate()) return
     await new Promise((resolveWait) => setTimeout(resolveWait, 20))
   }
-  assert.fail(message)
+  assert.fail(typeof message === 'function' ? message() : message)
 }
 
 export async function waitForFile(path, timeoutMs = 5_000) {
@@ -399,10 +399,11 @@ for (let round = 0; round < rounds; round += 1) {
     waitSeconds: 15,
     checkpoint: async (name, { holderPid }) => {
       if (name === 'claim-acquired') await pause('claim')
-      if (name === 'busy' && probe?.owner === holderPid) {
-        const token = JSON.parse(readFileSync(lockPath, 'utf8')).token
-        process.send({ type: 'busy', ...probe, token })
+      if (name === 'busy' && holderPid !== undefined && probe?.owner === holderPid) {
+        // Another waiter can unblock the holder before this callback runs.
+        const observation = { type: 'busy', holderPid, ownerRound: probe.ownerRound, sample: probe.sample }
         probe = undefined
+        process.send(observation)
       }
     },
   })

@@ -300,17 +300,23 @@ function randomGenerator(seed) {
   }
 }
 
-async function spawnContenders(dir, lockPath, script, count, rounds) {
+async function spawnContenders(t, dir, lockPath, script, count, rounds) {
   const children = []
   for (let index = 0; index < count; index += 1) {
     const out = join(dir, `out-${String(index)}.txt`)
     writeFileSync(out, '')
     const child = spawn(node, [script], {
       env: cleanEnv({ LOCK_PATH: lockPath, OUT: out, ROUNDS: String(rounds), RESUME: join(dir, 'resume') }),
-      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
     })
-    const contender = { ...observeChild(child), out }
+    const contender = { ...observeChild(child), out, stderr: '' }
+    child.stderr.on('data', (chunk) => { contender.stderr += String(chunk) })
     child.on('message', (event) => { event.at = performance.now() })
+    child.on('close', (code, signal) => {
+      if ((code !== null && code !== 0) || contender.stderr !== '') {
+        t.diagnostic(`contender ${String(child.pid)} close code=${String(code)} signal=${String(signal)} stderr=${contender.stderr}`)
+      }
+    })
     children.push(contender)
   }
   return children
@@ -325,16 +331,26 @@ async function killClaimHolders(dir, children, killed) {
       pick = live.find(({ child, out }) => existsSync(out + '.claim') && claims.some((name) =>
         JSON.parse(readFileSync(join(dir, name), 'utf8')).pid === child.pid))
       return pick !== undefined
-    }, 5_000, 'no live contender entered claim takeover')
+    }, 5_000, () => `no live contender entered claim takeover; ${JSON.stringify(contenderStates(children))}`)
     killSpawned(pick.child)
     killed.add(pick)
     assert.equal((await pick.close()).signal, 'SIGKILL')
   }
 }
 
+function isLiveContender({ child }) {
+  return child.exitCode === null && child.signalCode === null
+}
+
+function contenderStates(children) {
+  return children.map((item) => ({
+    pid: item.child.pid, exitCode: item.child.exitCode, signalCode: item.child.signalCode,
+    events: item.events.map((event) => event.type), stderr: item.stderr,
+  }))
+}
+
 function liveContenders(children, killed) {
-  return children.filter((item) =>
-    item.child.exitCode === null && item.child.signalCode === null && !killed.has(item))
+  return children.filter((item) => isLiveContender(item) && !killed.has(item))
 }
 
 async function killRandomContender(children, killed, nextRandom) {
@@ -359,34 +375,65 @@ async function nextWindow(children, killed, finished) {
       }
     }
     return false
-  }, 5_000, 'no new entrant acquired the contested lock')
+  }, 5_000, () => `no new entrant acquired the contested lock; ${JSON.stringify(contenderStates(children))}`)
   finished.add(held)
   return { holder, held }
 }
 
-function confirmsAttempt(event, request, token) {
-  return event.type === 'busy' && event.owner === request.owner
-    && event.ownerRound === request.ownerRound && event.sample === request.sample && event.token === token
+function confirmsAttempt(event, request) {
+  return event.type === 'busy' && event.holderPid === request.owner
+    && event.ownerRound === request.ownerRound && event.sample === request.sample
+}
+
+function hasFreshBusy(peer, start, request) {
+  return isLiveContender(peer) && peer.events.slice(start).some((event) => confirmsAttempt(event, request))
+}
+
+function assertSamplingOwner(holder, held, record) {
+  assert.ok(isLiveContender(holder), 'holder exited before sampling')
+  assert.ok(holder.events.includes(held), 'missing held event')
+  assert.ok(!holder.events.some((event) => event.type === 'released' && event.round === held.round),
+    'holder already released this window')
+  assert.equal(record.pid, holder.child.pid, 'lock belongs to another holder')
+  assert.equal(record.token, held.token, 'lock token changed before sampling')
 }
 
 test('busy evidence must belong to the current holder, round and sample', () => {
   const request = { owner: 31, ownerRound: 1, sample: 3 }
-  const valid = { type: 'busy', ...request, token: 'fixture' }
-  assert.equal(confirmsAttempt(valid, request, 'fixture'), true)
-  for (const change of [{ owner: 32 }, { ownerRound: 0 }, { sample: 2 }, { token: 'old' }, { type: 'held' }]) {
-    assert.equal(confirmsAttempt({ ...valid, ...change }, request, 'fixture'), false)
+  const valid = { type: 'busy', holderPid: 31, ownerRound: 1, sample: 3 }
+  const peer = { child: { exitCode: null, signalCode: null }, events: [valid] }
+  assert.equal(hasFreshBusy(peer, 0, request), true)
+  assert.equal(hasFreshBusy(peer, 1, request), false)
+  for (const change of [{ holderPid: 32 }, { holderPid: undefined }, { ownerRound: 0 }, { sample: 2 }, { type: 'held' }]) {
+    assert.equal(confirmsAttempt({ ...valid, ...change }, request), false)
   }
+  const held = { type: 'held', round: 1, token: 'fixture' }
+  const holder = { child: { ...peer.child, pid: 31 }, events: [held] }
+  const record = { pid: 31, token: 'fixture' }
+  assertSamplingOwner(holder, held, record)
+  assert.throws(() => assertSamplingOwner(holder, held, { ...record, token: 'old' }), /token changed/u)
+  assert.throws(() => assertSamplingOwner(holder, held, { ...record, pid: 32 }), /another holder/u)
+  peer.child.signalCode = 'SIGKILL'
+  assert.equal(hasFreshBusy(peer, 0, request), false)
+  holder.child.exitCode = 0
+  assert.throws(() => assertSamplingOwner(holder, held, record), /holder exited/u)
+  holder.child.exitCode = null
+  holder.events.push({ type: 'released', round: 1 })
+  assert.throws(() => assertSamplingOwner(holder, held, record), /already released/u)
 })
 
-async function sampleWindow(holder, held, peers, sample, localBusy) {
+async function sampleWindow({ holder, held, lockPath }, peers, sample, localBusy) {
   const request = { owner: holder.child.pid, ownerRound: held.round, sample }
-  const acknowledged = (event) => confirmsAttempt(event, request, held.token)
+  const starts = peers.map((peer) => peer.events.length)
   for (const peer of peers) peer.child.send(request)
   if (peers.length) {
-    await waitFor(() => peers.some((peer) => peer.events.some(acknowledged)), 5_000, 'no fresh busy checkpoint')
+    await waitFor(() => peers.some((peer, index) => hasFreshBusy(peer, starts[index], request)),
+      5_000, 'no fresh busy checkpoint')
   } else {
     await waitFor(() => localBusy(request), 5_000, 'last holder had no competing waiter')
   }
+  // The holder waits for our sampling request, so both reads refer to its original lock.
+  assertSamplingOwner(holder, held, JSON.parse(readFileSync(lockPath, 'utf8')))
   holder.child.send(request)
   await waitFor(() => holder.events.some((event) => event.type === 'sampled'
     && event.round === held.round && event.sample === sample), 5_000, 'holder did not verify token')
@@ -410,8 +457,8 @@ async function checkWindow({ holder, held }, peers, lockPath, onFirstSample) {
   let count = 0
   try {
     for (let sample = 0; sample < 6; sample += 1) {
-      const live = peers.filter(({ child }) => child.exitCode === null && child.signalCode === null)
-      await sampleWindow(holder, held, live, sample, () => [...busy].some((at) => at > previous))
+      const live = peers.filter(isLiveContender)
+      await sampleWindow({ holder, held, lockPath }, live, sample, () => [...busy].some((at) => at > previous))
       previous = performance.now()
       count += 1
       if (sample === 0 && await onFirstSample() === holder) break
@@ -430,7 +477,10 @@ async function checkWindow({ holder, held }, peers, lockPath, onFirstSample) {
 async function collectContenderExits(children, killed) {
   for (const item of children) {
     const exit = await item.close(10_000)
-    if (!killed.has(item)) assert.equal(exit.code, 0, `survivor exited with ${String(exit.code)}`)
+    if (!killed.has(item)) {
+      assert.equal(exit.code, 0,
+        `survivor ${String(item.child.pid)} exited with ${String(exit.code)} signal=${String(exit.signal)} stderr=${item.stderr}`)
+    }
   }
 }
 
@@ -439,7 +489,8 @@ function assertContenderOutcomes(children, killed, rounds) {
     const lines = readFileSync(item.out, 'utf8').trim().split('\n').filter(Boolean)
     assert.equal(lines.some((line) => line.startsWith('LOST ')), false, `holder lost its lock: ${lines.join(', ')}`)
     if (!killed.has(item)) {
-      assert.equal(lines.filter((line) => line.startsWith('HELD ')).length, rounds, `survivor missed a round: ${lines.join(', ')}`)
+      assert.equal(lines.filter((line) => line.startsWith('HELD ')).length, rounds,
+        `survivor missed a round: ${lines.join(', ')} stderr=${item.stderr}`)
     }
   }
 }
@@ -458,7 +509,7 @@ test('random contention and claim or holder kills never lose the lock or leave s
       pid: deadPid, startedAt: new Date().toISOString(), token: 'stale-token',
       command: ['stale'], processStart: 'gone',
     })}\n`)
-    children.push(...await spawnContenders(dir, lockPath, script, 7, rounds))
+    children.push(...await spawnContenders(t, dir, lockPath, script, 7, rounds))
     await killClaimHolders(dir, children, killed)
     assert.ok(killed.size > 0, 'test did not kill a claim holder')
     writeFileSync(join(dir, 'resume.claim'), 'go')
