@@ -140,8 +140,8 @@
         description: Two parallel implementers, independent verification and read-only review with visual checks and batched repair and re-review
         taskPlanning: captain
         protocol: |
-          【队长】No freeze task. Same role/batch below 300k. Rotate on change or at cap, stop at 400k (captain too). Keep roles/models. Watch PRs. Check UI, impact/budgets/guards. Split worktrees/scopes. Solo merge→verify→review→batch fixes→deliver.
-          【成员】Write in worktree/inScope. Check changedPaths. Verify/review read-only in isolation. Give path:line + requiredFix. No self-review. Gate on HEAD+diff SHA.
+          【队长】Rotate same role at 300k or task change. All stop and hand off at 400k. No freeze task. Watch PRs. UI: add visual-check. Scan impact/budget/guards. Split worktrees/scopes. Solo merge→integration-ready→verify→review→batch fixes→delivery.
+          【成员】Write in worktree/inScope. Check changedPaths. Verify/review read-only in isolation. Path:line + requiredFix. No self-review. Gate on HEAD+diff SHA.
         reviewPolicy:
           codeMaxRounds: 3
           maxRepairAttempts: 2
@@ -182,8 +182,8 @@
         description: Three parallel implementers, independent verification and read-only review with visual checks and batched repair and re-review
         taskPlanning: captain
         protocol: |
-          【队长】Fixed roster. Reassign/cancel open tasks before 300k/400k rotation. Keep role/policy. Match kind to tools or stop. reviewedTaskId=latest impl. Renew review after repair. Split worktrees/scopes. Solo merge. See dispatcher-sessions.
-          【成员】Write in worktree/inScope. Check changedPaths. Verify/review read-only. Give path:line + requiredFix. No self-review. Code repairs. Fresh verify-only rechecks.
+          【队长】Rotate same role at 300k or task change. All stop and hand off at 400k. Reassign/cancel open tasks before rotation. Match kind/policy or stop. reviewedTaskId=latest impl. Renew review after repair. Split worktrees/scopes. Solo merge.
+          【成员】Write in worktree/inScope. Check changedPaths. Verify/review read-only. Path:line + requiredFix. No self-review. Code fixes. Uninvolved verify-only rechecks.
         reviewPolicy:
           codeMaxRounds: 3
           maxRepairAttempts: 2

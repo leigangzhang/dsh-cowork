@@ -48,7 +48,7 @@ Write stage reports in Chinese using the [report format](../../references/dispat
 
 Copy these seven rules verbatim into the task input. In V0.7 L8 and L10, whole-file reads used 260k–300k context before the first edit. Tool results averaged 5.5–6.9K characters, about three times L3–L5.
 
-1. Read the digest and specified ranges first. Use signatures from the digest directly.
+1. Read the digest and specified ranges first. Use signatures from the digest directly. Skip reopening source files just to confirm them.
 2. For digests over 20,000 characters, use `rg -n '<symbol or keyword>' <digest-path>` and read the cited ranges.
 3. Read one range of one file per command. Locate it with `rg -n` and use `sed -n '<a>,<b>p' <path>`. Limit output to about 200 lines. Avoid chained reads and whole files over 200 lines.
 4. Filter long test, build, `gh` and JSON results with `tail -n 40`, `rg <pattern>` or `node -e` for selected fields.
