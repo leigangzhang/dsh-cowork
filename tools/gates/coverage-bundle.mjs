@@ -838,6 +838,66 @@ function trackDescendants(live, roots, members) {
   }
 }
 
+export function liveRow(rows, pid) {
+  return rows.find(row => row.pid === pid && !row.stat.startsWith('Z'))
+}
+
+export function registerResource(resources, slot, pid, parent, rows) {
+  const owner = liveRow(rows, pid)
+  const pgid = slot.startsWith('unit:') ? liveRow(rows, parent)?.pgid : pid
+  if (resources.get(slot)?.phase !== 'reserve' || !owner || owner.ppid !== parent || owner.pgid !== pgid) {
+    throw new Error('coverage resource identity unavailable')
+  }
+  const resource = { phase: 'started', owner, members: new Map() }
+  trackMembers(resource, rows)
+  resources.set(slot, resource)
+}
+
+export function closeResourceRegistration(resources, slot, rows) {
+  const resource = resources.get(slot)
+  if (resource?.phase !== 'started' || resourceAlive(resource, rows)) {
+    throw new Error('coverage resource closure unconfirmed')
+  }
+  resources.delete(slot)
+}
+
+export function verifiedParent(root, resources, parentSlot, rows) {
+  const parent = parentSlot ? resources.get(parentSlot)?.owner : root
+  if (!parent || !sameResource(liveRow(rows, parent.pid), parent)) throw new Error('coverage resource parent unconfirmed')
+  return parent.pid
+}
+
+export function recordMembers(resources, rows) {
+  for (const resource of resources.values()) {
+    if (resource.owner) trackMembers(resource, rows)
+  }
+}
+
+function verifiedDepth(row, resource, live) {
+  const { owner, members } = resource
+  let depth = 0
+  while (row && depth <= members.size) {
+    if (row.pid === owner.pid) return sameResource(row, owner) ? depth : 0
+    if (!members.has(row.pid) || !sameResource(row, members.get(row.pid))) return 0
+    row = live.get(row.ppid)
+    depth++
+  }
+  return 0
+}
+
+export function verifiedUnitTargets(resource, rows) {
+  const live = new Map(rows.filter(row => !row.stat.startsWith('Z')).map(row => [row.pid, row]))
+  const targets = []
+  for (const pid of resource.members.keys()) {
+    const row = live.get(pid)
+    if (!row) continue
+    const depth = verifiedDepth(row, resource, live)
+    if (depth && pid > 1) targets.push({ pid, depth })
+    else resource.unknown = true
+  }
+  return targets.sort((a, b) => b.depth - a.depth).map(target => target.pid)
+}
+
 export function resourceAlive(resource, rows) {
   if (resource.unknown) return true
   const { owner, members } = resource
@@ -889,10 +949,12 @@ export function sendCoverageMessage(target, message) {
   })
 }
 
-function waitForAck(message, deadline, signal) {
+function waitForAck(message, deadline, signal, control) {
   const ack = Promise.withResolvers()
   const onMessage = response => {
-    if (response?.channel === COVERAGE_CONTROL && response.type === 'ack' && response.sequence === message.sequence) ack.resolve()
+    if (response?.channel !== COVERAGE_CONTROL || response.type !== 'ack' || response.sequence !== message.sequence) return
+    if (message.type === 'terminal') control.terminalAck = true
+    ack.resolve()
   }
   const disconnect = () => ack.reject(new Error('coverage IPC disconnected'))
   const cancel = () => ack.reject(signal.reason)
@@ -921,7 +983,7 @@ export function coverageIpc(ref, control, grace, fallback) {
     const message = { channel: COVERAGE_CONTROL, type, runId: ref.runId, attemptId: ref.attemptId, sequence: ++sequence, ...detail }
     pending++
     try {
-      await waitForAck(message, deadline, closing ? undefined : control.signal)
+      await waitForAck(message, deadline, closing ? undefined : control.signal, control)
     } finally {
       pending--
     }

@@ -1,6 +1,8 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { runCoverageChild } from '../../tools/gates/process.mjs'
+import { cleanupGraceMs, runCoverageChild, TIMEOUT_EXIT_FALLBACK_MS } from '../../tools/gates/process.mjs'
+import { DEFAULT_GATE_CLEANUP_BUDGET_MS } from '../../tools/gates/graph.mjs'
+import { parseProcessTable } from '../../tools/gates/process-tree.mjs'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
 import fs from 'node:fs'
@@ -205,7 +207,7 @@ test('a detached child holding a pipe cannot delay coverage exit indefinitely', 
   assert.deepEqual(coverageSources(cwd), { [UNIT]: null, [BROWSER]: null, [LAYER]: null })
 })
 
-function ipcFixture(t, mode, body = '') {
+function ipcFixture(t, mode, body = '', path = process.env.PATH) {
   const project = tempRepo()
   t.after(project.cleanup)
   const cwd = project.root
@@ -239,8 +241,8 @@ function ipcFixture(t, mode, body = '') {
   `)
   const result = runCoverageChild({
     cwd, runId, gateId: BROWSER, attemptId: randomUUID(), args: ['child.mjs'],
-    env: { PATH: process.env.PATH, TMPDIR: cwd, FIXTURE_MODE: mode },
-    timeout: 5_000, maxBuffer: 4096, nested: 'browser',
+    env: { PATH: path, TMPDIR: cwd, FIXTURE_MODE: mode },
+    timeout: mode === 'sample' ? 15_000 : 5_000, maxBuffer: 4096, nested: 'browser',
   })
   return { cwd, result }
 }
@@ -257,6 +259,100 @@ for (const mode of ['no-terminal', 'disconnect', 'pending-ack', 'after-ack', 'ba
     assert.deepEqual(coverageSources(cwd), { [UNIT]: null, [BROWSER]: null, [LAYER]: null })
   })
 }
+
+async function terminalProtocol(t, mode) {
+  const { root: cwd, cleanup } = tempRepo()
+  t.after(cleanup)
+  writeFileSync(join(cwd, 'terminal.mjs'), `
+    import { withCoverageControl } from '${new URL('../../tools/gates/process.mjs', import.meta.url)}'
+    const ref = { runId: 'fixture', attemptId: 'attempt' }
+    const watchdog = setTimeout(() => { process.exitCode = 2 }, 5000)
+    const release = message => {
+      if (message.release) clearTimeout(watchdog)
+    }
+    process.on('message', release)
+    try {
+      await withCoverageControl({ nested: 'private', ref }, async () => {})
+      process.send({ ready: true })
+    } catch {
+      clearTimeout(watchdog)
+      process.off('message', release)
+      process.exitCode = 1
+    }
+  `)
+  const child = spawn(process.execPath, ['terminal.mjs'], { cwd, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
+  const exit = once(child, 'close')
+  const sent = []
+  child.on('message', message => {
+    const reply = { channel: 'coverage-child', type: 'ack', sequence: 1 }
+    if (message.type === 'terminal') {
+      child.send(reply)
+      if (mode === 'duplicate') child.send(reply)
+    }
+    if (message.ready) {
+      if (mode === 'late') child.send(reply)
+      if (mode === 'cancel') child.send({ channel: reply.channel, type: 'cancel', started: String(process.hrtime.bigint()) })
+      if (mode === 'extra') child.send({ channel: reply.channel, type: 'resource' })
+      child.send({ release: true })
+    }
+    sent.push(message.type ?? 'ready')
+  })
+  const [code] = await exit
+  assert.equal(sent[0], 'terminal')
+  assert.equal(code, mode === 'normal' ? 0 : 1)
+}
+
+for (const mode of ['normal', 'duplicate', 'late', 'cancel', 'extra']) {
+  test('coverage terminal handoff checks subsequent IPC: ' + mode, async t => {
+    await terminalProtocol(t, mode)
+  })
+}
+
+test('a lost parent process sample cannot be cleared by a successful refresh', { timeout: 25_000 }, async t => {
+  const bin = mkdtempSync(join(tmpdir(), 'cowork-sample-'))
+  const path = process.env.PATH
+  t.after(() => {
+    process.env.PATH = path
+    rmSync(bin, { recursive: true, force: true })
+  })
+  const ps = execFileSync('which', ['ps'], { encoding: 'utf8' }).trim()
+  writeFileSync(join(bin, 'ps'), `#!/bin/sh
+if test -f "${bin}/armed" && ! test -f "${bin}/failed"; then
+  : > "${bin}/failed"
+  exit 1
+fi
+if test -f "${bin}/failed"; then : > "${bin}/recovered"; fi
+exec "${ps}" "$@"
+`, { mode: 0o700 })
+  process.env.PATH = bin + ':' + path
+  const { result, cwd } = ipcFixture(t, 'sample', `
+    const { watch, existsSync } = await import('node:fs')
+    const owner = coverageResources(attempt, control).host('host')
+    await owner.reserve()
+    const child = spawn(process.execPath, ['-e', 'process.once("message", () => process.exit(0))'], {
+      detached: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    })
+    try {
+      await owner.start(child)
+      const observed = Promise.withResolvers()
+      const watcher = watch('${bin}', () => {
+        if (existsSync('${bin}/failed')) observed.resolve()
+      })
+      writeFileSync('${bin}/armed', 'yes')
+      await observed.promise
+      watcher.close()
+    } finally {
+      const exited = once(child, 'close')
+      child.send('close')
+      await exited
+    }
+    await owner.stop(5000)
+  `, path)
+  await assert.rejects(result, /enumeration|sample|unconfirmed/u)
+  assert.equal(fs.existsSync(join(bin, 'failed')), true)
+  assert.equal(fs.existsSync(join(bin, 'recovered')), true)
+  assert.deepEqual(coverageSources(cwd), { [UNIT]: null, [BROWSER]: null, [LAYER]: null })
+})
 
 const chromiumFixture = `
   const owner = coverageResources(attempt, control).browser
@@ -333,7 +429,29 @@ test('an unrelated group member cannot confirm a browser child identity', () => 
   assert.equal(resourceAlive(resource, []), true)
 })
 
-async function unitCancellation(t, nested) {
+function observedProcess(pid) {
+  const rows = parseProcessTable(execFileSync('ps', ['-axo', 'pid=,ppid=,pgid=,stat=,lstart='], { encoding: 'utf8' }))
+  return rows.find(row => row.pid === pid && !row.stat.startsWith('Z'))
+}
+
+function assertUnitCleanup({ survivors, stubborn, terms, nested, cwd, stopped, child, state, recovered, sockets }) {
+  assert.deepEqual(survivors, [], 'unit workers survived until monitor cleanup')
+  if (stubborn) assert.equal(terms.size, 2)
+  if (nested && stubborn) {
+    const drained = BigInt(readFileSync(join(cwd, 'drained'), 'utf8'))
+    const grace = cleanupGraceMs({ cleanupBudgetMs: DEFAULT_GATE_CLEANUP_BUDGET_MS })
+    const outerUpgrade = stopped + BigInt(grace - 2 * TIMEOUT_EXIT_FALLBACK_MS) * 1_000_000n
+    assert.ok(drained < outerUpgrade, 'unit cleanup must finish before outer escalation')
+  }
+  if (child) assert.notEqual(state.value[0], 0)
+  else assert.match(state.reason.message, /cancelled/u)
+  assert.equal(recovered, false)
+  assert.equal(sockets.every(socket => socket.destroyed), true)
+  assert.equal(fs.existsSync(join(cwd, 'late-start')), false)
+  assert.deepEqual(coverageSources(cwd), { [UNIT]: null, [BROWSER]: null, [LAYER]: null })
+}
+
+async function unitCancellation(t, nested, stubborn = false) {
   const project = tempRepo()
   t.after(project.cleanup)
   const cwd = project.root
@@ -341,6 +459,8 @@ async function unitCancellation(t, nested) {
   server.listen(join(cwd, 'watch'))
   await once(server, 'listening')
   const sockets = []
+  const observed = []
+  const terms = new Set()
   t.after(() => {
     for (const socket of sockets) socket.end()
     server.close()
@@ -349,7 +469,11 @@ async function unitCancellation(t, nested) {
   let started = 0
   server.on('connection', socket => {
     sockets.push(socket)
-    socket.once('data', () => {
+    socket.once('data', data => {
+      const pid = Number(data)
+      assert.ok(Number.isSafeInteger(pid) && pid > 1)
+      observed.push(observedProcess(pid))
+      socket.on('data', () => terms.add(pid))
       if (++started === 2) ready.resolve()
     })
   })
@@ -358,7 +482,10 @@ async function unitCancellation(t, nested) {
     import { createConnection } from 'node:net'
     import { once } from 'node:events'
     const socket = createConnection('watch')
-    socket.once('connect', () => socket.write('ready'))
+    if (${stubborn}) process.on('SIGTERM', () => {
+      socket.write('term')
+    })
+    socket.once('connect', () => socket.write(String(process.pid)))
     socket.once('end', () => process.exit(1))
     await once(socket, 'close')
   `)
@@ -367,11 +494,15 @@ async function unitCancellation(t, nested) {
     import { withCoverageControl } from '${new URL('../../tools/gates/process.mjs', import.meta.url)}'
     import { startCoverage, LAYER } from '${new URL('../../tools/gates/coverage-bundle.mjs', import.meta.url)}'
     import { runUnitCoverage } from '${new URL('../../scripts/lanes/test-coverage.mjs', import.meta.url)}'
+    import { writeFileSync } from 'node:fs'
     const cwd = process.cwd()
     const attempt = await startCoverage(cwd, LAYER)
     await withCoverageControl(attempt, control => runUnitCoverage({
       cwd, control, testFiles: ${JSON.stringify(testFiles)}, jobs: 2, outputDir: 'coverage',
-    })).catch(() => { process.exitCode = 1 })
+    })).catch(() => {
+      writeFileSync('drained', String(process.hrtime.bigint()))
+      process.exitCode = 1
+    })
   `)
   const env = { PATH: process.env.PATH, TMPDIR: cwd }
   const runId = randomUUID()
@@ -391,16 +522,19 @@ async function unitCancellation(t, nested) {
   }, 20_000)
   t.after(() => clearTimeout(watchdog))
   await ready.promise
+  assert.equal(observed.length, 2)
+  assert.ok(observed.every(row => row?.startTime))
+  const stopped = process.hrtime.bigint()
   if (child) child.kill('SIGTERM')
   else controller.abort(new Error('coverage unit cancelled'))
   const [state] = await outcome
+  const survivors = observed.filter(row => observedProcess(row.pid)?.startTime === row.startTime)
+  if (survivors.length) {
+    recovered = true
+    for (const socket of sockets) socket.end()
+  }
   await exits
-  if (child) assert.notEqual(state.value[0], 0)
-  else assert.match(state.reason.message, /cancelled/u)
-  assert.equal(recovered, false)
-  assert.equal(sockets.every(socket => socket.destroyed), true)
-  assert.equal(fs.existsSync(join(cwd, 'late-start')), false)
-  assert.deepEqual(coverageSources(cwd), { [UNIT]: null, [BROWSER]: null, [LAYER]: null })
+  assertUnitCleanup({ survivors, stubborn, terms, nested, cwd, stopped, child, state, recovered, sockets })
 }
 
 for (const nested of [false, true]) {
@@ -408,6 +542,73 @@ for (const nested of [false, true]) {
     await unitCancellation(t, nested)
   })
 }
+
+for (const nested of [false, true]) {
+  test('unit reaps a TERM-resistant test process in ' + (nested ? 'gaps' : 'layered'), { timeout: 25_000 }, async t => {
+    await unitCancellation(t, nested, true)
+  })
+}
+
+test('a unit owner exiting early leaves an inherited pipe and an unverified descendant', { timeout: 25_000 }, async t => {
+  const project = tempRepo()
+  t.after(project.cleanup)
+  const cwd = project.root
+  const server = createServer()
+  server.listen(join(cwd, 'watch'))
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const connected = once(server, 'connection')
+  writeFileSync(join(cwd, 'leaf.mjs'), `
+    import { createConnection } from 'node:net'
+    const socket = createConnection('watch')
+    socket.on('connect', () => { socket.write(String(process.pid)); process.send('ready') })
+    socket.on('end', () => process.exit(0))
+    process.on('SIGTERM', () => socket.write('unexpected TERM'))
+  `)
+  writeFileSync(join(cwd, 'runner.mjs'), `
+    import { spawn } from 'node:child_process'
+    import { once } from 'node:events'
+    const leaf = spawn(process.execPath, ['leaf.mjs'], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] })
+    await Promise.all([once(leaf, 'message'), once(process, 'message')])
+    process.exit(0)
+  `)
+  writeFileSync(join(cwd, 'layer.mjs'), `
+    import { spawn } from 'node:child_process'
+    import { withCoverageControl, superviseUnit } from '${new URL('../../tools/gates/process.mjs', import.meta.url)}'
+    import { startCoverage, LAYER } from '${new URL('../../tools/gates/coverage-bundle.mjs', import.meta.url)}'
+    const attempt = await startCoverage(process.cwd(), LAYER)
+    await withCoverageControl(attempt, async control => {
+      await control.relay('unit:0', 'reserve')
+      const child = spawn(process.execPath, ['runner.mjs'], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] })
+      process.once('message', message => {
+        if (message.type === 'ack' && message.sequence === 2) child.send('exit')
+      })
+      await superviseUnit(control, child, 'unit:0')
+    }).catch(() => { process.exitCode = 1 })
+  `)
+  const runId = randomUUID()
+  claimRun(cwd, runId)
+  const result = runCoverageChild({
+    cwd, runId, gateId: LAYER, attemptId: randomUUID(), args: ['layer.mjs'],
+    env: { PATH: process.env.PATH, TMPDIR: cwd }, timeout: 15_000, nested: 'private',
+  })
+  const rejected = assert.rejects(result, /unconfirmed|disconnect|pipes/u)
+  const [socket] = await connected
+  t.after(() => socket.end())
+  const [data] = await once(socket, 'data')
+  const member = observedProcess(Number(data))
+  assert.ok(member?.startTime)
+  let signalled = false
+  socket.on('data', () => { signalled = true })
+  await rejected
+  const surviving = observedProcess(member.pid)
+  assert.equal(surviving?.startTime, member.startTime)
+  assert.equal(signalled, false)
+  const closed = once(socket, 'close')
+  socket.end()
+  await closed
+  assert.deepEqual(coverageSources(cwd), { [UNIT]: null, [BROWSER]: null, [LAYER]: null })
+})
 
 test('cancelling a coverage publication during lock acquisition preserves the old index', async t => {
   const { cwd } = gapFixture(t)
