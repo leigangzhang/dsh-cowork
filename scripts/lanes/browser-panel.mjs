@@ -42,6 +42,7 @@ import { failurePayload, redactUrl } from '../lib/browser-evidence.mjs'
 import {
   handleStartDialog,
   openHostPage,
+  reportCliFailure,
   runCli,
   watchPage,
   writePageDiagnostics,
@@ -1033,8 +1034,7 @@ function reportTargetedOutcome({ started, probe, options, fault, scenario, state
 /** Report a targeted run's exception without masking a failed fault control. */
 function reportTargetedError({ fault, error }) {
   if (fault === undefined) return false
-  console.error(`FAIL browser fault ${fault.id}: ${errorText(error)}`)
-  process.exitCode = 1
+  reportCliFailure(`browser fault ${fault.id}`, error)
   return true
 }
 
