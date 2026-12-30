@@ -221,7 +221,10 @@ function fields(name, value) {
   if (name === 'review' && value.markerVersion === 'v2') spec += ' baseSha:sha diffSha:hash'
   if (name === 'binding' && value.mergedAt) spec += ' mergedAt:iso'
   if (name === 'request' && value.command === 'merge.register') spec += ' target:remoteTarget seq:pos head:sha'
-  return spec.split(' ')
+  return new Map(spec.split(' ').map(field => {
+    const [key, kind = 'text'] = field.replace(/^(\w+)\?$/u, '$1:text?').split(':')
+    return [key, kind]
+  }))
 }
 
 function shape(type, value, path, parent, ctx) {
@@ -238,11 +241,12 @@ function shape(type, value, path, parent, ctx) {
   if (Object.hasOwn(primitives, type)) return check(primitives[type](value), path, 'scalar')
   check(value && typeof value === 'object' && !Array.isArray(value), path, 'object')
   const spec = fields(variant(type, value, parent), value)
-  check(spec.length === Object.keys(value).length, path, 'fields')
-  for (const field of spec) {
-    const [key, kind = 'text'] = field.replace(/^(\w+)\?$/u, '$1:text?').split(':')
-    check(Object.hasOwn(value, key), path + '.' + key, 'missing')
-    shape(kind, value[key], path + '.' + key, value, ctx)
+  const keys = Object.keys(value)
+  check(spec.size === keys.length, path, 'fields')
+  // The parser retains input order, including embedded CLI output.
+  for (const key of keys) {
+    check(spec.has(key), path + '.' + key, 'fields')
+    shape(spec.get(key), value[key], path + '.' + key, value, ctx)
   }
 }
 

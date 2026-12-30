@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import { verifyManagedEvidence } from '../../tools/plan/managed-evidence.mjs'
 import { bindingFor, digest } from '../../tools/plan/merge-binding.mjs'
-import { canonicalJson, snapshotChecksum, finishChecksum } from '../../tools/plan/snapshot.mjs'
+import { canonicalJson, compareCodePoints, snapshotChecksum, finishChecksum } from '../../tools/plan/snapshot.mjs'
 
 const protocol = 'pt-managed-evidence/v3'
 const repository = 'example'
@@ -228,7 +228,7 @@ function start(options) {
   const trusted = { protocol, repository, commonDir, sourceId: 'synthetic-independent-v1', checkedAt: at(18), confirmed: first,
     pending: null, inventoryDigest: first.inventoryDigest, snapshotRefs: [idle.ref, doc.ref], verifiedReadings: null }
   if (options.history) {
-    const old = plan([task(taskId)])
+    const old = plan(options.oldTasks ?? [task(taskId)])
     old.ref.snapshotSequence = 5
     pack.planSnapshots.splice(1, 0, old)
     trusted.snapshotRefs.splice(1, 0, old.ref)
@@ -240,7 +240,7 @@ function start(options) {
 function replace(state, kind, id, data) {
   const list = state[kind].filter(r => r.id !== id)
   if (data) list.push(record(kind, id, data))
-  state[kind] = list.sort((a,b) => a.id.localeCompare(b.id))
+  state[kind] = list.sort((a,b) => compareCodePoints(a.id, b.id))
 }
 
 function changes(before, after) {
@@ -616,6 +616,49 @@ test('raw JSON rejects ambiguous encoding, duplicate keys, unsafe numbers and ex
   assert.equal(verifyManagedEvidence(pack, new Uint8Array(128 * 1024 + 1)).issues[0].path, 'trusted')
 })
 
+function check(a, b, path, code) {
+  assert.deepEqual(verifyManagedEvidence(a, b), {
+    issues: [{ path, code }], summaries: [],
+  })
+}
+
+test('structure reports the first field in input order and accepts exact limits', () => {
+  const { pack, trusted } = fixture()
+  check(bytes({ ...pack, protocol: false, chain: null }), null, 'snapshot.chain', 'array')
+  check(bytes(pack), bytes({ ...trusted, protocol: false, checkedAt: null }), 'trusted.checkedAt', 'scalar')
+  const values = [
+    { ['k'.repeat(96)]: '界'.repeat(1365) + 'a' },
+    Object.fromEntries(Array.from({ length: 64 }, (_, i) => ['k' + i, i])),
+    Array(4096).fill(0), '['.repeat(15) + '0' + ']'.repeat(15),
+    [...Array(7).fill(Array(4096).fill(0)), Array(4087).fill(0)],
+  ]
+  for (const v of values) {
+    const raw = typeof v === 'string' ? Buffer.from(v) : bytes(v)
+    check(raw, null, 'snapshot', Array.isArray(v) || typeof v === 'string' ? 'object' : 'fields')
+  }
+  for (const binding of ['x'.repeat(65536), 'x'.repeat(65537)]) {
+    check(bytes({ binding }), null, 'snapshot', binding.length === 65536 ? 'fields' : 'invalid_text')
+  }
+})
+
+test('byte and inventory limits include their upper bounds', () => {
+  const { pack, trusted } = fixture()
+  for (const size of [128 * 1024, 2 * 1024 * 1024]) {
+    const count = size / 4096
+    const exact = bytes([...Array(count - 1).fill('x'.repeat(4093)), 'x'.repeat(4092)])
+    assert.equal(exact.length, size)
+    const ref = count === 32
+    check(ref ? bytes(pack) : exact, ref ? exact : null, ref ? 'trusted' : 'snapshot', 'object')
+  }
+  const initial = fixture({ phase: 0 }).pack
+  for (const [key, limit] of [['stores', 64], ['chain', 256]]) {
+    const list = Array(limit).fill(key === 'stores' ? initial.stores[1] : initial.chain[0])
+    const result = verifyManagedEvidence(bytes({ ...initial, [key]: list }), bytes(trusted))
+    assert.equal(result.issues[0].path, key === 'stores' ? 'stores' : 'chain.sequence')
+    check(bytes({ ...initial, [key]: [...list, list[0]] }), bytes(trusted), 'snapshot', 'capacity')
+  }
+})
+
 test('takeover rejects invalid generations and receipts even when the candidate is independently committed', () => {
   for (const status of ['unconfirmed', 'uncommitted', 'confirmed']) {
     for (const wrong of [{ nextGeneration: 5 }, { nextGeneration: 3 }, { receiptGeneration: 5 },
@@ -695,6 +738,12 @@ test('a prior version stays distinct from the active snapshot and scope requires
   rejects(fixture({ tasks }), 'invalid_snapshot')
   tasks[0].scope = ['file.txt']
   rejects(fixture({ tasks, ready: ['PT-5','PT-6','PT-8'] }), 'invalid_snapshot')
+  for (const path of ['missing/path/', 'file.txt']) {
+    const oldTasks = [{ ...task(taskId), scope: [path] }]
+    assert.deepEqual(verify(fixture({ history: true, oldTasks })), {
+      issues: [{ path: 'document', code: 'invalid_snapshot' }], summaries: [],
+    })
+  }
 })
 
 test('a failed review can be replaced as a pair without registering again', () => {
@@ -793,6 +842,7 @@ test('historical merges require the latest passing review, binding and exactly o
   assert.equal(success(fixture({ setup, ready: ['PT-6', 'PT-8'] })).blocked, false)
   for (const [name, path, change] of [
     ['missing review', 'reviews', state => replace(state, 'reviews', id + ':2', null)],
+    ['conflict', 'review', state => replace(state, 'reviews', 'alias', { ...localReview, taskId: id, verdict: 'needs_revision' })],
     ['rejected review', 'review', state => replace(state, 'reviews', id + ':2', { ...localReview, taskId: id, verdict: 'needs_revision' })],
     ['wrong sequence', 'review', state => replace(state, 'reviews', id + ':2', { ...localReview, taskId: id, seq: 1 })],
     ['newer submission', 'submissions', state => replace(state, 'submissions', id + ':3', { ...submission, taskId: id, seq: 3 })],
@@ -849,6 +899,43 @@ test('open gates block only the affected intent and duplicate parents cannot pro
       assert.deepEqual(issues, [blocked])
       assert.deepEqual(summaries.map(s => [s.taskId, s.blocked]), [[taskId, false]])
     })
+  }
+})
+
+test('row keys bind every submission and review, including idle stores', () => {
+  for (const [kind, row, path] of [['submissions', submission, 'submission'], ['reviews', localReview, 'review']]) {
+    const alias = state => replace(state, kind, 'alias', { ...row, taskId: 'PT-5',
+      ...(kind === 'reviews' ? { verdict: 'needs_revision' } : {}) })
+    const orphan = fixture({ setup: ([, idle]) => replace(idle.state, kind, 'wrong', { ...row, taskId: 'QA-1' }) })
+    for (const f of [withOther(alias), orphan]) {
+      assert.deepEqual(verify(f), { issues: [{ path, code: 'mismatch' }], summaries: [] })
+    }
+  }
+})
+
+test('intent creation uses the original lease even after expiry', () => {
+  const create = n => withOther((state, op) => {
+    const { original, source } = op.origin
+    const { checksum, ...binding } = JSON.parse(original.binding)
+    original.started_at = at(n)
+    original.binding = bindingFor(original, binding)
+    source.intentDigest = digest(original)
+    replace(state, 'intents', 'other', { origin: op.origin })
+  })
+  const valid = verify(create(3))
+  assert.deepEqual(valid.issues, [])
+  assert.deepEqual(valid.summaries.map(s => s.blocked), [false, true])
+  for (const [n, path] of [[2, 'started_at'], [19, 'started_at'], [6, 'lease'], [7, 'lease']]) {
+    const { issues, summaries } = verify(create(n))
+    assert.deepEqual(issues, [{ planKey, taskId: 'PT-5', operationId: 'other', phase: 'intent', path, code: 'mismatch' }])
+    assert.deepEqual(summaries.map(s => s.taskId), [taskId])
+  }
+})
+
+test('gate answers and options remain consistent after recommitment', () => {
+  for (const fields of [{ options: [] }, { options: [' ', 'no'] }, { answer: 'other' },
+    { answer: null }, { answeredBy: null }, { answeredAt: null }, { open: true, answeredBy: null, answeredAt: null }]) {
+    rejects(withOther(state => replace(state, 'gates', 'G1', { ...state.gates[0].data, ...fields })))
   }
 })
 

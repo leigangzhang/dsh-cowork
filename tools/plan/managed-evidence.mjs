@@ -128,12 +128,23 @@ function checkGate({ id, data: g }, tasks) {
   check(g.open || g.options.includes(g.answer), 'answer')
 }
 
+function subjectKey({ taskId, seq }) {
+  return taskId + ':' + seq
+}
+
+function checkSubjects(state) {
+  for (const [kind, path] of [['submissions', 'submission'], ['reviews', 'review']]) {
+    for (const { id, data } of state[kind]) check(id === subjectKey(data), path)
+  }
+}
+
 function checkState(state, entry, plan) {
   for (const kind of kinds) {
     const list = rows(state, kind)
     if (kind !== 'events') ordered(list, byId, kind)
     for (const r of list) equal(r, row(kind, r.id, r.data), kind, 'row_digest')
   }
+  checkSubjects(state)
   const { key, checksum } = plan
   const meta = { plan_key: key, snapshot_checksum: checksum, snapshot_content_digest: checksum }
   equal(state.snapshotMeta, row('snapshotMeta', 'snapshot_meta', meta), 'snapshotMeta')
@@ -250,7 +261,7 @@ function bindCommits({ pack, documents }, steps) {
   }
   checkOwnership(pack, states)
   pack.chain[0].inventory.forEach(verify)
-  return records
+  return { records, initialStates: states }
 }
 
 function checkOwnership({ operations, stores }, states) {
@@ -277,7 +288,7 @@ function checkOwnership({ operations, stores }, states) {
 }
 
 function reviewRows(state, taskId, binding, missing = 'reviews') {
-  const id = taskId + ':' + binding.seq
+  const id = subjectKey({ taskId, seq: binding.seq })
   const submission = dataAt(state, 'submissions', id)
   const localReview = dataAt(state, 'reviews', id)
   check(submission, missing)
@@ -299,7 +310,13 @@ function checkPass({ submission: s, localReview: r, marker, binding }, taskId, h
   match(r, { ...subject, verdict: 'pass' }, 'review')
 }
 
-function checkIntent(state, op) {
+function checkCreation(original, marker, initial, confirmedAt) {
+  const created = new Date(original.started_at).toISOString()
+  check(Date.parse(marker.submittedAt) <= Date.parse(created) && created <= confirmedAt, 'started_at')
+  check(leaseAt(planLease(initial), created), 'lease')
+}
+
+function checkIntent(state, op, initial, confirmedAt) {
   check(!op.recoveryId && !op.verification && !op.live.current.request && !phases.some(k => op[k]), 'operation')
   check(op.kind === 'merge', 'intent')
   const evidence = mergeRows(state, op)
@@ -313,6 +330,7 @@ function checkIntent(state, op) {
   const { view } = op.live.remote
   match(view, { ...b.target, pr: original.pr, head, state: 'MERGED' }, 'remote')
   checkPass(evidence, taskId, head, view.mergedAt, assignmentId)
+  checkCreation(original, marker, initial, confirmedAt)
   check(!openGates.some(({ data }) => !data.taskId || data.taskId === taskId), 'openGates')
   check(source.reviewDigest === digest([submission, localReview, marker]), 'reviewDigest')
   check(dataAt(state, 'taskStates', taskId)?.status === source.stage, 'taskStates')
@@ -610,7 +628,7 @@ function verifyOperation(ctx, op, steps, phase) {
   checkScene(op, live, !!op.registration, state)
   equal(live.lease, planLease(state), 'lease')
   if (last) verifyStages(ctx, op, steps)
-  else checkIntent(state, op)
+  else checkIntent(state, op, ctx.initialStates.get(entry.storeId), pack.chain[0].confirmedAt)
   return { ...pick(op, 'operationId taskId'), phase, status: last?.status ?? 'active',
     confirmed: anchor.confirmed, blocked: !op.closure || !last.confirmedAt, evidenceDigest: digest(op) }
 }
@@ -620,7 +638,7 @@ function verifyAll(ctx) {
   check(anchor.sourceId === 'synthetic-independent-v1', 'trusted.sourceId')
   equal(pick(pack, repoKeys), pick(anchor, repoKeys), 'repository')
   inventoryOf(ctx)
-  const records = bindCommits(ctx, checkChain(ctx))
+  const { records, initialStates } = bindCommits(ctx, checkChain(ctx))
   const ops = pack.operations
   for (const k of ['operationId', 'taskId', 'recoveryId']) unique(ops.filter(o => o[k]), o => o[k], k)
   check(records.every(r => ops.some(o => o.operationId === r.pending.marker.operationId)), 'commits')
@@ -634,7 +652,7 @@ function verifyAll(ctx) {
     const steps = records.filter(r => r.pending.marker.operationId === op.operationId)
     const phase = steps.at(-1)?.pending.marker.phase ?? 'intent'
     try {
-      summaries.push(verifyOperation(ctx, op, steps, phase))
+      summaries.push(verifyOperation({ ...ctx, initialStates }, op, steps, phase))
     } catch (error) {
       if (!(error instanceof Invalid)) throw error
       issues.push({ ...pick(op, opKeys), phase, ...error.issue })
