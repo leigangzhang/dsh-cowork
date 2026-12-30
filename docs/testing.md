@@ -75,7 +75,7 @@ live 已暂停（GitHub 手动停用：`gh workflow disable live.yml`）；触�
 
 ## Determinism
 
-- No fixed waits for readiness: wait on state or a bounded retry.
+- The process under test must report readiness. Poll its state if needed. Timeouts only bound failure.
 - Tests use temporary paths and their own cache and `DSH_HOME`; never write `~/.dsh` or a real profile.
 - Coverage merging is a set union; the guard requires identical LCOV at one and six workers.
 - Line attribution is exact: the loader is strip-only and a two-line fixture proves it.

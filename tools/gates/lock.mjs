@@ -23,14 +23,58 @@ const LOCK_HOLDER_SCRIPT = fileURLToPath(new URL('../../scripts/dev/heavy-lock-h
 /** Maximum residual targets named in one retention warning. */
 const MAX_WARN_TARGETS = 20
 
+const lockObserver = Symbol('test lock observer')
+
+/** Explicit opt-in for the lock tests. Ordinary onReady callbacks keep three pipes. */
+export function withLockObserver(onReady, onEvent) {
+  return Object.assign(() => onReady(), { [lockObserver]: onEvent })
+}
+
+function observeHolder(child, onEvent, onError) {
+  if (!onEvent) return () => {}
+  let closed = false
+  const publish = (event) => {
+    try {
+      onEvent(event, () => child.disconnect())
+    } catch (error) {
+      onError(error)
+    }
+  }
+  const onMessage = (event) => {
+    if (event?.pid !== child.pid || typeof event.type !== 'string') {
+      onError(new Error('invalid lock observer event'))
+      return
+    }
+    publish(event)
+  }
+  const onDisconnect = () => {
+    if (!closed && child.exitCode === null && child.signalCode === null) {
+      onError(new Error('lock observation disconnected before exit'))
+    }
+  }
+  child.channel?.unref()
+  child.on('message', onMessage)
+  child.once('disconnect', onDisconnect)
+  child.once('spawn', () => publish({ type: 'spawn', pid: child.pid }))
+  child.once('exit', (code, signal) => publish({ type: 'exit', pid: child.pid, code, signal }))
+  return () => {
+    if (closed) return
+    closed = true
+    child.off('message', onMessage)
+    child.off('disconnect', onDisconnect)
+    child.channel?.unref()
+    if (child.connected) child.disconnect()
+  }
+}
+
 /**
  * Take the machine-wide heavy lock by spawning the independent holder script and
  * keep it until the returned release is called.
  *
- * @param {{cwd: string, env: object, waitSeconds: number, signal?: AbortSignal, onSpawn?: () => void, onLost?: (error: Error) => void, timeoutExitFallbackMs?: number}} options Lock options.
+ * @param {{cwd: string, env: object, waitSeconds: number, signal?: AbortSignal, onSpawn?: () => void, onLost?: (error: Error) => void, onEvent?: (event: object, disconnect: () => void) => void, onObserverError?: (error: Error) => void, timeoutExitFallbackMs?: number}} options Lock options.
  * @returns {Promise<{queueMs: number, registerTarget: (target: {kind: 'group'|'pid', id: number}) => void, release: () => Promise<{retained: boolean, targets: Array<{kind: string, id: number}>}>}>} Held lock and its queue time.
  */
-export function acquireMachineLock({ cwd, env, waitSeconds, signal, onSpawn, onLost, timeoutExitFallbackMs = TIMEOUT_EXIT_FALLBACK_MS }) {
+export function acquireMachineLock({ cwd, env, waitSeconds, signal, onSpawn, onLost, onEvent, onObserverError, timeoutExitFallbackMs = TIMEOUT_EXIT_FALLBACK_MS }) {
   const lockEnv = { ...env }
   delete lockEnv.DSH_HEAVY_LOCK_HELD
   return new Promise((resolveLock, rejectLock) => {
@@ -38,10 +82,15 @@ export function acquireMachineLock({ cwd, env, waitSeconds, signal, onSpawn, onL
     const child = spawn(process.execPath, [LOCK_HOLDER_SCRIPT, '--wait', String(waitSeconds)], {
       cwd,
       env: lockEnv,
-      stdio: ['pipe', 'pipe', 'pipe'],
+      stdio: onEvent ? ['pipe', 'pipe', 'pipe', 'ipc'] : ['pipe', 'pipe', 'pipe'],
       detached: true,
     })
     if (onSpawn !== undefined) child.once('spawn', () => onSpawn())
+    const closeObserver = observeHolder(child, onEvent, (error) => {
+      if (cancelled || releasing) return
+      if (onObserverError) onObserverError(error)
+      else onAbort()
+    })
     let output = ''
     let stderr = ''
     let settled = false
@@ -57,6 +106,7 @@ export function acquireMachineLock({ cwd, env, waitSeconds, signal, onSpawn, onL
       onLost?.(error)
     }
     const unrefChild = () => {
+      closeObserver()
       child.unref?.()
       child.stdin?.unref?.()
       child.stdout?.unref?.()
@@ -71,6 +121,7 @@ export function acquireMachineLock({ cwd, env, waitSeconds, signal, onSpawn, onL
       if (settled) return
       settled = true
       cleanupListeners()
+      closeObserver()
       rejectLock(error)
     }
     const onAbort = () => {
@@ -124,6 +175,7 @@ export function acquireMachineLock({ cwd, env, waitSeconds, signal, onSpawn, onL
           timer = setTimeout(() => finish(false), timeoutExitFallbackMs)
           child.once('exit', onExit)
         })
+        closeObserver()
         return { retained: !exited, targets: targetList() }
       }
       resolveLock({
@@ -141,6 +193,7 @@ export function acquireMachineLock({ cwd, env, waitSeconds, signal, onSpawn, onL
     })
     child.once('error', (error) => failLock(error))
     child.once('exit', (code, signal) => {
+      closeObserver()
       if (!settled) {
         if (cancelled) failLock(new Error('machine lock acquisition cancelled'))
         else failLock(new Error(stderr.trim() || `heavy-lock exited with ${String(code)}`))
@@ -173,6 +226,8 @@ export function requestLock(ctx) {
     signal: controller.signal,
     timeoutExitFallbackMs: ctx.timeoutExitFallbackMs,
     onSpawn: settleWaiterSpawn,
+    onEvent: ctx.onReady?.[lockObserver],
+    onObserverError: ctx.reportRunError,
     onLost: (error) => {
       if (typeof ctx.reportRunError === 'function') ctx.reportRunError(error)
     },

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import {
   existsSync,
   lstatSync,
@@ -13,10 +13,10 @@ import { chmod, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { acquireLock, holderIsAlive, probeTargetAlive, readPsProcessStart, LOCK_MAX_BYTES } from '../../scripts/dev/heavy-lock.mjs'
+import { acquireLock, holderIsAlive, probeTargetAlive, readProcessStart, readPsProcessStart, LOCK_MAX_BYTES } from '../../scripts/dev/heavy-lock.mjs'
 import { runGates } from '../../tools/gates/scheduler.mjs'
 import { formatResidualTargets, writeTargetRegistration } from '../../tools/gates/lock.mjs'
-import { assertSafePid, killIfAlive, TEST_PGID } from '../support/fixture-process.mjs'
+import { assertSafePid, killIfAlive, TEST_PGID, parseTestPgid } from '../support/fixture-process.mjs'
 import { withDeadline } from '../support/deadline.mjs'
 
 /** Shared fixtures for heavy-lock guard tests. */
@@ -114,7 +114,7 @@ export async function waitFor(predicate, timeoutMs, message) {
     if (await predicate()) return
     await new Promise((resolveWait) => setTimeout(resolveWait, 20))
   }
-  assert.fail(message)
+  assert.fail(typeof message === 'function' ? message() : message)
 }
 
 export async function waitForFile(path, timeoutMs = 5_000) {
@@ -142,11 +142,168 @@ export function readPidFile(path) {
   return assertSafePid(Number(readFileSync(path, 'utf8').trim()), 'fixture PID')
 }
 
+/** Cache events so a fast child can finish before the parent awaits its result. */
+export function observeChild(child) {
+  const events = []
+  const wake = new Set()
+  let failure
+  let exited
+  let closed
+  const notify = () => {
+    for (const check of wake) check()
+  }
+  child.on('message', (event) => {
+    events.push(event)
+    notify()
+  })
+  child.on('error', (error) => {
+    failure = error
+    notify()
+  })
+  child.once('exit', (code, signal) => {
+    exited = { code, signal }
+    notify()
+  })
+  child.once('close', (code, signal) => {
+    closed = { code, signal }
+    notify()
+  })
+  const wait = (predicate, label, timeoutMs = 5_000) => new Promise((resolveWait, rejectWait) => {
+    const finish = (callback, value) => {
+      clearTimeout(timer)
+      wake.delete(check)
+      callback(value)
+    }
+    const check = () => {
+      const value = predicate()
+      if (value !== undefined) finish(resolveWait, value)
+      else if (failure || closed) finish(rejectWait, failure ?? new Error(`child closed before ${label}`))
+    }
+    const timer = setTimeout(() => finish(rejectWait, new Error(`timed out waiting for ${label}`)), timeoutMs)
+    wake.add(check)
+    check()
+  })
+  return {
+    child, events,
+    event: (type) => wait(() => events.find((event) => event?.type === type), type),
+    exit: (timeoutMs) => wait(() => exited, 'child exit', timeoutMs),
+    close: (timeoutMs) => wait(() => closed, 'child close', timeoutMs),
+  }
+}
+
+function groupOf(pid) {
+  const result = spawnSync('ps', ['-o', 'pgid=', '-p', String(pid)], { encoding: 'utf8', timeout: 1_000 })
+  return parseTestPgid(result)
+}
+
+function ownerAlive(owner) {
+  return owner.exitCode === null && owner.signalCode === null && !owner.exited
+}
+
+function matchesGroup(member, observed, group) {
+  return Boolean(member.start) && !member.exited && observed?.start === member.start && observed.group === group
+}
+
+/** A matching PID and start time cannot restore authority after a parent exits. */
+function maySignalGroup(owner, target, inspect) {
+  if (!ownerAlive(owner) || !target?.start || target.exited || !owner.start) return false
+  const parent = inspect(owner.pid)
+  const child = inspect(target.pid)
+  return ownerAlive(owner) && matchesGroup(owner, parent, owner.pid) && matchesGroup(target, child, owner.pid)
+}
+
+export function signalOwnedGroup(owner, target, inspect = inspectProcess, signal = process.kill) {
+  if (!maySignalGroup(owner, target, inspect)) return false
+  signal(-assertSafePid(owner.pid), 'SIGKILL')
+  return true
+}
+
+function inspectProcess(pid) {
+  return { start: readProcessStart(pid), group: groupOf(pid) }
+}
+
+async function recoverOwner(error, wrapper, owner, target) {
+  const errors = [error]
+  // The inherited stdin is an independent control channel even if the wrapper exits.
+  try {
+    signalOwnedGroup(owner, target)
+  } catch (signalError) {
+    errors.push(signalError)
+  } finally {
+    wrapper.child.stdin.end()
+  }
+  const exits = await Promise.allSettled([wrapper.exit(), target && waitPidGone(target.pid, 3_000)])
+  for (const result of exits) if (result.status === 'rejected') errors.push(result.reason)
+  if (errors.length > 1) throw new AggregateError(errors, 'wrapper cleanup failed')
+  throw error
+}
+
+export function startLockOwner(cwd, lockPath, { refuseSignal = false } = {}) {
+  const targetSource = `
+process.on('SIGTERM', () => {
+  console.log('stopped')
+  if (!${refuseSignal}) process.exit(0)
+})
+process.stdin.on('end', () => process.exit(0))
+process.stdin.resume()
+console.log('ready', process.pid)
+`
+  const wrapper = observeChild(spawn(node, [resolve(root, 'scripts/dev/heavy-lock.mjs'), '--wait', '5', '--', node, '-e', targetSource], {
+    cwd, env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }), detached: true, stdio: ['pipe', 'pipe', 'ignore'],
+  }))
+  const { child } = wrapper
+  let output = ''
+  let target
+  let stopping
+  child.stdout.on('data', (chunk) => { output += chunk })
+  child.stdin.on('error', (error) => { if (error.code !== 'EPIPE') child.emit('error', error) })
+  const owner = { pid: assertSafePid(child.pid), start: readProcessStart(child.pid),
+    get exitCode() { return child.exitCode }, get signalCode() { return child.signalCode } }
+  child.once('exit', () => { owner.exited = true })
+
+  async function ready() {
+    await waitFor(() => /^ready \d+\n/u.test(output), 5_000, 'wrapper target did not report readiness')
+    const pid = assertSafePid(Number(output.split(/\s+/u)[1]), 'target PID')
+    target = { pid, start: readProcessStart(pid) }
+    assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).pid, owner.pid)
+    assert.equal(child.exitCode, null)
+    return { owner: owner.pid, target: pid }
+  }
+
+  async function finish() {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
+    try {
+      assert.deepEqual(await wrapper.close(), { code: 0, signal: null })
+      if (target) {
+        assert.match(output, /stopped\n/u)
+        await waitPidGone(target.pid, 3_000)
+        target.exited = true
+      }
+      await waitForGone(lockPath, 3_000)
+    } catch (error) {
+      await recoverOwner(error, wrapper, owner, target)
+    }
+  }
+  return { ready, stop: () => { stopping ??= finish(); return stopping } }
+}
+
+/** Keep the primary assertion visible even if multiple independent cleanups fail. */
+export async function settleFixture(primary, cleanups, remove) {
+  const results = await Promise.allSettled(cleanups.map(async (cleanup) => cleanup()))
+  const errors = primary ? [primary] : []
+  for (const result of results) if (result.status === 'rejected') errors.push(result.reason)
+  if (results.every((result) => result.status === 'fulfilled')) {
+    try { await remove() } catch (error) { errors.push(error) }
+  }
+  if (errors.length === 1) throw errors[0]
+  if (errors.length > 1) throw new AggregateError(errors, 'fixture failed during cleanup')
+}
+
 export function killSpawned(child) {
   if (child === undefined || child.pid === undefined) return
-  const pid = assertSafePid(child.pid, 'spawned child PID')
-  if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-  try { process.kill(pid, 'SIGKILL') } catch { /* process already exited */ }
+  if (child.exitCode !== null || child.signalCode !== null) return
+  assertSafePid(child.pid, 'spawned child PID')
+  child.kill('SIGKILL')
 }
 
 export async function killFixture(pid) {
@@ -203,6 +360,7 @@ const waitForFile = (file) => new Promise((resolve) => {
   }, 10)
 })
 const checkpoint = async (name, detail) => {
+  if (name === 'busy' && marker !== '') writeFileSync(marker + '.busy', String(process.pid))
   if (!pauseAt.includes(name) || (detail?.depth ?? 0) !== pauseDepth) return
   writeFileSync(marker + '.' + name, String(process.pid))
   await waitForFile(resumeFile + '.' + name)
@@ -220,37 +378,54 @@ process.exit(0)
 
 export function contenderSource() {
   return `
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, existsSync, writeFileSync } from 'node:fs'
 import { acquireLock } from ${JSON.stringify(lockUrl)}
 const lockPath = process.env.LOCK_PATH
 const out = process.env.OUT
 const rounds = Number(process.env.ROUNDS)
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const resume = process.env.RESUME
+async function pause(event) {
+  const barrier = resume + '.' + event
+  if (existsSync(barrier)) return
+  writeFileSync(out + '.' + event, String(process.pid))
+  while (!existsSync(barrier)) await new Promise((resolve) => setTimeout(resolve, 10))
+}
+let probe
+process.on('message', (message) => { probe = message })
 for (let round = 0; round < rounds; round += 1) {
+  const started = performance.now()
+  process.send({ type: 'attempt', round })
   const lock = await acquireLock(lockPath, ['contender', String(process.pid)], {
     waitSeconds: 15,
-    checkpoint: async (name) => {
-      if (name === 'claim-acquired') await delay(Number(process.env.CLAIM_HOLD_MS ?? '0'))
+    checkpoint: async (name, { holderPid }) => {
+      if (name === 'claim-acquired') await pause('claim')
+      if (name === 'busy' && holderPid !== undefined && probe?.owner === holderPid) {
+        // Another waiter can unblock the holder before this callback runs.
+        const observation = { type: 'busy', holderPid, ownerRound: probe.ownerRound, sample: probe.sample }
+        probe = undefined
+        process.send(observation)
+      }
     },
   })
+  const waitMs = performance.now() - started
   appendFileSync(out, 'ENTER ' + lock.token + ' ' + String(process.pid) + '\\n')
+  process.send({ type: 'held', round, waitMs, token: lock.token })
   let lost = false
-  const started = Date.now()
-  while (Date.now() - started < 30) {
-    await delay(5)
-    let token = null
-    try {
-      token = JSON.parse(readFileSync(lockPath, 'utf8')).token
-    } catch {
-      token = null
+  for (let sample = 0; sample < 6; sample += 1) {
+    while (probe?.sample !== sample || probe.ownerRound !== round) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
     }
+    probe = undefined
+    const token = JSON.parse(readFileSync(lockPath, 'utf8')).token
     if (token !== lock.token) {
       lost = true
       break
     }
+    process.send({ type: 'sampled', round, sample })
   }
   appendFileSync(out, (lost ? 'LOST ' : 'HELD ') + lock.token + ' ' + String(process.pid) + '\\n')
   await lock.release()
+  process.send({ type: 'released', round, lost })
 }
 process.exit(0)
 `
@@ -299,8 +474,11 @@ const timer = setInterval(() => {
 `
 }
 
-export function runnerSource() {
+export function runnerSource(observeLock = false) {
+  const ready = "() => process.send?.('ready')"
+  const observer = observeLock ? `withLockObserver(${ready}, (event) => process.send(event))` : ready
   return `
+import { withLockObserver } from ${JSON.stringify(new URL('../../tools/gates/lock.mjs', import.meta.url).href)}
 import { runGates } from ${JSON.stringify(schedulerUrl)}
 const gate = {
   id: 'g', label: 'g', command: process.execPath, args: [process.env.GATE_SCRIPT],
@@ -322,7 +500,7 @@ const result = await runGates({
   killProcess: noKill,
   processTreeOptions: { pollMs: 20, enumerate: async () => [], enumerateSync: () => [], killProcess: noKill },
   env, log: (line) => console.error(line), errorLog: (line) => console.error(line),
-  onReady: () => process.send?.('ready'),
+  onReady: ${observer},
 })
 process.exitCode = result.exitCode
 `
