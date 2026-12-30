@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { runCli } from '../../tools/plan/cli.mjs'
 import { openCurrentReadOnlyStore } from '../../tools/plan/store.mjs'
 import { acquirePlan, fixedClock, leaveIntent, legacyStore, T0, withTempDir } from './plan-merge-fixture.mjs'
-import { approvalFingerprint } from '../../tools/itsaplan/approval.mjs'
+import { approvalFingerprint, evaluateApproval } from '../../tools/itsaplan/approval.mjs'
 import { createItsaPlanClient } from '../../tools/itsaplan/client.mjs'
 import { readBoardStable } from '../../tools/itsaplan/export.mjs'
 import { createFakeItsaPlan, fixture, mapping, fakeKey, withStore, issue, task, snapshot } from '../support/fake-itsaplan.mjs'
@@ -220,6 +220,32 @@ for (const target of ['Plan', 'Task']) {
     assert.deepEqual(readFileSync(file), before)
   })
 }
+
+test('a previously approved task with complete history but no approval is invalidated', async (t) => {
+  const ctx = await context(t)
+  const entry = approvedTask(ctx)
+  const file = await saveMatchingSnapshot(ctx)
+  const before = readFileSync(file)
+  const history = [
+    {
+      id: 1, issueId: entry.id, kind: 'activity', action: 'created', createdAt: entry.createdAt,
+      payload: { title: { value: entry.title }, description: { value: entry.description } },
+    },
+    {
+      id: 2, issueId: entry.id, kind: 'activity', action: 'field', createdAt: '2026-01-01T00:00:01Z',
+      payload: { subject: { id: mapping.fields.sensitivity }, to: { id: mapping.options.sensitivity.low } },
+    },
+  ]
+  assert.equal(evaluateApproval(history, { issue: entry, mapping, complete: true }).status, 'none')
+  ctx.server.state.activity = history
+  const result = await doctor(ctx)
+  assert.equal(result.code, 1)
+  assert.equal(result.rows.get('comparison').status, 'fail')
+  assert.deepEqual(result.rows.get('comparison').changedTasks, [{ key: 'PT-1', fields: ['approval'] }])
+  assert.equal(result.rows.get('approvals').status, 'fail')
+  assert.deepEqual(result.rows.get('approvals').tasks, [{ key: 'PT-1', status: 'invalidated' }])
+  assert.deepEqual(readFileSync(file), before)
+})
 
 test('matching snapshots ignore export time and expose removed tasks without writing', async (t) => {
   const ctx = await context(t)
