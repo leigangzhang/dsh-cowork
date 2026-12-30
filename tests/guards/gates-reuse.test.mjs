@@ -400,6 +400,46 @@ test('health consumes this run only after unit settles, including failure and sk
   assert.deepEqual(await channelCounts(repo), { [UNIT]: 3 })
 })
 
+test('gaps keeps a failed or skipped unit unavailable and preserves the scheduler verdict', async t => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const unit = channelGate(repo, UNIT, {
+    env: { ...repo.env, FIXTURE_NAME: UNIT, FIXTURE_LANE: UNIT },
+  })
+  const gaps = gate('coverage-gaps', {
+    allowFailure: true, after: [UNIT],
+    args: ['--input-type=module', '-e', `
+      import { claimCoverage } from '${pathToFileURL(resolve(root, 'tools/gates/coverage-bundle.mjs')).href}'
+      import { appendFileSync } from 'node:fs'
+      const grant = await claimCoverage(process.cwd(), 'coverage-gaps')
+      appendFileSync('coverage/grants', JSON.stringify(grant) + '\\n')
+      process.exitCode = 1
+    `],
+  })
+  const graph = graphOf([unit, gaps], { pr: [UNIT, gaps.id], unit: [UNIT], quick: [gaps.id] })
+  const first = await runReuse(graph, 'unit', repo)
+  assert.equal(first.exitCode, 0)
+  const grants = join(repo.cwd, 'coverage/grants')
+  const env = cleanEnv({ ...repo.env, FIXTURE_EXIT: '1' })
+  const failed = await runReuse(graph, 'pr', repo, { failFast: false, env })
+  assert.equal(failed.ledger.summary.verdict, 'failed')
+  assert.deepEqual(states(failed.ledger), { [UNIT]: 'failed', [gaps.id]: 'failed' })
+  const stopped = await runReuse(graph, 'pr', repo, { failFast: true, env })
+  assert.equal(stopped.ledger.gates[1].state, 'skipped')
+  const skipped = await runReuse(graph, 'pr', repo, {
+    affected: { paths: [], reach: new Set() }, skip: [UNIT],
+  })
+  assert.equal(skipped.ledger.summary.verdict, 'incomplete')
+  assert.equal(skipped.ledger.gates[1].state, 'failed')
+  const observed = await runReuse(graph, 'quick', repo)
+  assert.equal(observed.exitCode, 0)
+  assert.equal(observed.ledger.gates[0].state, 'failed')
+  const claims = (await readFile(grants, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+  assert.deepEqual(claims.map(claim => claim.participates), [true, true, false])
+  assert.deepEqual(claims.map(claim => claim.sources[UNIT]), [null, null, null])
+  for (const result of [failed, stopped, skipped, observed]) assert.equal(result.ledger.abortReason, undefined)
+})
+
 test('a zero exit without a coverage claim is a failed gate', async t => {
   const repo = await reuseRepo()
   t.after(() => repo.cleanup())

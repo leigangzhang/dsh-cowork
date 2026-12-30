@@ -473,7 +473,7 @@ function historicalGapSource(ctx, id) {
     return coverageSource(ctx.cwd, id, ctx.coverageIndex)
   } catch (error) {
     // Only an independent proof is optional. CI handoffs and accepted rows are checked separately.
-    if (error.code === 'ENOENT' || error instanceof SyntaxError || error.message.startsWith('coverage: ')) return null
+    if (error.code === 'ENOENT' || error instanceof SyntaxError || error.message.startsWith('coverage: ') || error.message.startsWith('invalid build file: ')) return null
     throw error
   }
 }
@@ -696,7 +696,8 @@ export async function claimCoverage(cwd, gateId, env = process.env) {
   const context = { runId: env.DSH_GATE_RUN, gateId, mode: env.DSH_GATE_MODE, attempt, cwd: realpathSync(cwd) }
   if (nested) {
     requireMatch(!env.DSH_GATE_ID && !env.DSH_GATE_RUN && !env.DSH_GATE_MODE, 'wrong nested coverage authorization')
-    requireMatch(gateId === BROWSER || gateId === LAYER, 'invalid nested coverage gate')
+    const validRole = gateId === BROWSER ? nested === 'browser' : gateId === LAYER && ['private', 'standalone'].includes(nested)
+    requireMatch(validRole, 'invalid nested coverage gate')
     context.runId = endpoint.context.runId
     context.mode = 'nested'
     context.nested = nested

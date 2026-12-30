@@ -35,6 +35,7 @@ import { runScript, failureTail } from '../lib/cli-support.mjs'
 import { buildLayeredReport, mergeCoverage, printLayeredSummary, writeLayeredReport } from '../lib/coverage-merge.mjs'
 import { beginCoverage, startCoverage, independentEnvironment, runCoverageChild, coverageSources, readCoverage, laneSnapshot, verifyLaneCoverage, publishStandalone, exportCoverage, finishCoverage, verifyInputs, UNIT, BROWSER, LAYER } from '../../tools/gates/coverage-bundle.mjs'
 import { durableWrite } from '../lib/build-record.mjs'
+import { publishCoverageFile } from '../lib/lane-result.mjs'
 import { runCoverageCheck } from '../lib/coverage-check.mjs'
 import { REPO_ROOT, resolveJobs, runUnitCoverage, writeCoverageLane } from './test-coverage.mjs'
 
@@ -167,7 +168,7 @@ async function mergeLayered(artifact, attempt, sources, standalone = false, brow
   durableWrite(join(attempt.dir, 'layered.json'), JSON.stringify(report) + '\n')
   const layer = finishCoverage(attempt, pair)
   const resultPath = join(REPO_ROOT, '.dsh-cowork', 'gates', layer.ref.runId, 'layered-ref.json')
-  durableWrite(resultPath, JSON.stringify(layer.ref))
+  publishCoverageFile(resultPath, Buffer.from(JSON.stringify(layer.ref)))
   if (standalone) {
     exportCoverage(REPO_ROOT, unit)
     exportCoverage(REPO_ROOT, browser)

@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { beginCoverage, finishCoverage, publishIndex, coverageSources, readCoverage, UNIT, BROWSER, LAYER, gateSources, prepareCoverageEndpoint, claimCoverage, coverageIndex } from '../../tools/gates/coverage-bundle.mjs'
-import { writeLaneResult } from '../../scripts/lib/lane-result.mjs'
+import { laneResultPath, writeLaneResult } from '../../scripts/lib/lane-result.mjs'
 import { gitState, sha256 } from '../../scripts/lib/identity.mjs'
 import { parseLcov } from '../../scripts/lib/coverage-lcov.mjs'
 import { istanbulCoverageFromRecords } from '../../scripts/lib/coverage-istanbul.mjs'
+import { acceptBuildResult } from '../../tools/gates/ledger.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -47,7 +48,7 @@ function writeJson(path, value) {
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`)
 }
 
-function writeReusableReports(root, identity) {
+function writeReusableReports(root, identity, publish = true) {
   const unit = beginCoverage(root, UNIT, {})
   const lcov = 'TN:\nSF:src/a.ts\nDA:1,1\nDA:2,0\nend_of_record\n'
   const istanbul = JSON.stringify(istanbulCoverageFromRecords(parseLcov(lcov), { root }))
@@ -76,7 +77,7 @@ function writeReusableReports(root, identity) {
   const layer = beginCoverage(root, LAYER, {})
   writeJson(join(layer.dir, 'layered.json'), { artifact: identity, ok: true, sources })
   const ref = finishCoverage(layer, sources).ref
-  publishIndex(root, [...Object.values(sources), ref])
+  if (publish) publishIndex(root, [...Object.values(sources), ref])
   return { ref, browser }
 }
 
@@ -159,11 +160,73 @@ test('a missing historical layer proof permits one private fallback only without
     cwd, base: 'main', artifact, changedPaths: [], surfaceKeys: [], authorization,
     runLayered: () => {
       runs++
-      return { status: 0, ref: writeReusableReports(cwd, artifact).ref }
+      return { status: 0, ref: writeReusableReports(cwd, artifact, false).ref }
     },
   })
   assert.equal(report.reused, false)
   assert.equal(runs, 1)
+})
+
+test('a coverage lane cannot replace a previous result in the same run', t => {
+  const { cwd } = gapFixture(t)
+  const ref = coverageSources(cwd)[UNIT]
+  const path = laneResultPath(cwd, ref.runId, UNIT)
+  const before = readFileSync(path)
+  const lane = JSON.parse(before)
+  assert.throws(() => writeLaneResult({ ...lane, cwd, results: { ...lane.results, marker: 1 } }), /EEXIST/u)
+  assert.deepEqual(readFileSync(path), before)
+})
+
+test('a final deadline failure leaves the accepted layer unavailable to gaps', async t => {
+  const { cwd, ctx, start } = gapFixture(t)
+  const sources = coverageSources(cwd)
+  const layer = sources[LAYER]
+  ctx.runId = layer.runId
+  const current = { id: LAYER, state: 'running', coverageAttempt: layer.attemptId }
+  ctx.records.set(LAYER, current)
+  writeJson(join(cwd, '.dsh-cowork/gates', layer.runId, 'layered-ref.json'), layer)
+  const original = performance.now.bind(performance)
+  const deadline = original() + 60_000
+  t.mock.method(performance, 'now', () => current.coverageRef ? deadline : original())
+  assert.throws(() => acceptBuildResult(ctx, { id: LAYER }, deadline), /build deadline exceeded/u)
+  t.mock.restoreAll()
+  assert.deepEqual(current.coverageRef, layer)
+  current.state = 'failed'
+  const authorization = await (await start())()
+  assert.equal(authorization.participates, true)
+  assert.equal(authorization.sources[LAYER], null)
+  let runs = 0
+  await assert.rejects(collectCoverageGaps({
+    cwd, base: 'main', artifact, changedPaths: [], surfaceKeys: [], authorization,
+    runLayered: () => { runs++ },
+  }), /current layered coverage unavailable/u)
+  assert.equal(runs, 0)
+})
+
+test('unavailable historical proof stays unavailable when restored before the claim', async t => {
+  const { proof, start } = gapFixture(t)
+  const bytes = readFileSync(proof)
+  writeFileSync(proof, '{}')
+  const request = await start()
+  writeFileSync(proof, bytes)
+  const authorization = await request()
+  assert.equal(authorization.participates, false)
+  assert.equal(authorization.sources[LAYER], null)
+})
+
+test('a damaged historical layer never overrides an explicitly missing producer', async t => {
+  const { cwd, ctx, proof, start } = gapFixture(t)
+  writeFileSync(proof, '{}')
+  ctx.records.set(UNIT, { state: 'skipped' })
+  const authorization = await (await start())()
+  assert.equal(authorization.participates, true)
+  assert.equal(authorization.sources[UNIT], null)
+  let runs = 0
+  await assert.rejects(collectCoverageGaps({
+    cwd, base: 'main', artifact, changedPaths: [], surfaceKeys: [], authorization,
+    runLayered: () => { runs++ },
+  }), /current layered coverage unavailable/u)
+  assert.equal(runs, 0)
 })
 
 test('the static browser floor contract accepts complete floors and rejects every gap shape', () => {

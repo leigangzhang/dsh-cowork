@@ -422,10 +422,15 @@ function publishCoverageLane(cwd, result, path, signal) {
   }
   buildDirectory(cwd, ['lanes', runId], true)
   const content = Buffer.from(JSON.stringify(result, null, 2) + '\n')
+  publishCoverageFile(path, content, signal)
+}
+
+export function publishCoverageFile(path, content, signal) {
   const temporary = path + '.tmp-' + randomUUID()
   signal?.throwIfAborted()
   writeFileSync(temporary, content, { flag: 'wx' })
   const owner = lstatSync(temporary, { bigint: true })
+  if (!owner.isFile() || owner.nlink !== 1n) throw new Error('invalid coverage staging file')
   try {
     signal?.throwIfAborted()
     linkSync(temporary, path)
@@ -436,7 +441,7 @@ function publishCoverageLane(cwd, result, path, signal) {
   }
   const final = lstatSync(path, { bigint: true })
   if (final.dev !== owner.dev || final.ino !== owner.ino || !readRegular(path, content.length).equals(content)) {
-    throw new Error('coverage lane changed during publication')
+    throw new Error('coverage file changed during publication')
   }
 }
 

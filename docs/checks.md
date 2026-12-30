@@ -41,7 +41,7 @@ Guard: check every gate declares its base, cleanup budget, and summary kind; rej
 
 Modes compose base sets. Each gate belongs to a mode. The guard checks differences, including `pr = static ∪ health ∪ unit ∪ (heavy − observe)`. When the base equals HEAD, a gate that requires a base is recorded as skipped instead of silently running with an empty range.
 
-Code health waits for selected unit coverage. Reuse verifies the selected run’s reports.
+Code health waits for selected unit coverage. Reuse verifies reports. Independent measurements reserve fresh runs. Scheduled producers claim attempts once. Gaps waits for selected producers and measures missing layers only when none participated.
 
 Guard: check composition, membership, and base-equals-HEAD skips.
 
