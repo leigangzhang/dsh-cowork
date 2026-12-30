@@ -2,6 +2,8 @@ import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -368,7 +370,12 @@ test('health consumes this run only after unit settles, including failure and sk
   t.after(() => repo.cleanup())
   const health = gate('check-code-health', {
     after: [UNIT],
-    args: ['-e', `require('node:fs').writeFileSync('coverage/seen', process.env.DSH_COVERAGE_SOURCES)`],
+    args: ['--input-type=module', '-e', `
+      import { claimCoverage } from '${pathToFileURL(resolve(root, 'tools/gates/coverage-bundle.mjs')).href}'
+      import { writeFileSync } from 'node:fs'
+      const grant = await claimCoverage(process.cwd(), 'check-code-health')
+      writeFileSync('coverage/seen', JSON.stringify(grant.sources))
+    `],
   })
   const unit = channelGate(repo, UNIT, {
     env: { ...repo.env, FIXTURE_NAME: UNIT, FIXTURE_LANE: UNIT },
@@ -391,6 +398,71 @@ test('health consumes this run only after unit settles, including failure and sk
   assert.equal(failed.ledger.gates[1].state, 'passed')
   assert.equal(await seen(), null)
   assert.deepEqual(await channelCounts(repo), { [UNIT]: 3 })
+})
+
+test('a zero exit without a coverage claim is a failed gate', async t => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const health = gate('check-code-health')
+  const result = await runReuse(graphOf([health], { quick: [health.id] }), 'quick', repo)
+  assert.equal(result.exitCode, 1)
+  assert.equal(result.ledger.gates[0].state, 'failed')
+})
+
+test('a source lost after lane publication reruns the unit gate before reuse is settled', async t => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const unit = channelGate(repo, UNIT, {
+    inputs: ['inputs/**'], reuse: 'inputs', releaseLane: 'unit',
+    env: { ...repo.env, FIXTURE_NAME: UNIT, FIXTURE_LANE: UNIT },
+  })
+  const graph = graphOf([unit], { record: [UNIT] })
+  const first = await runReuse(graph, 'record', repo)
+  const source = readCoverage(repo.cwd, first.ledger.gates[0].coverageRef)
+  const target = laneResultPath(repo.cwd, 'next', UNIT)
+  const log = []
+  const commandsFile = join(dirname(repo.log), 'commands')
+  const { renameSync, linkSync } = fs
+  let triggered = false
+  function interruptAfterPublish(operation) {
+    return (from, to) => {
+      operation(from, to)
+      if (to === target && !triggered) {
+        triggered = true
+        fs.unlinkSync(join(source.dir, 'unit.lcov'))
+      }
+    }
+  }
+  fs.renameSync = interruptAfterPublish(renameSync)
+  fs.linkSync = interruptAfterPublish(linkSync)
+  syncBuiltinESMExports()
+  let result
+  try {
+    result = await runReuse(graph, 'record', repo, { runId: 'next', commandsFile, log: line => log.push(line) })
+  } finally {
+    Object.assign(fs, { renameSync, linkSync })
+    syncBuiltinESMExports()
+  }
+  assert.equal(triggered, true)
+  assert.equal(result.exitCode, 0, result.ledger.abortReason)
+  assert.equal(result.ledger.gates[0].state, 'passed')
+  assert.equal(result.ledger.gates[0].reusedFrom, null)
+  assert.equal(log.some(line => line.startsWith('REUSE ')), false)
+  assert.doesNotMatch(await readFile(commandsFile, 'utf8'), /reusedFrom/u)
+  assert.deepEqual(await channelCounts(repo), { [UNIT]: 2 })
+})
+
+test('standalone readers ignore uncommitted coverage and reject a proofless index', async t => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const unit = channelGate(repo, UNIT, { env: { ...repo.env, FIXTURE_NAME: UNIT, FIXTURE_LANE: UNIT } })
+  const result = await runReuse(graphOf([unit], { record: [UNIT] }), 'record', repo)
+  const ref = result.ledger.gates[0].coverageRef
+  assert.equal(coverageSources(repo.cwd, { DSH_COVERAGE_SOURCES: JSON.stringify({ [UNIT]: ref }) })[UNIT], null)
+  const index = join(repo.cwd, '.dsh-cowork/gates/coverage-index/current.json')
+  await mkdir(dirname(index), { recursive: true })
+  await writeFile(index, JSON.stringify({ version: 1, [UNIT]: { ref, laneSha256: null, ledgerSha256: null } }))
+  assert.throws(() => coverageSources(repo.cwd, {}), /proof|commit|digest/u)
 })
 
 test('a reused unit follows the nominated source and ignores a different shared export', async t => {

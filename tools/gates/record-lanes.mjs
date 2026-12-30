@@ -995,7 +995,7 @@ function reusedIdentity({ lane, headSha, diffSha256, generation, gateId }) {
  * @param {string} input.diffSha256 Current worktree diff digest.
  * @returns {object|null} Written lane payload, or null for a gate with no lane.
  */
-export function writeReusedLane({ cwd, runId, gateId, reusedFrom, key, lane, headSha, diffSha256, generation, build, coverageRef, coverageLaneSha256 }) {
+export function writeReusedLane({ cwd, runId, gateId, reusedFrom, key, lane, headSha, diffSha256, generation, build, coverageRef, coverageLaneSha256, staging }) {
   const laneId = GATE_LANES[gateId]
   if (laneId === undefined) return null
   if (lane === null || lane === undefined) throw new Error(`record reuse: gate "${gateId}" has no lane to copy`)
@@ -1004,7 +1004,7 @@ export function writeReusedLane({ cwd, runId, gateId, reusedFrom, key, lane, hea
     results.coverageRef = restoreCoverage({ cwd, runId, gateId, lane, reusedFrom, build, coverageRef, coverageLaneSha256 })
   }
   const written = writeLaneResult({
-    cwd,
+    cwd: staging ?? cwd,
     gateId: laneId,
     runId,
     identity: reusedIdentity({ lane, headSha, diffSha256, generation, gateId }),

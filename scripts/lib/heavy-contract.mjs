@@ -16,9 +16,10 @@
  * `test-unit` run.
  */
 
+import { readRegular } from './build-record.mjs'
 import { readUnitExport } from '../../tools/gates/coverage-bundle.mjs'
-import { appendFileSync, readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { appendFileSync } from 'node:fs'
+import { basename, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { GATES } from '../../tools/gates/graph.mjs'
@@ -55,7 +56,7 @@ const UNIT_GATE = 'test-unit'
 /** Read one JSON file, returning a failure reason instead of throwing. */
 function readJson(path) {
   try {
-    return { value: JSON.parse(readFileSync(path, 'utf8')) }
+    return { value: JSON.parse(readRegular(path, 64 * 1024 * 1024)) }
   } catch (error) {
     return { error: `${path} is not readable JSON: ${error instanceof Error ? error.message : String(error)}` }
   }
@@ -174,6 +175,7 @@ export function checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir, githubR
   const problems = ciUnitIdentityProblems({ ledger: ledger.value, artifact: artifact.value, unitDir, githubRunId })
   if (problems.length > 0) return { reuse: false, reason: problems[0] }
   if (!unitDir) return { reuse: false, reason: 'missing --unit-dir for complete coverage verification' }
+  if (basename(ledgerPath) !== ledger.value.runId + '.json') return { reuse: false, reason: 'wrong CI unit ledger filename' }
   return { reuse: true, reason: 'CI unit coverage identity matches this merge commit' }
 }
 

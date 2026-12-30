@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { chmodSync, cpSync, existsSync, writeFileSync } from 'node:fs'
+import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -161,11 +163,27 @@ test('heavy unit coverage copies a matching artifact and records the CI source',
     assert.match(result.stdout, /reused unit coverage from run 4242/)
     assert.match(await readFile(fixture.githubOutput, 'utf8'), /^reuse=true$/m)
     const outputEnv = await readFile(fixture.githubEnv, 'utf8')
-    const handoff = { ...env, HEAVY_UNIT_COVERAGE_SOURCE: 'ci-run', DSH_COVERAGE_HANDOFF: outputEnv.match(/^DSH_COVERAGE_HANDOFF=(.+)$/mu)[1] }
+    const handoff = {
+      ...env,
+      HEAVY_UNIT_COVERAGE_SOURCE: 'ci-run',
+      DSH_COVERAGE_HANDOFF: outputEnv.match(/^DSH_COVERAGE_HANDOFF=(.+)$/mu)[1],
+      DSH_COVERAGE_HANDOFF_SHA256: outputEnv.match(/^DSH_COVERAGE_HANDOFF_SHA256=(.+)$/mu)[1],
+    }
     const ref = readHandoff(fixture.workspace, handoff)
     const imported = readCoverage(fixture.workspace, ref)
     assert.equal(imported.manifest.source.runId, 'run-1')
     assert.throws(() => readHandoff(fixture.workspace, { ...handoff, GITHUB_RUN_ID: '4343' }), /handoff mismatch/)
+    const ledger = join(imported.dir, 'unit-ledger.json')
+    const saved = await readFile(ledger)
+    await writeFile(ledger, '{}')
+    assert.throws(() => readHandoff(fixture.workspace, handoff), /proof changed/)
+    await writeFile(ledger, saved)
+    const key = handoff.DSH_COVERAGE_HANDOFF
+    const receipt = join(fixture.workspace, '.dsh-cowork/gates/coverage-index', key + '.json')
+    const original = await readFile(receipt)
+    await writeFile(receipt, JSON.stringify({ ...JSON.parse(original), key: 'different-handoff' }))
+    assert.throws(() => readHandoff(fixture.workspace, handoff), /handoff mismatch/)
+    await writeFile(receipt, original)
     await writeFile(join(imported.dir, 'unit.json'), '{}')
     assert.throws(() => readHandoff(fixture.workspace, handoff), /file mismatch/)
     assert.match(outputEnv, /^HEAVY_UNIT_COVERAGE_SOURCE=ci-run$/m)
@@ -177,6 +195,54 @@ test('heavy unit coverage copies a matching artifact and records the CI source',
   } finally {
     await rm(fixture.tmp, { recursive: true, force: true })
   }
+})
+
+test('a new unit ledger during import invalidates the whole selection', async t => {
+  const fixture = await unitFixture()
+  t.after(() => rm(fixture.tmp, { recursive: true, force: true }))
+  const gates = join(fixture.unitDir, '.dsh-cowork/gates')
+  const competing = JSON.parse(await readFile(join(gates, 'run-1.json')))
+  competing.identity.baseSha = 'f'.repeat(40)
+  const env = { ...process.env, GITHUB_ENV: fixture.githubEnv, GITHUB_RUN_ID: '4242' }
+  const rename = fs.renameSync
+  let inserted = false
+  fs.renameSync = (from, to) => {
+    rename(from, to)
+    if (to.endsWith('/manifest.json') && !inserted) {
+      inserted = true
+      writeFileSync(join(gates, 'zzz.json'), JSON.stringify(competing))
+    }
+  }
+  syncBuiltinESMExports()
+  let result
+  try {
+    result = reuseUnitCoverage({ ...fixture, artifactPath: fixture.artifact, env })
+  } finally {
+    fs.renameSync = rename
+    syncBuiltinESMExports()
+  }
+  assert.equal(inserted, true)
+  assert.equal(result.reuse, false)
+  assert.match(result.reason, /ledger selection changed/u)
+  assert.deepEqual(result.copied, [])
+  assert.doesNotMatch(await readFile(fixture.githubEnv, 'utf8'), /ci-run|HANDOFF_SHA256/u)
+  assert.equal(existsSync(join(fixture.workspace, 'coverage')), false)
+})
+
+test('heavy unit coverage rejects an otherwise valid ledger under a different filename', async t => {
+  const fixture = await unitFixture()
+  t.after(() => rm(fixture.tmp, { recursive: true, force: true }))
+  const gates = join(fixture.unitDir, '.dsh-cowork/gates')
+  const original = join(gates, 'run-1.json')
+  await writeFile(join(gates, 'zzz.json'), await readFile(original))
+  await rm(original)
+  const env = { ...process.env, GITHUB_ENV: fixture.githubEnv, GITHUB_OUTPUT: fixture.githubOutput, GITHUB_RUN_ID: '4242' }
+  const result = spawnSync(process.execPath, [
+    scripts.unit, '--unit-dir', fixture.unitDir, '--artifact', fixture.artifact, '--github-output',
+  ], { cwd: fixture.workspace, env, encoding: 'utf8' })
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(await readFile(fixture.githubOutput, 'utf8'), /^reuse=false$/mu)
+  assert.equal(existsSync(join(fixture.workspace, 'coverage')), false)
 })
 
 test('heavy unit coverage requests the local lane when the identity or ledger does not match', async () => {
@@ -277,6 +343,7 @@ test('heavy unit coverage API finds the newest unit ledger and applies the reuse
     await writeFile(join(gates, 'run-2.json'), '{not json')
     await writeFile(join(gates, 'run-3.json'), JSON.stringify({ mode: 'heavy' }))
     assert.equal(findUnitLedger(fixture.unitDir), join(gates, 'run-1.json'))
+    for (const name of ['run-0.json', 'run-2.json', 'run-3.json']) await rm(join(gates, name))
     const env = { ...process.env, GITHUB_ENV: fixture.githubEnv, GITHUB_RUN_ID: '4242' }
     const outcome = reuseUnitCoverage({
       unitDir: fixture.unitDir,

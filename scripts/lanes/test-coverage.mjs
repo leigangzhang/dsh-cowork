@@ -759,7 +759,7 @@ function reportCoverageFailures(result, values) {
   return false
 }
 
-function writeCoverageLane({ jobs, tests, meta, bundle }) {
+export function writeCoverageLane({ jobs, tests, meta, bundle }) {
   writeLaneResult({
     cwd: REPO_ROOT,
     gateId: 'test-unit',

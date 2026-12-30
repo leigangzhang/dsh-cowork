@@ -11,7 +11,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { gateSources, UNIT, BROWSER, LAYER } from './coverage-bundle.mjs'
+import { UNIT, BROWSER, LAYER } from './coverage-bundle.mjs'
 
 import { spawn } from 'node:child_process'
 import { appendFileSync, mkdirSync } from 'node:fs'
@@ -198,16 +198,14 @@ function gateEnvironment(ctx, gate, deadline) {
   if (gate.id === 'evidence-compose') childEnv.DSH_PREVIOUS_EVIDENCE = ctx.previousEvidence ?? 'absent'
   childEnv.DSH_GATE_MODE = ctx.mode
   childEnv.DSH_GATE_ID = gate.id
+  delete childEnv.DSH_COVERAGE_CLAIM
+  delete childEnv.DSH_COVERAGE_PARTICIPANTS
   delete childEnv.DSH_COVERAGE_SOURCES
   delete childEnv.DSH_COVERAGE_ATTEMPT
   delete childEnv.DSH_COVERAGE_RUN
   if ([UNIT, BROWSER, LAYER].includes(gate.id)) {
     childEnv.DSH_COVERAGE_ATTEMPT = randomUUID()
     ctx.records.get(gate.id).coverageAttempt = childEnv.DSH_COVERAGE_ATTEMPT
-  }
-  if ([LAYER, 'check-code-health', 'coverage-gaps'].includes(gate.id)) {
-    childEnv.DSH_COVERAGE_SOURCES = JSON.stringify(gateSources(ctx, gate.id))
-    childEnv.DSH_COVERAGE_PARTICIPANTS = [UNIT, BROWSER, LAYER].some(id => ctx.records.has(id) && ctx.records.get(id).state !== 'not-selected') ? '1' : '0'
   }
   delete childEnv.GITHUB_STEP_SUMMARY
   delete childEnv.DSH_BUILD_DEADLINE_NS
@@ -273,6 +271,7 @@ export function startGate(ctx, gate, beforeSpawn = () => {}, endpoint) {
     ctx.lock.registerTarget?.({ kind: 'group', id: child.pid })
     ctx.processTree?.registerGate(gate.id, child.pid)
   }
+  if (endpoint?.activate) child.once('spawn', () => endpoint.activate(entry))
   child.once('exit', (code, signal) => noteChildExit(ctx, entry, code, signal))
   child.once('close', (code, signal) => noteChildClose(ctx, entry, code, signal))
   child.once('error', (error) => noteChildError(ctx, entry, error))
@@ -325,13 +324,16 @@ function settleClosedEntry(entry) {
   entry.resolveSettled?.()
 }
 
+function clearGateDeadline(entry) {
+  if (entry.timeoutHandle !== undefined) clearTimeout(entry.timeoutHandle)
+  entry.timeoutHandle = undefined
+}
+
 /** Record the gate process exit without waiting for its stdio pipes to close. */
 function noteChildExit(ctx, entry, code, signal) {
+  entry.endpoint?.revoke?.()
   entry.exitInfo = { code, signal }
-  if (entry.timeoutHandle !== undefined) {
-    clearTimeout(entry.timeoutHandle)
-    entry.timeoutHandle = undefined
-  }
+  clearGateDeadline(entry)
   const groupAlive = entry.groupActive && processGroupAlive(entry.child.pid)
   ctx.processTree?.markLeaderExited(entry.gate.id, groupAlive)
   if (entry.groupActive && !groupAlive) markGroupEmpty(ctx, entry)
@@ -406,6 +408,7 @@ async function liveAfterNormalExit(ctx, entry) {
 
 /** Record the child close event and settle when cleanup permits. */
 function noteChildClose(ctx, entry, code, signal) {
+  entry.endpoint?.revoke?.()
   if (entry.closeInfo !== undefined) return
   clearPipeFallback(entry)
   entry.closeInfo = { code, signal }
@@ -414,6 +417,7 @@ function noteChildClose(ctx, entry, code, signal) {
 
 /** Record a spawn error as a failed gate result. */
 function noteChildError(ctx, entry, error) {
+  entry.endpoint?.revoke?.()
   if (entry.result !== undefined) return
   clearEntryTimers(entry)
   entry.errorResult = { code: 1, signal: null, error: error.message }
@@ -425,8 +429,7 @@ function noteChildError(ctx, entry, error) {
 
 /** Clear the timeout and pipe-fallback handles for one entry. */
 function clearEntryTimers(entry) {
-  if (entry.timeoutHandle !== undefined) clearTimeout(entry.timeoutHandle)
-  entry.timeoutHandle = undefined
+  clearGateDeadline(entry)
 }
 
 function clearPipeFallback(entry) {

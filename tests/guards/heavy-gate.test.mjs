@@ -313,7 +313,7 @@ test('checkCiUnitArtifact turns a missing or mismatched artifact into a local-ru
   try {
     const artifact = { resolved: { headSha: head, baseSha: base }, diff: { sha256: diff } }
     const artifactPath = join(project, 'before.json')
-    const ledgerPath = join(project, 'ledger.json')
+    const ledgerPath = join(project, 'unit-1.json')
     writeFileSync(artifactPath, `${JSON.stringify(artifact)}\n`)
     writeFileSync(ledgerPath, `${JSON.stringify({
       mode: 'unit',
@@ -336,7 +336,7 @@ test('checkCiUnitArtifact turns a missing or mismatched artifact into a local-ru
     writeFileSync(ledgerPath, `${JSON.stringify({ mode: 'unit', identity: { headSha: 'f'.repeat(40), baseSha: base, diffSha256: diff, porcelain: [] }, gates: [{ id: 'test-unit', state: 'passed' }] })}\n`)
     assert.equal(checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir, githubRunId: '4242' }).reuse, false)
     rmSync(join(unitDir, 'coverage', 'unit.lcov'), { force: true })
-    assert.match(checkCiUnitArtifact({ ledgerPath: ledgerPath.replace('ledger.json', 'no-such.json'), artifactPath, unitDir }).reason, /not readable JSON/)
+    assert.match(checkCiUnitArtifact({ ledgerPath: ledgerPath.replace('unit-1.json', 'no-such.json'), artifactPath, unitDir }).reason, /not readable JSON/)
   } finally {
     rmSync(project, { recursive: true, force: true })
   }
@@ -678,7 +678,7 @@ test('heavy reuses a unit ledger from a clone whose object abbreviation differs,
 
     const unitDir = join(project, 'unit')
     const proof = unitArtifact(unitDir, headSha)
-    const ledgerPath = join(unitDir, 'ledger.json')
+    const ledgerPath = join(unitDir, 'unit-1.json')
     const artifactPath = join(project, 'heavy-before.json')
     writeFileSync(artifactPath, `${JSON.stringify(heavyIdentity)}\n`)
     const writeLedger = (identity) => writeFileSync(ledgerPath, `${JSON.stringify({

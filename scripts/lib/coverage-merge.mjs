@@ -321,15 +321,15 @@ export function boundView(bundle, artifact) {
   return meta
 }
 
-export function mergeCoverage({ cwd = REPO_ROOT, expectedArtifact = null, currentWorktree = null, checkOptions = {}, unit, browser, scheduled = false } = {}) {
+export function checkedViews({ cwd, expectedArtifact, currentWorktree, unit, browser, scheduled }) {
   const failures = []
   if (unit && browser && !scheduled) {
     const problem = oneSidedIdentityProblem(unit.meta.gateArtifact ?? null, browser.meta.artifact.gateArtifact ?? null)
-    if (problem) return { ok: false, failures: [problem], check: null, report: null }
+    if (problem) return { failures: [problem] }
   }
   const unitMeta = unit ? boundView(unit, expectedArtifact) : readSidecar(cwd, COVERAGE_INPUTS.unitMeta, failures)
   const browserClient = browser ? boundView(browser, expectedArtifact) : readSidecar(cwd, COVERAGE_INPUTS.browserClient, failures)
-  if (failures.length > 0) return { ok: false, failures, check: null, report: null }
+  if (failures.length > 0) return { failures }
   failures.push(...laneIdentityProblems({ unitMeta, browserClient, expectedArtifact }))
   try {
     assertBrowserBuild(browserClient.artifact, verifyBuildRecord(cwd, 'measurement'))
@@ -338,6 +338,30 @@ export function mergeCoverage({ cwd = REPO_ROOT, expectedArtifact = null, curren
   }
   const current = currentWorktree ?? gitState(cwd)
   failures.push(...browserFreshnessProblems(browserClient, current))
+  if (failures.length > 0) return { failures }
+  return { unitMeta, browserClient, failures }
+}
+
+export function independentViews(cwd, sources, expectedArtifact) {
+  const unit = readCoverage(cwd, sources[UNIT])
+  const browser = readCoverage(cwd, sources[BROWSER])
+  let artifact = expectedArtifact
+  if (sources[LAYER]) {
+    const layer = readCoverage(cwd, sources[LAYER])
+    const pair = { [UNIT]: unit.ref, [BROWSER]: browser.ref }
+    if (!isDeepStrictEqual(layer.meta.sources, pair)) throw new Error('coverage layer sources changed')
+    if (artifact && !isDeepStrictEqual(layer.meta.artifact, artifact)) throw new Error('coverage layer artifact mismatch')
+    artifact = layer.meta.artifact
+  } else if (artifact || unit.meta.gateArtifact || browser.meta.artifact.gateArtifact) {
+    throw new Error('missing committed coverage layer')
+  }
+  const { failures, unitMeta, browserClient } = checkedViews({ cwd, expectedArtifact: artifact, unit, browser })
+  if (failures.length) throw new Error(failures.join('\n'))
+  return { unit, browser, unitMeta, browserClient }
+}
+
+export function mergeCoverage({ cwd = REPO_ROOT, expectedArtifact = null, currentWorktree = null, checkOptions = {}, unit, browser, scheduled = false } = {}) {
+  const { failures, unitMeta, browserClient } = checkedViews({ cwd, expectedArtifact, currentWorktree, unit, browser, scheduled })
   if (failures.length > 0) return { ok: false, failures, check: null, report: null }
   const check = runCoverageCheck({ cwd, requireBrowser: true, expectedArtifact, currentWorktree, ...checkOptions,
     ...(unit && browser ? { reports: { unit, browser, unitMeta, browserClient } } : {}),

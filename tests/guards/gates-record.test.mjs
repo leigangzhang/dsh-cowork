@@ -5,11 +5,13 @@ import { laneIdentity } from '../../scripts/lib/lane-result.mjs'
 import { gitDiffSha256 } from '../../scripts/lib/identity.mjs'
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, fork } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { existsSync, linkSync, symlinkSync } from 'node:fs'
 import { runGates } from '../../tools/gates/scheduler.mjs'
 import { fixtureInputs } from './build-fixture.mjs'
+import { once } from 'node:events'
+import { claimCoverage, prepareCoverageEndpoint } from '../../tools/gates/coverage-bundle.mjs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -637,4 +639,71 @@ test('the CLI writes the lanes for a run and refuses an incomplete one', async (
   const fixture = JSON.parse(await readFile(join(cwd, '.dsh-cowork/lanes', RUN_ID, 'build.json'), 'utf8'))
   assert.equal(fixture.gateId, 'build')
   assert.equal(fixture.runId, RUN_ID)
+})
+
+const HEALTH = 'check-code-health'
+
+function claimFixture(cwd) {
+  const gate = { id: HEALTH }
+  const entry = { gate }
+  const ctx = {
+    cwd, mode: 'quick', runId: 'claim-fixture', records: new Map(), env: {}, coverageIndex: { version: 1 },
+    running: new Map([[HEALTH, entry]]), buildAbort: new AbortController(),
+  }
+  return { gate, entry, ctx }
+}
+
+function claimEnv(endpoint) {
+  return { DSH_GATE_RUN: 'claim-fixture', DSH_GATE_MODE: 'quick', DSH_GATE_ID: HEALTH, ...endpoint.environment }
+}
+
+test('coverage claims require a running gate and are consumed once', async t => {
+  const { gate, entry, ctx } = claimFixture(fixtures)
+  const endpoint = await prepareCoverageEndpoint(ctx, gate, Infinity)
+  t.after(() => endpoint.close())
+  const env = claimEnv(endpoint)
+  await assert.rejects(claimCoverage(ctx.cwd, HEALTH, { ...env }), /authorization unavailable/u)
+  endpoint.activate(entry)
+  await assert.rejects(claimCoverage(ctx.cwd, 'coverage-gaps', { ...env }), /wrong coverage authorization/u)
+  const results = await Promise.allSettled([1, 2].map(() => claimCoverage(ctx.cwd, HEALTH, { ...env })))
+  assert.equal(results.filter(item => item.status === 'fulfilled').length, 1)
+  assert.deepEqual(results.find(item => item.status === 'fulfilled').value.sources, { 'test-unit': null })
+  assert.equal(endpoint.completed, true)
+  await assert.rejects(claimCoverage(ctx.cwd, HEALTH, { ...env }), /authorization unavailable/u)
+})
+
+test('a cancelled or expired coverage claim cannot start a fresh attempt', async t => {
+  const { gate, entry, ctx } = claimFixture(fixtures)
+  await assert.rejects(prepareCoverageEndpoint(ctx, gate, performance.now() - 1), /deadline/u)
+  const endpoint = await prepareCoverageEndpoint(ctx, gate, Infinity)
+  t.after(() => endpoint.close())
+  endpoint.activate(entry)
+  ctx.buildAbort.abort()
+  await assert.rejects(claimCoverage(ctx.cwd, HEALTH, claimEnv(endpoint)), /authorization unavailable/u)
+  assert.equal(endpoint.completed, false)
+})
+
+test('a forced runner exit leaves no usable coverage authorization', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'rr5-claim-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'runner.mjs')
+  await writeFile(file, `
+    import { prepareCoverageEndpoint } from '${new URL('../../tools/gates/coverage-bundle.mjs', import.meta.url)}'
+    const HEALTH = 'check-code-health'
+    ${claimFixture.toString()}
+    ${claimEnv.toString()}
+    const { gate, entry, ctx } = claimFixture(process.cwd())
+    const endpoint = await prepareCoverageEndpoint(ctx, gate, Infinity)
+    if (process.env.PHASE === 'started') endpoint.activate(entry)
+    process.send(claimEnv(endpoint))
+    process.on('message', () => {})
+  `)
+  for (const phase of ['prepared', 'started']) {
+    const runner = fork(file, [], { cwd: dir, env: { PATH: process.env.PATH, TMPDIR: dir, PHASE: phase }, silent: true })
+    const stopped = once(runner, 'exit')
+    const [env] = await once(runner, 'message')
+    runner.kill('SIGKILL')
+    assert.equal((await stopped)[1], 'SIGKILL')
+    await assert.rejects(claimCoverage(dir, HEALTH, env), /authorization unavailable/u)
+  }
 })

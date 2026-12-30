@@ -2,7 +2,7 @@
  * Ledger finalization and verdict: write the run ledger, compute its summary,
  * and write the job summary through the summary module.
  */
-import { mkdirSync } from 'node:fs'
+import { appendFileSync, mkdirSync } from 'node:fs'
 import { buildDirectory, durableWrite } from '../../scripts/lib/build-record.mjs'
 import { publishIndex, verifyAccepted, publishHandoff, unitExport, UNIT } from './coverage-bundle.mjs'
 import { sha256 } from '../../scripts/lib/identity.mjs'
@@ -80,7 +80,10 @@ export function finalizeRun(ctx) {
   if (result.exitCode === 0 && ['unit', 'run'].includes(ctx.mode)) {
     const refs = result.ledger.gates.filter(row => row.state === 'passed' && row.coverageRef).map(row => row.coverageRef)
     if (ctx.env.DSH_COVERAGE_HANDOFF && ctx.mode === 'unit' && refs.length) {
-      publishHandoff(ctx.cwd, ctx.env.DSH_COVERAGE_HANDOFF, ctx.env.GITHUB_RUN_ID, refs[0], 'local')
+      const row = result.ledger.gates.find(gate => gate.id === UNIT)
+      const proof = { ledgerSha256: sha256(ledgerBytes(result.ledger)), laneSha256: row.coverageLaneSha256 }
+      const digest = publishHandoff(ctx.cwd, ctx.env.DSH_COVERAGE_HANDOFF, ctx.env.GITHUB_RUN_ID, refs[0], 'local', proof)
+      appendFileSync(ctx.env.GITHUB_ENV, `DSH_COVERAGE_HANDOFF_SHA256=${digest}\n`)
     } else if (refs.length) publishIndex(ctx.cwd, refs, sha256(ledgerBytes(result.ledger)))
   }
   return result

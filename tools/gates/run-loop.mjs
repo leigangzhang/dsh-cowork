@@ -9,6 +9,7 @@ import { acceptBuildResult, nowIso, recordGateCommand, reuseKeyFor, tryReuseGate
 import { isLiveEntry, prepareLiveEndpoint } from '../../scripts/lib/live-runner.mjs'
 import { cancelAndJoinLockAcquisition, cancelLockAcquisition, releaseMachineLock, requestLock } from './lock.mjs'
 import { reportPersistenceFailure, writeRunLedger } from './finalize.mjs'
+import { consumesCoverage, prepareCoverageEndpoint } from './coverage-bundle.mjs'
 import { withBuildLock } from '../../scripts/lib/build-record.mjs'
 import { printLedgerSummary } from './summary.mjs'
 import {
@@ -317,15 +318,22 @@ async function startReadyGates(ctx) {
       continue
     }
     if (barrier !== null) continue
-    if (isLiveEntry(gate)) await startLiveGate(ctx, gate)
+    if (isLiveEntry(gate) || consumesCoverage(gate.id)) await startWithEndpoint(ctx, gate)
     else startReadyGate(ctx, gate)
   }
 }
 
-async function startLiveGate(ctx, gate) {
+function prepareEndpoint(ctx, gate) {
+  if (isLiveEntry(gate)) return prepareLiveEndpoint(ctx.buildAbort.signal, ctx.reuseDeadlines.get(gate.id))
+  const deadline = gate.timeoutMs == null ? Infinity : performance.now() + gate.timeoutMs
+  ctx.reuseDeadlines.set(gate.id, deadline)
+  return prepareCoverageEndpoint(ctx, gate, deadline)
+}
+
+async function startWithEndpoint(ctx, gate) {
   let endpoint
   try {
-    endpoint = await prepareLiveEndpoint(ctx.buildAbort.signal, ctx.reuseDeadlines.get(gate.id))
+    endpoint = await prepareEndpoint(ctx, gate)
     if (ctx.stopReason !== null || ctx.abortError !== null || gateStartBarrier(ctx, gate) !== null) {
       await endpoint.close()
       return

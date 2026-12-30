@@ -460,7 +460,7 @@ const GATE_DECLARATIONS = [
       'scripts/lanes/browser-panel.mjs', 'scripts/lanes/ui-capture.mjs',
       'scripts/lib/ui-capture-support.mjs', 'scripts/lib/browser-evidence.mjs',
       'scripts/lib/evidence-sanitize.mjs', 'scripts/lib/cli-support.mjs', 'scripts/cli-entry.mjs',
-      'tools/gates/coverage-bundle.mjs', 'scripts/lib/client-coverage.mjs', 'scripts/lib/coverage-check.mjs',
+      'tools/gates/coverage-bundle.mjs', 'scripts/lib/client-coverage.mjs', 'scripts/lib/coverage-check.mjs', 'scripts/lib/coverage-merge.mjs',
       'scripts/lib/coverage-lcov.mjs', 'scripts/lib/coverage-istanbul.mjs',
       'scripts/lib/coverage-owners.mjs',
       'scripts/lanes/test-coverage.mjs', 'scripts/lib/lane-environment.mjs',

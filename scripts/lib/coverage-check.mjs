@@ -40,7 +40,7 @@ import {
   validateOwnershipMap,
 } from './coverage-owners.mjs'
 import { CLIENT_BROWSER_BLOCKED, CLIENT_BROWSER_TSX, coverageCompletenessFailures, coverageGateFailures } from './client-coverage.mjs'
-import { coverageSources, readCoverage, UNIT, BROWSER } from '../../tools/gates/coverage-bundle.mjs'
+import { coverageSources, readCoverage, UNIT, BROWSER, LAYER } from '../../tools/gates/coverage-bundle.mjs'
 import { browserFloorFileProblems } from '../../tools/coverage-gaps.mjs'
 import { runScript } from './cli-support.mjs'
 import { gitState } from './identity.mjs'
@@ -648,12 +648,18 @@ async function main() {
     const { collectGateArtifact } = await import('../review/gate-artifact.mjs')
     expectedArtifact = collectGateArtifact(['--base', values.base], REPO_ROOT)
   }
-  const ids = values['require-browser'] ? [UNIT, BROWSER] : [UNIT]
+  const ids = values['require-browser'] ? [UNIT, BROWSER, LAYER] : [UNIT]
   const sources = coverageSources(REPO_ROOT, process.env, ids)
-  const unit = readCoverage(REPO_ROOT, sources[UNIT])
-  const browser = values['require-browser'] ? readCoverage(REPO_ROOT, sources[BROWSER]) : null
+  let reports
+  if (values['require-browser']) {
+    const { independentViews } = await import('./coverage-merge.mjs')
+    reports = independentViews(REPO_ROOT, sources, expectedArtifact)
+  } else {
+    const unit = readCoverage(REPO_ROOT, sources[UNIT])
+    reports = { unit, unitMeta: unit.meta }
+  }
   const result = runCoverageCheck({
-    reports: { unit, browser, unitMeta: unit.meta, browserClient: browser?.meta },
+    reports,
     cwd: REPO_ROOT,
     requireBrowser: values['require-browser'],
     expectedArtifact,

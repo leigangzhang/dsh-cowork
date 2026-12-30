@@ -12,13 +12,16 @@
  * Usage: node scripts/ci/heavy-unit-coverage.mjs --unit-dir <dir> --artifact <json>
  *   [--github-output]
  */
-import { appendFileSync, readdirSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { appendFileSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { randomUUID } from 'node:crypto'
-import { readUnitExport, importUnit, publishHandoff } from '../../tools/gates/coverage-bundle.mjs'
-import { checkCiUnitArtifact } from '../lib/heavy-contract.mjs'
+import { readUnitExport, importUnit, publishHandoff, readCoverage, exportCoverage } from '../../tools/gates/coverage-bundle.mjs'
+import { ciUnitIdentityProblems } from '../lib/heavy-contract.mjs'
+import { assertRunId, buildDirectory, readRegular } from '../lib/build-record.mjs'
+import { sha256 } from '../lib/identity.mjs'
+import { isDeepStrictEqual } from 'node:util'
 
 const COVERAGE_FILES = Object.freeze([
   'coverage/unit.lcov',
@@ -66,14 +69,58 @@ export function findUnitLedger(unitDir) {
   return found ?? null
 }
 
-function reuseDecision(unitDir, artifactPath, githubRunId) {
-  const ledgerPath = findUnitLedger(unitDir)
-  if (ledgerPath === null) return { reuse: false, reason: 'the unit job published no unit ledger' }
-  const decision = checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir, githubRunId })
-  if (!decision.reuse) return decision
-  const matching = ledgerPaths(unitDir).filter(path => checkCiUnitArtifact({ ledgerPath: path, artifactPath, unitDir, githubRunId }).reuse)
-  if (matching.length !== 1) return { reuse: false, reason: 'ambiguous CI unit ledgers' }
-  return decision
+function snapshot(path) {
+  const stat = lstatSync(path, { bigint: true })
+  const content = readRegular(path, 64 * 1024 * 1024)
+  return { path, stamp: [stat.dev, stat.ino, stat.size, stat.ctimeNs], digest: sha256(content), content }
+}
+
+function unitLedger(file) {
+  const ledger = JSON.parse(file.content)
+  if (basename(file.path) !== assertRunId(ledger.runId) + '.json') throw new Error('wrong CI unit ledger filename')
+  return ledger.mode === 'unit'
+}
+
+function downloadSnapshot(unitDir, artifactPath) {
+  const paths = ledgerPaths(unitDir)
+  if (!paths.length) throw new Error('the unit job published no unit ledger')
+  buildDirectory(unitDir, ['gates'])
+  for (const directory of ['coverage', 'coverage/istanbul']) {
+    if (!lstatSync(join(unitDir, directory)).isDirectory()) throw new Error('invalid CI coverage directory')
+  }
+  if (paths.length > 128) throw new Error('too many CI ledgers')
+  const ledgers = paths.map(snapshot)
+  const candidates = ledgers.filter(unitLedger)
+  if (!candidates.length) throw new Error('the unit job published no unit ledger')
+  if (candidates.length !== 1) throw new Error('ambiguous CI unit ledgers')
+  const artifact = snapshot(artifactPath)
+  const reports = COVERAGE_FILES.map(name => snapshot(join(unitDir, name)))
+  return { paths, ledgers, selected: candidates[0], artifact, reports }
+}
+
+function confirmDownload(unitDir, download) {
+  if (!isDeepStrictEqual(ledgerPaths(unitDir), download.paths)) throw new Error('CI ledger selection changed')
+  for (const file of [...download.ledgers, download.artifact, ...download.reports]) {
+    const current = snapshot(file.path)
+    if (current.digest !== file.digest || !isDeepStrictEqual(current.stamp, file.stamp)) throw new Error('CI download changed')
+  }
+}
+
+function reuseDecision(unitDir, artifactPath, githubRunId, workspace, handoff) {
+  const download = downloadSnapshot(unitDir, artifactPath)
+  const ledger = JSON.parse(download.selected.content)
+  const artifact = JSON.parse(download.artifact.content)
+  const problems = ciUnitIdentityProblems({ ledger, artifact, githubRunId })
+  if (problems.length) throw new Error(problems[0])
+  const files = Object.fromEntries(download.reports.map((file, index) => [COVERAGE_FILES[index].slice('coverage/'.length), file.content]))
+  const exported = readUnitExport(unitDir, ledger, githubRunId, files)
+  const ref = importUnit(workspace, exported)
+  confirmDownload(unitDir, download)
+  exportCoverage(workspace, readCoverage(workspace, ref))
+  const proof = { ledger: download.selected.content, artifact: download.artifact.content }
+  confirmDownload(unitDir, download)
+  const digest = publishHandoff(workspace, handoff, githubRunId, ref, 'ci-run', proof)
+  return { reuse: true, reason: 'CI unit coverage identity matches this merge commit', digest }
 }
 
 function normalizedReason(decision) {
@@ -123,19 +170,16 @@ function recordOutcome({ env, decision, reason, copied, runId }) {
 export function reuseUnitCoverage({ unitDir, artifactPath, workspace = process.cwd(), env = process.env, runId }) {
   const githubRunId = runIdOf(env, runId)
   const handoff = randomUUID()
-  let decision = reuseDecision(unitDir, artifactPath, githubRunId)
-  if (decision.reuse) {
-    try {
-      const ledger = JSON.parse(readFileSync(findUnitLedger(unitDir)))
-      const ref = importUnit(workspace, readUnitExport(unitDir, ledger, githubRunId))
-      publishHandoff(workspace, handoff, githubRunId, ref, 'ci-run')
-    } catch (error) {
-      decision = { reuse: false, reason: error.message }
-    }
+  let decision
+  try {
+    decision = reuseDecision(unitDir, artifactPath, githubRunId, workspace, handoff)
+  } catch (error) {
+    decision = { reuse: false, reason: error.message }
   }
   const reason = normalizedReason(decision)
   const copied = decision.reuse ? [...COVERAGE_FILES] : []
   appendFileSync(requiredEnv(env, 'GITHUB_ENV'), `DSH_COVERAGE_HANDOFF=${handoff}\n`)
+  if (decision.reuse) appendFileSync(requiredEnv(env, 'GITHUB_ENV'), `DSH_COVERAGE_HANDOFF_SHA256=${decision.digest}\n`)
   recordOutcome({ env, decision, reason, copied, runId })
   return { reuse: decision.reuse, reason, copied }
 }

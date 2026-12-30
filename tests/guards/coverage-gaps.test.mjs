@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { beginCoverage, finishCoverage, publishIndex, UNIT, BROWSER, LAYER } from '../../tools/gates/coverage-bundle.mjs'
+import { beginCoverage, finishCoverage, publishIndex, coverageSources, readCoverage, UNIT, BROWSER, LAYER } from '../../tools/gates/coverage-bundle.mjs'
+import { writeLaneResult } from '../../scripts/lib/lane-result.mjs'
 import { gitState, sha256 } from '../../scripts/lib/identity.mjs'
 import { parseLcov } from '../../scripts/lib/coverage-lcov.mjs'
 import { istanbulCoverageFromRecords } from '../../scripts/lib/coverage-istanbul.mjs'
@@ -65,12 +66,36 @@ function writeReusableReports(root, identity) {
     artifact: { ...gitState(root), gateArtifact: identity, build: { generation: 'fixture' } },
   })
   const sources = { [UNIT]: finishCoverage(unit).ref, [BROWSER]: finishCoverage(browser).ref }
+  const stamp = new Date().toISOString()
+  for (const ref of Object.values(sources)) {
+    writeLaneResult({
+      cwd: root, runId: ref.runId, gateId: ref.gateId, results: { coverageRef: ref },
+      command: { command: 'node fixture.mjs', exitCode: 0, startedAt: stamp, finishedAt: stamp },
+    })
+  }
   const layer = beginCoverage(root, LAYER, {})
   writeJson(join(layer.dir, 'layered.json'), { artifact: identity, ok: true, sources })
   const ref = finishCoverage(layer, sources).ref
   publishIndex(root, [...Object.values(sources), ref])
   return { ref, browser }
 }
+
+test('an independent layer requires both successful lane records and its own proof', t => {
+  const project = tempRepo()
+  t.after(project.cleanup)
+  const { root } = project
+  const { ref } = writeReusableReports(root, artifact)
+  const sources = coverageSources(root)
+  assert.deepEqual(sources[LAYER], ref)
+  const proof = join(readCoverage(root, ref).dir, 'success.json')
+  const bytes = readFileSync(proof)
+  writeFileSync(proof, '{}')
+  assert.throws(() => coverageSources(root), /success proof changed/u)
+  writeFileSync(proof, bytes)
+  const lane = join(root, '.dsh-cowork/lanes', sources[UNIT].runId, UNIT + '.json')
+  rmSync(lane)
+  assert.throws(() => coverageSources(root), /ENOENT/u)
+})
 
 test('the static browser floor contract accepts complete floors and rejects every gap shape', () => {
   const byPath = new Map([

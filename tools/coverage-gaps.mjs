@@ -22,7 +22,7 @@ import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { collectChangeScope } from '../scripts/review/change-scope.mjs'
 import { collectGateArtifact } from '../scripts/review/gate-artifact.mjs'
 import { CLIENT_BROWSER_BLOCKED } from '../scripts/lib/client-coverage.mjs'
-import { coverageSources, readCoverage, UNIT, BROWSER, LAYER, claimRun } from './gates/coverage-bundle.mjs'
+import { claimCoverage, coverageSources, readCoverage, UNIT, BROWSER, LAYER, claimRun } from './gates/coverage-bundle.mjs'
 import { randomUUID } from 'node:crypto'
 import { parseLcov, uncoveredLines } from '../scripts/lib/coverage-lcov.mjs'
 import { isTypeOnly, sourceFilesIn, validateOwnershipMap } from '../scripts/lib/coverage-owners.mjs'
@@ -347,7 +347,6 @@ function matchingReports(cwd, ref, artifact, pinned) {
 }
 
 function gapSources(cwd) {
-  if (process.env.DSH_COVERAGE_SOURCES) return JSON.parse(process.env.DSH_COVERAGE_SOURCES)
   try {
     return coverageSources(cwd)
   } catch {
@@ -355,11 +354,11 @@ function gapSources(cwd) {
   }
 }
 
-async function gapReports({ cwd, base, identity, runLayered }) {
-  const sources = gapSources(cwd)
+async function gapReports({ cwd, base, identity, runLayered, authorization }) {
+  const sources = authorization?.sources ?? gapSources(cwd)
   const reports = sources[LAYER] && matchingReports(cwd, sources[LAYER], identity, sources)
   if (reports) return { reports, reused: true, exitCode: 0 }
-  if (process.env.DSH_GATE_RUN && process.env.DSH_COVERAGE_PARTICIPANTS === '1') {
+  if (authorization?.participates) {
     throw new Error('current layered coverage unavailable')
   }
   const result = await runLayered({ cwd, base })
@@ -395,10 +394,11 @@ export async function collectCoverageGaps({
   changedPaths = null,
   surfaceKeys = null,
   runLayered = runLayeredCoverage,
+  authorization,
 }) {
   const identity = artifact ?? collectGateArtifact(['--base', base], cwd)
   const paths = changedPaths ?? changedWorktreePaths(cwd, base)
-  const { reports, reused, exitCode } = await gapReports({ cwd, base, identity, runLayered })
+  const { reports, reused, exitCode } = await gapReports({ cwd, base, identity, runLayered, authorization })
   const { unitRecords, browserRecords, coverageOk } = reports
   const manifest = readJson(resolve(cwd, COVERAGE_GAP_PATHS.manifest))
   const surfaces = surfaceKeys ?? await changedSurfaceKeys(paths)
@@ -476,7 +476,8 @@ async function main() {
     return
   }
   if (values.base === undefined || values.base.trim() === '') throw new Error('missing required --base <verified-base>')
-  const report = await collectCoverageGaps({ base: values.base, cwd: REPO_ROOT })
+  const authorization = await claimCoverage(REPO_ROOT, 'coverage-gaps')
+  const report = await collectCoverageGaps({ base: values.base, cwd: REPO_ROOT, authorization })
   emitCoverageGaps(report)
   if (report.exitCode !== 0) process.exitCode = report.exitCode
 }
