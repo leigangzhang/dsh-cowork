@@ -375,6 +375,7 @@ function runnerGate(id, spec = {}) {
     releaseLane: null,
     base: 'none',
     cleanupBudgetMs: 15_000,
+    timeoutMs: 60_000,
     summary: 'gate',
     prepare: null,
     hostRole: null,

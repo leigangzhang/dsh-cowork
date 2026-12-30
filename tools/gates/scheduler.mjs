@@ -39,6 +39,7 @@
  * on that HEAD takes their passing lanes instead of running them again.
  */
 
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { assertRunId, createBuildRun, EVIDENCE_PATH, evidenceSnapshot, outputPath, verifyBuildRecord, withBuildLock } from '../../scripts/lib/build-record.mjs'
 import { catalogDigestOf, verifyStagedEvidence } from '../../scripts/evidence/evidence-compose.mjs'
@@ -132,7 +133,7 @@ export function defaultMaxGates() {
  * @param {object} options.graph Gate graph.
  * @param {string} options.mode Aggregate name.
  * @param {string} [options.cwd] Repository root.
- * @param {string} [options.base] Verified base ref (default `HEAD`).
+ * @param {string} [options.base] Verified base ref. Record defaults to the unique origin/main merge base, other modes to HEAD.
  * @param {number} [options.max] Global concurrency (default `min(cpu, 6)`).
  * @param {boolean} [options.failFast] Stop after the first blocking failure.
  * @param {{reach: Set<string>, paths: string[]} | null} [options.affected] Affected scope.
@@ -343,6 +344,52 @@ function prepareBuildRun(ctx) {
   }
 }
 
+const MAIN_REF = 'refs/remotes/origin/main'
+const GIT_TIMEOUT_MS = 10_000
+
+function recordBaseError(reason) {
+  return new Error(`record base: ${reason}. Verify local history and ${MAIN_REF}, or pass --base <ref>`)
+}
+
+function recordGit(cwd, args, subject) {
+  const result = spawnSync('git', args, {
+    cwd, encoding: 'utf8', timeout: GIT_TIMEOUT_MS,
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', LC_ALL: 'C' },
+  })
+  if (result.error) throw recordBaseError(`${subject}: ${result.error.message}`)
+  if (result.status !== 0) throw recordBaseError(`${subject}: ${result.stderr.trim() || 'git failed'}`)
+  return result.stdout.trim()
+}
+
+function recordMain(cwd) {
+  const id = recordGit(cwd, ['show-ref', '--verify', '--hash', MAIN_REF], `missing or invalid ${MAIN_REF}`)
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(id)) throw recordBaseError(`invalid object ID for ${MAIN_REF}`)
+  const type = recordGit(cwd, ['cat-file', '-t', id], `missing object for ${MAIN_REF}`)
+  if (type !== 'commit') throw recordBaseError(`${MAIN_REF} points to ${type}, expected commit`)
+  return id
+}
+
+function recordHead(cwd) {
+  return recordGit(cwd, ['rev-parse', '--verify', '--end-of-options', 'HEAD^{commit}'], 'invalid HEAD')
+}
+
+function resolveRecordBase(cwd) {
+  if (recordGit(cwd, ['rev-parse', '--is-shallow-repository'], 'history check') !== 'false') {
+    throw recordBaseError('shallow or incomplete history')
+  }
+  const main = recordMain(cwd)
+  const head = recordHead(cwd)
+  const bases = recordGit(cwd, ['merge-base', '--all', main, head], `no common ancestor of ${MAIN_REF} and HEAD`).split(/\r?\n/u)
+  if (bases.length !== 1 || !/^[a-f0-9]+$/u.test(bases[0]) || bases[0].length !== main.length) {
+    throw recordBaseError(`expected one merge base of ${MAIN_REF} and HEAD, found ${bases.length}`)
+  }
+  const [base] = bases
+  for (const tip of [main, head]) {
+    recordGit(cwd, ['merge-base', '--is-ancestor', base, tip], `invalid merge base for ${MAIN_REF} and HEAD`)
+  }
+  return { main, head, base }
+}
+
 function prepareRun(options) {
   const graph = options.graph
   validateGraph(graph)
@@ -350,9 +397,14 @@ function prepareRun(options) {
   const modeGateIds = graph.modes[mode]
   if (!Array.isArray(modeGateIds)) throw new Error(`unknown gate mode "${mode}"`)
   const run = resolveRunOptions(options, mode)
+  const snapshot = run.base === undefined ? resolveRecordBase(run.cwd) : null
+  if (snapshot) run.base = snapshot.base
   const selection = selectGates(graph, mode, { affected: options.affected ?? null, skip: options.skip ?? [] })
   assertVisualBaselinesReady({ cwd: run.cwd, gates: selection.gates })
   const identity = collectIdentity(run.cwd, run.base)
+  if (snapshot && (identity.headSha !== snapshot.head || recordHead(run.cwd) !== snapshot.head || recordMain(run.cwd) !== snapshot.main)) {
+    throw recordBaseError(`${MAIN_REF} or HEAD changed during identity collection`)
+  }
   const startedMs = Date.now()
   const reuseContext = buildReuseContext(mode, selection, identity, run, graph, options)
   const ctx = buildRunContext({ options, graph, mode, modeGateIds, run, selection, identity, startedMs, reuseContext })
@@ -404,7 +456,7 @@ function resolveSchedulerOptions(options, mode) {
   return {
     max,
     cwd: options.cwd ?? process.cwd(),
-    base: options.base ?? 'HEAD',
+    base: mode === 'record' ? options.base : options.base ?? 'HEAD',
     failFast: options.failFast ?? defaultFailFast(mode),
     reuseEnabled: options.reuse ?? mode === 'record',
   }

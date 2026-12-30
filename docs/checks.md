@@ -43,6 +43,8 @@ Modes compose base sets. Each gate belongs to a mode. The guard checks differenc
 
 Code health waits for selected unit coverage. Reuse verifies reports. Independent measurements reserve fresh runs. Scheduled producers claim attempts once. Gaps waits for selected producers and measures missing layers only when none participated.
 
+Record defaults to the unique merge base of HEAD and the exact local `refs/remotes/origin/main` commit. An explicit base takes precedence. The runner rejects incomplete history or an unstable reference before starting. Scheduled browser checks require DSH and Chromium. Standalone browser diagnostics may skip missing tools.
+
 Guard: check composition, membership, and base-equals-HEAD skips.
 
 ## Rule 6 — Release validates, it does not rerun
@@ -58,6 +60,8 @@ Guard: in [tests/guards/checks-rules.test.mjs](../tests/guards/checks-rules.test
 The runner alone holds the machine lock. Each detached gate group uses an injectable descendant enumerator. Timeout, fail-fast, SIGINT, SIGTERM, and SIGHUP share SIGTERM, grace, SIGKILL, bounded confirmation; a second signal force-kills and exits. Grace is the cleanup budget plus the shared margin; timeout plus grace stays below the job limit, enforced by `graph-validation`. Gate scripts clean up only processes they started. Builds and consumers validate and publish under one worktree lock.
 
 Guard: check lock cancellation, grace handling, cleanup paths, and the timeout-plus-grace bound; assert every gate's computed grace still equals the historical 20s.
+
+Every record gate must declare a finite timeout that Node can schedule. Reuse misses, preparation and execution share one deadline. A timeout fails the gate and blocks publication.
 
 ## Rule 8 — Module boundaries
 

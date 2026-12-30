@@ -13,7 +13,8 @@
  * The graph is validated before anything runs, so an invalid graph costs no
  * process. `--dry-run` prints the selected gates and their scheduler layers
  * without writing a ledger; `report` aggregates the ledgers written since one
- * git ref. `record` reuses passing channel results from an ancestor HEAD by
+ * git ref. Record defaults to the verified origin/main merge base and reuses
+ * passing channel results from an ancestor HEAD by
  * default (PLAN-V0.4 §7 E6); `--no-reuse` forces every channel to run and also
  * records no reuse keys. Exit codes: 0 only when the verdict is `passed`, 1 when
  * a gate failed or a blocking gate was skipped, and 2 for a usage or graph error.
@@ -192,7 +193,7 @@ function runRequest(mode, values) {
   return {
     command: 'run',
     mode,
-    base: values.base ?? 'HEAD',
+    base: mode === 'record' ? values.base : values.base ?? 'HEAD',
     affected: values.affected,
     failFast: !values['no-fail-fast'] && defaultFailFast(mode),
     max,

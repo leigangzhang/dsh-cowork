@@ -1,13 +1,6 @@
 /**
- * Gate process management: process groups, spawning, output capture, timeouts,
- * and termination.
- *
- * Every gate runs in its own process group (`detached: true`), and the runner
- * also registers its descendants through `process-tree.mjs`. Timeout, fail-fast,
- * job cancellation, and runner signals use one cleanup sequence: pre-signal
- * enumeration, SIGTERM to live targets, the declared grace, then SIGKILL,
- * followed by bounded confirmation that the group and every known descendant
- * are gone. The machine lock lives in `lock.mjs`.
+ * Each gate owns a detached process group. Timeout, fail-fast and signals
+ * share cleanup for the group and descendants tracked by process-tree.mjs.
  */
 
 import { UNIT, BROWSER, LAYER, prepareCoverageEndpoint, COVERAGE_CONTROL as CONTROL, coverageIpc, sendCoverageMessage, captureBrowserLaunch, browserProcesses, trackMembers, resourceAlive, sameResource as sameIdentity, verifiedUnitTargets, recordMembers, liveRow, registerResource, closeResourceRegistration, verifiedParent } from './coverage-bundle.mjs'
@@ -18,14 +11,11 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { spawn } from 'node:child_process'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
-import { setLiveEnvironment } from '../../scripts/lib/live-runner.mjs'
+import { isLiveEntry, setLiveEnvironment } from '../../scripts/lib/live-runner.mjs'
 import { checkDeadline, deadlineValue } from '../../scripts/lib/build-record.mjs'
 
 /**
- * Margin added on top of a gate's declared cleanup budget before the group
- * SIGKILL. The budget covers the detached host's shutdown and hard-exit chain;
- * the margin leaves room for browser close and event-loop work so the runner
- * does not SIGKILL a script before it finishes cleanup.
+ * Leave time for browser close and event-loop work after the host cleanup budget.
  */
 export const CLEANUP_GRACE_MARGIN_MS = 5_000
 
@@ -292,7 +282,7 @@ function isTerminatingEntry(entry) {
   return entry.timedOut || entry.interrupted
 }
 
-function settleLiveEndpoint(entry) {
+function settleLiveEndpoint(ctx, entry) {
   if (entry.endpointClosing || !(entry.errorResult ?? entry.closeInfo)) return
   entry.endpointClosing = true
   entry.endpoint.waitForEnd().then(() => entry.endpoint.close()).then(() => {
@@ -300,15 +290,16 @@ function settleLiveEndpoint(entry) {
   }, () => {
     entry.cleanupFailed = true
   }).finally(() => {
+    if (isLiveEntry(entry.gate) && performance.now() >= entry.deadline) timeoutGate(ctx, entry)
     entry.endpoint = undefined
-    maybeSettleEntry(entry)
+    maybeSettleEntry(ctx, entry)
   })
 }
 
 /** Resolve the settlement promise once both status and cleanup requirements hold. */
-function maybeSettleEntry(entry) {
+function maybeSettleEntry(ctx, entry) {
   if (entry.result !== undefined) return
-  if (entry.endpoint) return settleLiveEndpoint(entry)
+  if (entry.endpoint) return settleLiveEndpoint(ctx, entry)
   settleClosedEntry(entry)
 }
 
@@ -335,13 +326,15 @@ function clearGateDeadline(entry) {
 function noteChildExit(ctx, entry, code, signal) {
   entry.endpoint?.revoke?.()
   entry.exitInfo = { code, signal }
-  clearGateDeadline(entry)
+  if (performance.now() >= entry.deadline) timeoutGate(ctx, entry)
+  // Live confirmation still needs EOF after the leader exits.
+  if (!isLiveEntry(entry.gate) || entry.endpoint?.completed) clearGateDeadline(entry)
   const groupAlive = entry.groupActive && processGroupAlive(entry.child.pid)
   ctx.processTree?.markLeaderExited(entry.gate.id, groupAlive)
   if (entry.groupActive && !groupAlive) markGroupEmpty(ctx, entry)
   if (isTerminatingEntry(entry)) {
     if (entry.terminationEscalated) armTerminationFallback(ctx, entry)
-    maybeSettleEntry(entry)
+    maybeSettleEntry(ctx, entry)
     return
   }
   armTerminationFallback(ctx, entry)
@@ -354,7 +347,7 @@ function noteChildExit(ctx, entry, code, signal) {
     entry.groupActive = false
     ctx.processTree?.removeGate(entry.gate.id)
   }
-  maybeSettleEntry(entry)
+  maybeSettleEntry(ctx, entry)
 }
 
 /** Recheck a normal exit after a short drain window, then clean only live residuals. */
@@ -381,10 +374,10 @@ async function checkNormalExit(ctx, entry) {
     } else {
       finishNormalExit(ctx, entry)
     }
-    maybeSettleEntry(entry)
+    maybeSettleEntry(ctx, entry)
   } finally {
     entry.exitCheckPending = false
-    maybeSettleEntry(entry)
+    maybeSettleEntry(ctx, entry)
   }
 }
 
@@ -412,26 +405,21 @@ async function liveAfterNormalExit(ctx, entry) {
 function noteChildClose(ctx, entry, code, signal) {
   entry.endpoint?.revoke?.()
   if (entry.closeInfo !== undefined) return
-  clearPipeFallback(entry)
+  if (!isLiveEntry(entry.gate) || entry.endpoint?.completed) clearPipeFallback(entry)
   entry.closeInfo = { code, signal }
-  maybeSettleEntry(entry)
+  maybeSettleEntry(ctx, entry)
 }
 
 /** Record a spawn error as a failed gate result. */
 function noteChildError(ctx, entry, error) {
   entry.endpoint?.revoke?.()
   if (entry.result !== undefined) return
-  clearEntryTimers(entry)
+  clearGateDeadline(entry)
   entry.errorResult = { code: 1, signal: null, error: error.message }
   entry.cleanupComplete = true
   entry.groupActive = false
   ctx.processTree?.removeGate(entry.gate.id)
-  maybeSettleEntry(entry)
-}
-
-/** Clear the timeout and pipe-fallback handles for one entry. */
-function clearEntryTimers(entry) {
-  clearGateDeadline(entry)
+  maybeSettleEntry(ctx, entry)
 }
 
 function clearPipeFallback(entry) {
@@ -480,7 +468,12 @@ function armTerminationFallback(ctx, entry) {
       entry.closeInfo = terminationFallbackResult(entry)
       destroyGateStreams(entry)
     }
-    maybeSettleEntry(entry)
+    if (isLiveEntry(entry.gate) && entry.endpoint && !entry.endpoint.completed) {
+      if (performance.now() >= entry.deadline) timeoutGate(ctx, entry)
+      else entry.cleanupFailed = true
+      beginTermination(ctx, entry)
+    }
+    maybeSettleEntry(ctx, entry)
   }, ctx.timeoutExitFallbackMs)
 }
 
@@ -702,7 +695,7 @@ function startCleanup(ctx, entry, normal) {
       entry.child.unref?.()
       warnCleanup(ctx, entry, `cleanup failed: ${error instanceof Error ? error.message : String(error)}`)
     } finally {
-      maybeSettleEntry(entry)
+      maybeSettleEntry(ctx, entry)
     }
   })()
   trackTermination(ctx, task)
@@ -722,17 +715,19 @@ export function terminateGateGroup(ctx, entry) {
   startCleanup(ctx, entry, false)
 }
 
+function timeoutGate(ctx, entry) {
+  if (entry.result !== undefined || entry.terminationStarted || isTerminatingEntry(entry)) return
+  clearGateDeadline(entry)
+  entry.timedOut = true
+  ctx.log(`TIMEOUT ${entry.gate.id} after ${String(entry.gate.timeoutMs)}ms`)
+  beginTermination(ctx, entry)
+}
+
 /** Start one gate's timeout clock, sharing the fail-fast termination path. */
 function armGateTimeout(ctx, entry) {
   const timeoutMs = entry.gate.timeoutMs
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) return
-  entry.timeoutHandle = setTimeout(() => {
-    if (entry.result !== undefined || entry.interrupted || entry.timedOut) return
-    entry.timeoutHandle = undefined
-    entry.timedOut = true
-    ctx.log(`TIMEOUT ${entry.gate.id} after ${String(timeoutMs)}ms`)
-    beginTermination(ctx, entry)
-  }, Math.max(0, Math.floor(entry.deadline - performance.now())))
+  entry.timeoutHandle = setTimeout(() => timeoutGate(ctx, entry), Math.max(0, Math.ceil(entry.deadline - performance.now())))
 }
 
 /** Signal number for a termination signal name. */

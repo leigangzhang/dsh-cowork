@@ -307,9 +307,8 @@ export const NIGHTLY_JOB_RESERVE_MS = 60 * 60 * 1000
  * writing. `check-typescript` and `test-unit` run in the nightly aggregate,
  * so they also carry bounds (`test-unit` given 375s: the hosted runner measured
  * 170-203s, and twice slowed past 240s on slower CI runners);
- * `test-visual` and the floor host gates carry bounds too. Other non-heavy
- * gates leave `timeoutMs: null` and rely on their job timeout; local pr/record
- * runs have no job timeout for those gates.
+ * Record bounds every gate, including the whole serial control and reproduction
+ * runs. Their outer deadlines can stop an individual command before its own limit.
  *
  * `needs` gates must pass before this gate starts and propagate a skip when an
  * upstream fails or is skipped; `after` only orders and never propagates
@@ -352,6 +351,7 @@ const GATE_DECLARATIONS = [
   // `reuse: 'never'` because the result depends on the `{base}` ref, which the
   // reuse key does not carry.
   gate('check-code-health', '代码健康复杂度（本地与 CI 同口径）', {
+    timeoutMs: 300_000,
     args: ['run', 'check:code-health', '--', '--base', '{base}'],
     base: 'required',
     summary: 'code-health',
@@ -450,6 +450,7 @@ const GATE_DECLARATIONS = [
   }),
   gate('test-browser', '浏览器面板通道', {
     args: ['run', 'test:browser'],
+    env: { DSH_BROWSER_STRICT: '1' },
     base: 'none',
     timeoutMs: 480_000,
     needs: ['build'],
@@ -504,6 +505,8 @@ const GATE_DECLARATIONS = [
     testGate: true,
   }),
   gate('test-e2e-live', '真实提供方评估', {
+    // Nine trials allow 4,185s in total. The remainder covers setup and confirmation.
+    timeoutMs: 4_500_000,
     args: ['run', 'test:e2e:live'],
     base: 'none',
     needs: ['build'],
@@ -525,6 +528,7 @@ const GATE_DECLARATIONS = [
     releaseLane: 'live',
   }),
   gate('test-budget', '预算测量（独占）', {
+    timeoutMs: 900_000,
     args: ['run', 'test:budget', '--', '--json', '.dsh-cowork/gates/{runId}/budget.raw.json'],
     base: 'none',
     needs: ['build'],
@@ -540,6 +544,7 @@ const GATE_DECLARATIONS = [
     releaseLane: 'budget',
   }),
   gate('test-negative-controls', '变异负向控制', {
+    timeoutMs: 3_600_000,
     args: ['run', 'test:negative-controls'],
     base: 'none',
     needs: ['build'],
@@ -563,6 +568,7 @@ const GATE_DECLARATIONS = [
     releaseLane: 'negative',
   }),
   gate('test-reproductions', '缺陷复现运行器', {
+    timeoutMs: 1_800_000,
     args: ['run', 'test:reproductions'],
     base: 'none',
     needs: ['build'],
@@ -598,6 +604,7 @@ const GATE_DECLARATIONS = [
     testGate: true,
   }),
   gate('evidence-compose', '证据组装', {
+    timeoutMs: 300_000,
     args: ['run', 'evidence:compose', '--', '--run', '{runId}'],
     base: 'identity-only',
     needs: [
