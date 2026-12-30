@@ -645,7 +645,8 @@ function claimRequest(endpoint, request) {
 export async function claimCoverage(cwd, gateId, env = process.env) {
   const raw = env[CLAIM]
   delete env[CLAIM]
-  if (!raw && !env.DSH_GATE_RUN && !env.DSH_GATE_ID && !env.DSH_GATE_MODE) return null
+  // A different gate can invoke an independent CLI with explicit inputs.
+  if (!raw && env.DSH_GATE_ID !== gateId) return null
   requireMatch(raw && consumesCoverage(gateId), 'missing coverage authorization')
   const endpoint = JSON.parse(raw)
   checkSocket(endpoint.path)

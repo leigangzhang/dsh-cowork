@@ -107,6 +107,22 @@ test('the gate graph schedules code-health as a blocking lane in quick, pr, and 
   assert.ok(MODES.record.includes('check-code-health'), 'record runs the whole pr aggregate')
 })
 
+test('an explicit audit inside another gate stays independent, but a health gate requires its claim', t => {
+  const report = localFixture(measuredAudit())
+  t.after(report.cleanup)
+  const args = ['tools/code-health/cli.mjs', '--audit', report.auditPath, '--coverage', report.coveragePath]
+  const invoke = DSH_GATE_ID => spawnSync(process.execPath, args, {
+    cwd: root, encoding: 'utf8',
+    env: childEnv({ DSH_GATE_RUN: 'fixture', DSH_GATE_MODE: 'static', DSH_GATE_ID, DSH_COVERAGE_SOURCES: '{}' }),
+  })
+  const independent = invoke('check-rules-self-test')
+  assert.equal(independent.status, 0, independent.stderr)
+  assert.match(independent.stdout, /with 1 measured coverage files/u)
+  const scheduled = invoke('check-code-health')
+  assert.equal(scheduled.status, 1)
+  assert.match(scheduled.stderr, /missing coverage authorization/u)
+})
+
 test('the local code-health gate exits 1 on an introduced complexity finding', () => {
   const report = localFixture(measuredAudit({ findings: [finding()], introduced: 1 }))
   try {
