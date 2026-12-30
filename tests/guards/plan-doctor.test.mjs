@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync, chmodSync } from 'node:fs'
 import { join } from 'node:path'
 import { runCli } from '../../tools/plan/cli.mjs'
 import { openCurrentReadOnlyStore } from '../../tools/plan/store.mjs'
-import { fixedClock, leaveIntent, legacyStore, T0, withTempDir } from './plan-merge-fixture.mjs'
+import { acquirePlan, fixedClock, leaveIntent, legacyStore, T0, withTempDir } from './plan-merge-fixture.mjs'
 import { approvalFingerprint } from '../../tools/itsaplan/approval.mjs'
 import { createItsaPlanClient } from '../../tools/itsaplan/client.mjs'
 import { readBoardStable } from '../../tools/itsaplan/export.mjs'
@@ -48,7 +48,7 @@ async function doctor(ctx, args = ['--json'], key = 'PT') {
   let stdout = ''
   let stderr = ''
   const code = await runCli(['doctor', key, ...args], {
-    cwd: ctx.root, env: ctx.env, resolveCheckoutRoot: () => assert.fail('unexpected Git root lookup'),
+    cwd: ctx.root, env: ctx.env, clock: ctx.clock, resolveCheckoutRoot: () => assert.fail('unexpected Git root lookup'),
     stdout: { write: (text) => { stdout += text } },
     stderr: { write: (text) => { stderr += text } },
   })
@@ -184,23 +184,88 @@ test('stable comparison identifies task fields and reports invalidated approval 
   assert.ok(ctx.server.requests.every((request) => request.method === 'GET'))
 })
 
-test('matching snapshots ignore export time and expose removed tasks without writing', async (t) => {
-  const ctx = await context(t)
-  approvedTask(ctx)
+async function saveMatchingSnapshot(ctx) {
   const client = createItsaPlanClient({ env: ctx.env, inbox: true, singleAttempt: true })
   const plan = { ...mapping.plans.PT, key: 'PT' }
   const board = await readBoardStable(client, mapping, plan, { exists: false, snapshot: null },
     '2026-01-01T00:00:00.000Z', ctx.root)
   const file = join(ctx.root, '.plan/PT.lock.json')
   writeFileSync(file, JSON.stringify(board.snapshot))
+  git(ctx.root, 'add', '.plan/PT.lock.json')
+  git(ctx.root, 'commit', '-m', 'matching fixture')
+  withStore(ctx.path, (db) => db.exec('UPDATE leases SET released_at = heartbeat_at'))
+  const clock = fixedClock(T0)
+  await acquirePlan(ctx.root, clock)
+  ctx.clock = clock.clock
+  return file
+}
+
+for (const target of ['Plan', 'Task']) {
+  test(`a matching snapshot with withdrawn ${target} approval still fails doctor`, async (t) => {
+    const ctx = await context(t)
+    approvedTask(ctx)
+    const { documentComments, activity } = ctx.server.state
+    const comment = target === 'Plan' ? documentComments[9][0] : activity[0]
+    comment.body = '撤回批准'
+    const file = await saveMatchingSnapshot(ctx)
+    const before = readFileSync(file)
+    const result = await doctor(ctx)
+    assert.equal(result.rows.get('comparison').status, 'ok')
+    assert.equal(result.rows.get('index').status, 'ok')
+    assert.equal(result.rows.get('approvals').status, 'fail')
+    assert.equal(result.code, 1)
+    assert.equal(result.rows.get('approvals').plan, target === 'Task')
+    assert.deepEqual(result.rows.get('approvals').tasks,
+      target === 'Task' ? [{ key: 'PT-1', status: 'withdrawn' }] : [])
+    assert.deepEqual(readFileSync(file), before)
+  })
+}
+
+test('matching snapshots ignore export time and expose removed tasks without writing', async (t) => {
+  const ctx = await context(t)
+  approvedTask(ctx)
+  const file = await saveMatchingSnapshot(ctx)
   const before = readFileSync(file)
   const same = await doctor(ctx)
   assert.equal(same.rows.get('comparison').status, 'ok')
   assert.equal(same.rows.get('approvals').status, 'ok')
+  assert.equal(same.code, 0)
   ctx.server.state.issues = []
   const removed = await doctor(ctx)
   assert.deepEqual(removed.rows.get('comparison').removed, ['PT-1'])
   assert.deepEqual(readFileSync(file), before)
+})
+
+test('an unreadable board fails comparison but skips uninspected approvals', async (t) => {
+  const ctx = await context(t)
+  ctx.server.setBeforeResponse((phase, request) => {
+    if (phase === 'before' && request.path === '/initiatives/2') ctx.server.queueFault({ status: 500 })
+  })
+  const result = await doctor(ctx)
+  assert.equal(result.rows.get('comparison').status, 'fail')
+  assert.equal(result.rows.get('comparison').reason, 'read_or_protocol_error')
+  assert.equal(result.rows.get('approvals').status, 'skip')
+  assert.equal(result.rows.get('document').status, 'ok')
+})
+
+test('lease expiry compares instants when milliseconds are omitted', async (t) => {
+  const ctx = await context(t)
+  withStore(ctx.path, (db) => db.exec("UPDATE leases SET expires_at='2026-01-01T00:00:00Z'"))
+  ctx.clock = () => new Date('2026-01-01T00:00:00.500Z')
+  const result = await doctor(ctx, ['--offline', '--json'])
+  assert.equal(result.rows.get('expiredLeases').count, 1)
+  assert.equal(result.rows.get('expiredLeases').status, 'warn')
+})
+
+test('branch matching requires the complete Plan branch grammar and exact key', async (t) => {
+  const ctx = await context(t)
+  for (const branch of ['task/PT-0-example', 'sync/PT-invalid', 'task/XX-1-example', 'snapshot/PT-20260101-1']) {
+    git(ctx.root, 'branch', '-m', branch)
+    const result = await doctor(ctx, ['--offline', '--json'])
+    assert.equal(result.rows.get('branch').status, 'fail', branch)
+  }
+  git(ctx.root, 'branch', '-m', 'sync/PT-20260101')
+  assert.equal((await doctor(ctx, ['--offline', '--json'])).rows.get('branch').status, 'ok')
 })
 
 test('unstable reads and denied document comments never claim a verified comparison', async (t) => {
@@ -210,6 +275,7 @@ test('unstable reads and denied document comments never claim a verified compari
   })
   const unstable = await doctor(ctx)
   assert.equal(unstable.rows.get('comparison').status, 'fail')
+  assert.equal(unstable.rows.get('comparison').reason, 'unstable_board')
   assert.equal(unstable.rows.get('approvals').status, 'skip')
   ctx.server.setAfterRoute(null)
   ctx.server.setBeforeResponse((phase, request) => {
@@ -218,6 +284,19 @@ test('unstable reads and denied document comments never claim a verified compari
   const denied = await doctor(ctx)
   assert.equal(denied.rows.get('comparison').status, 'skip')
   assert.equal(denied.rows.get('approvals').status, 'skip')
+})
+
+test('invalid board data and unconfirmed approvals retain distinct outcomes', async (t) => {
+  const ctx = await context(t)
+  approvedTask(ctx)
+  await saveMatchingSnapshot(ctx)
+  ctx.server.state.activity = []
+  const unconfirmed = await doctor(ctx)
+  assert.deepEqual(unconfirmed.rows.get('approvals').tasks, [{ key: 'PT-1', status: 'unconfirmed' }])
+  ctx.server.state.initiatives[2].description = ''
+  const invalid = await doctor(ctx)
+  assert.equal(invalid.rows.get('comparison').reason, 'invalid_board')
+  assert.equal(invalid.rows.get('approvals').status, 'skip')
 })
 
 test('malformed initiative data does not hide a later document result', async (t) => {

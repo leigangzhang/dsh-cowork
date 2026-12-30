@@ -6,6 +6,8 @@ import { createItsaPlanClient } from './client.mjs'
 import { readBoardStable, snapshotDiff } from './export.mjs'
 import { COLUMN_STATE_TYPES, FIELD_TYPES } from './sync-rules.mjs'
 import { runtimeDbPath, validateFile } from '../plan/cli-write.mjs'
+import { parseBranch } from '../plan/check.mjs'
+import { isLeaseExpired } from '../plan/lease.mjs'
 import { openCurrentReadOnlyStore, STORE_SCHEMA_VERSION, verifyStore } from '../plan/store.mjs'
 
 const VERSION = '2.1.0'
@@ -78,7 +80,7 @@ function checkGit(rows, root, key, home) {
   }).trim()
   try {
     const branch = git('branch', '--show-current')
-    result(rows, 'branch', ['task', 'plan', 'sync', 'snapshot'].some((prefix) => branch.startsWith(prefix + '/' + key + '-')),
+    result(rows, 'branch', parseBranch(branch)?.key === key,
       '切换到对应 Plan 的分支')
     result(rows, 'tracked', git('ls-files', '--', file) === file, '检查快照是否已纳入版本控制')
     result(rows, 'changes', git('status', '--porcelain=v1', '--untracked-files=all', '--', file) === '', '核对未提交的快照变更')
@@ -117,8 +119,17 @@ function checkQueues(rows, db, version, now) {
     countRows(rows, db, 'syncRun', 'SELECT count(*) AS count FROM sync_run', '核对未结束的同步运行')
   }
   countRows(rows, db, 'mergeIntents', 'SELECT count(*) AS count FROM merge_intents', '核对未完成的合并意图')
-  countRows(rows, db, 'expiredLeases', 'SELECT count(*) AS count FROM leases WHERE released_at IS NULL AND expires_at <= ?',
-    '核对过期租约', now.toISOString())
+  checkExpiredLeases(rows, db, now)
+}
+
+function checkExpiredLeases(rows, db, now) {
+  try {
+    const active = db.prepare('SELECT expires_at FROM leases WHERE released_at IS NULL').all()
+    const count = active.filter((lease) => isLeaseExpired(lease, now.toISOString())).length
+    record(rows, 'expiredLeases', count ? 'warn' : 'ok', count ? '核对过期租约' : '无需处理', { count })
+  } catch {
+    record(rows, 'expiredLeases', 'fail', '核对库结构和读取权限')
+  }
 }
 
 function checkStore(rows, root, key, snapshot, clock) {
@@ -259,26 +270,50 @@ function diffDetails(diff) {
   }
 }
 
-function checkApprovals(rows, board) {
-  const tasks = board.approvalProblems.map(({ key, status }) => ({ key: taskLabel(key), status }))
-  const plan = board.snapshot.approval !== null
+function taskApprovalProblems(board, snapshot) {
+  const problems = new Map(board.approvalProblems.map(({ key, status }) => [key, status]))
+  const approved = new Set(snapshot.tasks.filter((task) => task.approval?.decision === 'approved').map((task) => task.key))
+  for (const task of board.snapshot.tasks) {
+    if (task.finish || problems.has(task.key)) continue
+    if (task.approval?.decision === 'rejected') problems.set(task.key, 'withdrawn')
+    else if (!task.approval && approved.has(task.key)) problems.set(task.key, 'invalidated')
+  }
+  return [...problems].map(([key, status]) => ({ key: taskLabel(key), status }))
+}
+
+function checkApprovals(rows, board, snapshot) {
+  const tasks = taskApprovalProblems(board, snapshot)
+  const plan = board.snapshot.approval?.decision === 'approved'
   result(rows, 'approvals', plan && tasks.length === 0, '核对计划批准及需重新批准的任务', { plan, tasks })
 }
 
+function comparisonFailure(rows, reason, next) {
+  record(rows, 'comparison', 'fail', next, { reason })
+  skip(rows, ['approvals'], '先确认看板数据完整')
+}
+
+async function readComparison(rows, client, mapping, plan, existing, root, clock) {
+  try {
+    return await readBoardStable(client, mapping, plan, existing, clock().toISOString(), root)
+  } catch (error) {
+    if (error?.status === 403) skip(rows, ['comparison', 'approvals'], '当前账号无读取权限，核对授权范围')
+    else comparisonFailure(rows, 'read_or_protocol_error', '核对服务可用性及响应格式')
+    return null
+  }
+}
+
 async function compareBoard(rows, client, mapping, plan, snapshot, root, clock) {
-  const checks = ['comparison', 'approvals']
-  if (!snapshot) return skip(rows, checks, '先验证本地快照')
+  if (!snapshot) return skip(rows, ['comparison', 'approvals'], '先验证本地快照')
   const existing = { exists: true, snapshot }
-  const board = await remoteRead(rows, checks, () =>
-    readBoardStable(client, mapping, plan, existing, clock().toISOString(), root))
+  const board = await readComparison(rows, client, mapping, plan, existing, root, clock)
   if (!board) return
-  if (board.staleError || board.issues.some(({ severity }) => severity === 'error')) {
-    record(rows, 'comparison', 'fail', '核对看板完整性及两次读取的一致性')
-    return skip(rows, ['approvals'], '先确认看板数据完整')
+  if (board.staleError) return comparisonFailure(rows, 'unstable_board', '核对两次读取的一致性')
+  if (board.issues.some(({ severity }) => severity === 'error')) {
+    return comparisonFailure(rows, 'invalid_board', '核对看板数据完整性及快照约束')
   }
   const diff = snapshotDiff(existing, board.snapshot)
   result(rows, 'comparison', !diff.changed, '核对快照与看板的差异', diffDetails(diff))
-  checkApprovals(rows, board)
+  checkApprovals(rows, board, snapshot)
 }
 
 function describe(row) {
