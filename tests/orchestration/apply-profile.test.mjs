@@ -86,7 +86,8 @@ test('check reports a semantic mismatch without writing', () => {
 test('semantic comparison ignores comments and key order but catches value changes', () => {
   const reformatted = sourceEntry
     .replace('    maxMembers: 8', '    # the cap lives here\n    maxMembers: 8 # members cap')
-    .replace('    slashCommand: true # 保留 /agent-teams 与 /agent-teams-<profile> 的确定性触发\n    promptSectionOrder: 117 # 那段队长协议在系统提示里的位置（保持默认）', '    promptSectionOrder: 117\n    slashCommand: true')
+    .replace(/    slashCommand: true[^\n]*\n    promptSectionOrder: 117[^\n]*/u, '    promptSectionOrder: 117\n    slashCommand: true')
+  assert.ok(reformatted.includes('    promptSectionOrder: 117\n    slashCommand: true'))
   assert.notEqual(reformatted, sourceEntry)
   withProfile(`- id: agent-teams\n${reformatted.split('\n').slice(1).join('\n')}\n`, (path) => {
     assert.equal(applyProfile({ profileFile: path, templatePath: template, check: true }).status, 'consistent')

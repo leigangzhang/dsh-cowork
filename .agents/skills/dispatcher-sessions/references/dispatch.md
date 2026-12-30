@@ -29,12 +29,12 @@ Follow the [Task commands](../assets/dispatcher.md#managed-tasks) with current l
 
 ## Dispatch a stage
 
-1. Write the task as a file from [assets/stages/TEMPLATE.md](../assets/stages/TEMPLATE.md), filling the five fields in order: 目标, 输入, 预先授权的动作, 完成检查, 报告格式. The first line is `【调度会话 <dispatcher session id>】`; the second line says to complete only this stage, reply in the report format, and stop without starting the next stage.
+1. Write the task as a file from [assets/stages/TEMPLATE.md](../assets/stages/TEMPLATE.md), filling the five required fields in order. The first line is `【调度会话 <dispatcher session id>】`; the second line says to complete only this stage, reply in the report format, and stop without starting the next stage.
 2. Before delivering, record `lastTurnEndSeq` from `inspect` (0 for a session that never had a turn); after `prompt`, wait with `event-watch.mjs --wait-idle <sessionId> --after-seq <seq>` so a fast task ending before the first poll is not folded into the baseline. Deliver the file with `prompt`; `accepted: true` is the dispatch, not the result. Use the task's idempotency key as the request id so a retry does not enqueue the stage twice. Point to the file without repeating it.
 3. List all allowed paths, required registrations, base SHA, stop conditions and report format.
 4. Pre-authorized actions are only those in the owner's current authorization; the template only writes them down and never creates authorization. Actions outside the list go back to the owner first.
 5. Use existing commands, gate ids and workflows. When unsure, state the check target only.
-6. For the input digest, the dispatcher runs `api-digest.mjs` at the base commit when the stage calls code merged by an earlier stage. One session gets one digest; the total digest budget is about 40,000 characters (`--budget 40000` exits 3 with the actual count; narrow the scope or add `--max-lines 6`). Scope it to the directories or files this stage will call; outside parts are named as paths with "search the digest with `rg -n`". A continuation task carries only its continuation digest and handoff, not the base digest again. Target step-20 context of the execution session is about 70,000 tokens or less. The 输入 field names the digest path and the required files and line ranges, never "read the exports as needed" or a whole layer; put the template's seven reading-discipline items at the end of 输入 verbatim.
+6. For the input digest, the dispatcher runs `api-digest.mjs` at the base commit when the stage calls code merged by an earlier stage. One session gets one digest; the total digest budget is about 40,000 characters (`--budget 40000` exits 3 with the actual count; narrow the scope or add `--max-lines 6`). Scope it to the directories or files this stage will call; outside parts are named as paths with "search the digest with `rg -n`". A continuation task carries only its continuation digest and handoff, not the base digest again. Target step-20 context of the execution session is about 70,000 tokens or less. The input field names the digest path and the required files and line ranges, never "read the exports as needed" or a whole layer; put the template's seven reading-discipline items at the end of that field verbatim.
 7. Batch small changes into one delivery. On push, open the PR if needed and route it for independent review immediately, in parallel with CI. Apply the [review exceptions](review-and-merge.md#review-rounds-and-fixes).
 8. Each task names a gitignored progress file. The execution session appends one line per step (`<UTC> <step> <START|OK|FAIL> <note>`) and writes `DONE` or `STOPPED` as the last line; the dispatcher observes that file instead of guessing.
 
@@ -108,20 +108,20 @@ The permission log is the auditable half and the closeout check reads it; the di
 
 Per-stage metric fields (model and effort, execution-session and total-step counts, step-20 and peak context, cost, first-round review findings, review rounds, and the pre-push local fallow result) are owned here for dispatcher stages. Generate them with `node .agents/skills/dispatcher-sessions/scripts/session-stats.mjs` and the price table in `.agents/skills/dispatcher-sessions/scripts/session-pricing.json`; do not hand-copy them, and do not use `dev:session-cost` (that is the AgentTeam team ledger in [references/agent-team.md](agent-team.md#rotate-on-context)).
 
-Use one report format for execution and dispatcher sessions. Write only commands actually run and results; write `Not run` and the reason for anything skipped.
+Use this field order in Chinese for execution and dispatcher reports. Write only commands actually run and results; write `Not run` and the reason for anything skipped.
 
 ```text
-阶段: <阶段 id>
-状态: done | blocked | needs-approval
-worktree: <路径>
-分支/PR: <branch> · #<n> <url>
-head: <40 位 sha>
-检查: <命令> → exit <码>
-review: 轮次 <n> · verdict <pass|needs_revision> · marker head <sha>
-产物: <关键文件，一行一个>
-profile 检查: <apply-profile --check 的结果；不适用写「不适用」>
-下一阶段输入: <PR 状态、未完成项、需要用户决定的事>
-未核实/风险: <...>
+Stage: <stage id>
+Status: done | blocked | needs-approval
+Worktree: <path>
+Branch/PR: <branch> · #<n> <url>
+Head: <40-character SHA>
+Checks: <command> → exit <code>
+Review: round <n> · verdict <pass|needs_revision> · marker head <sha>
+Artifacts: <one key file per line>
+Profile check: <apply-profile --check result or not applicable>
+Next stage: <PR state, unfinished work, owner decisions>
+Unverified items and risks: <...>
 ```
 
 `inspect` returns event types and times but no message text, and the dispatcher does not read transcripts. Each stage therefore writes its report to `.dsh-cowork/orchestration/<run>/reports/<stage>.md` (gitignored, never committed) and replies with the stage id, status, PR, head, and that path — not a second copy of the text. "No per-step handoff, result, or decision files" means no such files committed to the repository; reports are run records in the gitignored orchestration directory. An executing session never reports its own cost.

@@ -33,7 +33,7 @@ import { parseArgs } from 'node:util'
 export const ENTRY_ID = 'agent-teams'
 
 /** Marker written immediately before the installed entry. */
-export const SYNC_HEADER = '# ── AgentTeams 自定义配置（由 .agents/skills/dispatcher-sessions/scripts/apply-profile.mjs 同步）──'
+export const SYNC_HEADER = '# ── AgentTeams configuration synced by .agents/skills/dispatcher-sessions/scripts/apply-profile.mjs──'
 
 /** Profiles this repository installs to, in install order. */
 export const PROFILE_NAMES = Object.freeze(['web', 'desktop'])

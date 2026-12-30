@@ -334,6 +334,59 @@ test('installed profile drift is a note by default and a problem only in strict 
   assert.match(strict.problems[0], /differs from the source/u)
 })
 
+test('dispatcher assets use English instructions and retain only the required Chinese literals', () => {
+  const directory = '.agents/skills/dispatcher-sessions'
+  const literals = [
+    '【执行】', '【调度会话', '【用户原话转发】', '【队长】', '【成员】',
+    ...STAGE_FIELDS, '转贴自 <会话 id>', '人工决策',
+  ]
+  for (const path of walk(directory)) {
+    let text = read(path)
+    for (const literal of literals) text = text.replaceAll(literal, '')
+    assert.doesNotMatch(text, /\p{Script=Han}/u, path)
+  }
+  const skill = read(`${directory}/SKILL.md`)
+  assert.match(skill, /Chinese.*user messages.*stage reports.*closeout reports.*dispatch logs.*board comments/u)
+  assert.match(read(`${directory}/assets/stages/TEMPLATE.md`), /Write.*reports in Chinese/u)
+})
+
+test('parallel teams rotate within the role and stop at the hard limit', () => {
+  const path = '.agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml'
+  const [{ config: { profiles } }] = parseYamlSubset(read(path))
+  const check = captain => {
+    assert.match(captain, /Rotate same role at 300k or task change\./u)
+    assert.match(captain, /All stop and hand off at 400k/u)
+  }
+  for (const name of ['impl-review-parallel', 'impl-review-triangle']) {
+    const captain = profiles[name].protocol.split('【成员】')[0]
+    check(captain)
+    const unsafe = captain.replace('All stop and hand off', 'Continue scheduling')
+    assert.throws(() => check(unsafe), assert.AssertionError)
+  }
+  assert.match(profiles['impl-review-parallel'].protocol, /UI: add visual-check.*integration-ready→verify→review/u)
+  const triangle = profiles['impl-review-triangle'].protocol
+  assert.match(triangle, /Reassign\/cancel open tasks before rotation/u)
+  assert.match(triangle, /Uninvolved verify-only rechecks/u)
+})
+
+test('Codex review reuse requires a fresh decision for each Task and current submission', () => {
+  const rules = read('.agents/skills/dispatcher-sessions/references/review-and-merge.md')
+  assert.match(rules, /Reuse the same independent read-only Codex review session/u)
+  assert.match(rules, /new Task.*full review/u)
+  assert.match(rules, /Task.*base.*head.*diff SHA-256.*reviewer/u)
+  assert.match(rules, /Never carry.*verdict/u)
+})
+
+test('managed merge examples carry the original key through registration', () => {
+  const prompt = read('.agents/skills/dispatcher-sessions/assets/dispatcher.md')
+  assert.match(prompt, /Omit the entire `--key` pair for an unkeyed request/u)
+  assert.match(prompt, /Never supply a new key during recovery/u)
+  for (const action of ['merge', 'merge register']) {
+    const example = prompt.split('`').find(text => text.startsWith(`npm run dev:plan -- ${action} <KEY>`))
+    assert.ok(example?.endsWith('--key <original-key>'), action)
+  }
+})
+
 test('the live orchestration assets resolve against the real catalogues', () => {
   const assets = walk('.agents/skills/dispatcher-sessions')
     .filter((path) => path.startsWith('.agents/skills/dispatcher-sessions/assets/') || path.endsWith('.md'))
