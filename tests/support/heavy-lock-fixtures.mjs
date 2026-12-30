@@ -196,14 +196,20 @@ function groupOf(pid) {
   return parseTestPgid(result)
 }
 
+function ownerAlive(owner) {
+  return owner.exitCode === null && owner.signalCode === null && !owner.exited
+}
+
+function matchesGroup(member, observed, group) {
+  return Boolean(member.start) && !member.exited && observed?.start === member.start && observed.group === group
+}
+
 /** A matching PID and start time cannot restore authority after a parent exits. */
 function maySignalGroup(owner, target, inspect) {
-  const live = () => owner.exitCode === null && owner.signalCode === null && !owner.exited
-  if (!live() || !target?.start || target.exited || !owner.start) return false
+  if (!ownerAlive(owner) || !target?.start || target.exited || !owner.start) return false
   const parent = inspect(owner.pid)
   const child = inspect(target.pid)
-  return live() && !target.exited && parent?.start === owner.start && child?.start === target.start
-    && parent.group === owner.pid && child.group === owner.pid
+  return ownerAlive(owner) && matchesGroup(owner, parent, owner.pid) && matchesGroup(target, child, owner.pid)
 }
 
 export function signalOwnedGroup(owner, target, inspect = inspectProcess, signal = process.kill) {
@@ -214,6 +220,22 @@ export function signalOwnedGroup(owner, target, inspect = inspectProcess, signal
 
 function inspectProcess(pid) {
   return { start: readProcessStart(pid), group: groupOf(pid) }
+}
+
+async function recoverOwner(error, wrapper, owner, target) {
+  const errors = [error]
+  // The inherited stdin is an independent control channel even if the wrapper exits.
+  try {
+    signalOwnedGroup(owner, target)
+  } catch (signalError) {
+    errors.push(signalError)
+  } finally {
+    wrapper.child.stdin.end()
+  }
+  const exits = await Promise.allSettled([wrapper.exit(), target && waitPidGone(target.pid, 3_000)])
+  for (const result of exits) if (result.status === 'rejected') errors.push(result.reason)
+  if (errors.length > 1) throw new AggregateError(errors, 'wrapper cleanup failed')
+  throw error
 }
 
 export function startLockOwner(cwd, lockPath, { refuseSignal = false } = {}) {
@@ -259,19 +281,7 @@ console.log('ready', process.pid)
       }
       await waitForGone(lockPath, 3_000)
     } catch (error) {
-      // The inherited stdin is an independent control channel even if the wrapper exits.
-      const errors = [error]
-      try {
-        signalOwnedGroup(owner, target)
-      } catch (signalError) {
-        errors.push(signalError)
-      } finally {
-        child.stdin.end()
-      }
-      const exits = await Promise.allSettled([wrapper.exit(), target && waitPidGone(target.pid, 3_000)])
-      for (const result of exits) if (result.status === 'rejected') errors.push(result.reason)
-      if (errors.length > 1) throw new AggregateError(errors, 'wrapper cleanup failed')
-      throw error
+      await recoverOwner(error, wrapper, owner, target)
     }
   }
   return { ready, stop: () => { stopping ??= finish(); return stopping } }
