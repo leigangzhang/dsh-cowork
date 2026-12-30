@@ -9,7 +9,7 @@
     "initiativeId": 2,
     "documentId": 9,
     "documentVersion": 2,
-    "exportedAt": "2026-12-30T15:57:51.774Z"
+    "exportedAt": "2026-12-30T17:53:39.246Z"
   },
   "approval": null,
   "tasks": [
@@ -392,7 +392,12 @@
       ],
       "sensitivity": "high",
       "resources": [],
-      "approval": null,
+      "approval": {
+        "decision": "approved",
+        "by": "9p2CNkyX78CpVRhDDEDbZqQKRDVddmmU",
+        "at": "2026-12-30T17:41:49.033Z",
+        "note": "ItsaPlan 评论 #2968：指纹批准 aba05efe9d5f"
+      },
       "finish": null
     },
     {
@@ -482,26 +487,6 @@
         "headSha": "e744f9a7606a64e7096b4a1523f956eb1303a1e8",
         "checksum": "sha256:17e5a526936db05d86d11de417d9f37436cf6e99450bf26660443ba8a3218dbd"
       }
-    },
-    {
-      "key": "PT-52",
-      "title": "plan-check：本地 Plan 分支引用损坏时，规则 29 不点名",
-      "brief": "plan-check：本地 Plan 分支引用损坏时，规则 29 不点名",
-      "dependsOn": [],
-      "scope": [
-        "tools/plan/check-hot-files.mjs",
-        "tests/guards/plan-check-hot-files.test.mjs"
-      ],
-      "outOfScope": [],
-      "dimension": "behavior",
-      "acceptance": [
-        "损坏的 Plan 引用应产生指明该 Plan 的警告，其余 Plan 继续比对。",
-        "规则 29 的警告不改变原检查的通过或失败结果。"
-      ],
-      "sensitivity": "low",
-      "resources": [],
-      "approval": null,
-      "finish": null
     },
     {
       "key": "PT-60",
@@ -615,7 +600,52 @@
         "headSha": "c12737463341512358a3f1862e106652f5835b70",
         "checksum": "sha256:ba17141e87c5d3cc5c292a4c29d649191e111c2de8a5b3c211496010514dab46"
       }
+    },
+    {
+      "key": "PT-80",
+      "title": "记录 Task 分支并同步到看板",
+      "brief": "为 dispatch 增加可选分支，随指派记录并同步到看板。升级本地数据库，保留旧事件与同步状态。",
+      "dependsOn": [],
+      "scope": [
+        "src/domains/plan/plan-projection.ts",
+        "src/protocol/events.ts",
+        "src/protocol/model.ts",
+        "tests/domains/plan/plan-projection.test.mjs",
+        "tests/guards/plan-inbox.test.mjs",
+        "tests/guards/plan-merge-fixture.mjs",
+        "tests/guards/plan-merge.test.mjs",
+        "tests/guards/plan-store-write.test.mjs",
+        "tests/guards/plan-store.test.mjs",
+        "tests/guards/plan-sync-apply.test.mjs",
+        "tests/guards/plan-sync-model.test.mjs",
+        "tests/guards/plan-sync-process.test.mjs",
+        "tests/guards/plan-sync.test.mjs",
+        "tests/guards/plan-workflow.test.mjs",
+        "tools/itsaplan/sync-rules.mjs",
+        "tools/itsaplan/sync-targets.mjs",
+        "tools/plan/cli-write.mjs",
+        "tools/plan/store-schema.mjs",
+        "tools/plan/store.mjs",
+        "tools/plan/workflow.mjs"
+      ],
+      "outOfScope": [],
+      "dimension": "behavior",
+      "acceptance": [
+        "分支必须匹配唯一的 Plan 和 Task。省略分支时保持旧调用兼容，重复请求和重新指派按最新记录处理。",
+        "临时库从第 7 版升级到第 8 版，保留指派、同步记录和待写状态。升级失败可回滚，旧库只读和旧事件重放通过。",
+        "同步只采用最新指派的分支。缺值时跳过，保留看板手工值。验证手工冲突、重试和重复同步。",
+        "验收仅使用临时数据库和模拟看板。真实库迁移与真实同步需另行授权。"
+      ],
+      "sensitivity": "high",
+      "resources": [],
+      "approval": {
+        "decision": "approved",
+        "by": "9p2CNkyX78CpVRhDDEDbZqQKRDVddmmU",
+        "at": "2026-12-30T17:40:52.523Z",
+        "note": "ItsaPlan 评论 #2967：指纹批准 84bffa5c5753"
+      },
+      "finish": null
     }
   ],
-  "checksum": "sha256:8d774aae2d05091a14a06af4465cb3fcdfac9bd108dda216c3e54a7d020ef38a"
+  "checksum": "sha256:29c0f3fd0c539507d28beea6fce297d1fd3c87e957cc0bec2e9bc71a78db3383"
 }
