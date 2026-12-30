@@ -182,6 +182,7 @@ function settleRunningForAbort(ctx, cause) {
     clearEntryTimers(entry)
     Object.assign(record, abortEntryFields(entry, record))
     const failed = cause.gateId === entry.gate.id
+    discardCandidate(record)
     record.state = failed ? 'failed' : 'skipped'
     record.skipReason = failed ? cause.message : `abort: ${cause.message}`
     ctx.log(`${failed ? 'FAIL' : 'SKIP'} ${entry.gate.id} (${record.skipReason})`)
@@ -325,7 +326,7 @@ async function startReadyGates(ctx) {
 
 function prepareEndpoint(ctx, gate) {
   if (isLiveEntry(gate)) return prepareLiveEndpoint(ctx.buildAbort.signal, ctx.reuseDeadlines.get(gate.id))
-  const deadline = gate.timeoutMs == null ? Infinity : performance.now() + gate.timeoutMs
+  const deadline = ctx.reuseDeadlines.get(gate.id) ?? (gate.timeoutMs == null ? Infinity : performance.now() + gate.timeoutMs)
   ctx.reuseDeadlines.set(gate.id, deadline)
   return prepareCoverageEndpoint(ctx, gate, deadline)
 }
@@ -427,6 +428,7 @@ function settle(ctx, gate, state, reason) {
  * and fail-fast, then update the record and possibly the pending list.
  */
 function skipInterruptedGate(ctx, entry, record) {
+  discardCandidate(record)
   const reason = ctx.stopReason ?? 'fail-fast'
   record.state = 'skipped'
   record.skipReason = reason
@@ -435,13 +437,20 @@ function skipInterruptedGate(ctx, entry, record) {
 }
 
 function retryGate(ctx, entry, record) {
+  discardCandidate(record)
   flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (${failureDetail(entry.result)}, retrying)`, true)
   Object.assign(record, { startedAt: null, finishedAt: null, durationMs: null, exitCode: null, signal: null })
   ctx.pending.push(entry.gate)
   ctx.log(`RETRY ${entry.gate.id} (attempt ${String(record.attempts)})`)
 }
 
+function discardCandidate(record) {
+  delete record.coverageRef
+  delete record.coverageLaneSha256
+}
+
 function failGate(ctx, entry, record, detail = failureDetail(entry.result), reason = entry.result.error) {
+  discardCandidate(record)
   record.state = 'failed'
   if (reason !== undefined) record.skipReason = reason
   flushGateOutput(ctx, entry, `FAIL ${entry.gate.id} ${String(record.durationMs)}ms (${detail})`, true)

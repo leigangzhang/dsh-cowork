@@ -35,7 +35,7 @@ import {
   coverageCompletenessFailures,
   pluginBundleEntries,
 } from '../lib/client-coverage.mjs'
-import { beginCoverage, finishCoverage, exportCoverage, publishStandalone, BROWSER } from '../../tools/gates/coverage-bundle.mjs'
+import { startCoverage, finishCoverage, exportCoverage, publishStandalone, BROWSER } from '../../tools/gates/coverage-bundle.mjs'
 import { gateArtifactFromEnv } from './test-coverage.mjs'
 import { failurePayload, redactUrl } from '../lib/browser-evidence.mjs'
 import {
@@ -939,9 +939,9 @@ async function writeFullLaneResult(summary) {
     results: { ...summary, coverageRef: bundle.ref },
     inputsSha256: hashInputs(root, ['package.json', 'tests/browser/manifest.json']),
   }, measurementBuild)
-  if (!process.env.DSH_COVERAGE_RUN) {
+  if (!coverageAttempt.nested) {
     exportCoverage(root, bundle)
-    if (!process.env.DSH_GATE_RUN) await publishStandalone(root, [bundle.ref])
+    if (!coverageAttempt.scheduled) await publishStandalone(root, [bundle.ref])
   }
 }
 
@@ -1190,10 +1190,15 @@ async function laneTools() {
 async function runLane(manifest, options) {
   const contract = laneContract(manifest)
   if (!contractAccepted(contract)) return
+  coverageAttempt = await startCoverage(root, BROWSER)
+  if (!coverageAttempt.scheduled) {
+    delete process.env.DSH_GATE_MODE
+    delete process.env.DSH_GATE_RUN
+    if (!coverageAttempt.nested) delete process.env.DSH_BUILD_GENERATION
+  }
   measurementBuild = await consumerBuild(root)
   const tools = await laneTools()
   if (tools === null) return
-  coverageAttempt = beginCoverage(root, BROWSER)
   await runBrowserLane({ ...tools, manifest, ledger: contract.ledger, options })
 }
 

@@ -4,7 +4,7 @@
  */
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { buildDirectory, durableWrite } from '../../scripts/lib/build-record.mjs'
-import { publishIndex, verifyAccepted, publishHandoff, unitExport, UNIT } from './coverage-bundle.mjs'
+import { acceptedCoverage, publishIndex, verifyAccepted, publishHandoff, unitExport, UNIT } from './coverage-bundle.mjs'
 import { sha256 } from '../../scripts/lib/identity.mjs'
 import { assertRecordLedger, ledgerBytes, publishEvidence } from '../../scripts/lib/evidence-publication.mjs'
 import { join } from 'node:path'
@@ -18,6 +18,7 @@ const FORMAT_VERSION = 1
 export function buildRunLedger(ctx) {
   const ledgerGates = ctx.modeGateIds.map((id) => {
     const record = ctx.records.get(id)
+    const coverageRef = acceptedCoverage(record)
     return {
       id,
       state: record.state,
@@ -34,9 +35,9 @@ export function buildRunLedger(ctx) {
       artifactSha256: record.artifactSha256,
       buildIdentity: record.buildIdentity ?? null,
       attempts: record.attempts,
-      ...(record.coverageRef ? { coverageRef: record.coverageRef, coverageLaneSha256: record.coverageLaneSha256 } : {}),
-      ...(id === UNIT && ctx.mode === 'unit' && record.coverageRef && ctx.env.GITHUB_RUN_ID
-        ? { coverageExport: unitExport(ctx.cwd, record.coverageRef, ctx.env.GITHUB_RUN_ID) } : {}),
+      ...(coverageRef ? { coverageRef, coverageLaneSha256: record.coverageLaneSha256 } : {}),
+      ...(id === UNIT && ctx.mode === 'unit' && record.state === 'passed' && coverageRef && ctx.env.GITHUB_RUN_ID
+        ? { coverageExport: unitExport(ctx.cwd, coverageRef, ctx.env.GITHUB_RUN_ID) } : {}),
     }
   })
   const summary = summarizeRun(ctx, ledgerGates)

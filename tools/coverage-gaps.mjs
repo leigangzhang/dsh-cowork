@@ -14,7 +14,6 @@
  * workflow-provided `HEAVY_GAP_REPORT` observation file. It never edits a
  * floor, manifest, or committed evidence file.
  */
-import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -22,7 +21,7 @@ import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { collectChangeScope } from '../scripts/review/change-scope.mjs'
 import { collectGateArtifact } from '../scripts/review/gate-artifact.mjs'
 import { CLIENT_BROWSER_BLOCKED } from '../scripts/lib/client-coverage.mjs'
-import { claimCoverage, coverageSources, readCoverage, UNIT, BROWSER, LAYER, claimRun } from './gates/coverage-bundle.mjs'
+import { claimCoverage, coverageSources, readCoverage, UNIT, BROWSER, LAYER, claimRun, independentEnvironment, runCoverageChild } from './gates/coverage-bundle.mjs'
 import { randomUUID } from 'node:crypto'
 import { parseLcov, uncoveredLines } from '../scripts/lib/coverage-lcov.mjs'
 import { isTypeOnly, sourceFilesIn, validateOwnershipMap } from '../scripts/lib/coverage-owners.mjs'
@@ -302,27 +301,23 @@ export function reportsMatchArtifact({ cwd = REPO_ROOT, artifact }) {
   }
 }
 
-function runLayeredCoverage({ cwd, base }) {
+async function runLayeredCoverage({ cwd, base, scheduled }) {
   const runId = 'gaps-' + randomUUID()
   claimRun(cwd, runId)
-  const env = { ...process.env }
-  for (const name of Object.keys(env)) {
-    if (/^DSH_(?:GATE_|BUILD_|COVERAGE_|SUMMARY_DIR|JOB_SUMMARY_EXTERNAL)/u.test(name)) delete env[name]
-  }
+  const env = independentEnvironment(process.env)
   delete env.COVERAGE_GATE_ARTIFACT
   delete env.GITHUB_STEP_SUMMARY
-  env.DSH_COVERAGE_RUN = runId
-  if (process.env.DSH_GATE_RUN) env.DSH_COVERAGE_NESTED = '1'
-  const result = spawnSync(process.execPath, ['scripts/lanes/coverage-layered.mjs', '--base', base], {
-    cwd,
-    stdio: 'inherit',
+  delete env.DSH_COVERAGE_MERGE_ONLY
+  const attemptId = randomUUID()
+  const result = await runCoverageChild({
+    cwd, runId, gateId: LAYER, attemptId, nested: scheduled ? 'private' : 'standalone',
+    args: ['scripts/lanes/coverage-layered.mjs', '--base', base],
     timeout: 60 * 60_000,
     env,
   })
-  if (result.error !== undefined) throw result.error
   if (result.status !== 0) throw new Error('layered coverage failed')
   const ref = readJson(resolve(cwd, '.dsh-cowork/gates', runId, 'layered-ref.json'))
-  if (ref.runId !== runId) throw new Error('wrong layered coverage run')
+  if (ref.runId !== runId || ref.gateId !== LAYER || ref.attemptId !== attemptId) throw new Error('wrong layered coverage run')
   return { status: 0, ref }
 }
 
@@ -332,7 +327,7 @@ function matchingReports(cwd, ref, artifact, pinned) {
     if (!sameJson(layer.meta.artifact, artifact)) return null
     const sources = layer.meta.sources
     for (const id of [UNIT, BROWSER]) {
-      if (pinned?.[id] && !sameJson(pinned[id], sources[id])) return null
+      if (pinned && (!Object.hasOwn(pinned, id) || !pinned[id] || !sameJson(pinned[id], sources[id]))) return null
     }
     const unit = readCoverage(cwd, sources[UNIT])
     const browser = readCoverage(cwd, sources[BROWSER])
@@ -361,7 +356,7 @@ async function gapReports({ cwd, base, identity, runLayered, authorization }) {
   if (authorization?.participates) {
     throw new Error('current layered coverage unavailable')
   }
-  const result = await runLayered({ cwd, base })
+  const result = await runLayered({ cwd, base, scheduled: !!authorization })
   const fresh = matchingReports(cwd, result.ref, identity)
   if (!fresh) throw new Error('coverage reports are not readable for this run')
   return { reports: fresh, reused: false, exitCode: Number.isInteger(result.status) ? result.status : 1 }

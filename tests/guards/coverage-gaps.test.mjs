@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { beginCoverage, finishCoverage, publishIndex, coverageSources, readCoverage, UNIT, BROWSER, LAYER } from '../../tools/gates/coverage-bundle.mjs'
+import { beginCoverage, finishCoverage, publishIndex, coverageSources, readCoverage, UNIT, BROWSER, LAYER, gateSources, prepareCoverageEndpoint, claimCoverage, coverageIndex } from '../../tools/gates/coverage-bundle.mjs'
 import { writeLaneResult } from '../../scripts/lib/lane-result.mjs'
 import { gitState, sha256 } from '../../scripts/lib/identity.mjs'
 import { parseLcov } from '../../scripts/lib/coverage-lcov.mjs'
@@ -95,6 +95,75 @@ test('an independent layer requires both successful lane records and its own pro
   const lane = join(root, '.dsh-cowork/lanes', sources[UNIT].runId, UNIT + '.json')
   rmSync(lane)
   assert.throws(() => coverageSources(root), /ENOENT/u)
+})
+
+function gapFixture(t) {
+  const project = tempRepo()
+  t.after(project.cleanup)
+  const cwd = project.root
+  writeJson(join(cwd, 'tests/e2e/manifest.json'), { scenarios: [] })
+  const { ref } = writeReusableReports(cwd, artifact)
+  const gate = { id: 'coverage-gaps' }
+  const entry = { gate }
+  const ctx = {
+    cwd, mode: 'quick', runId: 'gaps', env: {}, records: new Map(), coverageIndex: coverageIndex(cwd),
+    running: new Map([[gate.id, entry]]), buildAbort: new AbortController(),
+  }
+  const proof = join(readCoverage(cwd, ref).dir, 'success.json')
+  const start = async () => {
+    const endpoint = await prepareCoverageEndpoint(ctx, gate, Infinity)
+    endpoint.activate(entry)
+    t.after(() => endpoint.close())
+    return () => claimCoverage(cwd, gate.id, {
+      ...endpoint.environment, DSH_GATE_RUN: ctx.runId, DSH_GATE_MODE: ctx.mode, DSH_GATE_ID: gate.id,
+    })
+  }
+  return { cwd, ctx, proof, start }
+}
+
+test('only passed or reused rows supply a current coverage reference', t => {
+  const { cwd, ctx } = gapFixture(t)
+  const sources = coverageSources(cwd)
+  for (const state of ['failed', 'skipped', 'pending', 'running']) {
+    ctx.records.set(LAYER, { state, coverageRef: sources[LAYER] })
+    assert.equal(gateSources(ctx, 'coverage-gaps')[LAYER], null, state)
+  }
+  for (const state of ['passed', 'reused', 'not-selected']) {
+    ctx.records.set(LAYER, { state, coverageRef: sources[LAYER] })
+    assert.deepEqual(gateSources(ctx, 'coverage-gaps')[LAYER], sources[LAYER])
+  }
+})
+
+test('an explicitly skipped unit cannot inherit a matching old layer', async t => {
+  const { cwd, ctx, start } = gapFixture(t)
+  ctx.records.set(UNIT, { state: 'skipped' })
+  const authorization = await (await start())()
+  assert.equal(authorization.sources[UNIT], null)
+  assert.equal(authorization.participates, true)
+  let runs = 0
+  await assert.rejects(collectCoverageGaps({
+    cwd, base: 'main', artifact, changedPaths: [], surfaceKeys: [], authorization,
+    runLayered: () => { runs++ },
+  }), /current layered coverage unavailable/u)
+  assert.equal(runs, 0)
+})
+
+test('a missing historical layer proof permits one private fallback only without participants', async t => {
+  const { cwd, proof, start } = gapFixture(t)
+  rmSync(proof)
+  const authorization = await (await start())()
+  assert.equal(authorization.participates, false)
+  assert.equal(authorization.sources[LAYER], null)
+  let runs = 0
+  const report = await collectCoverageGaps({
+    cwd, base: 'main', artifact, changedPaths: [], surfaceKeys: [], authorization,
+    runLayered: () => {
+      runs++
+      return { status: 0, ref: writeReusableReports(cwd, artifact).ref }
+    },
+  })
+  assert.equal(report.reused, false)
+  assert.equal(runs, 1)
 })
 
 test('the static browser floor contract accepts complete floors and rejects every gap shape', () => {

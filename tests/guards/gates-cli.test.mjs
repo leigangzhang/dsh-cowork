@@ -181,6 +181,7 @@ test('--dry-run prints the selected gates and their layers for the real graph', 
   const prLayerZero = MODES.pr.filter((id) => ['check-repo-rules', 'check-rules-self-test', 'check-invariant-delta', 'check-typescript', 'build', 'test-mutation'].includes(id))
   assert.match(out, new RegExp(`layer 0: ${prLayerZero.join(', ')}`, 'u'))
   assert.match(out, /layer 1: .*test-unit/u)
+  assert.match(out, /layer 4: .*coverage-gaps/u)
   assert.match(out, /layer 2: .*check-code-health/u)
   assert.match(out, /layer 3: coverage-layered/u)
   assert.ok(!out.includes('evidence-compose'), 'record-only gates stay out of pr')
@@ -276,6 +277,7 @@ test('--dry-run schedules the heavy observation gates after their inputs', async
   }
   assert.equal(layers.get('build'), 0)
   assert.ok(layers.get('test-e2e-bash') > layers.get('build'), 'test-e2e-bash starts after build')
+  assert.equal(layers.has('test-unit'), false, 'heavy uses the externally supplied unit source')
   assert.ok(layers.get('coverage-gaps') > layers.get('test-browser'), 'coverage-gaps starts after browser')
   assert.ok(layers.get('coverage-gaps') > layers.get('coverage-layered'), 'coverage-gaps starts after layered coverage')
 })

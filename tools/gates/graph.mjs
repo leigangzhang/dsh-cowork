@@ -635,7 +635,7 @@ const GATE_DECLARATIONS = [
     base: 'required',
     timeoutMs: 45_000,
     // Gaps reads the layer and its exact sources from this run.
-    after: ['test-browser', 'coverage-layered'],
+    after: ['test-unit', 'test-browser', 'coverage-layered'],
     allowFailure: true,
     inputs: ['tools/coverage-gaps.mjs', 'tools/gates/coverage-bundle.mjs', 'tools/coverage-*.json'],
     testGate: true,

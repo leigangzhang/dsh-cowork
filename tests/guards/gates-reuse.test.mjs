@@ -103,11 +103,11 @@ import { fixtureBuild } from '${pathToFileURL(resolve(root, 'tests/guards/build-
 import { artifactIdentity, readBuildReceipt } from '${pathToFileURL(resolve(root, 'scripts/lib/build-record.mjs')).href}'
 appendFileSync(process.env.FIXTURE_LOG, \`\${process.env.FIXTURE_NAME}\\n\`)
 const lane = process.env.FIXTURE_LANE ?? ''
-const { beginCoverage, finishCoverage, exportCoverage } = await import('${pathToFileURL(resolve(root, 'tools/gates/coverage-bundle.mjs')).href}')
+const { startCoverage, finishCoverage, exportCoverage } = await import('${pathToFileURL(resolve(root, 'tools/gates/coverage-bundle.mjs')).href}')
 const { gitState, sha256 } = await import('${pathToFileURL(resolve(root, 'scripts/lib/identity.mjs')).href}')
 const { istanbulCoverageFromRecords } = await import('${pathToFileURL(resolve(root, 'scripts/lib/coverage-istanbul.mjs')).href}')
 const { parseLcov } = await import('${pathToFileURL(resolve(root, 'scripts/lib/coverage-lcov.mjs')).href}')
-const attempt = ['test-unit', 'test-browser'].includes(lane) ? beginCoverage(process.cwd(), lane) : null
+const attempt = ['test-unit', 'test-browser'].includes(lane) ? await startCoverage(process.cwd(), lane) : null
 const lcov = 'TN:\\nSF:src/a.ts\\nDA:1,1\\nend_of_record\\n'
 if (lane === 'test-unit') {
   const data = JSON.stringify(istanbulCoverageFromRecords(parseLcov(lcov), { root: process.cwd() }))

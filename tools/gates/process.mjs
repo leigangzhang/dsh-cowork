@@ -10,7 +10,6 @@
  * are gone. The machine lock lives in `lock.mjs`.
  */
 
-import { randomUUID } from 'node:crypto'
 import { UNIT, BROWSER, LAYER } from './coverage-bundle.mjs'
 
 import { spawn } from 'node:child_process'
@@ -203,9 +202,9 @@ function gateEnvironment(ctx, gate, deadline) {
   delete childEnv.DSH_COVERAGE_SOURCES
   delete childEnv.DSH_COVERAGE_ATTEMPT
   delete childEnv.DSH_COVERAGE_RUN
+  delete childEnv.DSH_COVERAGE_NESTED
   if ([UNIT, BROWSER, LAYER].includes(gate.id)) {
-    childEnv.DSH_COVERAGE_ATTEMPT = randomUUID()
-    ctx.records.get(gate.id).coverageAttempt = childEnv.DSH_COVERAGE_ATTEMPT
+    childEnv.DSH_COVERAGE_ATTEMPT = ctx.records.get(gate.id).coverageAttempt
   }
   delete childEnv.GITHUB_STEP_SUMMARY
   delete childEnv.DSH_BUILD_DEADLINE_NS

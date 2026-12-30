@@ -25,7 +25,6 @@
  * The browser lane is strict here: a missing `dsh`, Chromium, or Playwright is a
  * failure, never a skip that could be mistaken for a green layered gate.
  */
-import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -34,7 +33,7 @@ import { consumerBuild } from '../build/build-artifact.mjs'
 import { collectGateArtifact } from '../review/gate-artifact.mjs'
 import { runScript, failureTail } from '../lib/cli-support.mjs'
 import { buildLayeredReport, mergeCoverage, printLayeredSummary, writeLayeredReport } from '../lib/coverage-merge.mjs'
-import { beginCoverage, claimCoverage, coverageSources, readCoverage, laneSnapshot, verifyLaneCoverage, publishStandalone, exportCoverage, finishCoverage, verifyInputs, UNIT, BROWSER, LAYER } from '../../tools/gates/coverage-bundle.mjs'
+import { beginCoverage, startCoverage, independentEnvironment, runCoverageChild, coverageSources, readCoverage, laneSnapshot, verifyLaneCoverage, publishStandalone, exportCoverage, finishCoverage, verifyInputs, UNIT, BROWSER, LAYER } from '../../tools/gates/coverage-bundle.mjs'
 import { durableWrite } from '../lib/build-record.mjs'
 import { runCoverageCheck } from '../lib/coverage-check.mjs'
 import { REPO_ROOT, resolveJobs, runUnitCoverage, writeCoverageLane } from './test-coverage.mjs'
@@ -96,22 +95,19 @@ function requireBase(values) {
   return values.base
 }
 
-function runBrowserLane(artifact, runId, attemptId, build) {
-  const result = spawnSync(process.execPath, ['scripts/lanes/browser-panel.mjs'], {
-    cwd: REPO_ROOT,
-    encoding: 'utf8',
+async function runBrowserLane(artifact, runId, attemptId, build) {
+  const result = await runCoverageChild({
+    cwd: REPO_ROOT, runId, gateId: BROWSER, attemptId, nested: 'browser',
+    args: ['scripts/lanes/browser-panel.mjs'],
     timeout: BROWSER_TIMEOUT_MS,
     maxBuffer: MAX_BUFFER,
     env: {
-      ...process.env,
+      ...independentEnvironment(process.env),
       DSH_BROWSER_STRICT: '1',
-      DSH_COVERAGE_RUN: runId,
-      DSH_COVERAGE_ATTEMPT: attemptId,
       DSH_BUILD_GENERATION: build.record.generation,
       COVERAGE_GATE_ARTIFACT: JSON.stringify(artifact),
     },
   })
-  if (result.error !== undefined) throw result.error
   if (result.status !== 0) {
     throw new Error(`browser lane failed (exit ${String(result.status)})\n${failureTail(result, 40)}`)
   }
@@ -119,7 +115,7 @@ function runBrowserLane(artifact, runId, attemptId, build) {
 
 /** Report and fail when the unit gate itself is red; the browser cost is not paid. */
 async function runUnitGate(artifact, runId) {
-  const attempt = beginCoverage(REPO_ROOT, UNIT, { DSH_COVERAGE_RUN: runId })
+  const attempt = beginCoverage(REPO_ROOT, UNIT, { runId })
   const jobs = resolveJobs()
   const unit = await runUnitCoverage({ cwd: REPO_ROOT, gateArtifact: artifact, jobs, attempt })
   const check = runCoverageCheck({ cwd: REPO_ROOT, reports: { unit: unit.bundle, unitMeta: unit.meta } })
@@ -135,11 +131,11 @@ async function runUnitGate(artifact, runId) {
 }
 
 /** Run the browser lane and keep its client report, or fail with the partial report written. */
-function runBrowserGate(artifact, unit, unitCheck, build) {
+async function runBrowserGate(artifact, unit, unitCheck, build) {
   try {
     const runId = unit.bundle.ref.runId
     const attemptId = randomUUID()
-    runBrowserLane(artifact, runId, attemptId, build)
+    await runBrowserLane(artifact, runId, attemptId, build)
     const { lane, digest } = laneSnapshot(REPO_ROOT, { runId, gateId: BROWSER })
     const ref = lane.results.coverageRef
     if (ref?.attemptId !== attemptId || ref.runId !== runId || ref.gateId !== BROWSER) throw new Error('wrong browser attempt')
@@ -160,7 +156,7 @@ function runBrowserGate(artifact, unit, unitCheck, build) {
 async function mergeLayered(artifact, attempt, sources, standalone = false, browserLaneSha256) {
   const unit = readCoverage(REPO_ROOT, sources[UNIT])
   const browser = readCoverage(REPO_ROOT, sources[BROWSER])
-  const merged = mergeCoverage({ cwd: REPO_ROOT, expectedArtifact: artifact, unit, browser, scheduled: !!process.env.DSH_GATE_RUN })
+  const merged = mergeCoverage({ cwd: REPO_ROOT, expectedArtifact: artifact, unit, browser, scheduled: attempt.scheduled })
   for (const failure of merged.failures) console.error(`coverage: ${failure}`)
   if (!merged.ok) {
     process.exitCode = 1
@@ -177,24 +173,26 @@ async function mergeLayered(artifact, attempt, sources, standalone = false, brow
     exportCoverage(REPO_ROOT, browser)
   }
   exportCoverage(REPO_ROOT, layer)
-  if (!process.env.DSH_GATE_RUN && !process.env.DSH_COVERAGE_NESTED) {
+  if (!attempt.scheduled && attempt.nested !== 'private') {
     await publishStandalone(REPO_ROOT, standalone ? [unit.ref, browser.ref, layer.ref] : [layer.ref], browserLaneSha256)
   }
 }
 
 async function runLanes(base) {
   const artifact = collectGateArtifact(['--base', base], REPO_ROOT)
-  const authorization = await claimCoverage(REPO_ROOT, LAYER)
-  const attempt = beginCoverage(REPO_ROOT, LAYER)
+  const attempt = await startCoverage(REPO_ROOT, LAYER)
   if (mergeOnlyRequested()) {
-    const sources = authorization?.sources ?? coverageSources(REPO_ROOT, process.env, [UNIT, BROWSER])
+    const sources = attempt.scheduled ? attempt.sources : coverageSources(REPO_ROOT, process.env, [UNIT, BROWSER])
     return mergeLayered(artifact, attempt, sources)
   }
-  if (authorization) throw new Error('scheduled coverage requires merge-only mode')
+  if (attempt.scheduled) throw new Error('scheduled coverage requires merge-only mode')
+  delete process.env.DSH_GATE_MODE
+  delete process.env.DSH_GATE_RUN
+  delete process.env.DSH_BUILD_GENERATION
   const build = await consumerBuild(REPO_ROOT)
   const unitGate = await runUnitGate(artifact, attempt.ref.runId)
   verifyInputs(REPO_ROOT, attempt.start)
-  const browser = runBrowserGate(artifact, unitGate.unit, unitGate.check, build)
+  const browser = await runBrowserGate(artifact, unitGate.unit, unitGate.check, build)
   await mergeLayered(artifact, attempt, { [UNIT]: unitGate.unit.bundle.ref, [BROWSER]: browser.ref }, true, browser.laneSha256)
 }
 

@@ -1,6 +1,7 @@
 /** Per-attempt reports are immutable. Shared coverage/ paths are exports. */
 import { generateKeyPairSync, randomUUID, sign, verify } from 'node:crypto'
 import { once } from 'node:events'
+import { spawn } from 'node:child_process'
 import { createConnection, createServer } from 'node:net'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmdirSync, rmSync } from 'node:fs'
 import { dirname, isAbsolute, join, normalize } from 'node:path'
@@ -121,10 +122,14 @@ function directory(cwd, ref, create = false) {
   return path
 }
 
-export function beginCoverage(cwd, gateId, env = process.env) {
-  const runId = env.DSH_GATE_RUN || env.DSH_COVERAGE_RUN || resolveRunId({})
-  if (!env.DSH_GATE_RUN && !env.DSH_COVERAGE_RUN) claimRun(cwd, runId)
-  const ref = { runId, gateId, attemptId: env.DSH_COVERAGE_ATTEMPT || randomUUID() }
+export function beginCoverage(cwd, gateId, scope = {}) {
+  const runId = scope.runId ?? resolveRunId({})
+  if (!scope.runId) claimRun(cwd, runId)
+  else {
+    buildDirectory(cwd, ['gates', runId])
+    requireMatch(!existsSync(join(cwd, '.dsh-cowork', 'gates', runId + '.json')), 'coverage run already committed')
+  }
+  const ref = { runId, gateId, attemptId: scope.attemptId ?? randomUUID() }
   return { cwd, ref, dir: directory(cwd, ref, true), start: measureInputs(cwd) }
 }
 
@@ -267,7 +272,7 @@ export function restoreCoverage({ cwd, runId, gateId, lane, reusedFrom, build, c
   const origin = verifyLaneCoverage(cwd, lane, coverageRef, build, false)
   const { source } = origin.manifest
   requireMatch(!lane.reusedFrom && !origin.manifest.origin && !source.porcelain.length && source.runId === reusedFrom.runId && source.headSha === reusedFrom.headSha && gateId === reusedFrom.gateId, 'unapproved measurement source')
-  const attempt = beginCoverage(cwd, gateId, { DSH_GATE_RUN: runId })
+  const attempt = beginCoverage(cwd, gateId, { runId })
   requireMatch(!attempt.start.identity.porcelain.length, 'dirty reuse target')
   writeFiles(attempt.dir, origin.files)
   const target = finishCoverage(attempt, null, { ...origin, laneSha256: coverageLaneSha256 })
@@ -430,9 +435,13 @@ export function acceptCoverage(ctx, gateId) {
   record.coverageLaneSha256 = digest
 }
 
+export function acceptedCoverage(row) {
+  return row?.state === 'passed' || row?.state === 'reused' ? row.coverageRef ?? null : null
+}
+
 export function verifyAccepted(ctx) {
   for (const row of ctx.records.values()) {
-    if (!row.coverageRef) continue
+    if (!acceptedCoverage(row)) continue
     const bundle = readCoverage(ctx.cwd, row.coverageRef)
     if (row.id === LAYER) {
       for (const ref of Object.values(bundle.meta.sources)) readCoverage(ctx.cwd, ref)
@@ -454,24 +463,46 @@ function verifyHealthSource(ctx, ref) {
 
 function independentSource(ctx, id, gateId) {
   if (id === UNIT && ctx.mode === 'heavy' && ctx.env.GITHUB_RUN_ID) return readHandoff(ctx.cwd, ctx.env)
-  const ref = coverageSource(ctx.cwd, id, ctx.coverageIndex)
+  const ref = gateId === 'coverage-gaps' ? historicalGapSource(ctx, id) : coverageSource(ctx.cwd, id, ctx.coverageIndex)
   if (id === UNIT && gateId === 'check-code-health' && ctx.env.GITHUB_RUN_ID && ref) verifyHealthSource(ctx, ref)
   return ref
+}
+
+function historicalGapSource(ctx, id) {
+  try {
+    return coverageSource(ctx.cwd, id, ctx.coverageIndex)
+  } catch (error) {
+    // Only an independent proof is optional. CI handoffs and accepted rows are checked separately.
+    if (error.code === 'ENOENT' || error instanceof SyntaxError || error.message.startsWith('coverage: ')) return null
+    throw error
+  }
+}
+
+const COVERAGE_GATES = [UNIT, BROWSER, LAYER]
+
+function participatingRows(ctx) {
+  return COVERAGE_GATES.map(id => ctx.records.get(id)).filter(row => row && row.state !== 'not-selected')
+}
+
+function unavailableSources() {
+  return { [UNIT]: null, [BROWSER]: null, [LAYER]: null }
 }
 
 function sourceForGate(ctx, id, gateId) {
   const row = ctx.records.get(id)
   if (!row || row.state === 'not-selected') return independentSource(ctx, id, gateId)
-  if (row.coverageRef) {
-    readCoverage(ctx.cwd, row.coverageRef)
-    if (id !== LAYER) requireMatch(laneDigest(ctx.cwd, row.coverageRef) === row.coverageLaneSha256, 'accepted lane changed')
-  }
-  return row.coverageRef ?? null
+  const ref = acceptedCoverage(row)
+  if (!ref) return null
+  readCoverage(ctx.cwd, ref)
+  if (id !== LAYER) requireMatch(laneDigest(ctx.cwd, ref) === row.coverageLaneSha256, 'accepted lane changed')
+  return ref
 }
 
 export function gateSources(ctx, gateId) {
+  if (gateId === UNIT || gateId === BROWSER) return {}
+  if (gateId === 'coverage-gaps' && participatingRows(ctx).some(row => !acceptedCoverage(row))) return unavailableSources()
   const sources = {}
-  for (const id of [UNIT, BROWSER, LAYER]) {
+  for (const id of COVERAGE_GATES) {
     if (gateId === 'check-code-health' && id !== UNIT) continue
     if (gateId === LAYER && id === LAYER) continue
     sources[id] = sourceForGate(ctx, id, gateId)
@@ -480,7 +511,7 @@ export function gateSources(ctx, gateId) {
 }
 
 export function consumesCoverage(gateId) {
-  return ['check-code-health', LAYER, 'coverage-gaps'].includes(gateId)
+  return ['check-code-health', ...COVERAGE_GATES, 'coverage-gaps'].includes(gateId)
 }
 
 function checkSocket(path) {
@@ -520,8 +551,18 @@ function checkRequest(request, context) {
   requireMatch(/^[a-f0-9-]{36}$/u.test(request.challenge), 'invalid coverage challenge')
 }
 
+function claimSources(ctx, gateId, selected) {
+  if (ctx.nested) return {}
+  if (gateId === 'coverage-gaps' && selected && Object.values(selected).includes(null)) return selected
+  const sources = gateSources(ctx, gateId)
+  if (gateId === 'coverage-gaps' && Object.values(sources).includes(null)) return unavailableSources()
+  if (selected) requireMatch(isDeepStrictEqual(sources, selected), 'coverage sources changed before claim')
+  return sources
+}
+
 function claimSession(ctx, gate, deadline, context, privateKey) {
-  const selected = gateSources(ctx, gate.id)
+  const participates = participatingRows(ctx).length > 0
+  const selected = claimSources(ctx, gate.id)
   let entry
   let consumed = false
   const expires = Math.min(deadline, performance.now() + CLAIM_MS)
@@ -539,9 +580,7 @@ function claimSession(ctx, gate, deadline, context, privateKey) {
       checkStartup()
       requireMatch(activeGate(ctx, entry), 'inactive coverage gate')
       checkRequest(request, context)
-      const sources = gateSources(ctx, gate.id)
-      requireMatch(isDeepStrictEqual(sources, selected), 'coverage sources changed before claim')
-      const participates = [UNIT, BROWSER, LAYER].some(id => ctx.records.has(id) && ctx.records.get(id).state !== 'not-selected')
+      const sources = claimSources(ctx, gate.id, selected)
       const payload = { request, sources, participates }
       checkStartup()
       const signature = sign(null, bytes(payload), privateKey).toString('base64')
@@ -580,7 +619,10 @@ function socketClose(server, sockets, directory, session, signal, abort) {
 }
 
 export async function prepareCoverageEndpoint(ctx, gate, deadline) {
-  const context = { runId: ctx.runId, gateId: gate.id, mode: ctx.mode, attempt: randomUUID(), cwd: realpathSync(ctx.cwd) }
+  const attempt = ctx.coverageAttempt ?? randomUUID()
+  if (COVERAGE_GATES.includes(gate.id) && ctx.records.has(gate.id)) ctx.records.get(gate.id).coverageAttempt = attempt
+  const context = { runId: ctx.runId, gateId: gate.id, mode: ctx.mode, attempt, cwd: realpathSync(ctx.cwd) }
+  if (ctx.nested) context.nested = ctx.nested
   const { publicKey, privateKey } = generateKeyPairSync('ed25519')
   const session = claimSession(ctx, gate, deadline, context, privateKey)
   const directory = mkdtempSync(join(tmpdir(), 'coverage-'))
@@ -650,9 +692,97 @@ export async function claimCoverage(cwd, gateId, env = process.env) {
   requireMatch(raw && consumesCoverage(gateId), 'missing coverage authorization')
   const endpoint = JSON.parse(raw)
   checkSocket(endpoint.path)
-  const context = { runId: env.DSH_GATE_RUN, gateId, mode: env.DSH_GATE_MODE, attempt: endpoint.context.attempt, cwd: realpathSync(cwd) }
-  requireMatch(env.DSH_GATE_ID === gateId && isDeepStrictEqual(endpoint.context, context), 'wrong coverage authorization')
+  const { nested, attempt } = endpoint.context
+  const context = { runId: env.DSH_GATE_RUN, gateId, mode: env.DSH_GATE_MODE, attempt, cwd: realpathSync(cwd) }
+  if (nested) {
+    requireMatch(!env.DSH_GATE_ID && !env.DSH_GATE_RUN && !env.DSH_GATE_MODE, 'wrong nested coverage authorization')
+    requireMatch(gateId === BROWSER || gateId === LAYER, 'invalid nested coverage gate')
+    context.runId = endpoint.context.runId
+    context.mode = 'nested'
+    context.nested = nested
+  } else {
+    requireMatch(env.DSH_GATE_ID === gateId, 'wrong coverage authorization')
+    if (COVERAGE_GATES.includes(gateId)) requireMatch(env.DSH_COVERAGE_ATTEMPT === attempt, 'wrong coverage attempt')
+  }
+  requireMatch(isDeepStrictEqual(endpoint.context, context), 'wrong coverage authorization')
   return claimRequest(endpoint, { context, challenge: randomUUID() })
+}
+
+export function independentEnvironment(env) {
+  const result = { ...env }
+  for (const key of Object.keys(result)) {
+    if (/^DSH_(?:GATE_|BUILD_|SUMMARY_DIR|JOB_SUMMARY_EXTERNAL)/u.test(key)) delete result[key]
+  }
+  for (const name of [CLAIM, 'DSH_COVERAGE_RUN', 'DSH_COVERAGE_ATTEMPT', 'DSH_COVERAGE_NESTED', 'DSH_COVERAGE_SOURCES', 'DSH_COVERAGE_PARTICIPANTS']) {
+    delete result[name]
+  }
+  return result
+}
+
+export async function startCoverage(cwd, gateId, env = process.env) {
+  const authorization = await claimCoverage(cwd, gateId, env)
+  const context = authorization?.request.context
+  const scheduled = !!context && !context.nested
+  const scope = context ? { runId: context.runId, attemptId: context.attempt } : {}
+  const attempt = beginCoverage(cwd, gateId, scope)
+  return { ...attempt, scheduled, nested: context?.nested, sources: authorization?.sources }
+}
+
+function captureChildOutput(child, maxBuffer, reject) {
+  const streams = { stdout: [], stderr: [] }
+  if (!maxBuffer) return streams
+  for (const [name, chunks] of Object.entries(streams)) {
+    let size = 0
+    child[name].on('data', chunk => {
+      size += chunk.length
+      if (size > maxBuffer) reject(new Error('coverage child output limit exceeded'))
+      else chunks.push(chunk)
+    })
+  }
+  return streams
+}
+
+function waitForCoverageChild(child, endpoint, deadline, maxBuffer) {
+  return new Promise((resolve, reject) => {
+    let failure
+    const stop = error => {
+      if (failure) return
+      failure = error
+      child.kill('SIGKILL')
+    }
+    const timer = setTimeout(() => stop(new Error('coverage child timed out')), Math.max(0, deadline - performance.now()))
+    const streams = captureChildOutput(child, maxBuffer, stop)
+    endpoint.attach(() => stop(new Error('coverage child authorization expired')))
+    child.once('error', stop)
+    child.once('exit', () => endpoint.revoke())
+    child.once('close', status => {
+      clearTimeout(timer)
+      if (failure) return reject(failure)
+      if (!endpoint.completed && status === 0) return reject(new Error('coverage child did not claim authorization'))
+      resolve({ status, stdout: Buffer.concat(streams.stdout).toString(), stderr: Buffer.concat(streams.stderr).toString() })
+    })
+  })
+}
+
+export async function runCoverageChild({ cwd, runId, gateId, attemptId, args, env, timeout, maxBuffer, nested }) {
+  const deadline = performance.now() + timeout
+  const gate = { id: gateId }
+  const entry = { gate }
+  const ctx = {
+    cwd, runId, mode: 'nested', nested, coverageAttempt: attemptId, records: new Map(),
+    running: new Map([[gateId, entry]]), buildAbort: new AbortController(),
+  }
+  const endpoint = await prepareCoverageEndpoint(ctx, gate, deadline)
+  try {
+    endpoint.checkStartup()
+    const child = spawn(process.execPath, args, {
+      cwd, env: { ...env, ...endpoint.environment }, stdio: maxBuffer ? ['ignore', 'pipe', 'pipe'] : 'inherit',
+    })
+    endpoint.activate(entry)
+    return await waitForCoverageChild(child, endpoint, deadline, maxBuffer)
+  } finally {
+    await endpoint.close()
+  }
 }
 
 export function withIstanbul(cwd, run, ref = coverageSources(cwd, process.env, [UNIT])[UNIT]) {

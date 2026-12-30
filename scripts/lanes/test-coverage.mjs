@@ -34,7 +34,7 @@ import { availableParallelism } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { beginCoverage, finishCoverage, exportCoverage, publishStandalone, coveragePaths, UNIT } from '../../tools/gates/coverage-bundle.mjs'
+import { startCoverage, independentEnvironment, finishCoverage, exportCoverage, publishStandalone, coveragePaths, UNIT } from '../../tools/gates/coverage-bundle.mjs'
 import { branchTotals, functionTotals, lineTotals, mergeLcovRecords, parseLcov, renderLcov, totalsOf } from '../lib/coverage-lcov.mjs'
 import { istanbulCoverageFromRecords } from '../lib/coverage-istanbul.mjs'
 import { failureTail, runScript } from '../lib/cli-support.mjs'
@@ -517,11 +517,15 @@ export async function runUnitCoverage({
   argsFor = unitCoverageArgs,
   jobs = resolveJobs(),
   environment = process.env,
-  attempt = outputDir === undefined ? beginCoverage(cwd, UNIT, environment) : null,
+  attempt,
   isTTY = process.stdout.isTTY === true,
   progressWrite = (text) => process.stdout.write(text),
 } = {}) {
-  outputDir ??= attempt.dir
+  if (outputDir === undefined) {
+    attempt ??= await startCoverage(cwd, UNIT, environment)
+    outputDir = attempt.dir
+    if (!attempt.scheduled) environment = independentEnvironment(environment)
+  }
   mkdirSync(outputDir, { recursive: true })
   const reportPath = join(outputDir, 'unit.lcov')
   const metaPath = join(outputDir, 'unit.json')
@@ -582,7 +586,7 @@ export async function runUnitCoverage({
   publishCoverageFile(rawDir, metaPath, `${JSON.stringify(meta, null, 2)}\n`)
   rmSync(rawDir, { recursive: true, force: true })
   const bundle = attempt ? finishCoverage(attempt) : null
-  return { reportPath, metaPath, meta, records, tests, bundle }
+  return { reportPath, metaPath, meta, records, tests, bundle, scheduled: attempt?.scheduled }
 }
 function percentage(covered, total) {
   return total === 0 ? '100.00' : ((covered / total) * 100).toFixed(2)
@@ -788,7 +792,7 @@ async function main() {
   const jobs = resolveJobs({ jobs: values.jobs })
   // Successful child output stays in the test runner, so publish warnings here.
   reportBudgetWarnings('unit', testFileBudgetWarnings(REPO_ROOT))
-  const { meta, tests, records, bundle } = await collectUnitRun(jobs, values)
+  const { meta, tests, records, bundle, scheduled } = await collectUnitRun(jobs, values)
   const result = await runCoverageResult(values, bundle)
   const owned = ownerTotals(result.files)
   recordUnitSummary({ unit: unitOutcome({ meta, records, result, owned, jobs }) })
@@ -812,6 +816,6 @@ async function main() {
   }
   writeCoverageLane({ jobs, tests, meta, bundle })
   exportCoverage(REPO_ROOT, bundle)
-  if (!process.env.DSH_GATE_RUN) await publishStandalone(REPO_ROOT, [bundle.ref])
+  if (!scheduled) await publishStandalone(REPO_ROOT, [bundle.ref])
 }
 runScript(import.meta.url, main, 'test-coverage')
