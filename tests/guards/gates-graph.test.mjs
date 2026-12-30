@@ -268,6 +268,20 @@ test('GATES declares every field with a legal shape on every gate', () => {
   assert.equal(new Set(GATES.map((gate) => gate.id)).size, GATES.length)
 })
 
+test('record rejects a missing or unrepresentable deadline for every gate, including live', () => {
+  for (const enabled of [true, false]) {
+    const modes = buildModes(enabled)
+    for (const id of modes.record) {
+      const gate = GATES.find(item => item.id === id)
+      assert.ok(Number.isSafeInteger(gate.timeoutMs) && gate.timeoutMs > 0, id)
+      for (const timeoutMs of [undefined, null, 0, -1, 0.5, NaN, Infinity, 2 ** 31]) {
+        const gates = GATES.map(item => item === gate ? { ...item, timeoutMs } : item)
+        assert.throws(() => validateGraph({ ...GRAPH, gates, modes }), /timeoutMs/u, id)
+      }
+    }
+  }
+})
+
 test('every heavy gate declares a bounded timeout within the heavy job budget', () => {
   const byId = new Map(GATES.map((gate) => [gate.id, gate]))
   for (const id of MODES.heavy) {

@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { main, parseGatesArgs } from '../../tools/gates/cli.mjs'
+import { runGates } from '../../tools/gates/scheduler.mjs'
 import { GRAPH, MODES } from '../../tools/gates/modes.mjs'
 import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'
 
@@ -94,6 +95,61 @@ async function runCli(argv, options = {}) {
   const code = await main(argv, { cwd: repo, env: cleanEnv(), stdout: stdout.write, stderr: stderr.write, ...options })
   return { code, out: stdout.lines.join('\n'), err: stderr.lines.join('\n') }
 }
+
+test('bare record refuses a missing remote tracking ref before writing or spawning', async t => {
+  const cwd = await mkdtemp(join(tmpdir(), 'record-base-'))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  const gitAt = (...args) => exec('git', args, { cwd })
+  await gitAt('init', '-q', '-b', 'main')
+  await gitAt('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '--allow-empty', '-qm', 'root')
+  const gateId = 'change'
+  const command = gate(gateId, { timeoutMs: 10_000, args: ['-e', 'require("node:fs").writeFileSync("started", "")'] })
+  const graph = graphOf([command], { record: [gateId] })
+  for (const ref of ['refs/heads/refs/remotes/origin/main', 'refs/tags/refs/remotes/origin/main']) {
+    await gitAt('update-ref', ref, 'HEAD')
+    const result = await runCli(['record'], { graph, cwd })
+    assert.equal(result.code, 2, result.err)
+    assert.match(result.err, /refs\/remotes\/origin\/main/u)
+    await assert.rejects(runGates({ mode: 'record', graph, cwd, env: cleanEnv() }), /refs\/remotes\/origin\/main/u)
+    assert.deepEqual(await readdir(cwd), ['.git'])
+  }
+})
+
+test('record pins the merge base of diverging histories and honors an explicit base', async t => {
+  const cwd = await mkdtemp(join(tmpdir(), 'record-history-'))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  const gitAt = async (...args) => (await exec('git', args, { cwd })).stdout.trim()
+  const commit = name => gitAt('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '--allow-empty', '-qm', name)
+  await gitAt('init', '-q', '-b', 'main')
+  await commit('root')
+  const base = await gitAt('rev-parse', 'HEAD')
+  await gitAt('switch', '-qc', 'remote')
+  await commit('remote change')
+  await gitAt('update-ref', 'refs/remotes/origin/main', 'HEAD')
+  await gitAt('switch', '-q', 'main')
+  await commit('local change')
+  await gitAt('update-ref', 'refs/heads/refs/remotes/origin/main', 'HEAD')
+  await gitAt('pack-refs', '--all')
+  const command = gate('change', {
+    timeoutMs: 10_000, base: 'required',
+    args: ['-e', 'require("node:fs").writeFileSync("base", process.argv[1])', '{base}'],
+  })
+  const graph = graphOf([command], { record: [command.id] })
+  assert.equal((await runCli(['record'], { cwd, graph })).code, 0)
+  assert.equal(await readFile(join(cwd, 'base'), 'utf8'), base)
+  const run = options => runGates({ cwd, graph, mode: 'record', env: cleanEnv(), log: () => {}, ...options })
+  const result = await run()
+  assert.equal(result.ledger.identity.baseSha, base)
+  assert.equal(result.ledger.gates[0].state, 'passed')
+  const explicit = await run({ base: 'HEAD' })
+  assert.equal(explicit.ledger.gates[0].state, 'skipped')
+  await gitAt('update-ref', 'refs/remotes/origin/main', 'HEAD')
+  const equal = await run()
+  assert.equal(equal.ledger.identity.baseSha, equal.ledger.identity.headSha)
+  assert.equal(equal.ledger.gates[0].state, 'skipped')
+  await gitAt('update-ref', 'refs/remotes/origin/main', 'HEAD^{tree}')
+  await assert.rejects(run(), /tree, expected commit/u)
+})
 
 test('parseGatesArgs defaults and options', () => {
   assert.deepEqual(parseGatesArgs(['quick']), {

@@ -920,12 +920,13 @@ test('a reuse-input read error aborts the run, drains a live gate group, release
     const graph = graphOf([
       gate('live-synthetic', {
         resource: 'live',
+        timeoutMs: 60_000,
         args: [script],
         env: { CHILD_PID: childFile, GRANDCHILD_PID: grandchildFile, DELETE_INPUT: join(cwd, 'inputs/reuse.txt'), DELETED_MARKER: deletedMarker },
         cleanupBudgetMs: 1_000,
       }),
-      gate('prereq', { args: ['-e', prereqScript], env: { DELETED_MARKER: deletedMarker } }),
-      gate('check-typescript', { needs: ['prereq'], inputs: ['inputs/**'], reuse: 'inputs' }),
+      gate('prereq', { timeoutMs: 60_000, args: ['-e', prereqScript], env: { DELETED_MARKER: deletedMarker } }),
+      gate('check-typescript', { timeoutMs: 60_000, needs: ['prereq'], inputs: ['inputs/**'], reuse: 'inputs' }),
     ], { record: ['live-synthetic', 'prereq', 'check-typescript'] })
     const logs = []
     const result = await runGates({

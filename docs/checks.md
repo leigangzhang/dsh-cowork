@@ -1,6 +1,6 @@
 # Check-system rules
 
-The rules every check, gate, command, and workflow follows here. The guard for each rule lives in [tests/guards/checks-rules.test.mjs](../tests/guards/checks-rules.test.mjs); a rule that the tree does not satisfy yet is recorded there with the PR that will fix it, and the guard fails whenever that list changes.
+[Guards](../tests/guards/checks-rules.test.mjs) enforce these rules and pin outstanding violations to their fixing PRs.
 
 ## Terms
 
@@ -8,8 +8,6 @@ The rules every check, gate, command, and workflow follows here. The guard for e
 - **mode** — a named set of gates that one `npm run gates -- <mode>` run schedules.
 - **job** — one GitHub Actions job in a workflow under `.github/workflows/`.
 - **lane** — only one column of the release evidence record (`release.json`). Do not use it for a mode, a gate, a job, or a script.
-
-Use these words consistently in code, documentation, and CI step names, and do not call a single script a lane.
 
 ## Rule 1 — Terms
 
@@ -33,15 +31,17 @@ Guard: assert script names and gate ids infer each other, every gate calls its s
 
 ## Rule 4 — One definition
 
-A gate's command, dependencies, `requiresBuild`, base (`required`, `identity-only`, or `none`), host roles (`roles`, expanded to `-floor`), timeout, cleanup budget, and `summary` fragment kind are declared only in [tools/gates/graph.mjs](../tools/gates/graph.mjs). A gate that declares `requiresBuild` must reach `build` through `needs`/`after` in the full graph and inside every mode that schedules it with `build`. Workflows, job summaries, and nightly issues read the graph or the workflow YAML itself; they do not keep a second hand-written list. `graph-validation` rejects a graph that omits these declarations.
+[The graph](../tools/gates/graph.mjs) alone declares commands, dependencies, `requiresBuild`, base (`required`, `identity-only`, `none`), host roles (including `-floor`), timeouts, cleanup budgets and summary kinds. `requiresBuild` needs a `needs`/`after` path to `build` in the graph and every mode scheduling both. Workflows, summaries and nightly issues derive steps from the graph or workflow YAML. `graph-validation` rejects missing declarations.
 
 Guard: check every gate declares its base, cleanup budget, and summary kind; reject second step lists in summaries, issues, and workflows; step labels come from workflow YAML.
 
 ## Rule 5 — Modes compose from base sets
 
-Modes compose base sets. Each gate belongs to a mode. The guard checks differences, including `pr = static ∪ health ∪ unit ∪ (heavy − observe)`. When the base equals HEAD, a gate that requires a base is recorded as skipped instead of silently running with an empty range.
+Modes compose base sets and cover every gate. `pr = static ∪ health ∪ unit ∪ (heavy − observe)`. A required base equal to HEAD produces a recorded skip.
 
 Code health waits for selected unit coverage. Reuse verifies reports. Independent measurements reserve fresh runs. Scheduled producers claim attempts once. Gaps waits for selected producers and measures missing layers only when none participated.
+
+Without an explicit base, record requires complete history and a unique merge base of HEAD and stable `refs/remotes/origin/main`. Scheduled browser checks require DSH and Chromium. Standalone diagnostics may skip missing tools.
 
 Guard: check composition, membership, and base-equals-HEAD skips.
 
@@ -58,6 +58,8 @@ Guard: in [tests/guards/checks-rules.test.mjs](../tests/guards/checks-rules.test
 The runner alone holds the machine lock. Each detached gate group uses an injectable descendant enumerator. Timeout, fail-fast, SIGINT, SIGTERM, and SIGHUP share SIGTERM, grace, SIGKILL, bounded confirmation; a second signal force-kills and exits. Grace is the cleanup budget plus the shared margin; timeout plus grace stays below the job limit, enforced by `graph-validation`. Gate scripts clean up only processes they started. Builds and consumers validate and publish under one worktree lock.
 
 Guard: check lock cancellation, grace handling, cleanup paths, and the timeout-plus-grace bound; assert every gate's computed grace still equals the historical 20s.
+
+Record requires finite Node timers. Reuse misses, preparation and execution share one deadline. Timeout blocks publication.
 
 ## Rule 8 — Module boundaries
 

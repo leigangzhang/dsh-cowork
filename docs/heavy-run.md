@@ -187,7 +187,7 @@ set -a; . ./.env; set +a
 npm run gates -- record
 ```
 
-record 隔离组装，阻塞检查、复核、摘要和账本落盘回读通过后才替换证据。替换前失败保留旧版。中断后核对账本、回执与正式摘要。仍为旧版则重录，若显示 COMMITTED 则核对后续故障。
+省略 `--base` 时，record 核验本地 `refs/remotes/origin/main` 与 HEAD，取唯一合并基点。浅克隆、缺引用或多基点时先补齐历史或显式指定已核验的 base。调度 browser 缺 DSH 或 Chromium 会失败。record 隔离组装，检查、复核、摘要和账本回读通过才替换证据。中断后核对账本与回执，旧版可重录，COMMITTED 先查后续故障。
 
 ## 9. 变异 nightly 与两机 runner
 
@@ -228,7 +228,7 @@ record 隔离组装，阻塞检查、复核、摘要和账本落盘回读通过�
 
 heavy 的 gate 清单由 [tools/gates/modes.mjs](../tools/gates/modes.mjs) 组合，每个 gate 在 [tools/gates/graph.mjs](../tools/gates/graph.mjs) 中声明 `timeoutMs` 与 `cleanupBudgetMs`（默认 15s 宿主清理链），按历史 heavy 账本耗时的约 3–5 倍核定，避免单个挂起进程占住唯一的 runner：`check-typescript` 90s（不在 heavy 账本中，按 static/本地实测约 4–5s 并给冷启动留余量保守估算）、`check-repo-rules`/`check-rules-self-test`/`check-invariant-delta` 90s（static 与 nightly）、`test-unit` 375s（hosted runner 实测 170–203s，两次因 CI 机器变慢超过 240s）、`build` 60s（heavy 账本约 7s）、`release-build` 60s、`test-host-smoke`/`test-host-smoke-floor` 120s（历史 24s）、`test-e2e`/`test-e2e-floor` 240s（历史 66s）、`check-transcripts` 90s（历史 23s）、`test-browser` 480s（历史 106–112s）、`test-visual` 90s（heavy 账本 21s）、`coverage-layered` 45s（heavy 账本 0.35s）、`coverage-gaps` 45s（heavy 账本 0.34s）、`test-e2e-bash` 90s（heavy 账本约 4s）、`test-mutation` 1200s（引擎自带 15 分钟 deadline，另留 5 分钟收尾）。heavy 各 gate 串行跑满 `timeoutMs` 共 2520s。加清理宽限与兜底后仍须低于 3000s（60 分钟减 10 分钟预留），setup/install 和 unit 补跑另用余额。nightly 同口径须低于 10800s（240 分钟减 60 分钟预留）。[gates-graph.test.mjs](../tests/guards/gates-graph.test.mjs) 断言清理宽限为 20s、两模式无空限时，单项与合计均在预算内。[graph-validation.mjs](../tools/gates/graph-validation.mjs) 启动前拒绝超限图。
 
-其余 gate（`check-code-health`、`test-e2e-live`、`test-budget`、`test-negative-controls`、`test-reproductions`、`evidence-compose`、`evidence-verify`）的 `timeoutMs` 为 `null`，在 CI 由所在 job 的超时兜底；本地 `pr`/`record` 模式没有 job 超时，这些 gate 不受 runner 超时限制。
+record 每项均有期限。复用未命中、准备与执行共用截止时间。串行负向控制和复现按整组计时，可能提前结束子调用。live 另保留提供方预算。具体时限见门禁图。
 
 超时与中断后的行为：
 

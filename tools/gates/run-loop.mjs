@@ -10,7 +10,7 @@ import { isLiveEntry, prepareLiveEndpoint } from '../../scripts/lib/live-runner.
 import { cancelAndJoinLockAcquisition, cancelLockAcquisition, releaseMachineLock, requestLock } from './lock.mjs'
 import { reportPersistenceFailure, writeRunLedger } from './finalize.mjs'
 import { consumesCoverage, prepareCoverageEndpoint } from './coverage-bundle.mjs'
-import { withBuildLock } from '../../scripts/lib/build-record.mjs'
+import { checkDeadline, withBuildLock } from '../../scripts/lib/build-record.mjs'
 import { printLedgerSummary } from './summary.mjs'
 import {
   flushGateOutput,
@@ -270,9 +270,11 @@ async function prepareReadyGates(ctx) {
     if (gate.prepare == null || ctx.prepared.has(gate.id) || !needsSatisfied(ctx, gate) || !afterSettled(ctx, gate)) continue
     ctx.prepared.add(gate.id)
     try {
+      const deadline = prepareDeadline(ctx, gate)
       const preparedLanes = await withBuildLock(ctx.cwd, () => deriveRecordLanes({
         cwd: ctx.cwd, runId: ctx.runId, commands: ctx.gateCommands, budgetReport: budgetReportPath(ctx.runId),
-      }), { signal: ctx.buildAbort.signal })
+      }), { deadline, signal: ctx.buildAbort.signal })
+      checkDeadline(deadline, ctx.buildAbort.signal)
       ctx.log(`PREPARED ${gate.id} (${gate.prepare}: ${String(preparedLanes.lanes.length)} lanes)`)
     } catch (error) {
       const failure = new Error(`prepare ${gate.prepare}: ${error.message}`)
@@ -324,10 +326,15 @@ async function startReadyGates(ctx) {
   }
 }
 
-function prepareEndpoint(ctx, gate) {
-  if (isLiveEntry(gate)) return prepareLiveEndpoint(ctx.buildAbort.signal, ctx.reuseDeadlines.get(gate.id))
+function prepareDeadline(ctx, gate) {
   const deadline = ctx.reuseDeadlines.get(gate.id) ?? (gate.timeoutMs == null ? Infinity : performance.now() + gate.timeoutMs)
   ctx.reuseDeadlines.set(gate.id, deadline)
+  return deadline
+}
+
+function prepareEndpoint(ctx, gate) {
+  const deadline = prepareDeadline(ctx, gate)
+  if (isLiveEntry(gate)) return prepareLiveEndpoint(ctx.buildAbort.signal, deadline)
   return prepareCoverageEndpoint(ctx, gate, deadline)
 }
 

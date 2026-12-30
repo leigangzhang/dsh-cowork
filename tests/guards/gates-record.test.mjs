@@ -7,7 +7,8 @@ import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile, fork } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { existsSync, linkSync, symlinkSync } from 'node:fs'
+import { cpSync, existsSync, linkSync, symlinkSync } from 'node:fs'
+import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'
 import { runGates } from '../../tools/gates/scheduler.mjs'
 import { fixtureInputs } from './build-fixture.mjs'
 import { once } from 'node:events'
@@ -17,6 +18,7 @@ import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { GATES } from '../../tools/gates/graph.mjs'
+import { startGate } from '../../tools/gates/process.mjs'
 import { MODES } from '../../tools/gates/modes.mjs'
 import {
   DERIVED_LANES,
@@ -463,13 +465,94 @@ test('a lane is never derived from a missing or failing command record', async (
   assert.throws(() => parseGateCommands('[{"id":"x"}]'), /incomplete command record/u)
 })
 
+test('scheduled browser fails on missing tools even when the caller disables strictness', async () => {
+  const cwd = await mkdtemp(join(fixtures, 'browser-tools-'))
+  for (const path of ['scripts', 'tools', 'tests', 'src', 'package.json', 'package-lock.json']) {
+    cpSync(join(root, path), join(cwd, path), { recursive: true })
+  }
+  fixtureInputs(cwd)
+  const browser = GATES.find(item => item.id === 'test-browser')
+  const build = {
+    ...GATES.find(item => item.id === 'build'),
+    command: process.execPath,
+    args: ['--input-type=module', '-e', `import { fixtureBuild } from './tests/guards/build-fixture.mjs'
+      await fixtureBuild(process.cwd(), process.env.DSH_GATE_RUN)`],
+  }
+  const graph = { gates: [build, browser], modes: { record: ['build', browser.id] }, resources: { host: 1 }, releaseLanes: ['build', 'browser'] }
+  const env = withoutLaneEnvironment(process.env, {
+    DSH_HEAVY_LOCK: join(cwd, 'heavy.lock'),
+    DSH_BROWSER_STRICT: '0',
+    DSH_BIN: join(cwd, 'missing-dsh'),
+    PLAYWRIGHT_BROWSERS_PATH: join(cwd, 'empty-browsers'),
+  })
+  for (const [runId, dsh, reason] of [['host', env.DSH_BIN, /not available/u], ['chromium', process.execPath, /Chromium is not installed/u]]) {
+    const result = await runGates({ cwd, mode: 'record', graph, base: 'HEAD', reuse: false, runId, env: { ...env, DSH_BIN: dsh }, log: () => {} })
+    const [producer, panel] = result.ledger.gates
+    assert.equal(producer.state, 'passed', producer.skipReason)
+    assert.equal(result.exitCode, 1)
+    assert.equal(panel.state, 'failed')
+    const output = await readFile(join(cwd, '.dsh-cowork/gates', runId, 'test-browser.log'), 'utf8')
+    assert.match(output, reason)
+    assert.match(output, /FAIL browser-panel/u)
+    assert.doesNotMatch(output, /SKIP browser-panel/u)
+    assert.equal(existsSync(join(cwd, '.dsh-cowork/lanes', runId, 'test-browser.json')), false)
+  }
+  const standalone = await exec(process.execPath, ['scripts/lanes/browser-panel.mjs'], { cwd, env, timeout: 30_000 })
+  assert.match(standalone.stdout, /SKIP browser-panel: .*not available/u)
+  await assert.rejects(exec(process.execPath, ['scripts/lanes/browser-panel.mjs'], {
+    cwd, env: { ...env, DSH_BROWSER_STRICT: '1' }, timeout: 30_000,
+  }), error => error.code === 1 && /FAIL browser-panel: .*not available/u.test(error.stderr))
+})
+
+test('record does not start a gate whose synchronous preparation crosses the deadline', async t => {
+  const cwd = await mkdtemp(join(fixtures, 'deadline-'))
+  const gate = GATES.find(item => item.id === 'test-reproductions')
+  const deadline = performance.now() + gate.timeoutMs
+  const ctx = {
+    cwd, mode: 'record', runId: 'expired', env: {}, ledgerDir: join(cwd, '.dsh-cowork/gates'),
+    reuseDeadlines: new Map([[gate.id, deadline]]), readyAt: new Map(), records: new Map([[gate.id, { attempts: 0 }]]),
+    lock: { held: false }, buildAbort: new AbortController(), running: new Map(), pending: [gate],
+  }
+  const expire = () => t.mock.method(performance, 'now', () => deadline)
+  try {
+    assert.throws(() => startGate(ctx, gate, expire), /deadline/u)
+    assert.equal(ctx.running.size, 0)
+  } finally {
+    t.mock.restoreAll()
+  }
+})
+
+test('the serial record deadline stops the last item before its individual timer', async () => {
+  for (const [id, count] of [['test-negative-controls', 57], ['test-reproductions', 11]]) {
+    const cwd = await mkdtemp(join(fixtures, 'serial-'))
+    fixtureInputs(cwd)
+    const gate = {
+      ...GATES.find(item => item.id === id), command: process.execPath, needs: [], requiresBuild: false,
+      resource: null, releaseLane: null, timeoutMs: 1_000,
+      args: ['-e', `const { appendFileSync } = require('node:fs')
+        for (let index = 1; index <= ${count}; index++) appendFileSync('items', index + '\\n')
+        setTimeout(() => appendFileSync('success', 'late'), 10_000)`],
+    }
+    const graph = { gates: [gate], modes: { record: [id] }, resources: {}, releaseLanes: [] }
+    const result = await runGates({ graph, mode: 'record', cwd, base: 'HEAD', reuse: false, log: () => {} })
+    const items = (await readFile(join(cwd, 'items'), 'utf8')).trim().split('\n').map(Number)
+    assert.deepEqual(items, Array.from({ length: count }, (_, index) => index + 1))
+    assert.equal(result.exitCode, 1)
+    assert.equal(result.ledger.gates[0].state, 'failed')
+    assert.equal(result.ledger.gates[0].attempts, 1)
+    assert.match(result.ledger.gates[0].skipReason, /timeout after 1000ms/u)
+    assert.equal(existsSync(join(cwd, 'success')), false)
+    assert.equal(existsSync(join(cwd, '.dsh-cowork/lanes')), false)
+  }
+})
+
 async function summaryRun(cwd, options) {
   const script = `import { reportBudgetWarnings } from '${new URL('../../scripts/lib/job-summary.mjs', import.meta.url)}'
     reportBudgetWarnings('static', [])
     reportBudgetWarnings('unit', [])`
   const gate = { ...GATES.find(item => item.id === 'check-repo-rules'), command: process.execPath, args: ['--input-type=module', '-e', script] }
   return runGates({
-    cwd, mode: 'record', runId: 'release', reuse: false,
+    cwd, mode: 'record', runId: 'release', reuse: false, base: 'HEAD',
     graph: { gates: [gate], modes: { record: [gate.id] }, resources: {}, releaseLanes: [] },
     env: { ...process.env, ...options.env }, log: () => {},
     processTreeOptions: { enumerate: async () => [], enumerateSync: () => [] },

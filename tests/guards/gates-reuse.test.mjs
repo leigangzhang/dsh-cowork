@@ -11,6 +11,7 @@ import { promisify } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { measureInputs, verifyInputs, readCoverage, coverageSources, claimRun, gateSources, UNIT, BROWSER, LAYER } from '../../tools/gates/coverage-bundle.mjs'
 import { runGates } from '../../tools/gates/scheduler.mjs'
+import { GATES } from '../../tools/gates/graph.mjs'
 import { tryReuseGate } from '../../tools/gates/ledger.mjs'
 import { publishLaneResult, laneResultPath } from '../../scripts/lib/lane-result.mjs'
 import { withBuildLock } from '../../scripts/lib/build-record.mjs'
@@ -71,6 +72,7 @@ function gate(id, spec = {}) {
     releaseLane: null,
     base: 'none',
     cleanupBudgetMs: 15_000,
+    timeoutMs: 60_000,
     summary: id === 'test-unit' ? 'unit' : id === 'check-invariant-delta' ? 'invariant-delta' : 'gate',
     prepare: null,
     ...spec,
@@ -726,6 +728,35 @@ test('a prior HEAD that is not an ancestor is never reused', async () => {
   } finally {
     await repo.cleanup()
   }
+})
+
+test('a handshaken live gate has a finite production deadline and fails on timeout', { timeout: 20_000 }, async t => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const live = GATES.find(item => item.id === 'test-e2e-live')
+  assert.ok(Number.isSafeInteger(live.timeoutMs) && live.timeoutMs > 0)
+  const protocol = pathToFileURL(resolve(root, 'scripts/lib/live-runner.mjs')).href
+  await writeFile(join(repo.cwd, 'package.json'), JSON.stringify({ scripts: { 'test:e2e:live': 'node lane.mjs' } }))
+  await writeFile(join(repo.cwd, 'lane.mjs'), `
+    import { connectLiveRunner } from '${protocol}'
+    import { writeFileSync } from 'node:fs'
+    const control = new AbortController()
+    await connectLiveRunner(control.signal, () => control.abort())
+    writeFileSync(process.env.FIXTURE_LOG, String(process.pid))
+    setInterval(() => {}, 1000)
+  `)
+  const timeoutMs = 2_000
+  const graph = graphOf([{ ...live, needs: [], requiresBuild: false, releaseLane: null, timeoutMs }], { record: [live.id] })
+  const result = await runReuse(graph, 'record', repo, { reuse: false, timeoutKillGraceMs: 250 })
+  const pid = Number(await readFile(repo.log, 'utf8'))
+  assert.ok(pid > 1, 'live handshake must complete before the timeout')
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+  assert.equal(result.exitCode, 1)
+  const [row] = result.ledger.gates
+  assert.equal(row.state, 'failed')
+  assert.equal(row.attempts, 1)
+  assert.match(row.skipReason, /timeout after 2000ms/u)
+  assert.equal(existsSync(lockPath), false)
 })
 
 test('the production live entry refuses a zero exit without a handshake', async (t) => {

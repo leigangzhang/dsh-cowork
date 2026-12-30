@@ -323,16 +323,23 @@ function modeTimeProblems(mode, limit, list, byId, ids) {
     .flatMap((id) => gateTimeProblems(mode, limit, byId.get(id)))
 }
 
-/**
- * Timeout-plus-grace problems for every gate scheduled in a mode owned by a
- * bounded CI job. Each gate's timeout plus its cleanup grace must stay below
- * the job's wall-clock limit minus its reserved setup/publish time.
- */
+/** Node clamps an oversized timer to one millisecond. */
+function recordTimeProblems(modes, byId) {
+  if (!Array.isArray(modes.record)) return []
+  const maxTimerMs = 2 ** 31 - 1
+  return modes.record.filter(id => {
+    const gate = byId.get(id)
+    return gate && (!isPositiveMilliseconds(gate.timeoutMs) || gate.timeoutMs > maxTimerMs)
+  }).map(id => `mode "record" gate "${id}" needs timeoutMs between 1 and ${maxTimerMs}`)
+}
+
+/** CI budgets include cleanup grace. Record also needs a finite local deadline. */
 function gateTimeBudgetProblems(gates, modes, ids) {
   const byId = declaredGates(gates)
-  return Object.entries(JOB_TIME_LIMITS_MS)
+  const jobs = Object.entries(JOB_TIME_LIMITS_MS)
     .filter(([mode]) => Array.isArray(modes[mode]))
     .flatMap(([mode, limit]) => modeTimeProblems(mode, limit, modes[mode], byId, ids))
+  return [...jobs, ...recordTimeProblems(modes, byId)]
 }
 
 /**
