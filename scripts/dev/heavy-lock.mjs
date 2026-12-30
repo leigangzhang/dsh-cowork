@@ -433,23 +433,30 @@ function badRecordDeadline(inspected, state) {
  *
  * @param {number} deadline Absolute monotonic deadline.
  * @param {number} minimumMs Floor for the delay.
+ * @param {(() => Promise<void>)|undefined} [onWaiting] Test observer after cancellation is installed.
  * @returns {Promise<void>} Resolves after the delay.
  */
-function pollDelay(deadline, minimumMs, signal) {
+function pollDelay(deadline, minimumMs, signal, onWaiting) {
   const ms = Math.min(LOCK_POLL_MS, Math.max(minimumMs, deadline - monotonicMs()))
-  if (signal === undefined) return delay(ms)
-  return new Promise((resolveDelay) => {
-    if (signal.aborted) {
+  if (signal === undefined && onWaiting === undefined) return delay(ms)
+  return new Promise((resolveDelay, rejectDelay) => {
+    if (signal?.aborted) {
       resolveDelay()
       return
     }
     const finish = () => {
       clearTimeout(timer)
-      signal.removeEventListener('abort', finish)
+      signal?.removeEventListener('abort', finish)
       resolveDelay()
     }
     const timer = setTimeout(finish, ms)
-    signal.addEventListener('abort', finish, { once: true })
+    signal?.addEventListener('abort', finish, { once: true })
+    // The observer must see the cancellable wait, even on the first poll.
+    onWaiting?.().catch((error) => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', finish)
+      rejectDelay(error)
+    })
   })
 }
 
@@ -625,7 +632,8 @@ async function takeoverStale(rootPath, targetPath, expected, deadline, state, de
 async function waitAfterBusy(path, deadline, state, delayMs, holderPid) {
   if (state.signal?.aborted) throw new Error('heavy lock acquisition cancelled')
   if (monotonicMs() >= deadline) throw timeoutError(path, state.waitSeconds, holderPid)
-  await pollDelay(deadline, delayMs, state.signal)
+  const observe = state.checkpoint === undefined ? undefined : () => runCheckpoint(state, 'busy', { holderPid })
+  await pollDelay(deadline, delayMs, state.signal, observe)
 }
 
 async function awaitLockRelease(path, deadline, state) {

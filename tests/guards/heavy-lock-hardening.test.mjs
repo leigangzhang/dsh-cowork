@@ -1,6 +1,7 @@
 import test, { after, before, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import {
   existsSync,
   lstatSync,
@@ -16,7 +17,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { acquireLock, holderIsAlive, probeTargetAlive, readPsProcessStart, LOCK_MAX_BYTES } from '../../scripts/dev/heavy-lock.mjs'
 import { runGates } from '../../tools/gates/scheduler.mjs'
-import { formatResidualTargets, writeTargetRegistration } from '../../tools/gates/lock.mjs'
+import { formatResidualTargets, writeTargetRegistration, withLockObserver } from '../../tools/gates/lock.mjs'
 import { assertSafePid, killIfAlive, TEST_PGID } from '../support/fixture-process.mjs'
 import { withDeadline } from '../support/deadline.mjs'
 
@@ -28,7 +29,8 @@ const node = process.execPath
 import {
   cleanupFixtureRepo, initFixtureRepo, cleanEnv, gate, graphOf, gateFile, runModuleFile,
   waitFor, waitForFile, waitForGone, waitForLockRecord, readPidFile, killSpawned, killFixture,
-  waitChildClose, waitPidGone, exitedPid, takeoverHelperSource, contenderSource,
+  waitChildClose, waitPidGone, exitedPid, takeoverHelperSource, contenderSource, observeChild,
+  startLockOwner, signalOwnedGroup, settleFixture,
   stubbornGateSource, residualGateSource, detachedPipeGateSource, runnerSource, rowsFromPidFiles,
   EMPTY_TREE,
 } from '../support/heavy-lock-fixtures.mjs'
@@ -298,63 +300,186 @@ function randomGenerator(seed) {
   }
 }
 
-async function spawnContenders(dir, lockPath, script, count, rounds) {
+async function spawnContenders(t, dir, lockPath, script, count, rounds) {
   const children = []
   for (let index = 0; index < count; index += 1) {
     const out = join(dir, `out-${String(index)}.txt`)
     writeFileSync(out, '')
     const child = spawn(node, [script], {
-      env: cleanEnv({ LOCK_PATH: lockPath, OUT: out, ROUNDS: String(rounds), CLAIM_HOLD_MS: '80' }),
-      stdio: 'ignore',
+      env: cleanEnv({ LOCK_PATH: lockPath, OUT: out, ROUNDS: String(rounds), RESUME: join(dir, 'resume') }),
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
     })
-    children.push({ child, out })
+    const contender = { ...observeChild(child), out, stderr: '' }
+    child.stderr.on('data', (chunk) => { contender.stderr += String(chunk) })
+    child.on('message', (event) => { event.at = performance.now() })
+    child.on('close', (code, signal) => {
+      if ((code !== null && code !== 0) || contender.stderr !== '') {
+        t.diagnostic(`contender ${String(child.pid)} close code=${String(code)} signal=${String(signal)} stderr=${contender.stderr}`)
+      }
+    })
+    children.push(contender)
   }
   return children
 }
 
 async function killClaimHolders(dir, children, killed) {
-  let claimKills = 0
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const claimName = readdirSync(dir).find((name) => name.includes('.takeover-'))
-    if (claimName === undefined) {
-      await new Promise((resolveWait) => setTimeout(resolveWait, 15))
-      continue
-    }
-    let claimPid
-    try { claimPid = JSON.parse(readFileSync(join(dir, claimName), 'utf8')).pid } catch { claimPid = undefined }
-    const pick = children.find(({ child }) =>
-      child.pid === claimPid && child.exitCode === null && child.signalCode === null)
-    if (pick !== undefined) {
-      pick.child.kill('SIGKILL')
-      killed.add(pick)
-      claimKills += 1
-    }
-    await new Promise((resolveWait) => setTimeout(resolveWait, 25))
+    let pick
+    await waitFor(() => {
+      const live = liveContenders(children, killed)
+      const claims = readdirSync(dir).filter((name) => name.includes('.takeover-'))
+      pick = live.find(({ child, out }) => existsSync(out + '.claim') && claims.some((name) =>
+        JSON.parse(readFileSync(join(dir, name), 'utf8')).pid === child.pid))
+      return pick !== undefined
+    }, 5_000, () => `no live contender entered claim takeover; ${JSON.stringify(contenderStates(children))}`)
+    killSpawned(pick.child)
+    killed.add(pick)
+    assert.equal((await pick.close()).signal, 'SIGKILL')
   }
-  return claimKills
+}
+
+function isLiveContender({ child }) {
+  return child.exitCode === null && child.signalCode === null
+}
+
+function contenderStates(children) {
+  return children.map((item) => ({
+    pid: item.child.pid, exitCode: item.child.exitCode, signalCode: item.child.signalCode,
+    events: item.events.map((event) => event.type), stderr: item.stderr,
+  }))
 }
 
 function liveContenders(children, killed) {
-  return children.filter((item) =>
-    item.child.exitCode === null && item.child.signalCode === null && !killed.has(item))
+  return children.filter((item) => isLiveContender(item) && !killed.has(item))
 }
 
-async function killRandomContenders(children, killed, nextRandom) {
-  for (const delayMs of [60, 140]) {
-    await new Promise((resolveWait) => setTimeout(resolveWait, delayMs))
-    const alive = liveContenders(children, killed)
-    if (alive.length <= 2) continue
-    const pick = alive[Math.floor(nextRandom() * alive.length) % alive.length]
-    pick.child.kill('SIGKILL')
-    killed.add(pick)
+async function killRandomContender(children, killed, nextRandom) {
+  const alive = liveContenders(children, killed)
+  const pick = alive[Math.floor(nextRandom() * alive.length)]
+  killSpawned(pick.child)
+  killed.add(pick)
+  assert.equal((await pick.close()).signal, 'SIGKILL')
+  return pick
+}
+
+async function nextWindow(children, killed, finished) {
+  let holder
+  let held
+  await waitFor(() => {
+    for (const item of liveContenders(children, killed)) {
+      const next = item.events.find((event) => event.type === 'held' && !finished.has(event))
+      if (next) {
+        holder = item
+        held = next
+        return true
+      }
+    }
+    return false
+  }, 5_000, () => `no new entrant acquired the contested lock; ${JSON.stringify(contenderStates(children))}`)
+  finished.add(held)
+  return { holder, held }
+}
+
+function confirmsAttempt(event, request) {
+  return event.type === 'busy' && event.holderPid === request.owner
+    && event.ownerRound === request.ownerRound && event.sample === request.sample
+}
+
+function hasFreshBusy(peer, start, request) {
+  return isLiveContender(peer) && peer.events.slice(start).some((event) => confirmsAttempt(event, request))
+}
+
+function assertSamplingOwner(holder, held, record) {
+  assert.ok(isLiveContender(holder), 'holder exited before sampling')
+  assert.ok(holder.events.includes(held), 'missing held event')
+  assert.ok(!holder.events.some((event) => event.type === 'released' && event.round === held.round),
+    'holder already released this window')
+  assert.equal(record.pid, holder.child.pid, 'lock belongs to another holder')
+  assert.equal(record.token, held.token, 'lock token changed before sampling')
+}
+
+test('busy evidence must belong to the current holder, round and sample', () => {
+  const request = { owner: 31, ownerRound: 1, sample: 3 }
+  const valid = { type: 'busy', holderPid: 31, ownerRound: 1, sample: 3 }
+  const peer = { child: { exitCode: null, signalCode: null }, events: [valid] }
+  assert.equal(hasFreshBusy(peer, 0, request), true)
+  assert.equal(hasFreshBusy(peer, 1, request), false)
+  for (const change of [{ holderPid: 32 }, { holderPid: undefined }, { ownerRound: 0 }, { sample: 2 }, { type: 'held' }]) {
+    assert.equal(confirmsAttempt({ ...valid, ...change }, request), false)
   }
+  const held = { type: 'held', round: 1, token: 'fixture' }
+  const holder = { child: { ...peer.child, pid: 31 }, events: [held] }
+  const record = { pid: 31, token: 'fixture' }
+  assertSamplingOwner(holder, held, record)
+  assert.throws(() => assertSamplingOwner(holder, held, { ...record, token: 'old' }), /token changed/u)
+  assert.throws(() => assertSamplingOwner(holder, held, { ...record, pid: 32 }), /another holder/u)
+  peer.child.signalCode = 'SIGKILL'
+  assert.equal(hasFreshBusy(peer, 0, request), false)
+  holder.child.exitCode = 0
+  assert.throws(() => assertSamplingOwner(holder, held, record), /holder exited/u)
+  holder.child.exitCode = null
+  holder.events.push({ type: 'released', round: 1 })
+  assert.throws(() => assertSamplingOwner(holder, held, record), /already released/u)
+})
+
+async function sampleWindow({ holder, held, lockPath }, peers, sample, localBusy) {
+  const request = { owner: holder.child.pid, ownerRound: held.round, sample }
+  const starts = peers.map((peer) => peer.events.length)
+  for (const peer of peers) peer.child.send(request)
+  if (peers.length) {
+    await waitFor(() => peers.some((peer, index) => hasFreshBusy(peer, starts[index], request)),
+      5_000, 'no fresh busy checkpoint')
+  } else {
+    await waitFor(() => localBusy(request), 5_000, 'last holder had no competing waiter')
+  }
+  // The holder waits for our sampling request, so both reads refer to its original lock.
+  assertSamplingOwner(holder, held, JSON.parse(readFileSync(lockPath, 'utf8')))
+  holder.child.send(request)
+  await waitFor(() => holder.events.some((event) => event.type === 'sampled'
+    && event.round === held.round && event.sample === sample), 5_000, 'holder did not verify token')
+}
+
+async function checkWindow({ holder, held }, peers, lockPath, onFirstSample) {
+  const controller = new AbortController()
+  const busy = new Set()
+  const auxiliaryStart = performance.now()
+  const noPeers = peers.length === 0
+  const lastWait = noPeers ? acquireLock(lockPath, ['last competitor'], {
+    signal: controller.signal, waitSeconds: 15,
+    checkpoint: (name, { holderPid }) => {
+      if (name === 'busy' && holderPid === holder.child.pid) busy.add(performance.now())
+    },
+  }).then(async (lock) => {
+    await lock.release()
+    return new Error('auxiliary waiter acquired the lock')
+  }, (error) => error) : undefined
+  let previous = performance.now()
+  let count = 0
+  try {
+    for (let sample = 0; sample < 6; sample += 1) {
+      const live = peers.filter(isLiveContender)
+      await sampleWindow({ holder, held, lockPath }, live, sample, () => [...busy].some((at) => at > previous))
+      previous = performance.now()
+      count += 1
+      if (sample === 0 && await onFirstSample() === holder) break
+    }
+  } finally {
+    if (lastWait) {
+      controller.abort()
+      assert.match((await lastWait).message, /acquisition cancelled/u)
+    }
+  }
+  const auxiliaryMs = lastWait ? performance.now() - auxiliaryStart : 0
+  assert.ok(auxiliaryMs < 15_000)
+  return { count, auxiliaryMs }
 }
 
 async function collectContenderExits(children, killed) {
   for (const item of children) {
-    if (item.child.exitCode === null && item.child.signalCode === null) {
-      const exit = await waitChildClose(item.child, 10_000)
-      if (!killed.has(item)) assert.equal(exit.code, 0, `survivor exited with ${String(exit.code)}`)
+    const exit = await item.close(10_000)
+    if (!killed.has(item)) {
+      assert.equal(exit.code, 0,
+        `survivor ${String(item.child.pid)} exited with ${String(exit.code)} signal=${String(exit.signal)} stderr=${item.stderr}`)
     }
   }
 }
@@ -364,12 +489,13 @@ function assertContenderOutcomes(children, killed, rounds) {
     const lines = readFileSync(item.out, 'utf8').trim().split('\n').filter(Boolean)
     assert.equal(lines.some((line) => line.startsWith('LOST ')), false, `holder lost its lock: ${lines.join(', ')}`)
     if (!killed.has(item)) {
-      assert.equal(lines.filter((line) => line.startsWith('HELD ')).length, rounds, `survivor missed a round: ${lines.join(', ')}`)
+      assert.equal(lines.filter((line) => line.startsWith('HELD ')).length, rounds,
+        `survivor missed a round: ${lines.join(', ')} stderr=${item.stderr}`)
     }
   }
 }
 
-test('random contention and claim or holder kills never lose the lock or leave stale claims', { timeout: 25_000 }, async () => {
+test('random contention and claim or holder kills never lose the lock or leave stale claims', { timeout: 25_000 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'heavy-lock-random-'))
   const lockPath = join(dir, 'heavy.lock')
   const script = await gateFile(dir, 'contender.mjs', contenderSource())
@@ -383,18 +509,36 @@ test('random contention and claim or holder kills never lose the lock or leave s
       pid: deadPid, startedAt: new Date().toISOString(), token: 'stale-token',
       command: ['stale'], processStart: 'gone',
     })}\n`)
-    children.push(...await spawnContenders(dir, lockPath, script, 7, rounds))
-    await waitFor(() => readdirSync(dir).some((name) => name.includes('.takeover-')), 5_000, 'no contender entered claim takeover')
-    assert.ok(await killClaimHolders(dir, children, killed) > 0, 'test did not kill a claim holder')
-    await waitFor(() => {
-      try {
-        return JSON.parse(readFileSync(lockPath, 'utf8')).token !== undefined
-      } catch {
-        return false
+    children.push(...await spawnContenders(t, dir, lockPath, script, 7, rounds))
+    await killClaimHolders(dir, children, killed)
+    assert.ok(killed.size > 0, 'test did not kill a claim holder')
+    writeFileSync(join(dir, 'resume.claim'), 'go')
+    const finished = new Set()
+    let selections = 0
+    const completed = (item) => item.events.filter((event) => event.type === 'released').length
+    while (liveContenders(children, killed).some((item) => completed(item) < rounds)) {
+      const window = await nextWindow(children, killed, finished)
+      const { holder, held } = window
+      const peers = liveContenders(children, killed).filter((item) => item !== holder && completed(item) < rounds)
+      const { count: samples, auxiliaryMs } = await checkWindow(window, peers, lockPath, async () => {
+        if (selections === 2) return undefined
+        selections += 1
+        const pick = await killRandomContender(children, killed, nextRandom)
+        t.diagnostic(`random selection ${selections} ${pick.child.pid} ${pick === holder ? 'holder' : 'peer'}`)
+        return pick
+      })
+      const interrupted = killed.has(holder)
+      if (!interrupted) {
+        assert.equal(samples, 6)
+        await waitFor(() => completed(holder) > held.round, 5_000, 'holder did not release its lock')
       }
-    }, 5_000, 'no contender acquired the lock after claim kills')
-    await killRandomContenders(children, killed, nextRandom)
+      assert.ok(held.waitMs < 15_000)
+      t.diagnostic(`contention window ${JSON.stringify({ pid: holder.child.pid, round: held.round,
+        waitMs: held.waitMs, durationMs: performance.now() - held.at, samples, interrupted, auxiliaryMs, last: peers.length === 0 })}`)
+    }
+    assert.equal(selections, 2)
     await collectContenderExits(children, killed)
+    for (const item of liveContenders(children, killed)) assert.equal(completed(item), rounds)
     assertContenderOutcomes(children, killed, rounds)
     const cleanup = await acquireLock(lockPath, ['cleanup'], { waitSeconds: 5 })
     await cleanup.release()
@@ -403,6 +547,7 @@ test('random contention and claim or holder kills never lose the lock or leave s
     assert.deepEqual(readdirSync(dir).filter((name) => name.includes('.takeover-')), [])
   } finally {
     for (const item of children) killSpawned(item.child)
+    await Promise.all(children.map((item) => item.close()))
     await rm(dir, { recursive: true, force: true })
   }
 })
@@ -461,17 +606,17 @@ test('six layers of dead claim holders are recovered with fixed-length claim nam
 
 
 const holderScript = resolve(root, 'scripts/dev/heavy-lock-holder.mjs')
-const delayMs = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms))
 
 function spawnHolder(lockPath, waitSeconds = '5') {
   const child = spawn(node, [holderScript, '--wait', waitSeconds], {
     cwd: repo,
     env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }),
-    stdio: ['pipe', 'pipe', 'pipe'],
+    stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
   })
+  const holder = observeChild(child)
   let stdout = ''
   child.stdout.on('data', (chunk) => { stdout += chunk.toString() })
-  return { child, stdout: () => stdout }
+  return { ...holder, stdout: () => stdout }
 }
 
 test('relative, absolute, and symlink-parent paths share one claim and keep takeover exclusive', { timeout: 30_000 }, async () => {
@@ -520,7 +665,7 @@ test('relative, absolute, and symlink-parent paths share one claim and keep take
           stdio: 'ignore',
         })
         bClosed = waitChildClose(b)
-        await delayMs(350)
+        await waitForFile(`${bMarker}.busy`)
         assert.equal(existsSync(`${bMarker}.acquired`), false, `${contenderBy.name} contender took over while A held the claim`)
         assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).token, staleToken)
         writeFileSync(`${resume}.before-remove`, 'go')
@@ -603,29 +748,198 @@ test('oversized legacy records keep a live leading pid and treat dead or unreada
   }
 })
 
+test('lost ownership never authorizes a signal against a matching PID and start time', () => {
+  for (const role of ['target', 'waiter']) {
+    const group = 100_001
+    const start = 'darwin:Mon Dec 28 00:00:00 2026'
+    for (const fault of ['reuse', 'missing', 'exit', 'group', 'parent-exit', 'query']) {
+      const owner = { pid: group, start, exitCode: null, signalCode: null }
+      const target = { pid: group + 1, start }
+      if (fault === 'reuse' || fault === 'parent-exit') owner.exited = true
+      if (fault === 'missing') target.start = null
+      const signals = []
+      const inspect = (pid) => {
+        if (fault === 'exit') owner.exited = true
+        if (fault === 'query') return undefined
+        return { start, group: fault === 'group' && pid === target.pid ? group + 2 : group }
+      }
+      assert.equal(signalOwnedGroup(owner, target, inspect, (...args) => signals.push(args)), false, role + ':' + fault)
+      assert.deepEqual(signals, [])
+    }
+  }
+})
+
+test('unconfirmed cleanup retains the fixture and preserves the initial error', async () => {
+  const original = new Error('first assertion')
+  const uncertain = new Error('waiter ownership unavailable')
+  const cleaned = []
+  await assert.rejects(settleFixture(original, [
+    () => { throw uncertain },
+    () => cleaned.push('holder'),
+  ], () => cleaned.push('removed')), (error) => {
+    assert.deepEqual(error.errors, [original, uncertain])
+    return true
+  })
+  assert.deepEqual(cleaned, ['holder'])
+})
+
+test('a signal-resistant target triggers owned group cleanup and retains its stale lock', { timeout: 15_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'heavy-owner-refuses-'))
+  const lockPath = join(dir, 'heavy.lock')
+  const holder = startLockOwner(repo, lockPath, { refuseSignal: true })
+  const { owner, target } = await holder.ready()
+  await assert.rejects(holder.stop(), /timed out waiting for child close/u)
+  await waitPidGone(owner)
+  await waitPidGone(target)
+  assert.equal(existsSync(lockPath), true)
+  // The deliberately abandoned fixture is only removed after both exits are verified.
+  await rm(dir, { recursive: true, force: true })
+})
+
+function spawnTarget() {
+  return observeChild(spawn(node, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], {
+    stdio: 'ignore',
+  }))
+}
+
+async function stopObserved(...children) {
+  for (const child of children) killSpawned(child.child)
+  await Promise.all(children.map((child) => child.close()))
+}
+
+async function registerTarget(holder, target) {
+  const id = assertSafePid(target.child.pid)
+  holder.child.stdin.write(`pid ${String(id)}\n`)
+  assert.deepEqual((await holder.event('registered')).target, { kind: 'pid', id })
+}
+
+async function assertRetained(holder, target, lockPath, reason) {
+  assert.equal((await holder.event('retained')).reason, reason)
+  assert.equal(existsSync(lockPath), true, 'holder released the lock while its target was alive')
+  assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).pid, holder.child.pid)
+  assert.equal(holder.child.exitCode, null)
+  assert.equal(target.child.exitCode, null)
+  await stopObserved(target)
+  assert.deepEqual(await holder.close(), { code: 0, signal: null })
+  assert.equal(existsSync(lockPath), false)
+}
+
+function assertNoClaims(dir) {
+  assert.deepEqual(readdirSync(dir).filter((name) => name.includes('.tmp') || name.includes('.takeover-')), [])
+}
+
+test('an observed holder outlives its runner while a registered target survives', { timeout: 20_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'heavy-lock-observed-retained-'))
+  const lockPath = join(dir, 'heavy.lock')
+  const pidFile = join(dir, 'gate.pid')
+  const runnerPath = await gateFile(dir, 'runner.mjs', runnerSource(true))
+  const gateScript = await gateFile(dir, 'gate.mjs', stubbornGateSource())
+  const runner = observeChild(spawn(node, [runnerPath], {
+    cwd: repo,
+    env: cleanEnv({ REPO: repo, PID_FILE: pidFile, LOCK_PATH: lockPath, GATE_SCRIPT: gateScript, LEDGER_DIR: join(dir, 'ledgers') }),
+    stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+  }))
+  let stderr = ''
+  runner.child.stderr.on('data', (chunk) => { stderr += chunk })
+  let gatePid
+  try {
+    const holder = await runner.event('spawn')
+    const registered = await runner.event('registered')
+    assert.equal(registered.pid, holder.pid)
+    await waitForFile(pidFile)
+    gatePid = readPidFile(pidFile)
+    assert.equal(registered.target.id, gatePid)
+    runner.child.kill('SIGTERM')
+    assert.deepEqual(await runner.close(), { code: 1, signal: null })
+    assert.match(stderr, /WARN machine lock retained/u)
+    assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).pid, holder.pid)
+    assert.equal(probeTargetAlive({ kind: 'pid', id: gatePid }), true)
+    await killFixture(gatePid)
+    await waitPidGone(gatePid)
+    gatePid = undefined
+    await waitForGone(lockPath)
+    await waitPidGone(holder.pid)
+  } finally {
+    await stopObserved(runner)
+    if (gatePid !== undefined) await killFixture(gatePid)
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('observer failure cancels and joins a waiting holder without releasing its peer', { timeout: 15_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'heavy-lock-observer-failure-'))
+  const lockPath = join(dir, 'heavy.lock')
+  const pre = await acquireLock(lockPath, ['pre'])
+  try {
+    for (const fault of ['disconnect', 'throw']) {
+      const events = []
+      const result = await runGates({
+        graph: graphOf([gate('waiting')]), mode: 'quick', cwd: repo, base: 'HEAD',
+        env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }), ledgerDir: join(dir, fault),
+        lockWaitSeconds: 5,
+        onReady: withLockObserver(() => {}, (event, disconnect) => {
+          events.push(event)
+          if (event.type !== 'waiting') return
+          if (fault === 'disconnect') disconnect()
+          else throw new Error('observer fault')
+        }),
+      })
+      assert.equal(result.exitCode, 1)
+      assert.equal(result.aborted, true)
+      assert.match(result.ledger.abortReason, fault === 'disconnect' ? /observation disconnected/u : /observer fault/u)
+      const { pid } = events.find((event) => event.type === 'spawn')
+      assert.deepEqual(events.find((event) => event.type === 'exit'), { type: 'exit', pid, code: 143, signal: null })
+      assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).token, pre.token)
+      await waitPidGone(pid)
+    }
+  } finally {
+    await pre.release()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('disconnecting observation leaves stdin and target protection intact', { timeout: 15_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'heavy-lock-disconnect-'))
+  const lockPath = join(dir, 'heavy.lock')
+  const holder = spawnHolder(lockPath)
+  const target = spawnTarget()
+  try {
+    await waitFor(() => holder.stdout().includes('LOCKED\n'), 5_000, 'holder did not print LOCKED')
+    await registerTarget(holder, target)
+    const streamsClosed = [holder.child.stdout, holder.child.stderr].map((stream) => once(stream, 'close'))
+    const disconnected = once(holder.child, 'disconnect')
+    holder.child.disconnect()
+    await disconnected
+    assert.equal(holder.child.stdin.writable, true)
+    assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).pid, holder.child.pid)
+    holder.child.stdin.end()
+    await stopObserved(target)
+    // Node 22 may omit ChildProcess close after an explicit IPC disconnect.
+    assert.deepEqual(await holder.exit(), { code: 0, signal: null })
+    await withDeadline(Promise.all(streamsClosed), 5_000, 'holder output pipes did not close')
+    assert.equal(existsSync(lockPath), false)
+  } finally {
+    killSpawned(holder.child)
+    await holder.exit()
+    await stopObserved(target)
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('the holder script owns the lock record, guards targets, and releases after EOF and target exit', { timeout: 15_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'heavy-lock-direct-holder-'))
   const lockPath = join(dir, 'heavy.lock')
   const holder = spawnHolder(lockPath)
-  const target = spawn(node, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: 'ignore' })
+  const target = spawnTarget()
   try {
     await waitFor(() => holder.stdout().includes('LOCKED\n'), 5_000, 'holder did not print LOCKED')
-    const record = JSON.parse(readFileSync(lockPath, 'utf8'))
-    assert.equal(record.pid, holder.child.pid)
-    holder.child.stdin.write(`pid ${String(target.pid)}\n`)
+    assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).pid, holder.child.pid)
+    await registerTarget(holder, target)
     holder.child.stdin.end()
-    await delayMs(400)
-    assert.equal(existsSync(lockPath), true, 'holder released the lock while its target was alive')
-    assert.equal(holder.child.exitCode, null)
-    await killFixture(target.pid)
-    const exit = await waitChildClose(holder.child, 5_000)
-    assert.equal(exit.code, 0)
-    assert.equal(existsSync(lockPath), false)
-    assert.deepEqual(readdirSync(dir).filter((name) => name.includes('.tmp') || name.includes('.takeover-')), [])
+    await assertRetained(holder, target, lockPath, 'eof')
+    assertNoClaims(dir)
   } finally {
-    killSpawned(holder.child)
-    killSpawned(target)
-    await killFixture(target.pid)
+    await stopObserved(holder, target)
     await rm(dir, { recursive: true, force: true })
   }
 })
@@ -634,51 +948,38 @@ test('holder signals exit while waiting and act like EOF while holding', { timeo
   const dir = await mkdtemp(join(tmpdir(), 'heavy-lock-holder-signals-'))
   const lockPath = join(dir, 'heavy.lock')
   const pre = await acquireLock(lockPath, ['pre'])
-  const spawned = []
-  const targets = []
+  const children = []
   const signals = [['SIGTERM', 143], ['SIGINT', 130], ['SIGHUP', 129]]
   try {
     for (const [signal, expectedCode] of signals) {
       const waiting = spawnHolder(lockPath)
-      spawned.push(waiting)
-      await delayMs(250)
+      children.push(waiting)
+      assert.equal((await waiting.event('waiting')).holderPid, process.pid)
       waiting.child.kill(signal)
-      const waitingExit = await waitChildClose(waiting.child, 5_000)
-      assert.equal(waitingExit.code, expectedCode, `${signal} while waiting must exit ${String(expectedCode)}`)
+      assert.equal((await waiting.event('cancelled')).code, expectedCode)
+      assert.deepEqual(await waiting.close(), { code: expectedCode, signal: null })
       assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).token, pre.token)
-      assert.deepEqual(readdirSync(dir).filter((name) => name.includes('.tmp') || name.includes('.takeover-')), [])
+      assertNoClaims(dir)
     }
     await pre.release()
-
     for (const [signal] of signals) {
-      const target = spawn(node, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: 'ignore' })
-      targets.push(target)
+      const target = spawnTarget()
       const holding = spawnHolder(lockPath)
-      spawned.push(holding)
+      children.push(target, holding)
       await waitFor(() => holding.stdout().includes('LOCKED\n'), 5_000, 'holding holder did not print LOCKED')
-      holding.child.stdin.write(`pid ${String(target.pid)}\n`)
+      await registerTarget(holding, target)
       holding.child.kill(signal)
-      await delayMs(300)
-      assert.equal(existsSync(lockPath), true, `${signal} released the lock while its target was alive`)
-      assert.equal(holding.child.exitCode, null)
-      holding.child.stdin.end()
-      await killFixture(target.pid)
-      const holdingExit = await waitChildClose(holding.child, 5_000)
-      assert.equal(holdingExit.code, 0)
-      assert.equal(existsSync(lockPath), false)
+      await assertRetained(holding, target, lockPath, signal)
     }
-
     const empty = spawnHolder(lockPath)
-    spawned.push(empty)
+    children.push(empty)
     await waitFor(() => empty.stdout().includes('LOCKED\n'), 5_000, 'empty holder did not print LOCKED')
     empty.child.kill('SIGTERM')
-    const emptyExit = await waitChildClose(empty.child, 5_000)
-    assert.equal(emptyExit.code, 0, 'a holding holder with no targets must release immediately on a signal')
+    assert.deepEqual(await empty.close(), { code: 0, signal: null })
     assert.equal(existsSync(lockPath), false)
   } finally {
-    for (const holder of spawned) killSpawned(holder.child)
-    for (const target of targets) killSpawned(target)
-    for (const target of targets) await killFixture(target.pid)
+    await stopObserved(...children)
+    await pre.release()
     await rm(dir, { recursive: true, force: true })
   }
 })
@@ -687,19 +988,18 @@ test('waiting holder cancels on stdin EOF and leaves the current holder untouche
   const dir = await mkdtemp(join(tmpdir(), 'heavy-lock-eof-wait-'))
   const lockPath = join(dir, 'heavy.lock')
   const pre = await acquireLock(lockPath, ['pre'])
-  let waiting
+  const waiting = spawnHolder(lockPath, '30')
   try {
-    waiting = spawnHolder(lockPath, '30')
-    await delayMs(300)
+    assert.equal((await waiting.event('waiting')).holderPid, process.pid)
     assert.equal(waiting.child.exitCode, null, 'waiter exited before stdin closed')
     assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).token, pre.token)
     waiting.child.stdin.end()
-    const exit = await waitChildClose(waiting.child, 3_000)
-    assert.equal(exit.code, 0, 'EOF while waiting must exit cleanly')
+    assert.equal((await waiting.event('cancelled')).code, 0)
+    assert.deepEqual(await waiting.close(3_000), { code: 0, signal: null })
     assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).token, pre.token)
-    assert.deepEqual(readdirSync(dir).filter((name) => name.includes('.tmp') || name.includes('.takeover-')), [])
+    assertNoClaims(dir)
   } finally {
-    if (waiting !== undefined) killSpawned(waiting.child)
+    await stopObserved(waiting)
     await pre.release()
     await rm(dir, { recursive: true, force: true })
   }
@@ -713,24 +1013,26 @@ test('waiting holder does not leave a lock when stdin closes just before the loc
       const pre = await acquireLock(lockPath, ['pre'])
       const waiting = spawnHolder(lockPath, '10')
       try {
-        await delayMs(200)
-        if (index % 2 === 0) {
+        assert.equal((await waiting.event('waiting')).holderPid, process.pid)
+        if (index % 3 === 0) {
           waiting.child.stdin.end()
-          await delayMs(100)
+          await waiting.event('cancelled')
           await pre.release()
+        } else if (index % 3 === 1) {
+          await pre.release()
+          await waitFor(() => waiting.stdout().includes('LOCKED\n'), 5_000, 'waiter did not acquire lock')
+          assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).pid, waiting.child.pid)
+          waiting.child.stdin.end()
         } else {
-          await pre.release()
+          const release = pre.release()
           waiting.child.stdin.end()
-          await delayMs(100)
+          await release
         }
-        const exit = waiting.child.exitCode !== null
-          ? { code: waiting.child.exitCode, signal: waiting.child.signalCode }
-          : await waitChildClose(waiting.child, 5_000)
-        assert.equal(exit.code, 0)
+        assert.deepEqual(await waiting.close(), { code: 0, signal: null })
         assert.equal(existsSync(lockPath), false, `EOF/acquire race left a stale lock record (round ${String(index)})`)
-        assert.deepEqual(readdirSync(dir).filter((name) => name.includes(`race-${String(index)}`) && (name.includes('.tmp') || name.includes('.takeover-'))), [])
+        assertNoClaims(dir)
       } finally {
-        killSpawned(waiting.child)
+        await stopObserved(waiting)
         await pre.release()
       }
     }
@@ -765,59 +1067,33 @@ test('holder tolerates a closed stdout before LOCKED and releases or guards as E
   const lockPath = join(dir, 'heavy.lock')
   const children = []
   let pre
-  let target
   try {
-    // No live target: closing the stdout read end before LOCKED must behave like EOF and release the lock.
-    pre = await acquireLock(lockPath, ['pre'])
-    const noTarget = spawn(node, [holderScript, '--wait', '5'], {
-      cwd: repo,
-      env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }),
-      stdio: ['pipe', 'pipe', 'pipe'],
-    })
-    children.push(noTarget)
-    let noTargetStderr = ''
-    noTarget.stderr.on('data', (chunk) => { noTargetStderr += chunk.toString() })
-    noTarget.stdout.destroy()
-    await delayMs(250)
-    assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).token, pre.token)
-    await pre.release()
-    const noTargetExit = await waitChildClose(noTarget, 5_000)
-    assert.equal(noTargetExit.code, 0, `holder crashed on closed stdout: ${noTargetStderr}`)
-    assert.equal(noTargetExit.signal, null)
-    assert.equal(existsSync(lockPath), false)
-    assert.doesNotMatch(noTargetStderr, /EPIPE|Unhandled|Uncaught|Error/u)
-    assert.deepEqual(readdirSync(dir).filter((name) => name.includes('.tmp') || name.includes('.takeover-')), [])
-    pre = undefined
-
-    // Live target: a failed LOCKED write acts like EOF, keeping the lock until the target exits.
-    target = spawn(node, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
-    pre = await acquireLock(lockPath, ['pre'])
-    const guarding = spawn(node, [holderScript, '--wait', '5'], {
-      cwd: repo,
-      env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }),
-      stdio: ['pipe', 'pipe', 'pipe'],
-    })
-    children.push(guarding)
-    let guardingStderr = ''
-    guarding.stderr.on('data', (chunk) => { guardingStderr += chunk.toString() })
-    guarding.stdout.destroy()
-    guarding.stdin.write(`pid ${String(target.pid)}\n`)
-    await delayMs(250)
-    await pre.release()
-    pre = undefined
-    const record = await waitForLockRecord(lockPath, (value) => value.pid === guarding.pid, 5_000)
-    assert.equal(record.pid, guarding.pid)
-    await delayMs(250)
-    assert.equal(existsSync(lockPath), true, 'holder dropped the lock while its registered target was alive')
-    assert.equal(guarding.exitCode, null)
-    await killFixture(target.pid)
-    const guardingExit = await waitChildClose(guarding, 5_000)
-    assert.equal(guardingExit.code, 0, `holder crashed on closed stdout: ${guardingStderr}`)
-    assert.equal(existsSync(lockPath), false)
-    assert.deepEqual(readdirSync(dir).filter((name) => name.includes('.tmp') || name.includes('.takeover-')), [])
+    for (const withTarget of [false, true]) {
+      pre = await acquireLock(lockPath, ['pre'])
+      const holder = spawnHolder(lockPath)
+      children.push(holder)
+      let stderr = ''
+      holder.child.stderr.on('data', (chunk) => { stderr += chunk.toString() })
+      assert.equal((await holder.event('waiting')).holderPid, process.pid)
+      const target = withTarget ? spawnTarget() : undefined
+      if (target) {
+        children.push(target)
+        await registerTarget(holder, target)
+      }
+      const closed = once(holder.child.stdout, 'close')
+      holder.child.stdout.destroy()
+      await closed
+      assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).token, pre.token)
+      await pre.release()
+      await holder.event('stdout-error')
+      if (target) await assertRetained(holder, target, lockPath, 'stdout')
+      else assert.deepEqual(await holder.close(), { code: 0, signal: null }, stderr)
+      assert.equal(existsSync(lockPath), false)
+      assert.doesNotMatch(stderr, /EPIPE|Unhandled|Uncaught|Error/u)
+      assertNoClaims(dir)
+    }
   } finally {
-    for (const child of children) killSpawned(child)
-    if (target !== undefined) await killFixture(target.pid)
+    await stopObserved(...children)
     if (pre !== undefined) await pre.release()
     await rm(dir, { recursive: true, force: true })
   }
