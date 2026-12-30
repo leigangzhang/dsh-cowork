@@ -800,4 +800,4 @@ export async function runSnapshot(root, parsed, io) {
   }
 }
 
-export { snapshotPath }
+export { snapshotPath, readBoardStable, snapshotDiff }
