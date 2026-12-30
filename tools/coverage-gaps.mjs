@@ -21,8 +21,9 @@ import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { collectChangeScope } from '../scripts/review/change-scope.mjs'
 import { collectGateArtifact } from '../scripts/review/gate-artifact.mjs'
 import { CLIENT_BROWSER_BLOCKED } from '../scripts/lib/client-coverage.mjs'
-import { claimCoverage, coverageSources, readCoverage, UNIT, BROWSER, LAYER, claimRun, independentEnvironment, runCoverageChild } from './gates/coverage-bundle.mjs'
+import { claimCoverage, coverageSources, readCoverage, UNIT, BROWSER, LAYER, claimRun, independentEnvironment, publishStandalone } from './gates/coverage-bundle.mjs'
 import { randomUUID } from 'node:crypto'
+import { runCoverageChild, withCoverageControl } from './gates/process.mjs'
 import { parseLcov, uncoveredLines } from '../scripts/lib/coverage-lcov.mjs'
 import { isTypeOnly, sourceFilesIn, validateOwnershipMap } from '../scripts/lib/coverage-owners.mjs'
 import { runScript } from '../scripts/lib/cli-support.mjs'
@@ -301,7 +302,9 @@ export function reportsMatchArtifact({ cwd = REPO_ROOT, artifact }) {
   }
 }
 
-async function runLayeredCoverage({ cwd, base, scheduled }) {
+const LAYER_TIMEOUT_MS = 60 * 60_000
+
+async function runLayeredCoverage({ cwd, base, scheduled, control }) {
   const runId = 'gaps-' + randomUUID()
   claimRun(cwd, runId)
   const env = independentEnvironment(process.env)
@@ -312,13 +315,17 @@ async function runLayeredCoverage({ cwd, base, scheduled }) {
   const result = await runCoverageChild({
     cwd, runId, gateId: LAYER, attemptId, nested: scheduled ? 'private' : 'standalone',
     args: ['scripts/lanes/coverage-layered.mjs', '--base', base],
-    timeout: 60 * 60_000,
+    timeout: LAYER_TIMEOUT_MS, control,
     env,
   })
   if (result.status !== 0) throw new Error('layered coverage failed')
-  const ref = readJson(resolve(cwd, '.dsh-cowork/gates', runId, 'layered-ref.json'))
+  const { browserLaneSha256, ...ref } = readJson(resolve(cwd, '.dsh-cowork/gates', runId, 'layered-ref.json'))
   if (ref.runId !== runId || ref.gateId !== LAYER || ref.attemptId !== attemptId) throw new Error('wrong layered coverage run')
-  return { status: 0, ref }
+  const { sources } = readCoverage(cwd, ref).meta
+  if (sources[UNIT].runId !== runId || sources[BROWSER].runId !== runId || !browserLaneSha256) {
+    throw new Error('wrong layered coverage receipt')
+  }
+  return { status: 0, ref, browserLaneSha256, refs: [sources[UNIT], sources[BROWSER], ref] }
 }
 
 function matchingReports(cwd, ref, artifact, pinned) {
@@ -349,17 +356,23 @@ function gapSources(cwd) {
   }
 }
 
-async function gapReports({ cwd, base, identity, runLayered, authorization }) {
+async function gapReports({ cwd, base, identity, runLayered, authorization, control }) {
   const sources = authorization?.sources ?? gapSources(cwd)
   const reports = sources[LAYER] && matchingReports(cwd, sources[LAYER], identity, sources)
   if (reports) return { reports, reused: true, exitCode: 0 }
   if (authorization?.participates) {
     throw new Error('current layered coverage unavailable')
   }
-  const result = await runLayered({ cwd, base, scheduled: !!authorization })
+  const result = await runLayered({ cwd, base, scheduled: !!authorization, control })
+  return freshGapReports(cwd, identity, result, authorization)
+}
+
+function freshGapReports(cwd, identity, result, authorization) {
   const fresh = matchingReports(cwd, result.ref, identity)
   if (!fresh) throw new Error('coverage reports are not readable for this run')
-  return { reports: fresh, reused: false, exitCode: Number.isInteger(result.status) ? result.status : 1 }
+  return { reports: fresh, reused: false, exitCode: Number.isInteger(result.status) ? result.status : 1,
+    publication: authorization ? undefined : result,
+  }
 }
 
 function shortSha(sha) {
@@ -393,7 +406,20 @@ export async function collectCoverageGaps({
 }) {
   const identity = artifact ?? collectGateArtifact(['--base', base], cwd)
   const paths = changedPaths ?? changedWorktreePaths(cwd, base)
-  const { reports, reused, exitCode } = await gapReports({ cwd, base, identity, runLayered, authorization })
+  const controlOptions = { timeout: LAYER_TIMEOUT_MS, deadlineNs: authorization?.request?.context?.deadlineNs }
+  return withCoverageControl(controlOptions, async control => {
+    const result = await gapReports({ cwd, base, identity, runLayered, authorization, control })
+    const report = await buildGapReport(cwd, paths, identity, surfaceKeys, result)
+    if (report.exitCode === 0 && result.publication?.refs) {
+      const { refs, browserLaneSha256 } = result.publication
+      await publishStandalone(cwd, refs, browserLaneSha256, control)
+    }
+    control.signal.throwIfAborted()
+    return report
+  })
+}
+
+async function buildGapReport(cwd, paths, identity, surfaceKeys, { reports, reused, exitCode }) {
   const { unitRecords, browserRecords, coverageOk } = reports
   const manifest = readJson(resolve(cwd, COVERAGE_GAP_PATHS.manifest))
   const surfaces = surfaceKeys ?? await changedSurfaceKeys(paths)

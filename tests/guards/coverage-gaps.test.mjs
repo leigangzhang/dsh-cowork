@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { runCoverageChild } from '../../tools/gates/process.mjs'
+import { once } from 'node:events'
+import { createServer } from 'node:net'
+import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
+import { withBuildLock } from '../../scripts/lib/build-record.mjs'
 import { beginCoverage, finishCoverage, publishIndex, coverageSources, readCoverage, UNIT, BROWSER, LAYER, gateSources, prepareCoverageEndpoint, claimCoverage, coverageIndex } from '../../tools/gates/coverage-bundle.mjs'
+import { claimRun, publishStandalone } from '../../tools/gates/coverage-bundle.mjs'
 import { laneResultPath, writeLaneResult } from '../../scripts/lib/lane-result.mjs'
 import { gitState, sha256 } from '../../scripts/lib/identity.mjs'
 import { parseLcov } from '../../scripts/lib/coverage-lcov.mjs'
@@ -96,6 +104,167 @@ test('an independent layer requires both successful lane records and its own pro
   const lane = join(root, '.dsh-cowork/lanes', sources[UNIT].runId, UNIT + '.json')
   rmSync(lane)
   assert.throws(() => coverageSources(root), /ENOENT/u)
+})
+
+async function childFixture(t, mode) {
+  const project = tempRepo()
+  t.after(project.cleanup)
+  const { root: cwd } = project
+  const runId = randomUUID()
+  claimRun(cwd, runId)
+  const attemptId = randomUUID()
+  const socketPath = join(cwd, 'watch')
+  const server = createServer()
+  server.listen(socketPath)
+  await once(server, 'listening')
+  let peer
+  server.once('connection', socket => { peer = socket })
+  t.after(() => {
+    server.close()
+    peer?.end()
+  })
+  writeFileSync(join(cwd, 'host.mjs'), `
+    import { createConnection } from 'node:net'
+    import { writeFileSync } from 'node:fs'
+    const socket = createConnection('watch')
+    socket.on('end', () => process.exit(0))
+    process.once('SIGTERM', () => {
+      writeFileSync('host-closed', 'yes')
+      if (process.env.FIXTURE_MODE === 'stubborn') return
+      socket.end()
+    })
+    socket.once('connect', () => process.send('ready'))
+  `)
+  writeFileSync(join(cwd, 'browser.mjs'), `
+    import { spawn } from 'node:child_process'
+    import { once } from 'node:events'
+    import { writeFileSync } from 'node:fs'
+    import { startCoverage, BROWSER } from '${new URL('../../tools/gates/coverage-bundle.mjs', import.meta.url)}'
+    import { coverageResources, withCoverageControl } from '${new URL('../../tools/gates/process.mjs', import.meta.url)}'
+    import { installSignalCleanup } from '${new URL('../../scripts/lib/dsh-host-session.mjs', import.meta.url)}'
+    const attempt = await startCoverage(process.cwd(), BROWSER)
+    await withCoverageControl(attempt, async control => {
+    const resources = coverageResources(attempt, control)
+    if (process.env.FIXTURE_MODE === 'pending') {
+      await resources.browser.reserve()
+      process.exit(0)
+    }
+    const owner = resources.host('host')
+    await owner.reserve()
+    const host = spawn(process.execPath, ['host.mjs'], {
+      detached: true, stdio: ['ignore', process.env.FIXTURE_MODE === 'pipe' ? 'inherit' : 'ignore', 'ignore', 'ipc'],
+    })
+    const ready = once(host, 'message')
+    installSignalCleanup(async () => {
+      writeFileSync('browser-term', 'yes')
+      await owner.stop(5000)
+      writeFileSync('confirmed', 'yes')
+    }, { signal: control.signal })
+    await owner.start(host)
+    await ready
+    if (process.env.FIXTURE_MODE === 'orphan' || process.env.FIXTURE_MODE === 'pipe') process.exit(1)
+    if (process.env.FIXTURE_MODE === 'stubborn') process.stdout.write(Buffer.alloc(4097))
+    if (process.env.FIXTURE_MODE === 'output') process.stdout.write(Buffer.alloc(4097))
+    if (process.env.FIXTURE_MODE === 'error') process.stderr.write(Buffer.alloc(4097))
+    await new Promise(() => { setInterval(() => {}, 1000) })
+    })
+  `)
+  const result = runCoverageChild({
+    cwd, runId, gateId: BROWSER, attemptId, args: ['browser.mjs'],
+    env: { PATH: process.env.PATH, TMPDIR: cwd, FIXTURE_MODE: mode },
+    timeout: mode === 'timeout' ? 1_000 : 15_000, maxBuffer: 4096, nested: 'browser',
+  })
+  return { cwd, result }
+}
+
+for (const mode of ['timeout', 'output', 'error', 'stubborn']) {
+  test('coverage child closes its host on ' + mode, { timeout: 25_000 }, async t => {
+    const { cwd, result } = await childFixture(t, mode)
+    await assert.rejects(result, /timed out|output limit exceeded/u)
+    assert.equal(readFileSync(join(cwd, 'browser-term'), 'utf8'), 'yes')
+    assert.equal(readFileSync(join(cwd, 'host-closed'), 'utf8'), 'yes')
+    assert.equal(readFileSync(join(cwd, 'confirmed'), 'utf8'), 'yes')
+  })
+}
+
+test('a browser exiting before Chromium startup confirmation leaves an unresolved resource', async t => {
+  const { cwd, result } = await childFixture(t, 'pending')
+  await assert.rejects(result, /resources remain unconfirmed/u)
+  assert.deepEqual(coverageSources(cwd), { [UNIT]: null, [BROWSER]: null, [LAYER]: null })
+})
+
+test('a browser that exits before its detached host closes cannot publish', { timeout: 25_000 }, async t => {
+  const { cwd, result } = await childFixture(t, 'orphan')
+  await assert.rejects(result, /resources remain unconfirmed/u)
+  assert.deepEqual(coverageSources(cwd), { [UNIT]: null, [BROWSER]: null, [LAYER]: null })
+})
+
+test('a detached child holding a pipe cannot delay coverage exit indefinitely', { timeout: 10_000 }, async t => {
+  const { cwd, result } = await childFixture(t, 'pipe')
+  await assert.rejects(result, /pipes remained open/u)
+  assert.deepEqual(coverageSources(cwd), { [UNIT]: null, [BROWSER]: null, [LAYER]: null })
+})
+
+test('cancelling a coverage publication during lock acquisition preserves the old index', async t => {
+  const { cwd } = gapFixture(t)
+  const path = join(cwd, '.dsh-cowork/gates/coverage-index/current.json')
+  const before = readFileSync(path)
+  const replacement = writeReusableReports(cwd, artifact, false)
+  const controller = new AbortController()
+  await withBuildLock(cwd, async () => {
+    const pending = publishStandalone(cwd, [replacement.ref], undefined, { signal: controller.signal })
+    await new Promise(resolve => setImmediate(resolve))
+    controller.abort()
+    await assert.rejects(pending, /cancel|abort/u)
+  })
+  assert.deepEqual(readFileSync(path), before)
+})
+
+test('a stopped publication removes its staged index without replacing the original', async t => {
+  const { cwd } = gapFixture(t)
+  const dir = join(cwd, '.dsh-cowork/gates/coverage-index')
+  const path = join(dir, 'current.json')
+  const before = readFileSync(path)
+  const controller = new AbortController()
+  const original = fs.fsyncSync
+  const cancel = fd => {
+    original(fd)
+    if (fs.readdirSync(dir).some(name => name.startsWith('current.json.'))) controller.abort()
+  }
+  fs.fsyncSync = cancel
+  syncBuiltinESMExports()
+  try {
+    await assert.rejects(publishStandalone(cwd, [], undefined, { signal: controller.signal }), /cancelled/u)
+    assert.deepEqual(readFileSync(path), before)
+    assert.deepEqual(fs.readdirSync(dir), ['current.json'])
+  } finally {
+    fs.fsyncSync = original
+    syncBuiltinESMExports()
+  }
+})
+
+test('a directory sync failure after rename reports a committed index', async t => {
+  const { cwd } = gapFixture(t)
+  const path = join(cwd, '.dsh-cowork/gates/coverage-index/current.json')
+  const before = readFileSync(path)
+  const sync = fs.fsyncSync
+  let committed = false
+  fs.fsyncSync = fd => {
+    if (!readFileSync(path).equals(before)) {
+      committed = true
+      throw new Error('directory sync fixture')
+    }
+    sync(fd)
+  }
+  syncBuiltinESMExports()
+  try {
+    await assert.rejects(publishStandalone(cwd, []), /publication committed/u)
+    assert.equal(committed, true)
+    assert.equal(coverageSources(cwd)[LAYER], null)
+  } finally {
+    fs.fsyncSync = sync
+    syncBuiltinESMExports()
+  }
 })
 
 function gapFixture(t) {

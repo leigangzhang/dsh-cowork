@@ -1,13 +1,13 @@
 /** Per-attempt reports are immutable. Shared coverage/ paths are exports. */
 import { generateKeyPairSync, randomUUID, sign, verify } from 'node:crypto'
 import { once } from 'node:events'
-import { spawn } from 'node:child_process'
+import { setImmediate as yieldToEvents } from 'node:timers/promises'
 import { createConnection, createServer } from 'node:net'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmdirSync, rmSync } from 'node:fs'
+import { closeSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, normalize } from 'node:path'
 import { tmpdir } from 'node:os'
 import { isDeepStrictEqual } from 'node:util'
-import { assertBrowserBuild, assertRunId, buildDirectory, durableWrite, readRegular, verifyBuildRecord, withBuildLock } from '../../scripts/lib/build-record.mjs'
+import { assertBrowserBuild, assertRunId, buildDirectory, checkDeadline, deadlineValue, durableWrite, readRegular, syncDirectory, verifyBuildRecord, withBuildLock } from '../../scripts/lib/build-record.mjs'
 import { sourceFilesIn } from '../../scripts/lib/coverage-owners.mjs'
 import { gitListedFiles } from '../../scripts/lib/file-walk.mjs'
 import { gitDiffSha256, gitHeadSha, gitPorcelain, sha256 } from '../../scripts/lib/identity.mjs'
@@ -315,7 +315,7 @@ function indexEntry(cwd, ref, ledgerSha256) {
   return { ref, ledgerSha256: null, laneSha256, successSha256: sha256(content) }
 }
 
-export function publishIndex(cwd, refs, ledgerSha256 = null) {
+function nextIndex(cwd, refs, ledgerSha256) {
   const index = coverageIndex(cwd)
   delete index[LAYER]
   for (const ref of refs) {
@@ -328,19 +328,78 @@ export function publishIndex(cwd, refs, ledgerSha256 = null) {
     }
     index[ref.gateId] = indexEntry(cwd, ref, ledgerSha256)
   }
-  durableWrite(indexPath(cwd, true), bytes(index))
+  return index
 }
 
-export function publishStandalone(cwd, refs, browserLaneSha256) {
-  return withBuildLock(cwd, () => {
-    const browser = refs.find(ref => ref.gateId === BROWSER)
-    if (browser) {
-      const { lane, digest } = laneSnapshot(cwd, browser)
-      if (browserLaneSha256) requireMatch(browserLaneSha256 === digest, 'browser lane changed before publication')
-      verifyLaneCoverage(cwd, lane, browser, verifyBuildRecord(cwd, 'measurement'))
+export function publishIndex(cwd, refs, ledgerSha256 = null) {
+  durableWrite(indexPath(cwd, true), bytes(nextIndex(cwd, refs, ledgerSha256)))
+}
+
+function inspectBrowser(cwd, refs, expectedDigest) {
+  const browser = refs.find(ref => ref.gateId === BROWSER)
+  if (!browser) return
+  const { lane, digest } = laneSnapshot(cwd, browser)
+  if (expectedDigest) requireMatch(expectedDigest === digest, 'browser lane changed before publication')
+  verifyLaneCoverage(cwd, lane, browser, verifyBuildRecord(cwd, 'measurement'))
+}
+
+function ownedCandidate(path, owner) {
+  const actual = lstatSync(path, { bigint: true, throwIfNoEntry: false })
+  return actual?.isFile() && actual.dev === owner.dev && actual.ino === owner.ino
+}
+
+function stageIndex(path, content) {
+  const fd = openSync(path, 'wx')
+  const owner = fstatSync(fd, { bigint: true })
+  try {
+    try {
+      writeFileSync(fd, content)
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
     }
-    publishIndex(cwd, refs)
-  })
+    return owner
+  } catch (error) {
+    if (ownedCandidate(path, owner)) unlinkSync(path)
+    throw error
+  }
+}
+
+function syncIndex(path, content) {
+  try {
+    syncDirectory(dirname(path))
+  } catch (cause) {
+    const state = readRegular(path, MAX_META).equals(content) ? 'committed' : 'unknown'
+    throw new Error('coverage index directory sync failed, publication ' + state, { cause })
+  }
+}
+
+async function commitStandaloneIndex(cwd, refs, browserLaneSha256, options) {
+  const { signal, deadline = Infinity } = options
+  checkDeadline(deadline, signal)
+  inspectBrowser(cwd, refs, browserLaneSha256)
+  const index = nextIndex(cwd, refs, null)
+  const path = indexPath(cwd, true)
+  const content = bytes(index)
+  const candidate = path + '.' + randomUUID()
+  const owner = stageIndex(candidate, content)
+  try {
+    await yieldToEvents()
+    checkDeadline(deadline, signal)
+    inspectBrowser(cwd, refs, browserLaneSha256)
+    for (const ref of refs) committedEntry(cwd, index[ref.gateId])
+    requireMatch(ownedCandidate(candidate, owner) && readRegular(candidate, MAX_META).equals(content), 'coverage index candidate changed')
+    checkDeadline(deadline, signal)
+    renameSync(candidate, path)
+  } catch (error) {
+    if (ownedCandidate(candidate, owner)) unlinkSync(candidate)
+    throw error
+  }
+  syncIndex(path, content)
+}
+
+export function publishStandalone(cwd, refs, browserLaneSha256, options = {}) {
+  return withBuildLock(cwd, () => commitStandaloneIndex(cwd, refs, browserLaneSha256, options), options)
 }
 
 function committedLedger(cwd, ref, digest) {
@@ -623,6 +682,7 @@ export async function prepareCoverageEndpoint(ctx, gate, deadline) {
   if (COVERAGE_GATES.includes(gate.id) && ctx.records.has(gate.id)) ctx.records.get(gate.id).coverageAttempt = attempt
   const context = { runId: ctx.runId, gateId: gate.id, mode: ctx.mode, attempt, cwd: realpathSync(ctx.cwd) }
   if (ctx.nested) context.nested = ctx.nested
+  if (Number.isFinite(deadline) && (ctx.nested || gate.id === 'coverage-gaps')) context.deadlineNs = deadlineValue(deadline)
   const { publicKey, privateKey } = generateKeyPairSync('ed25519')
   const session = claimSession(ctx, gate, deadline, context, privateKey)
   const directory = mkdtempSync(join(tmpdir(), 'coverage-'))
@@ -685,8 +745,12 @@ function claimRequest(endpoint, request) {
 }
 
 function requestedContext(cwd, gateId, env, endpoint) {
-  const { nested, attempt } = endpoint.context
+  const { nested, attempt, deadlineNs } = endpoint.context
   const context = { runId: env.DSH_GATE_RUN, gateId, mode: env.DSH_GATE_MODE, attempt, cwd: realpathSync(cwd) }
+  if (deadlineNs !== undefined) {
+    requireMatch(/^\d{1,20}$/u.test(deadlineNs), 'invalid coverage deadline')
+    context.deadlineNs = deadlineNs
+  }
   if (nested) {
     requireMatch(!env.DSH_GATE_ID && !env.DSH_GATE_RUN && !env.DSH_GATE_MODE, 'wrong nested coverage authorization')
     const validRole = gateId === BROWSER ? nested === 'browser' : gateId === LAYER && ['private', 'standalone'].includes(nested)
@@ -731,64 +795,7 @@ export async function startCoverage(cwd, gateId, env = process.env) {
   const scheduled = !!context && !context.nested
   const scope = context ? { runId: context.runId, attemptId: context.attempt } : {}
   const attempt = beginCoverage(cwd, gateId, scope)
-  return { ...attempt, scheduled, nested: context?.nested, sources: authorization?.sources }
-}
-
-function captureChildOutput(child, maxBuffer, reject) {
-  const streams = { stdout: [], stderr: [] }
-  if (!maxBuffer) return streams
-  for (const [name, chunks] of Object.entries(streams)) {
-    let size = 0
-    child[name].on('data', chunk => {
-      size += chunk.length
-      if (size > maxBuffer) reject(new Error('coverage child output limit exceeded'))
-      else chunks.push(chunk)
-    })
-  }
-  return streams
-}
-
-function waitForCoverageChild(child, endpoint, deadline, maxBuffer) {
-  return new Promise((resolve, reject) => {
-    let failure
-    const stop = error => {
-      if (failure) return
-      failure = error
-      child.kill('SIGKILL')
-    }
-    const timer = setTimeout(() => stop(new Error('coverage child timed out')), Math.max(0, deadline - performance.now()))
-    const streams = captureChildOutput(child, maxBuffer, stop)
-    endpoint.attach(() => stop(new Error('coverage child authorization expired')))
-    child.once('error', stop)
-    child.once('exit', () => endpoint.revoke())
-    child.once('close', status => {
-      clearTimeout(timer)
-      if (failure) return reject(failure)
-      if (!endpoint.completed && status === 0) return reject(new Error('coverage child did not claim authorization'))
-      resolve({ status, stdout: Buffer.concat(streams.stdout).toString(), stderr: Buffer.concat(streams.stderr).toString() })
-    })
-  })
-}
-
-export async function runCoverageChild({ cwd, runId, gateId, attemptId, args, env, timeout, maxBuffer, nested }) {
-  const deadline = performance.now() + timeout
-  const gate = { id: gateId }
-  const entry = { gate }
-  const ctx = {
-    cwd, runId, mode: 'nested', nested, coverageAttempt: attemptId, records: new Map(),
-    running: new Map([[gateId, entry]]), buildAbort: new AbortController(),
-  }
-  const endpoint = await prepareCoverageEndpoint(ctx, gate, deadline)
-  try {
-    endpoint.checkStartup()
-    const child = spawn(process.execPath, args, {
-      cwd, env: { ...env, ...endpoint.environment }, stdio: maxBuffer ? ['ignore', 'pipe', 'pipe'] : 'inherit',
-    })
-    endpoint.activate(entry)
-    return await waitForCoverageChild(child, endpoint, deadline, maxBuffer)
-  } finally {
-    await endpoint.close()
-  }
+  return { ...attempt, scheduled, nested: context?.nested, sources: authorization?.sources, deadlineNs: context?.deadlineNs }
 }
 
 export function withIstanbul(cwd, run, ref = coverageSources(cwd, process.env, [UNIT])[UNIT]) {
