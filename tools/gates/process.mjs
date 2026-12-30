@@ -1089,9 +1089,12 @@ function childLifecycle(child, endpoint, control, options) {
 
 async function signalOwnedChild(state, signal, deadline) {
   if (state.exit || !state.root) return
-  const rows = await deadlineRace(createProcessTree().refresh(), deadline, 'coverage child identity check timed out')
+  const tree = state.resource ? state.tree : createProcessTree()
+  const rows = await deadlineRace(tree.refresh(), deadline, 'coverage child identity check timed out')
   if (state.exit) return
   if (!confirmChild(state.child, state.root, rows)) throw new Error('coverage child ownership lost')
+  // A TERM handler can spawn a new worker after the first sample.
+  if (state.resource && signal === 'SIGKILL') signalVerifiedMembers(state.resource, rows, signal)
   state.child.kill(signal)
 }
 
@@ -1106,7 +1109,9 @@ async function stopCoverageChild(state) {
     await signalOwnedChild(state, 'SIGTERM', escalate)
   }
   if (!state.exit) {
-    const sampleAt = escalate - TIMEOUT_EXIT_FALLBACK_MS
+    const sampleAt = state.resource
+      ? state.started + DEFAULT_GATE_CLEANUP_BUDGET_MS
+      : escalate - TIMEOUT_EXIT_FALLBACK_MS
     await waitUntil(state.exited.promise, sampleAt)
     if (!state.exit) await signalOwnedChild(state, 'SIGKILL', escalate)
   }
@@ -1116,7 +1121,11 @@ async function stopCoverageChild(state) {
 async function signalUnitMembers(state, signal, deadline) {
   const rows = await deadlineRace(state.tree.refresh(), deadline, 'coverage unit ownership unconfirmed')
   if (state.exit || !confirmChild(state.child, state.root, rows)) return false
-  const members = verifiedUnitTargets(state.resource, rows)
+  return signalVerifiedMembers(state.resource, rows, signal)
+}
+
+function signalVerifiedMembers(resource, rows, signal) {
+  const members = verifiedUnitTargets(resource, rows)
   for (const pid of members) {
     try { process.kill(pid, signal) }
     catch (error) {

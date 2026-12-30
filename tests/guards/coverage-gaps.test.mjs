@@ -549,6 +549,114 @@ for (const nested of [false, true]) {
   })
 }
 
+function writeLateUnitFixture(cwd, nested, initial) {
+  writeFileSync(join(cwd, 'leaf.mjs'), `
+    import { createConnection } from 'node:net'
+    const socket = createConnection('watch')
+    socket.once('connect', () => socket.write(String(process.pid)))
+    socket.once('end', () => process.exit(0))
+  `)
+  writeFileSync(join(cwd, 'runner.mjs'), `
+    import { spawn } from 'node:child_process'
+    import { createConnection } from 'node:net'
+    const startLeaf = () => spawn(process.execPath, ['leaf.mjs'], { stdio: ['ignore', 'inherit', 'inherit'] })
+    if (${initial}) startLeaf()
+    process.once('SIGTERM', startLeaf)
+    const socket = createConnection('watch')
+    socket.once('end', () => process.exit(0))
+    process.once('message', () => socket.write(String(process.pid)))
+  `)
+  writeFileSync(join(cwd, 'layer.mjs'), `
+    import { spawn } from 'node:child_process'
+    import { writeFileSync } from 'node:fs'
+    import { withCoverageControl, superviseUnit } from '${new URL('../../tools/gates/process.mjs', import.meta.url)}'
+    import { startCoverage, LAYER } from '${new URL('../../tools/gates/coverage-bundle.mjs', import.meta.url)}'
+    const attempt = await startCoverage(process.cwd(), LAYER)
+    await withCoverageControl(attempt, async control => {
+      await control.relay?.('unit:0', 'reserve')
+      const child = spawn(process.execPath, ['runner.mjs'], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] })
+      if (${nested}) process.once('message', () => child.send('ready'))
+      const running = superviseUnit(control, child, 'unit:0')
+      if (!${nested}) child.send('ready')
+      await running
+    }).catch(() => {
+      writeFileSync('drained', String(process.hrtime.bigint()))
+      process.exitCode = 1
+    })
+  `)
+}
+
+function assertLateUnitExit({ survivors, nested, state, cwd, stopped }) {
+  assert.deepEqual(survivors, [], 'a late unit member survived until monitor cleanup')
+  if (nested) {
+    assert.match(state.reason.message, /cancelled/u)
+    const drained = BigInt(readFileSync(join(cwd, 'drained'), 'utf8'))
+    const grace = cleanupGraceMs({ cleanupBudgetMs: DEFAULT_GATE_CLEANUP_BUDGET_MS })
+    assert.ok(drained < stopped + BigInt(grace - 2 * TIMEOUT_EXIT_FALLBACK_MS) * 1_000_000n)
+  } else assert.notEqual(state.value[0], 0)
+  assert.deepEqual(coverageSources(cwd), { [UNIT]: null, [BROWSER]: null, [LAYER]: null })
+}
+
+async function lateUnitCancellation(t, nested, initial) {
+  const project = tempRepo()
+  t.after(project.cleanup)
+  const cwd = project.root
+  const server = createServer()
+  server.listen(join(cwd, 'watch'))
+  await once(server, 'listening')
+  const sockets = []
+  const reports = []
+  const ready = Promise.withResolvers()
+  t.after(() => {
+    for (const socket of sockets) socket.end()
+    server.close()
+  })
+  server.on('connection', socket => {
+    sockets.push(socket)
+    socket.once('data', data => {
+      const pid = Number(data)
+      assert.ok(Number.isSafeInteger(pid) && pid > 1)
+      reports.push(observedProcess(pid))
+      if (reports.length === (initial ? 2 : 1)) ready.resolve()
+    })
+  })
+  writeLateUnitFixture(cwd, nested, initial)
+  const runId = randomUUID()
+  claimRun(cwd, runId)
+  const env = { PATH: process.env.PATH, TMPDIR: cwd }
+  const controller = new AbortController()
+  const child = nested ? null : spawn(process.execPath, ['layer.mjs'], { cwd, env, stdio: 'ignore' })
+  const result = child ? once(child, 'close') : runCoverageChild({
+    cwd, runId, gateId: LAYER, attemptId: randomUUID(), args: ['layer.mjs'], env,
+    timeout: 15_000, nested: 'private', control: { signal: controller.signal, deadline: Infinity, stopAt: Infinity },
+  })
+  const outcome = Promise.allSettled([result])
+  await ready.promise
+  const runner = reports.find(row => reports.every(other => other.pid !== row.ppid))
+  assert.ok(runner?.startTime)
+  const initialMembers = reports.filter(row => row.ppid === runner.pid)
+  assert.equal(initialMembers.length, initial ? 1 : 0)
+  const stopped = process.hrtime.bigint()
+  if (child) child.kill('SIGTERM')
+  else controller.abort(new Error('coverage unit cancelled'))
+  const [state] = await outcome
+  const late = reports.filter(row => row.ppid === runner.pid && !initialMembers.includes(row))
+  assert.equal(late.length, 1)
+  const survivors = reports.filter(row => observedProcess(row.pid)?.startTime === row.startTime)
+  for (const socket of sockets) socket.end()
+  assertLateUnitExit({ survivors, nested, state, cwd, stopped })
+}
+
+for (const nested of [false, true]) {
+  test('unit upgrade checks descendants launched after TERM in ' + (nested ? 'gaps' : 'layered'), { timeout: 25_000 }, async t => {
+    await lateUnitCancellation(t, nested, false)
+  })
+}
+
+test('unit upgrade rechecks descendants created after the first wave', { timeout: 25_000 }, async t => {
+  await lateUnitCancellation(t, false, true)
+})
+
 test('a unit owner exiting early leaves an inherited pipe and an unverified descendant', { timeout: 25_000 }, async t => {
   const project = tempRepo()
   t.after(project.cleanup)
