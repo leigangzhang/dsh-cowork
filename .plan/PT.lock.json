@@ -9,7 +9,7 @@
     "initiativeId": 2,
     "documentId": 9,
     "documentVersion": 2,
-    "exportedAt": "2026-12-30T15:04:00.350Z"
+    "exportedAt": "2026-12-30T15:57:51.774Z"
   },
   "approval": null,
   "tasks": [
@@ -592,7 +592,8 @@
       "scope": [
         "tools/plan/check.mjs",
         "tests/guards/plan-check-task.test.mjs",
-        "tools/plan/check-snapshot-diff.mjs"
+        "tools/plan/check-snapshot-diff.mjs",
+        "tools/README.md"
       ],
       "outOfScope": [],
       "dimension": "behavior",
@@ -605,11 +606,11 @@
       "approval": {
         "decision": "approved",
         "by": "9p2CNkyX78CpVRhDDEDbZqQKRDVddmmU",
-        "at": "2026-12-30T14:53:58.040Z",
-        "note": "ItsaPlan 评论 #2852：指纹批准 b657e259ce03"
+        "at": "2026-12-30T15:54:33.709Z",
+        "note": "ItsaPlan 评论 #2872：指纹批准 f4d6072e0c2b"
       },
       "finish": null
     }
   ],
-  "checksum": "sha256:8a83ceecdfbe5e5534ad74dbc75e6ecaea7e4348f563e718f5660c6c21a58ab4"
+  "checksum": "sha256:8d774aae2d05091a14a06af4465cb3fcdfac9bd108dda216c3e54a7d020ef38a"
 }
