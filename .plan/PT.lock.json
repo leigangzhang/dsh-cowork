@@ -1,0 +1,589 @@
+{
+  "schemaVersion": 1,
+  "key": "PT",
+  "title": "PT · Plan 工具化",
+  "goal": "把多 agent、多会话、多分支协作中最容易出错的环节工具化：CLI 作为唯一写入口，ItsaPlan 存 Plan 内容，本地 SQLite 存运行状态，git 里放快照供 CI 校验，状态由钩子强制写入。边开发边试用，试用中的问题迭代回本 Plan。分支：plan/PT-tooling。详细规划：https://claude.ai/artifact/3SYckhz8CfpYZNCD8zvBxc",
+  "source": {
+    "kind": "itsaplan",
+    "project": "DSHC",
+    "initiativeId": 2,
+    "documentId": 9,
+    "documentVersion": 2,
+    "exportedAt": "2026-12-30T10:56:20.162Z"
+  },
+  "approval": null,
+  "tasks": [
+    {
+      "key": "PT-1",
+      "title": "PT1 数据模型：快照与事件 schema、只读 CLI",
+      "brief": "快照（`.plan/<KEY>.lock.json`）和事件的 schema；只读命令 `show`、`validate`、`index`（核对 SQLite 和快照）；复用 `task-state`、`plan-validate`、`scheduler`。",
+      "dependsOn": [],
+      "scope": [
+        "docs/heavy-run.md",
+        "package-lock.json",
+        "package.json",
+        "tests/fixtures/plan/PT.lock.json",
+        "tests/fixtures/plan/PT.reordered.lock.json",
+        "tests/guards/README.md",
+        "tests/guards/gates-graph.test.mjs",
+        "tests/guards/plan-snapshot-cli.test.mjs",
+        "tests/guards/plan-store-write.test.mjs",
+        "tests/guards/plan-store.test.mjs",
+        "tools/README.md",
+        "tools/gates/graph.mjs",
+        "tools/plan/board.mjs",
+        "tools/plan/cli.mjs",
+        "tools/plan/decode.mjs",
+        "tools/plan/events.mjs",
+        "tools/plan/format.mjs",
+        "tools/plan/loader.mjs",
+        "tools/plan/paths.mjs",
+        "tools/plan/scope.mjs",
+        "tools/plan/snapshot.mjs",
+        "tools/plan/store.mjs",
+        "tools/workflow.json"
+      ],
+      "outOfScope": [],
+      "dimension": "structure",
+      "acceptance": [
+        "SQLite 里的状态和投影结果一致；成环、引用不存在的 Task 等负向对照会变红。"
+      ],
+      "sensitivity": "high",
+      "resources": [],
+      "approval": null,
+      "finish": {
+        "at": "2026-12-26T02:11:30.458Z",
+        "by": "3fe296a1-69c3-41d0-85c9-c48273003ad9",
+        "headSha": "2ffc03f5318488272278c137deb7145cee3a22bc",
+        "checksum": "sha256:5d64c2802a55b39cefbbbfe2d0022e84d35d595f717671b74f25f5982505cd7a"
+      }
+    },
+    {
+      "key": "PT-2",
+      "title": "PT2 写命令：租约、dispatch、done 约定",
+      "brief": "`lease`、`dispatch`、`done`、`gate open/answer`、`review`；状态转换可以安全重试；流程钩子（dispatch → Inflight、done → Review、plan merge → Finish）。",
+      "dependsOn": [
+        "PT-1"
+      ],
+      "scope": [
+        "tests/guards/README.md",
+        "tests/guards/plan-lease.test.mjs",
+        "tests/guards/plan-merge-intent.test.mjs",
+        "tests/guards/plan-merge.test.mjs",
+        "tests/guards/plan-store-write.test.mjs",
+        "tests/guards/plan-store.test.mjs",
+        "tests/guards/plan-workflow.test.mjs",
+        "tools/README.md",
+        "tools/plan/cli-gate.mjs",
+        "tools/plan/cli-write.mjs",
+        "tools/plan/cli.mjs",
+        "tools/plan/gate.mjs",
+        "tools/plan/lease.mjs",
+        "tools/plan/merge.mjs",
+        "tools/plan/ready.mjs",
+        "tools/plan/snapshot.mjs",
+        "tools/plan/store.mjs",
+        "tools/plan/workflow.mjs",
+        "tools/plan/write.mjs",
+        "tools/workflow.json"
+      ],
+      "outOfScope": [],
+      "dimension": "behavior",
+      "acceptance": [
+        "非法转换、没有租约就写、重复交 done 都会被拒绝。"
+      ],
+      "sensitivity": "high",
+      "resources": [],
+      "approval": null,
+      "finish": {
+        "at": "2026-12-26T06:22:25.879Z",
+        "by": "7b6e4e26-9684-4649-9250-a1c581747292",
+        "headSha": "ab78ae04e2b02ed2cc653a092cc38bfee28b2714",
+        "checksum": "sha256:e274d682f22cadd3d6714106841deb2eec916e60eaa8ef5fddd05292be083143"
+      }
+    },
+    {
+      "key": "PT-3",
+      "title": "PT3 plan-check：CI 与 pre-push 闸门",
+      "brief": "新 gate `check:plan-check`，接入 graph、workflow、CI 和 pre-push；CI 钩子核对快照校验和。",
+      "dependsOn": [
+        "PT-1"
+      ],
+      "scope": [
+        ".githooks/pre-push",
+        ".github/workflows/ci.yml",
+        "docs/development.md",
+        "docs/github-workflow.md",
+        "docs/testing.md",
+        "package.json",
+        "tests/guards/README.md",
+        "tests/guards/ci-workflow.test.mjs",
+        "tests/guards/gates-cli.test.mjs",
+        "tests/guards/gates-graph.test.mjs",
+        "tests/guards/plan-check-hot-files.test.mjs",
+        "tests/guards/plan-check-integration.test.mjs",
+        "tests/guards/plan-check-refs.test.mjs",
+        "tests/guards/plan-check-task.test.mjs",
+        "tests/guards/plan-check.test.mjs",
+        "tests/guards/plan-lease.test.mjs",
+        "tests/guards/plan-merge-intent.test.mjs",
+        "tests/guards/plan-snapshot-cli.test.mjs",
+        "tests/guards/plan-store.test.mjs",
+        "tests/guards/plan-workflow.test.mjs",
+        "tests/guards/release-gate.test.mjs",
+        "tools/README.md",
+        "tools/gates/graph.mjs",
+        "tools/gates/modes.mjs",
+        "tools/plan/check-hot-files.mjs",
+        "tools/plan/check-integration.mjs",
+        "tools/plan/check-naming.mjs",
+        "tools/plan/check-refs.mjs",
+        "tools/plan/check-sync-git.mjs",
+        "tools/plan/check-sync.mjs",
+        "tools/plan/check.mjs",
+        "tools/plan/cli-gate.mjs",
+        "tools/plan/cli-write.mjs",
+        "tools/plan/cli.mjs",
+        "tools/plan/commands.mjs",
+        "tools/plan/format.mjs",
+        "tools/plan/scope.mjs",
+        "tools/plan/snapshot.mjs",
+        "tools/workflow.json"
+      ],
+      "outOfScope": [],
+      "dimension": "behavior",
+      "acceptance": [
+        "PLAN 文档「四者一致性」表中 CI 那一列的每一项，都有一个会变红的负向对照。"
+      ],
+      "sensitivity": "high",
+      "resources": [],
+      "approval": null,
+      "finish": {
+        "at": "2026-12-26T13:19:08.052Z",
+        "by": "797942b3-3dc5-423d-988c-fbd933146d78",
+        "headSha": "4e17bdecc59d7b42b0c2ab12696673dd8f2ec799",
+        "checksum": "sha256:bd2e9a9cc42cf460aff0825e2ebce2fceec925207953f4f4296b6b723192c69f"
+      }
+    },
+    {
+      "key": "PT-4",
+      "title": "PT4 worktree 与 handoff 命令",
+      "brief": "`worktree create/remove`（统一命名、依赖符号链接、安装 git 钩子）；`handoff` 命令，按 PLAN 文档里的统一 schema 写出 JSON 和 Markdown。",
+      "dependsOn": [
+        "PT-2"
+      ],
+      "scope": [
+        "tests/guards/README.md",
+        "tests/guards/plan-handoff-cli.test.mjs",
+        "tests/guards/plan-handoff.test.mjs",
+        "tests/guards/plan-managed-evidence.test.mjs",
+        "tests/guards/plan-worktree.test.mjs",
+        "tools/README.md",
+        "tools/plan/cli-handoff.mjs",
+        "tools/plan/cli.mjs",
+        "tools/plan/commands.mjs",
+        "tools/plan/handoff-evidence.mjs",
+        "tools/plan/handoff.mjs",
+        "tools/plan/managed-evidence-input.mjs",
+        "tools/plan/managed-evidence.mjs",
+        "tools/plan/worktree.mjs",
+        "tools/workflow.json"
+      ],
+      "outOfScope": [],
+      "dimension": "behavior",
+      "acceptance": [
+        "只能删自己登记过的 worktree；handoff 缺字段时会拒绝。"
+      ],
+      "sensitivity": "high",
+      "resources": [],
+      "approval": null,
+      "finish": null
+    },
+    {
+      "key": "PT-5",
+      "title": "PT5 DAG 页：静态 HTML",
+      "brief": "`render` 生成静态 HTML（复用 `dagLayout` 布局、SVG 渲染）。",
+      "dependsOn": [
+        "PT-1"
+      ],
+      "scope": [
+        "tests/guards/README.md",
+        "tests/guards/plan-render-cli.test.mjs",
+        "tests/guards/plan-render.test.mjs",
+        "tools/README.md",
+        "tools/plan/cli-render.mjs",
+        "tools/plan/cli.mjs",
+        "tools/plan/commands.mjs",
+        "tools/plan/render.mjs",
+        "tools/plan/snapshot.mjs",
+        "tools/workflow.json"
+      ],
+      "outOfScope": [],
+      "dimension": "behavior",
+      "acceptance": [
+        "和产品计划标签页的布局一致。"
+      ],
+      "sensitivity": "high",
+      "resources": [],
+      "approval": null,
+      "finish": {
+        "at": "2026-12-29T02:45:18.069Z",
+        "by": "codex:01a2bdbd-05dc-7e22-84e9-2242e1029dd3",
+        "headSha": "e66c23f5062b1f1d1cec46c6f0a586033b160e21",
+        "checksum": "sha256:87c53127f5f57a697f53acdc3f4ad4b670fcebf8ba2a51a4028c84fc0415dcb0"
+      }
+    },
+    {
+      "key": "PT-6",
+      "title": "PT6 ItsaPlan 集成：snapshot、sync、doctor",
+      "brief": "镜像 digest 锁定、字段和状态映射（`tools/itsaplan/mapping.json`）、`snapshot`（导出快照）、`sync`（写回状态）、`doctor`、webhook 变更通知、假 ItsaPlan（自检与负向对照）。",
+      "dependsOn": [
+        "PT-2"
+      ],
+      "scope": [
+        ".githooks/pre-push",
+        ".github/workflows/ci.yml",
+        "docs/development.md",
+        "docs/github-workflow.md",
+        "docs/heavy-run.md",
+        "scripts/ci/classify-change.mjs",
+        "tests/guards/README.md",
+        "tests/guards/classify-change.test.mjs",
+        "tests/guards/plan-check-refs.test.mjs",
+        "tests/guards/plan-check-snapshot.test.mjs",
+        "tests/guards/plan-check.test.mjs",
+        "tests/guards/plan-doctor.test.mjs",
+        "tests/guards/plan-finish.test.mjs",
+        "tests/guards/plan-inbox.test.mjs",
+        "tests/guards/plan-itsaplan-export.test.mjs",
+        "tests/guards/plan-itsaplan.test.mjs",
+        "tests/guards/plan-lease.test.mjs",
+        "tests/guards/plan-merge-fixture.mjs",
+        "tests/guards/plan-merge.test.mjs",
+        "tests/guards/plan-store-write.test.mjs",
+        "tests/guards/plan-store.test.mjs",
+        "tests/guards/plan-sync-apply.test.mjs",
+        "tests/guards/plan-sync-model.test.mjs",
+        "tests/guards/plan-sync-process.test.mjs",
+        "tests/guards/plan-sync-rules.test.mjs",
+        "tests/guards/plan-sync.test.mjs",
+        "tests/guards/plan-workflow.test.mjs",
+        "tests/support/fake-itsaplan.mjs",
+        "tools/README.md",
+        "tools/itsaplan/approval.mjs",
+        "tools/itsaplan/client.mjs",
+        "tools/itsaplan/doctor.mjs",
+        "tools/itsaplan/export.mjs",
+        "tools/itsaplan/finish.mjs",
+        "tools/itsaplan/inbox-state.mjs",
+        "tools/itsaplan/inbox.mjs",
+        "tools/itsaplan/mapping.json",
+        "tools/itsaplan/mapping.mjs",
+        "tools/itsaplan/plan-task.mjs",
+        "tools/itsaplan/sync-apply.mjs",
+        "tools/itsaplan/sync-field.mjs",
+        "tools/itsaplan/sync-rules.mjs",
+        "tools/itsaplan/sync-store.mjs",
+        "tools/itsaplan/sync-targets.mjs",
+        "tools/itsaplan/sync-validation.mjs",
+        "tools/itsaplan/sync.mjs",
+        "tools/itsaplan/task.mjs",
+        "tools/plan/check-hot-files.mjs",
+        "tools/plan/check-snapshot-pr.mjs",
+        "tools/plan/check.mjs",
+        "tools/plan/cli.mjs",
+        "tools/plan/commands.mjs",
+        "tools/plan/decode.mjs",
+        "tools/plan/snapshot-args.mjs",
+        "tools/plan/snapshot.mjs",
+        "tools/plan/store-schema.mjs",
+        "tools/plan/store.mjs",
+        "tools/workflow.json"
+      ],
+      "outOfScope": [],
+      "dimension": "behavior",
+      "acceptance": [
+        "重复同步结果不变；宕机时请求先排队；漂移能被查出来。"
+      ],
+      "sensitivity": "high",
+      "resources": [],
+      "approval": null,
+      "finish": {
+        "at": "2026-12-30T06:10:13.521Z",
+        "by": "codex:01a2bdbc-d1ec-7500-9f46-8b39b847be44",
+        "headSha": "bc4ccbb43a07c6894f53c1ede6d7bfd6bc1b6718",
+        "checksum": "sha256:e1da6a96bcc960d2d06e68b777ec2d516a3cc07067aaf874664632507a282ce8"
+      }
+    },
+    {
+      "key": "PT-7",
+      "title": "PT7 pipeline：流程模板与熔断",
+      "brief": "`tools/plan/pipelines/*.json`（impl-review、impl-parallel，参照 agent-team profile）、熔断规则、本地策略文件 `.dsh-cowork/plan/policy.json`；只有协调会话能写。",
+      "dependsOn": [
+        "PT-2",
+        "PT-3"
+      ],
+      "scope": [
+        "tests/guards/README.md",
+        "tests/guards/plan-pipeline.test.mjs",
+        "tools/README.md",
+        "tools/plan/pipeline.mjs",
+        "tools/plan/pipelines/impl-parallel.json",
+        "tools/plan/pipelines/impl-review.json",
+        "tools/plan/policy.mjs",
+        "tools/workflow.json"
+      ],
+      "outOfScope": [],
+      "dimension": "behavior",
+      "acceptance": [
+        "用假 agent 做确定性模拟：正常完成、重试、熔断、gate、租约过期五种情况都覆盖。"
+      ],
+      "sensitivity": "high",
+      "resources": [],
+      "approval": null,
+      "finish": {
+        "at": "2026-12-30T02:08:59.307Z",
+        "by": "codex:01a2bfd0-db8c-7203-a88d-5348fa496654",
+        "headSha": "da8afd1f841c37e11e249d63bbcd835b3fc24ec4",
+        "checksum": "sha256:7835f3ff320cf045d0ed7f8830beaa1cdf709cd5d1d2b45351fcc12f204e7730"
+      }
+    },
+    {
+      "key": "PT-8",
+      "title": "PT8 skill：复用现有 skill，规则换成 CLI 命令",
+      "brief": "不新增 skill，复用 `dispatcher-sessions`、`.agents/orchestration`（dispatcher 和 stage 模板）和 `code-review`，把其中的规则替换成 CLI 命令；`code-review` 加 P0–P3 分级、增量复审范围，并更新默认评审路由。",
+      "dependsOn": [
+        "PT-4",
+        "PT-7"
+      ],
+      "scope": [
+        ".agents/skills/code-review/SKILL.md",
+        ".agents/skills/dispatcher-sessions/SKILL.md",
+        ".agents/skills/dispatcher-sessions/assets/README.md",
+        ".agents/skills/dispatcher-sessions/assets/dispatcher.md",
+        ".agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml",
+        ".agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md",
+        ".agents/skills/dispatcher-sessions/references/agent-team.md",
+        ".agents/skills/dispatcher-sessions/references/dispatch.md",
+        ".agents/skills/dispatcher-sessions/references/review-and-merge.md",
+        ".agents/skills/dispatcher-sessions/scripts/api-digest.mjs",
+        ".agents/skills/dispatcher-sessions/scripts/apply-profile.mjs",
+        ".agents/skills/dispatcher-sessions/scripts/dsh-orch.mjs",
+        ".agents/skills/dispatcher-sessions/scripts/event-watch.mjs",
+        ".agents/skills/dispatcher-sessions/scripts/session-stats.mjs",
+        ".agents/skills/dispatcher-sessions/scripts/watch.sh",
+        "tests/guards/ci-workflow.test.mjs",
+        "tests/guards/orchestration-lint.test.mjs",
+        "tests/guards/restatement.test.mjs",
+        "tests/orchestration/api-digest.test.mjs",
+        "tests/orchestration/apply-profile.test.mjs",
+        "tests/orchestration/dsh-orch.test.mjs",
+        "tests/orchestration/event-watch-wait-idle.test.mjs",
+        "tests/orchestration/event-watch.test.mjs",
+        "tests/orchestration/session-stats.test.mjs",
+        "tools/check-invariants.mjs",
+        "tools/orchestration-lint.mjs",
+        "tools/restatement-check.mjs"
+      ],
+      "outOfScope": [],
+      "dimension": "structure",
+      "acceptance": [
+        "skill 里引用的命令都存在；`rules-self-test` 通过。"
+      ],
+      "sensitivity": "high",
+      "resources": [],
+      "approval": null,
+      "finish": null
+    },
+    {
+      "key": "PT-9",
+      "title": "PT9 试运行：用新工具接管下一个 Plan",
+      "brief": "用这套工具接管下一个 Plan（record-robustness）的第一个 Task。",
+      "dependsOn": [
+        "PT-5",
+        "PT-6",
+        "PT-8"
+      ],
+      "scope": [],
+      "outOfScope": [],
+      "dimension": "behavior",
+      "acceptance": [
+        "全程没有人工改状态；对账没有发现不一致。"
+      ],
+      "sensitivity": "low",
+      "resources": [],
+      "approval": null,
+      "finish": null
+    },
+    {
+      "key": "PT-11",
+      "title": "PT 单元测试门禁上限从 300 秒调整到 375 秒",
+      "brief": "PT 单元测试门禁上限从 300 秒调整到 375 秒",
+      "dependsOn": [],
+      "scope": [
+        "tests/guards/gates-graph.test.mjs",
+        "tools/gates/graph.mjs"
+      ],
+      "outOfScope": [],
+      "dimension": "behavior",
+      "acceptance": [
+        "仅将 test-unit 超时上限从 300 秒调整到 375 秒，同步精确守卫断言。",
+        "独立 PR 指向 plan/PT-tooling，注明 #271 超时证据及单次特批。"
+      ],
+      "sensitivity": "high",
+      "resources": [],
+      "approval": null,
+      "finish": {
+        "at": "2026-12-29T02:17:58.896Z",
+        "by": "codex:01a2bdcc-2066-7b32-9571-08d19a123142",
+        "headSha": "f1ba508d261659b0aa3d7d5ff4e9673a7c6efd2a",
+        "checksum": "sha256:0737c7e59c366a04f2def4c3878cb033f1fc77b9439f7dc46257a185923a76bd"
+      }
+    },
+    {
+      "key": "PT-46",
+      "title": "PT-46 · DSHC-46 第 3 项同代合并登记与 v6 迁移",
+      "brief": "DSHC-46 第 3 项。处理 GitHub 已合并但缺少合并提交的登记，保留原请求和意向。",
+      "dependsOn": [],
+      "scope": [
+        "tests/guards/plan-merge-fixture.mjs",
+        "tests/guards/plan-merge-intent.test.mjs",
+        "tests/guards/plan-merge.test.mjs",
+        "tests/guards/plan-store-write.test.mjs",
+        "tests/guards/plan-store.test.mjs",
+        "tests/guards/plan-sync-apply.test.mjs",
+        "tests/guards/plan-sync-model.test.mjs",
+        "tests/guards/plan-sync.test.mjs",
+        "tools/README.md",
+        "tools/plan/cli-gate.mjs",
+        "tools/plan/cli-write.mjs",
+        "tools/plan/cli.mjs",
+        "tools/plan/lease.mjs",
+        "tools/plan/merge-binding.mjs",
+        "tools/plan/merge-remote.mjs",
+        "tools/plan/merge.mjs",
+        "tools/plan/store-schema.mjs",
+        "tools/plan/store.mjs",
+        "tools/plan/write.mjs"
+      ],
+      "outOfScope": [],
+      "dimension": "behavior",
+      "acceptance": [
+        "缺少可核实的合并提交时保留原意向并拒绝清理。",
+        "同代登记绑定原 PR 和请求，跨代登记拒绝。",
+        "核对 v6 迁移、直接入口和 gate 负例。"
+      ],
+      "sensitivity": "high",
+      "resources": [],
+      "approval": null,
+      "finish": {
+        "at": "2026-12-29T05:11:18.921Z",
+        "by": "codex:01a2bff9-2402-7311-bb87-fafa33039bac",
+        "headSha": "e744f9a7606a64e7096b4a1523f956eb1303a1e8",
+        "checksum": "sha256:17e5a526936db05d86d11de417d9f37436cf6e99450bf26660443ba8a3218dbd"
+      }
+    },
+    {
+      "key": "PT-52",
+      "title": "plan-check：本地 Plan 分支引用损坏时，规则 29 不点名",
+      "brief": "plan-check：本地 Plan 分支引用损坏时，规则 29 不点名",
+      "dependsOn": [],
+      "scope": [
+        "tools/plan/check-hot-files.mjs",
+        "tests/guards/plan-check-hot-files.test.mjs"
+      ],
+      "outOfScope": [],
+      "dimension": "behavior",
+      "acceptance": [
+        "损坏的 Plan 引用应产生指明该 Plan 的警告，其余 Plan 继续比对。",
+        "规则 29 的警告不改变原检查的通过或失败结果。"
+      ],
+      "sensitivity": "low",
+      "resources": [],
+      "approval": null,
+      "finish": null
+    },
+    {
+      "key": "PT-60",
+      "title": "调度技能同步两条新规则：每个任务一个 DSH 会话；多个 Codex 评审轮换用同一个会话",
+      "brief": "调度技能同步两条新规则：每个任务一个 DSH 会话；多个 Codex 评审轮换用同一个会话",
+      "dependsOn": [],
+      "scope": [
+        ".agents/skills/dispatcher-sessions/SKILL.md",
+        ".agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml",
+        ".agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md",
+        ".agents/skills/dispatcher-sessions/references/agent-team.md",
+        ".agents/skills/dispatcher-sessions/references/dispatch.md",
+        ".agents/skills/dispatcher-sessions/references/review-and-merge.md",
+        ".agents/skills/dispatcher-sessions/scripts/event-watch.mjs",
+        "tests/guards/orchestration-lint.test.mjs",
+        "tests/orchestration/event-watch-wait-idle.test.mjs",
+        "tests/orchestration/event-watch.test.mjs",
+        "tools/orchestration-lint.mjs"
+      ],
+      "outOfScope": [
+        "src/app/config.ts"
+      ],
+      "dimension": "behavior",
+      "acceptance": [
+        "真实自动压缩后，同一 DSH 会话保留任务要求和未完成事项。",
+        "每个任务使用一个 DSH 会话，多个 Codex 评审轮换复用同一会话。",
+        "技能、模板、事件脚本、profile 和一致性检查采用相同规则。"
+      ],
+      "sensitivity": "high",
+      "resources": [],
+      "approval": null,
+      "finish": null
+    },
+    {
+      "key": "PT-64",
+      "title": "dispatcher-sessions 技能的文件统一改成英文，并写明调度输出用中文",
+      "brief": "dispatcher-sessions 技能的文件统一改成英文，并写明调度输出用中文",
+      "dependsOn": [],
+      "scope": [
+        ".agents/skills/dispatcher-sessions/SKILL.md",
+        ".agents/skills/dispatcher-sessions/assets/README.md",
+        ".agents/skills/dispatcher-sessions/assets/dispatcher.md",
+        ".agents/skills/dispatcher-sessions/assets/profiles/agent-teams.patch.yml",
+        ".agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md",
+        ".agents/skills/dispatcher-sessions/references/agent-team.md",
+        ".agents/skills/dispatcher-sessions/references/dispatch.md",
+        ".agents/skills/dispatcher-sessions/references/review-and-merge.md",
+        ".agents/skills/dispatcher-sessions/scripts/api-digest.mjs",
+        ".agents/skills/dispatcher-sessions/scripts/apply-profile.mjs",
+        ".agents/skills/dispatcher-sessions/scripts/dsh-orch.mjs",
+        ".agents/skills/dispatcher-sessions/scripts/event-watch.mjs",
+        ".agents/skills/dispatcher-sessions/scripts/session-stats.mjs",
+        ".agents/skills/dispatcher-sessions/scripts/watch.sh",
+        "tests/guards/ci-workflow.test.mjs",
+        "tests/guards/orchestration-lint.test.mjs",
+        "tests/guards/restatement.test.mjs",
+        "tests/orchestration/api-digest.test.mjs",
+        "tests/orchestration/apply-profile.test.mjs",
+        "tests/orchestration/dsh-orch.test.mjs",
+        "tests/orchestration/event-watch-wait-idle.test.mjs",
+        "tests/orchestration/event-watch.test.mjs",
+        "tests/orchestration/session-stats.test.mjs",
+        "tools/check-invariants.mjs",
+        "tools/orchestration-lint.mjs",
+        "tools/restatement-check.mjs"
+      ],
+      "outOfScope": [],
+      "dimension": "structure",
+      "acceptance": [
+        "技能目录下没有中文，保留的标记逐个列出理由。",
+        "`check:repo-rules`、`check:rules-self-test` 通过，检查没有放宽。"
+      ],
+      "sensitivity": "high",
+      "resources": [],
+      "approval": null,
+      "finish": {
+        "at": "2026-12-30T06:42:31.180Z",
+        "by": "codex:01a2bfd4-8e59-7292-9231-0cf9d730bda8",
+        "headSha": "50aa4bc009e7b46758e53869dab33b1424c704ae",
+        "checksum": "sha256:92da4fb79f7586cb9dadec2b7ddccff1c8fd873ebc669223163e8b36a88babae"
+      }
+    }
+  ],
+  "checksum": "sha256:4b2933d6e2953637b3b6b2b29751d32a76a4f61cd31aa625bcbb05f32ea31e86"
+}
