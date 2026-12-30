@@ -18,9 +18,20 @@ import { sanitizeEvidenceText } from './evidence-sanitize.mjs'
 const START_DIALOG = '开始使用'
 const PREVIEW_DIALOG = '预览版说明'
 
+// Keep the original rejection intact while the lane closes its resources.
+const startupDiagnostics = new WeakMap()
+
 /** Message of an unknown thrown value, without leaking its stack into output. */
 export function errorMessage(error) {
-  return error instanceof Error ? error.message : String(error)
+  return startupDiagnostics.get(error) ?? (error instanceof Error ? error.message : 'non-Error rejection')
+}
+
+/** Fault controls consume failures before the CLI catch, so both paths use this reporter. */
+export function reportCliFailure(label, error) {
+  const diagnostic = startupDiagnostics.has(error) || !(error instanceof Error)
+  const prefix = process.env.GITHUB_ACTIONS === 'true' && diagnostic ? '::error::' : ''
+  console.error(`${prefix}FAIL ${label}: ${errorMessage(error)}`)
+  process.exitCode = 1
 }
 
 /** Whether the module at `importMetaUrl` was started directly with `node`. */
@@ -39,10 +50,7 @@ export function isEntryPoint(importMetaUrl) {
  */
 export function runCli(importMetaUrl, main, label) {
   if (isEntryPoint(importMetaUrl) !== true) return
-  main().catch((error) => {
-    console.error(`FAIL ${label}: ${errorMessage(error)}`)
-    process.exitCode = 1
-  })
+  main().catch((error) => reportCliFailure(label, error))
 }
 
 /**
@@ -86,12 +94,26 @@ export async function handleStartDialog(page) {
  * @param {string} [panelTestId] Root expected for the host configuration.
  */
 export async function openCoworkPanel(page, timeoutMs, panelTestId = 'cw-panel') {
+  await enterPanel(page, timeoutMs, panelTestId, {})
+}
+
+async function enterPanel(page, timeoutMs, panelTestId, startup) {
+  startup.stage = 'panel-check'
   const panel = page.getByTestId(panelTestId)
   if (await panel.isVisible().catch(() => false)) return
+  startup.stage = 'footer-wait'
   const footer = page.getByRole('button', { name: '打开 Cowork 面板' })
   await footer.waitFor({ timeout: timeoutMs })
+  startup.stage = 'footer-click'
   await footer.click()
+  startup.stage = 'panel-wait'
   await panel.waitFor({ timeout: timeoutMs })
+}
+
+function startupDiagnostic(error, panelTestId, startup) {
+  const root = panelTestId === 'cw-panel' || panelTestId === 'plan-panel' ? panelTestId : 'other'
+  const kind = error.name === 'TimeoutError' ? 'timeout' : 'error'
+  return `panel startup stage=${startup.stage} root=${root} kind=${kind} pageErrors=${startup.pageErrors} httpErrors=${startup.httpErrors}`
 }
 
 /**
@@ -104,12 +126,29 @@ export async function openCoworkPanel(page, timeoutMs, panelTestId = 'cw-panel')
  * @param {string} [panelTestId] Root expected for the host configuration.
  * @returns {Promise<import('playwright').Page>} The same page.
  */
-export async function openHostPage(page, host, panelTimeoutMs, panelTestId) {
-  await page.goto(host.authenticatedUrl, { waitUntil: 'domcontentloaded' })
-  await page.locator('[data-composer-input][contenteditable="true"]').first().waitFor({ timeout: 30_000 })
-  await dismissFirstRun(page)
-  await openCoworkPanel(page, panelTimeoutMs, panelTestId)
-  return page
+export async function openHostPage(page, host, panelTimeoutMs, panelTestId = 'cw-panel') {
+  const startup = { stage: 'navigation', pageErrors: 0, httpErrors: 0 }
+  const onPageError = () => { startup.pageErrors += 1 }
+  const onResponse = (response) => {
+    if (response.status() >= 400) startup.httpErrors += 1
+  }
+  page.on('pageerror', onPageError)
+  page.on('response', onResponse)
+  try {
+    await page.goto(host.authenticatedUrl, { waitUntil: 'domcontentloaded' })
+    startup.stage = 'composer-wait'
+    await page.locator('[data-composer-input][contenteditable="true"]').first().waitFor({ timeout: 30_000 })
+    startup.stage = 'preview'
+    await dismissFirstRun(page)
+    await enterPanel(page, panelTimeoutMs, panelTestId, startup)
+    return page
+  } catch (error) {
+    if (error instanceof Error) startupDiagnostics.set(error, startupDiagnostic(error, panelTestId, startup))
+    throw error
+  } finally {
+    page.off('pageerror', onPageError)
+    page.off('response', onResponse)
+  }
 }
 
 /**
