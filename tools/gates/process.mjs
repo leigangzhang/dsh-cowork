@@ -1137,6 +1137,20 @@ async function settleUnit(state, control) {
   if (!state.root || resourceAlive(state.resource, rows)) throw new Error('coverage unit resources unconfirmed')
 }
 
+async function registerUnit(state, control, slot) {
+  const { child } = state
+  const rows = await state.tree.refresh()
+  const root = liveRow(rows, child.pid)
+  if (!root || root.ppid !== process.pid || root.pgid !== liveRow(rows, process.pid)?.pgid) {
+    throw new Error('coverage unit identity unavailable')
+  }
+  state.root = root
+  state.resource = { owner: root, members: new Map() }
+  trackMembers(state.resource, rows)
+  state.tree.start()
+  await control.relay?.(slot, 'started', child.pid)
+}
+
 export async function superviseUnit(control, child, slot) {
   const state = { child, exited: Promise.withResolvers(), closed: Promise.withResolvers() }
   const stopped = Promise.withResolvers()
@@ -1153,20 +1167,7 @@ export async function superviseUnit(control, child, slot) {
   child.once('error', control.cancel)
   control.signal.addEventListener('abort', cancel, { once: true })
   try {
-    try {
-      const rows = await state.tree.refresh()
-      const root = liveRow(rows, child.pid)
-      if (!root || root.ppid !== process.pid || root.pgid !== liveRow(rows, process.pid)?.pgid) {
-        throw new Error('coverage unit identity unavailable')
-      }
-      state.root = root
-      state.resource = { owner: root, members: new Map() }
-      trackMembers(state.resource, rows)
-      state.tree.start()
-      await control.relay?.(slot, 'started', child.pid)
-    } catch (error) {
-      control.cancel(error)
-    }
+    await registerUnit(state, control, slot).catch(control.cancel)
     if (!control.signal.aborted) await Promise.race([state.exited.promise, stopped.promise])
     await settleUnit(state, control)
     await control.relay?.(slot, 'closed')
