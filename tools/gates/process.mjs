@@ -754,7 +754,7 @@ function remainingMs(deadline) {
   return Math.max(0, deadline - performance.now())
 }
 
-export async function withCoverageControl({ timeout, deadlineNs, nested, parent, ref }, operation) {
+function coverageControl({ timeout, deadlineNs, nested, parent, ref }) {
   const deadline = Math.min(performance.now() + (timeout ?? Infinity), localDeadline(deadlineNs), parent?.deadline ?? Infinity)
   const controller = new AbortController()
   const control = { signal: controller.signal, deadline, stopAt: Infinity }
@@ -764,6 +764,10 @@ export async function withCoverageControl({ timeout, deadlineNs, nested, parent,
     control.stopAt = Math.min(start, control.stopAt, deadline)
     controller.abort(error)
   }
+  return { control, stop }
+}
+
+function watchCoverageControl({ control, stop }, { parent, nested }) {
   const cancel = () => stop(new Error('coverage child cancelled'))
   const forward = () => stop(parent.signal.reason, parent.stopAt)
   if (parent?.signal.aborted) forward()
@@ -773,19 +777,27 @@ export async function withCoverageControl({ timeout, deadlineNs, nested, parent,
       stop(new Error('coverage child cancelled'), localDeadline(message.started))
     }
   }
-  const timer = Number.isFinite(deadline) ? setTimeout(() => {
-    stop(new Error('coverage child timed out'), deadline)
-  }, remainingMs(deadline)) : null
+  const timer = Number.isFinite(control.deadline) ? setTimeout(() => {
+    stop(new Error('coverage child timed out'), control.deadline)
+  }, remainingMs(control.deadline)) : null
   for (const signal of STOP_SIGNALS) process.on(signal, cancel)
   if (nested) process.on('message', receive)
-  try {
-    checkDeadline(deadline, control.signal)
-    return await operation(control)
-  } finally {
+  return () => {
     clearTimeout(timer)
     parent?.signal.removeEventListener('abort', forward)
     for (const signal of STOP_SIGNALS) process.off(signal, cancel)
     process.off('message', receive)
+  }
+}
+
+export async function withCoverageControl(options, operation) {
+  const scope = coverageControl(options)
+  const unwatch = watchCoverageControl(scope, options)
+  try {
+    checkDeadline(scope.control.deadline, scope.control.signal)
+    return await operation(scope.control)
+  } finally {
+    unwatch()
   }
 }
 
