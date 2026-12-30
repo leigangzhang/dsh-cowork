@@ -1,6 +1,6 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import '../support/ts-hook.mjs'
 import {
@@ -212,21 +212,223 @@ test('thread ids never reach the dispatch log or the returned record', async () 
   })
 })
 
+function manualTimers() {
+  const pending = new Map()
+  const registered = []
+  const cancelled = []
+  return {
+    registered, cancelled, pending,
+    schedule(delay, callback) {
+      const id = registered.push(delay)
+      pending.set(id, callback)
+      return () => {
+        assert.ok(pending.delete(id))
+        cancelled.push(id)
+      }
+    },
+    fire(delay) {
+      assert.equal(pending.size, 1)
+      const [id, callback] = pending.entries().next().value
+      assert.equal(registered[id - 1], delay)
+      pending.delete(id)
+      callback()
+    },
+  }
+}
+
+/** Pause inside the real transaction, after the record and before the event. */
+function observeWrites(runtime, state) {
+  const { store, events } = runtime
+  const { withLock, appendEventUnlocked } = store
+  const { publish } = events
+  const gate = Promise.withResolvers()
+  const published = []
+  let batch
+  let paused = false
+  let completed = 0
+  let expected = 2
+  store.withLock = async function (operation) {
+    try {
+      return await withLock.call(this, operation)
+    } finally {
+      completed += 1
+    }
+  }
+  store.appendEventUnlocked = async function (event) {
+    if (event.type === 'dispatch.updated' && event.data.dispatchId === batch && event.data.state === state) {
+      assert.equal(paused, false)
+      paused = true
+      await gate.promise
+    }
+    return appendEventUnlocked.call(this, event)
+  }
+  events.publish = function (event) {
+    publish.call(this, event)
+    published.push(event.data.state)
+  }
+  return {
+    published,
+    watch(id) { batch = id },
+    pause: () => waitUntil(() => paused, 'before event append'),
+    release: gate.resolve,
+    fire(timers, delay) {
+      expected += 1
+      timers.fire(delay)
+    },
+    async drain() {
+      await waitUntil(() => completed === expected, 'writer lock returned')
+      // After the final lock returns, publish, timer registration and flush
+      // cleanup only need promise continuations for this single batch.
+      await new Promise((resolve) => setImmediate(resolve))
+    },
+    restore() {
+      delete store.withLock
+      delete store.appendEventUnlocked
+      delete events.publish
+    },
+  }
+}
+
+async function checkPending(store, batch, calls, state, before) {
+  const latest = await store.readLatestDispatch(ARTIFACT)
+  const active = (await store.readRecord(ARTIFACT)).activeDispatch
+  for (const row of [latest, active]) {
+    assert.equal(row.dispatchId, batch.dispatchId)
+    assert.equal(row.state, state)
+  }
+  assert.deepEqual(calls, Array(before.length).fill(batch.promptRequestId))
+}
+
+async function finishDelivery({ dispatch, store, timers, writes, states, boundary, count }) {
+  const backoff = boundary === 'backoff registered'
+  assert.deepEqual(timers.registered.slice(count), [backoff ? 5 : 10_000])
+  if (boundary === 'timeout') {
+    writes.fire(timers, 10_000)
+    await writes.drain()
+    assert.deepEqual(await states(), ['queued', 'sent', 'failed'])
+    assert.equal((await store.readLatestDispatch(ARTIFACT)).errorCode, 'artifact/dispatch-timeout')
+    assert.equal((await store.readRecord(ARTIFACT)).activeDispatch.state, 'failed')
+  }
+  dispatch.dispose()
+  assert.deepEqual(timers.cancelled, boundary === 'timeout' ? [] : [count + 1])
+}
+
+async function driveDelivery(store, writes, timers, retry) {
+  writes.fire(timers, 5)
+  if (retry) {
+    await writes.drain()
+    assert.deepEqual(timers.registered, [5, 5])
+    assert.equal((await store.readLatestDispatch(ARTIFACT)).attempts, 1)
+    writes.fire(timers, 5)
+  }
+  await writes.pause()
+}
+
+function releaseManager({ timers, calls, retry }) {
+  return new artifactRuntime.ArtifactRuntimeManager({
+    dispatch: { schedule: timers.schedule, recoverOnCreate: false, windowMs: 5, retryDelaysMs: [5, 10], timeoutMs: 10_000 },
+    prompt: { async prompt(request) {
+      calls.push(request.requestId)
+      if (retry && calls.length === 1) throw new Error('session busy')
+      return { accepted: true }
+    } },
+  })
+}
+
+function readBatchStates(store, batch) {
+  return async () => (await store.readEvents()).filter((event) =>
+    event.type === 'dispatch.updated' && event.data.dispatchId === batch.dispatchId).map((event) => event.data.state)
+}
+
+async function assertAfterRelease({ early, unload, backoff, boundary, before, state, count, timers, writes, received, states, store, dispatch }) {
+  writes.release()
+  await writes.drain()
+  assert.deepEqual(await states(), [...before, state])
+  assert.deepEqual(writes.published, backoff ? [] : ['sent'])
+  assert.deepEqual(received, unload || backoff ? [] : ['sent'])
+  if (early) {
+    assert.deepEqual(timers.registered.slice(count), [], 'registration after dispose')
+  } else {
+    await finishDelivery({ dispatch, store, timers, writes, states, boundary, count })
+  }
+}
+
+async function checkRelease({ retry, boundary, unload }) {
+  const repo = await makeRepo()
+  const timers = manualTimers()
+  const calls = []
+  const manager = releaseManager({ timers, calls, retry })
+  const runtime = manager.runtimeFor(repo.repoPath)
+  const { store, dispatch } = runtime
+  const record = makeRecord()
+  const input = { record, commentIds: ['comment-1'], comments: [comment()] }
+  const backoff = boundary.startsWith('backoff')
+  const early = boundary === 'writing' || boundary === 'backoff'
+  const state = backoff ? 'queued' : 'sent'
+  const retryDelivery = retry && !backoff
+  const before = retryDelivery ? ['queued', 'queued'] : ['queued']
+  const writes = observeWrites(runtime, state)
+  const received = []
+  const unsubscribe = runtime.events.subscribe({ artifactId: ARTIFACT }, (event) => received.push(event.data.state))
+  try {
+    await store.createRecord(record)
+    const batch = await dispatch.enqueue(input)
+    writes.watch(batch.dispatchId)
+    assert.deepEqual(timers.registered, [5])
+    await driveDelivery(store, writes, timers, retryDelivery)
+    const states = readBatchStates(store, batch)
+    await checkPending(store, batch, calls, state, before)
+    assert.deepEqual(await states(), before)
+    assert.deepEqual((await rawDispatchRows(repo.repoPath)).map((row) => row.state), [...before, state])
+    assert.equal(timers.pending.size, 0)
+    const count = timers.registered.length
+    if (early) {
+      if (unload) manager.dispose()
+      else dispatch.dispose()
+    }
+    await assertAfterRelease({ early, unload, backoff, boundary, before, state, count, timers, writes, received, states, store, dispatch })
+    assert.equal(timers.pending.size, 0)
+    await assert.rejects(dispatch.enqueue(input), { code: 'artifact/dispatch-unavailable' })
+  } finally {
+    manager.dispose()
+    writes.release()
+    await writes.drain()
+    // A disposed manager has already dropped the runtime from its cache.
+    dispatch.dispose()
+    unsubscribe()
+    writes.restore()
+    assert.equal(timers.pending.size, 0)
+    await repo.remove()
+    await assert.rejects(stat(repo.repoPath), { code: 'ENOENT' })
+  }
+}
+
+for (const retry of [true, false]) {
+  const label = retry ? 'retry' : 'direct acceptance'
+  test('QS-4 ' + label + ' during event write', () => checkRelease({ retry, boundary: 'writing' }))
+  test('QS-4 ' + label + ' after timeout registration', () => checkRelease({ retry, boundary: 'registered' }))
+}
+test('QS-4 manager unload during event write', () => checkRelease({ retry: true, boundary: 'writing', unload: true }))
+test('QS-4 dispose during backoff write', () => checkRelease({ retry: true, boundary: 'backoff' }))
+test('QS-4 dispose after backoff registration', () => checkRelease({ retry: true, boundary: 'backoff registered' }))
+test('QS-4 active timeout records failure', () => checkRelease({ retry: false, boundary: 'timeout' }))
+
 test('a rejected prompt retries with backoff and then succeeds', async () => {
+  const timers = manualTimers()
   await withRuntime(async ({ runtime, record, calls }) => {
     const dispatch = await runtime.dispatch.enqueue({ record, commentIds: ['comment-1'], comments: [comment(1)] })
+    timers.fire(5)
     await waitUntil(() => calls.length === 1, 'first attempt')
     await waitUntil(async () => (await runtime.store.readLatestDispatch(ARTIFACT))?.attempts >= 1, 'attempt recorded')
+    await waitUntil(() => timers.pending.size === 1, 'backoff registered')
+    timers.fire(5)
     await waitUntil(async () => (await runtime.store.readLatestDispatch(ARTIFACT))?.state === 'sent', 'eventually sent', 3_000)
-    // The dispatch log is written before the artifact record; wait for the
-    // second write too, so the cleanup cannot remove the repo mid-transition.
     await waitUntil(async () => (await runtime.store.readRecord(ARTIFACT))?.activeDispatch?.state === 'sent', 'record reflects sent')
-    // The timeout timer is scheduled right after the transition resolves; one
-    // macrotask lets it land so the cleanup's dispose() can cancel it.
-    await new Promise((resolve) => setImmediate(resolve))
+    await waitUntil(() => timers.registered.at(-1) === 10_000, 'timeout registered')
     assert.ok(calls.length >= 2)
     assert.equal(dispatch.dispatchId, (await runtime.store.readLatestDispatch(ARTIFACT)).dispatchId)
-  }, { rejectTimes: 1 })
+  }, { rejectTimes: 1, dispatch: { schedule: timers.schedule } })
+  assert.deepEqual(timers.cancelled, [3])
 })
 
 test('an always-rejected prompt fails with artifact/dispatch-failed', async () => {

@@ -7,7 +7,7 @@ This directory adapts DSH host facilities for the domain layer: sessions, worksp
 | File | Responsibility |
 |---|---|
 | [annotation-prompt.ts](annotation-prompt.ts) | Annotation delivery marker, browser parser, and the structured message dispatchers receive. |
-| [artifact-dispatch.ts](artifact-dispatch.ts) | Batches user comments into a topic prompt and tracks the dispatch state machine. |
+| [artifact-dispatch.ts](artifact-dispatch.ts) | Batches user comments into a topic prompt and tracks dispatch state. See [dispatch and disposal](../../docs/subsystems/artifact.md#边界). |
 | [artifact-events.ts](artifact-events.ts) | Project event hub and SSE response for the work-item surface. |
 | [artifact-files.ts](artifact-files.ts) | Filesystem adapter for registered work-item files. |
 | [artifact-presence.ts](artifact-presence.ts) | Editing presence tracking and the guard refusing model writes over edited lines. |

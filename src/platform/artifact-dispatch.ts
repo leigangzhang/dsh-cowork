@@ -526,7 +526,7 @@ export class ArtifactDispatcher {
     return changed
   }
 
-  /** Cancel every timer and drop the in-memory queues. */
+  /** Cancel pending timers and drop the queues. In-flight writes may finish but cannot arm new timers. */
   dispose(): void {
     this.disposed = true
     for (const cancel of this.timers.values()) cancel()
@@ -548,6 +548,7 @@ export class ArtifactDispatcher {
   }
 
   private setTimer(key: string, delayMs: number, callback: () => void): void {
+    if (this.disposed) return
     this.cancelTimer(key)
     this.timers.set(key, this.schedule(delayMs, () => {
       this.timers.delete(key)

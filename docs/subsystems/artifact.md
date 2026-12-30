@@ -44,5 +44,6 @@
 - 附件每评论最多 5 个、每个 5 MiB、每制品最多 200 个；文件名最多 200 字符。超限返回稳定错误，不截断。
 - 保存文本走乐观并发：客户端提交 `revision` 与 `fsVersion`，不匹配返回 `artifact/conflict`；模型写入与浏览器正在编辑的行重叠时被 presence 守卫拒绝。
 - 批注投递走宿主会话队列，`requestId` 即投递 id，重启后重试不会重复生成一轮。
+- [派发器](../../src/platform/artifact-dispatch.ts)释放时取消待执行的定时器。已开始的写入仍可完成，释放后禁止注册新的投递、退避或超时回调。日志和记录均显示 `sent` 时，事件仍可能在写入。
 - 事件流只表示变化，不代替记录；客户端以 `artifact.list`/`artifact.detail` 重新对齐。
 - 测试入口：`tests/domains/artifact/`、`tests/panel/artifact-*.test.mjs`、`tests/tools/artifact*.test.mjs`。
