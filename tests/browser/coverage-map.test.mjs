@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import fs, { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { buildArtifact } from '../../scripts/build/build-artifact.mjs'
@@ -838,3 +839,52 @@ test('measured combos bind captured client bytes even when a replacement keeps t
   assert.notDeepEqual(original.script, replaced.script)
   assert.throws(() => measuredReport(build, [first], [coveredEntry(first, 'first()')]), /script differs/)
 })
+
+for (const name of ['client.js', 'client.js.map']) {
+  test(`measured combos reject a transient replacement of ${name} during the same read`, async (t) => {
+    const build = await measuredClient(t)
+    const first = combo(build, [PLUGIN])
+    const path = join(build.mapDirectory, name)
+    const original = readFileSync(path)
+    const replacement = Buffer.from(original.toString().replace('first()', 'other()').replace('source line 1', 'source line 9'))
+    assert.equal(replacement.length, original.length)
+    assert.notDeepEqual(replacement, original)
+
+    // Swap only between closed reads of this fixture file. The first directory
+    // check sees the original, the capture sees the replacement, and a later
+    // path-based check would see the original again.
+    const { openSync, readSync, closeSync } = fs
+    const writer = openSync(path, 'r+')
+    const reads = []
+    let target
+    fs.openSync = (file, ...args) => {
+      const fd = openSync(file, ...args)
+      if (file === path) target = fd
+      return fd
+    }
+    fs.readSync = (fd, buffer, offset, ...args) => {
+      const count = readSync(fd, buffer, offset, ...args)
+      if (fd === target) reads.push(Buffer.from(buffer.subarray(offset, offset + count)))
+      return count
+    }
+    fs.closeSync = fd => {
+      closeSync(fd)
+      if (fd !== target) return
+      target = undefined
+      const next = reads.length === 1 ? replacement : original
+      assert.equal(fs.writeSync(writer, next, 0, next.length, 0), next.length)
+    }
+    syncBuiltinESMExports()
+    try {
+      assert.throws(() => measuredReport(build, [first], [coveredEntry(first, 'first()')]), /build artifact hash/)
+    } finally {
+      Object.assign(fs, { openSync, readSync, closeSync })
+      syncBuiltinESMExports()
+      closeSync(writer)
+    }
+    assert.deepEqual(reads, [original, replacement])
+    assert.deepEqual(readFileSync(path), original)
+    const report = measuredReport(build, [first], [coveredEntry(first, 'first()')])
+    assert.deepEqual(report.files[0].coveredLines, [1])
+  })
+}
