@@ -141,19 +141,24 @@ function authority({ source, mode, original }, previous) {
 
 const terminal = { merge: 'done', create: 'preparation_recorded', remove: 'removed' }
 
+function sceneLease(options, committed, generation) {
+  if (committed) return { ...nextLease, generation }
+  return options.oldLease ?? lease
+}
+
 function scene(op, observedAt, registered, committed, options) {
   const { source, original } = op.origin
   const active = op.kind === 'merge' && !registered
   const assigned = active ? { assignment, assignmentId: 'assigned', taskLease } : { assignment: null, assignmentId: null, taskLease: null }
   const stage = registered ? terminal[op.kind] : source.stage
-  const request = { recoveryId, session: 'next', generation: 4, key: null, approvalId: 'approval' }
+  const request = { recoveryId, session: 'next', generation: options.nextGeneration ?? 4, key: null, approvalId: 'approval' }
   if (options.request) Object.assign(request, options.request)
   const current = { stage, assignmentId: assigned.assignmentId, creationId: source.creationId, operationId,
     reservationId: original.reservationId ?? null, delivered: false, taskLease: assigned.taskLease,
     request, frozen: true, bound: true, stepVerified: true }
   return clone({ observedAt, identity: source.identity, git: source.git, inventory, head: source.head,
-    remote: op.kind === 'merge' ? remote : null, disk: op.kind !== 'remove', gitListed: op.kind !== 'remove', current,
-    assignment: assigned.assignment, lease: committed ? nextLease : lease, window })
+    remote: op.kind === 'merge' ? options.remote ?? remote : null, disk: op.kind !== 'remove', gitListed: op.kind !== 'remove', current,
+    assignment: assigned.assignment, lease: sceneLease(options, committed, request.generation), window })
 }
 
 function initialState(op, doc, approval) {
@@ -202,11 +207,18 @@ function confirmed(sequence, inventory, candidate, confirmedAt) {
 function start(options) {
   const { kind = 'merge', tasks = [task('PT-6', [taskId]), task('PT-5', [taskId]), task(taskId), task('PT-8')]} = options
   const doc = plan(tasks)
+  if (options.history) {
+    doc.ref.snapshotSequence = 6
+    doc.ref.capturedAt = at(1)
+  }
   const idle = plan([task('QA-1')], 'QA')
   const op = { kind, planKey, taskId, operationId, recoveryId, origin: origin(options),
     takeover: null, registration: null, closure: null, verification: null, live: null }
   const approval = authority(op.origin, { sequence: 7 })
+  approval.nextGeneration = options.nextGeneration ?? 4
   const stores = [store(doc, initialState(op, doc, approval)), store(idle, initialState(null, idle))]
+  if (options.oldLease) replace(stores[0].state, 'leases', 'plan', options.oldLease)
+  options.setup?.(stores, op)
   const inventory = stores.map(({ identity, state }, i) => ({ ...identity, lastSequence: 7, lastCommitDigest: null,
     stateDigest: stateHash(state), snapshotRef: [doc, idle][i].ref }))
   const first = confirmed(7, inventory, null, at(7))
@@ -215,6 +227,13 @@ function start(options) {
     pending: null, proposal: null, reviewReadings: null }
   const trusted = { protocol, repository, commonDir, sourceId: 'synthetic-independent-v1', checkedAt: at(18), confirmed: first,
     pending: null, inventoryDigest: first.inventoryDigest, snapshotRefs: [idle.ref, doc.ref], verifiedReadings: null }
+  if (options.history) {
+    const old = plan([task(taskId)])
+    old.ref.snapshotSequence = 5
+    pack.planSnapshots.splice(1, 0, old)
+    trusted.snapshotRefs.splice(1, 0, old.ref)
+  }
+  if (options.other) pack.operations.push(options.other)
   return { pack, trusted, op, approval, snapshotRef: doc.ref }
 }
 
@@ -267,7 +286,7 @@ function register(state, op, stage, options) {
   const result = { ...fields, stage: stage.scene.current.stage, head: source.head, eventSeq: null,
     commit: null, pr: null, submissionSeq: null }
   stage.result = result
-  state.intents = []
+  state.intents = state.intents.filter(r => r.id !== operationId)
   if (op.kind !== 'merge') {
     replace(state, 'registrations', taskId, { identity: { ...source.identity, stage: result.stage, assignmentId: null }, reserved: false })
     return null
@@ -291,6 +310,12 @@ function recordScene(index, observation) {
   return index ? digest(observation) : digest({ identity, git, head, disk, gitListed, remote, inventoryDigest: digest([]) })
 }
 
+function consumption(approval, options, link) {
+  return { recoveryId, operationId, approvalId: approval.id, approvalDigest: digest(approval),
+    intentDigest: approval.intentDigest, generation: options.receiptGeneration ?? approval.nextGeneration,
+    sequence: 8, consumedAt: at(8), marker: { ...link, sequence: 8, phase: 'takeover' } }
+}
+
 function propose(f, index, options) {
   const { op, pack, trusted, approval, snapshotRef } = f
   const before = pack.stores[0].state
@@ -299,15 +324,14 @@ function propose(f, index, options) {
   const sequence = 8 + index
   const observedAt = at([8,10,15][index])
   const link = { repository, sequence, recoveryId, phase }
-  const receipt = { recoveryId, operationId, approvalId: approval.id, approvalDigest: digest(approval),
-    intentDigest: approval.intentDigest, generation: 4, sequence: 8, consumedAt: at(8), marker: { ...link, sequence: 8, phase: 'takeover' } }
+  const receipt = consumption(approval, options, link)
   const observation = scene(op, observedAt, index > 0, index > 0, options)
   const stage = { marker: link, observedAt, scene: observation, authority: approval, receipt, snapshotRef,
     intent: index === 2 ? null : op.origin.original, result: null, events: [] }
   let projectionDigest = null
   if (index === 0) {
     replace(state, 'approvals', approval.id, { authority: approval, consumed: true })
-    replace(state, 'leases', 'plan', nextLease)
+    replace(state, 'leases', 'plan', { ...nextLease, generation: approval.nextGeneration })
     replace(state, 'receipts', recoveryId, receipt)
     if (op.kind === 'create') replace(state, 'registrations', taskId, { identity: op.origin.source.identity, reserved: false })
   }
@@ -355,7 +379,7 @@ function readback({ pack, trusted, op, snapshotRef, approval }, options) {
   const { confirmed } = trusted
   const { result, events, receipt } = op.registration
   const { path, stateDigest } = pack.inventory[0]
-  const roundId = 'round-1'
+  const roundId = options.roundId ?? 'round-1'
   const qualification = { recoveryId, successor: 'next', generation: 4, lease: nextLease, frozen: true,
     authorityDigest: digest(approval), receiptDigest: digest(receipt), confirmed, snapshotRef }
   const qualificationDigest = digest(qualification)
@@ -367,13 +391,23 @@ function readback({ pack, trusted, op, snapshotRef, approval }, options) {
       stateDigest, command, ordinal, observedAt, stdoutDigest, exitCode: 0 }
     return { stdout, stdoutDigest, binding, exitCode: 0 }
   }
-  const gateList = capture('gate.list', 1, { command: 'gate.list', key: planKey, ok: true, database: 'present', gates: [] }, at(12))
-  const index = capture('index', 2, { ok: true, key: planKey, issues: [] }, at(13))
+  const gates = pack.stores[0].state.gates.map(r => r.data)
+  const gateList = capture('gate.list', 1, { command: 'gate.list', key: planKey, ok: true, database: 'present', gates }, at(12))
+  const issues = options.issues ?? []
+  const index = capture('index', 2, { ok: true, key: planKey, issues }, at(13))
   const checkedAt = at(14)
   const verification = { ...common, confirmed, storeId, qualification, resultDigest: digest(result), eventDigest: digest(events),
     gateList, index, checkedAt }
   verification.qualification.lease = clone(nextLease)
   options.reading?.(verification)
+  if (options.rebind) {
+    verification.qualificationDigest = digest(verification.qualification)
+    common.qualificationDigest = verification.qualificationDigest
+    for (const r of [index, gateList]) {
+      r.stdoutDigest = r.binding.stdoutDigest = hash(r.stdout)
+      r.binding.qualificationDigest = common.qualificationDigest
+    }
+  }
   const evidence = r => digest([r.stdoutDigest, r.exitCode, r.binding])
   op.verification = pack.reviewReadings = verification
   trusted.verifiedReadings = { ...common, sequence: 9, confirmedDigest: confirmed.digest, checkedAt,
@@ -574,4 +608,139 @@ test('raw JSON rejects ambiguous encoding, duplicate keys, unsafe numbers and ex
   }
   assert.equal(verifyManagedEvidence(pack, undefined).issues[0].path, 'trusted')
   assert.equal(verifyManagedEvidence(pack, new Uint8Array(128 * 1024 + 1)).issues[0].path, 'trusted')
+})
+
+test('takeover rejects invalid generations and receipts even when the candidate is independently committed', () => {
+  for (const status of ['unconfirmed', 'uncommitted', 'confirmed']) {
+    for (const wrong of [{ nextGeneration: 5 }, { nextGeneration: 3 }, { receiptGeneration: 5 },
+      { oldLease: { ...lease, session: 'other' } }, { oldLease: { ...lease, generation: 2 } }]) {
+      const f = fixture({ phase: 0, status, ...wrong })
+      assert.equal(f.trusted.pending?.candidateDigest, f.pack.pending?.candidateDigest)
+      rejects(f, wrong.nextGeneration ? 'generation' : undefined)
+    }
+  }
+})
+
+test('independently anchored registrations cannot occupy a different store or alias an existing checkout', () => {
+  for (const [storeIndex, id, data] of [
+    [1, 'QA-1', { ...identity, taskId: 'QA-1', planKey: 'QA' }],
+    [1, taskId, identity],
+    [0, 'PT4', { ...identity, taskId: 'PT4', branch: 'task/PT-4-other' }],
+    [0, taskId, identity],
+  ]) {
+    const setup = stores => replace(stores[storeIndex].state, 'registrations', id, { identity: data, reserved: false })
+    rejects(fixture({ setup }))
+  }
+})
+
+test('orphaned history and copies of a valid intent in another store fail even at an anchored origin', () => {
+  const setup = ([{ state }, idle]) => {
+    idle.state.intents.push(state.intents[0])
+  }
+  rejects(fixture({ setup }))
+  const { pack } = fixture()
+  for (const kind of ['receipts', 'recoveries', 'closures']) {
+    const orphan = ([, idle]) => idle.state[kind].push(pack.stores[0].state[kind][0])
+    rejects(fixture({ setup: orphan }))
+  }
+})
+
+test('REST supplies a missing or invalid first commit only with matching identity and ordered parents', () => {
+  const { commit: omitted, ...withoutCommit } = remoteRead
+  assert.equal(omitted, commit)
+  success(fixture({ remote: { ...remote, view: withoutCommit } }))
+  for (const missing of [null, 'invalid', '0'.repeat(40)]) {
+    const view = { ...remoteRead, commit: missing }
+    success(fixture({ remote: { ...remote, view } }))
+  }
+  const view = { ...remoteRead, commit: null }
+  for (const changed of [
+    { view, rest: view }, { view: { ...view, commit: baseSha } }, { view: { ...view, pr: 18 } },
+    { view: { ...view, mergedAt: at(4) } }, { view, localParents: [head, baseSha] },
+    { view, parents: [head, baseSha], localParents: [head, baseSha] },
+  ]) rejects(fixture({ remote: { ...remote, ...changed } }))
+})
+
+test('the active assignment requires the same task lease in the scene and store', () => {
+  for (const residual of [null, { ...taskLease, session: 'other' }]) {
+    const f = fixture({ phase: 0 })
+    f.op.live.current.taskLease = residual
+    rejects(f)
+  }
+})
+
+test('recomputed reading commitments still require valid timing, qualification and actual stdout', () => {
+  for (const reading of [
+    v => { v.gateList.binding.observedAt = at(10) },
+    v => { v.index.binding.observedAt = at(11) },
+    v => { v.qualification.lease.expiresAt = at(13) },
+    v => { v.gateList.stdout = v.gateList.stdout.replace('present', 'missing') },
+    v => { v.index.stdout = v.index.stdout.replace('PT', 'QA') },
+  ]) rejects(fixture({ phase: 1, read: true, rebind: true, reading }))
+})
+
+test('a prior version stays distinct from the active snapshot and scope requires path evidence', () => {
+  const f = fixture({ history: true })
+  success(f)
+  f.trusted.snapshotRefs.splice(1, 1)
+  rejects(f)
+  const tasks = [task(taskId), task('PT-5'), task('PT-6'), task('PT-8')]
+  tasks[0].scope = ['missing/path/']
+  rejects(fixture({ tasks }))
+  tasks[0].scope = ['file.txt']
+  success(fixture({ tasks, ready: ['PT-5','PT-6','PT-8'] }))
+})
+
+test('a failed review can be replaced as a pair without registering again', () => {
+  const f = fixture({ phase: 1, read: true, rebind: true, reading: v => { v.index.stdout = v.index.stdout.replace('PT','QA') } })
+  rejects(f)
+  const before = digest(f.pack.stores)
+  readback(f, { roundId: 'round-2' })
+  success(f)
+  assert.equal(digest(f.pack.stores), before)
+})
+
+function unrelated() {
+  const id = 'PT-5'
+  const branch = 'task/PT-5-other'
+  const root = main + '/.dsh-cowork/wt/PT-5'
+  const op = fixture({ phase: 0 }).op
+  const { source, original, target, repositoryBinding } = op.origin
+  const binding = JSON.parse(original.binding)
+  const request = { ...binding.request, taskId: id, pr: 18 }
+  Object.assign(original, { task_id: id, intent_id: 'other', pr: 18 })
+  original.binding = bindingFor(original, { request, requestHash: digest(request), target: { ...binding.target, branch },
+    seq: 2, key: null, intentId: 'other', ...marker })
+  Object.assign(op, { taskId: id, operationId: 'other', recoveryId: null, takeover: null })
+  Object.assign(target, { taskId: id, branch, root, number: '5', relativePath: '.dsh-cowork/wt/PT-5', ref: 'refs/heads/' + branch })
+  Object.assign(repositoryBinding, { branch, root })
+  Object.assign(source, { branch, root, taskId: id, operationId: 'other', assignmentId: 'other-assignment',
+    intentDigest: digest(original), git: { ...source.git, branch, root }, repositoryBinding })
+  const otherAssignment = { assignmentId: source.assignmentId, taskId: id, releasedAt: null }
+  Object.assign(op.live, { git: source.git, assignment: otherAssignment, remote: { ...remote,
+    view: { ...remoteRead, branch, pr: 18 }, rest: { ...remoteRead, branch, pr: 18 } } })
+  Object.assign(op.live.current, { operationId: 'other', assignmentId: source.assignmentId, request: null })
+  return op
+}
+
+test('unrelated intent warnings and answered gates survive registration and diagnostics sort by task', () => {
+  const other = unrelated()
+  const gate = { gateId: 'G1', taskId: 'PT-5', question: 'Proceed?', options: ['yes'], openedBy: 'agent',
+    openedAt: at(1), answer: 'yes', answeredBy: 'owner', answeredAt: at(2), open: false }
+  const issues = [{ severity: 'warning', code: 'merge_in_progress', path: 'merge_intents:PT-5',
+    message: 'task PT-5 has a pending merge intent; rerun merge to finish' }]
+  const setup = ([{ state }]) => {
+    replace(state, 'gates', 'G1', gate)
+    replace(state, 'intents', 'other', { origin: other.origin })
+    replace(state, 'assignments', 'other-assignment', other.live.assignment)
+    replace(state, 'leases', 'task:PT-5', taskLease)
+    replace(state, 'taskStates', 'PT-5', { taskId: 'PT-5', status: 'merge_ready' })
+  }
+  const f = fixture({ other, setup, issues, ready: ['PT-6', 'PT-8'] })
+  const result = verifyManagedEvidence(...encode(f))
+  assert.deepEqual(result.issues, [])
+  assert.deepEqual(result.summaries.map(s => s.blocked), [false, true])
+  for (const op of f.pack.operations) op.live.current.taskLease = { ...taskLease, session: 'unexpected' }
+  f.pack.operations.reverse()
+  assert.deepEqual(verifyManagedEvidence(...encode(f)).issues.map(i => i.taskId), [taskId, 'PT-5'])
 })
