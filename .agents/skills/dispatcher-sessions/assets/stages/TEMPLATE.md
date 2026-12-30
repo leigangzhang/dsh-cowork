@@ -11,6 +11,7 @@
 ### 输入
 
 - 项目根绝对路径（含 `.git`；执行会话的 cwd 用它，不用 worktree）、分支名、基点提交；从哪个 PR 或哪次运行继续。
+- 受管 Task 填入 Plan、Task、指派、租约代次、目标分支和验证过的基点。按 [Task commands](../dispatcher.md#managed-tasks) 列出已授权的命令。
 - worktree 路径（若本阶段使用）：写进本字段，由执行会话 `cd` 进入；会话 cwd 仍是项目根。
 - 必读文件和章节，写到章节或行区间；不要写「读相关文档」「按实际导出读」，也不要把整层目录列为必读。
 - 上游层的接口摘要：本阶段调用前面阶段已合并的代码时，调度会话在基点提交上用 `node .agents/skills/dispatcher-sessions/scripts/api-digest.mjs` 生成摘要，这里写摘要文件路径。执行会话先读摘要，再按行区间读实现。
@@ -30,7 +31,7 @@
 
 ### 完成检查
 
-每条检查写成「命令 → 期望结果」，或写成可由只读命令核对的事实。命令必须是仓库里现在就能跑的命令，例如 `npm run check:repo-rules`、`npm run gates -- pr --base origin/main`、`node scripts/dev/heavy-lock.mjs -- <命令>`、`npm run dev:review-marker -- --base origin/main --verdict <pass|needs_revision|reject> --model <模型>`。门禁 id 和工作流名从 `tools/gates/graph.mjs` 与 `.github/workflows/` 取；计划中的检查不写成已存在。
+每条检查写成「命令 → 期望结果」，或写成可由只读命令核对的事实。命令必须是仓库里现在就能跑的命令，例如 `npm run check:repo-rules`、`npm run gates -- pr --base <verified-base>`、`node scripts/dev/heavy-lock.mjs -- <命令>`、`npm run dev:review-marker -- --base <verified-base> --verdict <pass|needs_revision|reject> --model <模型>`。门禁 id 和工作流名从 `tools/gates/graph.mjs` 与 `.github/workflows/` 取；计划中的检查不写成已存在。
 
 复杂度预算。单个函数的圈复杂度控制在 10 以内，测试用表驱动，解析、校验和执行拆开。
 
@@ -83,7 +84,7 @@
 
 ## 输入
 
-- 工作区：`<绝对路径>`；分支 `<agent/v05-kx-slug>`，基于 `origin/main` 的 `<sha>`。
+- 工作区：`<绝对路径>`；分支 `<agent/v05-kx-slug>`，基于 `<verified-base>` 的 `<sha>`。
 - 读：`<文档路径>` 的 `<章节>`；`<源码路径>` 第 `<a>–<b>` 行。
 - 接口摘要：`<项目根>/.dsh-cowork/orchestration/<run>/digests/<阶段 id>.md`（基点提交上由 `node .agents/skills/dispatcher-sessions/scripts/api-digest.mjs` 生成）。
 - 上一阶段输入：`<粘贴原文>`。

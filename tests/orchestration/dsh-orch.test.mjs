@@ -756,6 +756,16 @@ test('queue-clear removes pending next-turn items for one request or all when ex
     skipped: [],
   })
 
+  for (const id of ['--all', '--unknown', '--request-id=r2']) {
+    const literal = await runCommand('queue-clear', ['ws://host', 'session-1', `--request-id=${id}`], {
+      callController: async (_ws, body) => {
+        assert.ok(body.includes(`collectQueuedItems(inspection.events, ${JSON.stringify(id)})`))
+        return { pending: [], skipped: [] }
+      },
+    })
+    assert.equal(literal.requestId, id)
+  }
+
   const consumed = await runCommand('queue-clear', ['ws://host', 'session-1', '--request-id', 'r1'], {
     callController: async () => ({
       pending: [],
@@ -772,6 +782,12 @@ test('queue-clear removes pending next-turn items for one request or all when ex
     ['ws://host', 'session-1', '--all', '--all'],
     ['ws://host', 'session-1', '--request-id'],
     ['ws://host', 'session-1', '--request-id', ''],
+    ['ws://host', 'session-1', '--request-id', '--all'],
+    ['ws://host', 'session-1', '--request-id', '--unknown'],
+    ['ws://host', 'session-1', '--request-id', '--timeout-ms', '50', 'r1'],
+    ['ws://host', 'session-1', '--request-id', '--timeout-ms=50', 'r1'],
+    ['ws://host', 'session-1', '--request-id', '--request-id=r2'],
+    ['ws://host', 'session-1', '--request-id='],
     ['ws://host', 'session-1', '--request-id', 'r1', '--request-id', 'r2'],
     ['ws://host', 'session-1', '--unknown'],
   ]) {
