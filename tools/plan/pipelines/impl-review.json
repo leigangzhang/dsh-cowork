@@ -1,0 +1,14 @@
+{
+  "name": "impl-review",
+  "profile": "impl-review",
+  "maxRepairs": 2,
+  "steps": [
+    {"id": "impact-scan", "role": "coordinator", "after": []},
+    {"id": "implementation", "role": "implementer", "after": ["impact-scan"]},
+    {"id": "integration-ready", "role": "coordinator", "after": ["implementation"]},
+    {"id": "verification", "role": "verifier", "after": ["integration-ready"]},
+    {"id": "review", "role": "reviewer", "after": ["verification"]},
+    {"id": "final-integration", "role": "deliverer", "after": ["review"]},
+    {"id": "delivery", "role": "deliverer", "after": ["final-integration"]}
+  ]
+}
