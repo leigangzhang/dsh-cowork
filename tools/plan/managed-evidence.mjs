@@ -310,13 +310,17 @@ function checkPass({ submission: s, localReview: r, marker, binding }, taskId, h
   match(r, { ...subject, verdict: 'pass' }, 'review')
 }
 
-function checkCreation(original, marker, initial, confirmedAt) {
+function checkCreation(op, initial, confirmedAt) {
+  const { original, source } = op.origin
+  const lease = planLease(initial)
   const created = new Date(original.started_at).toISOString()
-  check(Date.parse(marker.submittedAt) <= Date.parse(created) && created <= confirmedAt, 'started_at')
-  check(leaseAt(planLease(initial), created), 'lease')
+  check(Date.parse(original.review_submitted_at) <= Date.parse(created) && created <= confirmedAt, 'started_at')
+  equal(holderOf(lease), holderOf(source), 'lease.holder')
+  check(leaseAt(lease, created), 'lease')
+  check(Date.parse(created) <= Date.parse(op.live.remote.view.mergedAt), 'started_at')
 }
 
-function checkIntent(state, op, initial, confirmedAt) {
+function checkIntent(state, op) {
   check(!op.recoveryId && !op.verification && !op.live.current.request && !phases.some(k => op[k]), 'operation')
   check(op.kind === 'merge', 'intent')
   const evidence = mergeRows(state, op)
@@ -330,7 +334,6 @@ function checkIntent(state, op, initial, confirmedAt) {
   const { view } = op.live.remote
   match(view, { ...b.target, pr: original.pr, head, state: 'MERGED' }, 'remote')
   checkPass(evidence, taskId, head, view.mergedAt, assignmentId)
-  checkCreation(original, marker, initial, confirmedAt)
   check(!openGates.some(({ data }) => !data.taskId || data.taskId === taskId), 'openGates')
   check(source.reviewDigest === digest([submission, localReview, marker]), 'reviewDigest')
   check(dataAt(state, 'taskStates', taskId)?.status === source.stage, 'taskStates')
@@ -627,8 +630,9 @@ function verifyOperation(ctx, op, steps, phase) {
   check(live.observedAt === anchor.checkedAt, 'observedAt')
   checkScene(op, live, !!op.registration, state)
   equal(live.lease, planLease(state), 'lease')
+  if (op.kind === 'merge') checkCreation(op, ctx.initialStates.get(entry.storeId), pack.chain[0].confirmedAt)
   if (last) verifyStages(ctx, op, steps)
-  else checkIntent(state, op, ctx.initialStates.get(entry.storeId), pack.chain[0].confirmedAt)
+  else checkIntent(state, op)
   return { ...pick(op, 'operationId taskId'), phase, status: last?.status ?? 'active',
     confirmed: anchor.confirmed, blocked: !op.closure || !last.confirmedAt, evidenceDigest: digest(op) }
 }

@@ -25,7 +25,7 @@ const target = { planKey, taskId, branch, number: '4', ref: 'refs/heads/' + bran
 const session = 'old'
 const generation = 3
 const phaseNames = ['takeover', 'registration', 'closure']
-const at = n => new Date(Date.UTC(2026, 0, 1, 0, 0, n)).toISOString()
+const at = n => new Date(Date.UTC(2026, 0, 1) + n * 1000).toISOString()
 const hash = text => createHash('sha256').update(text).digest('hex')
 const bytes = value => Buffer.from(canonicalJson(value))
 const record = (kind, id, data) => ({ id, kind, data, digest: digest({ protocol, kind, value: { id, data } }) })
@@ -67,10 +67,10 @@ function plan(tasks, key = planKey) {
   return { ref, document }
 }
 
-function mergeIntent(key) {
+function mergeIntent(key, started = 4) {
   const request = { command: 'merge', key: planKey, taskId, pr: 17, planSession: session, planGeneration: generation }
   const original = { kind: 'merge', intent_id: operationId, idempotency_key: key, task_id: taskId, pr: 17, head,
-    plan_session: session, review_marker: canonicalJson(review), review_submitted_at: at(3), started_at: at(4) }
+    plan_session: session, review_marker: canonicalJson(review), review_submitted_at: at(3), started_at: at(started) }
   original.binding = bindingFor(original, { request, requestHash: digest(request), target: remoteTarget, seq: 2, key,
     intentId: operationId, ...marker })
   return original
@@ -91,8 +91,8 @@ function removal() {
   return { approval, request, registration, observed, receipt }
 }
 
-function sourceRow(kind, id, git, key) {
-  if (kind === 'merge') return mergeIntent(key)
+function sourceRow(kind, id, git, key, started) {
+  if (kind === 'merge') return mergeIntent(key, started)
   const fields = { kind, operationId, key, generation, session, planKey, taskId, branch, head: git.head, creationId: id.creationId }
   if (kind === 'create') return { ...fields, reservationId: 'reserved' }
   return { ...fields, approvalId: 'delete-approval', inventoryDigest: digest([]) }
@@ -108,7 +108,7 @@ function creationFields(id) {
   return { creationId: id.creationId, creationOperationId: id.operationId }
 }
 
-function origin({ kind = 'merge', managed = false, key = null }) {
+function origin({ kind = 'merge', managed = false, key = null, started }) {
   const create = kind === 'create'
   const mode = managed || kind !== 'merge' ? 'managed' : 'ordinary'
   const stage = { merge: 'merge_ready', create: 'bound', remove: 'deleting' }[kind]
@@ -118,7 +118,7 @@ function origin({ kind = 'merge', managed = false, key = null }) {
   const git = { complete: true, unique: true, root, branch, head: create ? baseSha : head }
   const repositoryBinding = { repository, commonDir, main, root, branch, head: git.head,
     host: remoteTarget.host, repoId: remoteTarget.repoId, repo: remoteTarget.repo }
-  const original = sourceRow(kind, id, git, key)
+  const original = sourceRow(kind, id, git, key, started)
   const history = { sequence: 7, previousDigest: digest('previous'), registrationDigest: digest('registration') }
   const source = { ...id, repository, commonDir, planKey, taskId, branch, root, head: git.head, ...creationFields(id), operationId, session, generation, intentDigest: digest(original),
     mode, origin: mode, frozen: true, stage, assignmentId, managedHistory: mode === 'managed', git, identity: id,
@@ -625,6 +625,7 @@ function check(a, b, path, code) {
 test('structure reports the first field in input order and accepts exact limits', () => {
   const { pack, trusted } = fixture()
   check(bytes({ ...pack, protocol: false, chain: null }), null, 'snapshot.chain', 'array')
+  check(bytes({ ...pack, chain: null, z: 0 }), null, 'snapshot.chain', 'array')
   check(bytes(pack), bytes({ ...trusted, protocol: false, checkedAt: null }), 'trusted.checkedAt', 'scalar')
   const values = [
     { ['k'.repeat(96)]: '界'.repeat(1365) + 'a' },
@@ -755,11 +756,11 @@ test('a failed review can be replaced as a pair without registering again', () =
   assert.equal(digest(f.pack.stores), before)
 })
 
-function unrelated() {
+function unrelated(started) {
   const id = 'PT-5'
   const branch = 'task/PT-5-other'
   const root = main + '/.dsh-cowork/wt/PT-5'
-  const op = fixture({ phase: 0 }).op
+  const op = fixture({ phase: 0, started }).op
   const { source, original, target, repositoryBinding } = op.origin
   const binding = JSON.parse(original.binding)
   const request = { ...binding.request, taskId: id, pr: 18 }
@@ -780,8 +781,8 @@ function unrelated() {
   return op
 }
 
-function withOther(change = () => {}, kind = 'merge') {
-  const other = unrelated()
+function withOther(change = () => {}, kind = 'merge', started) {
+  const other = unrelated(started)
   const gate = { gateId: 'G1', taskId: 'PT-5', question: 'Proceed?', options: ['yes', 'no'], openedBy: 'agent',
     openedAt: at(1), answer: 'yes', answeredBy: 'owner', answeredAt: at(2), open: false }
   const issues = [{ severity: 'warning', code: 'merge_in_progress', path: 'merge_intents:PT-5',
@@ -914,21 +915,15 @@ test('row keys bind every submission and review, including idle stores', () => {
 })
 
 test('intent creation uses the original lease even after expiry', () => {
-  const create = n => withOther((state, op) => {
-    const { original, source } = op.origin
-    const { checksum, ...binding } = JSON.parse(original.binding)
-    original.started_at = at(n)
-    original.binding = bindingFor(original, binding)
-    source.intentDigest = digest(original)
-    replace(state, 'intents', 'other', { origin: op.origin })
-  })
+  const create = n => withOther(undefined, 'merge', n)
   const valid = verify(create(3))
   assert.deepEqual(valid.issues, [])
   assert.deepEqual(valid.summaries.map(s => s.blocked), [false, true])
-  for (const [n, path] of [[2, 'started_at'], [19, 'started_at'], [6, 'lease'], [7, 'lease']]) {
+  for (const [n, path] of [[2, 'started_at'], [19, 'started_at'], [6, 'lease'], [7, 'lease'], [5.5, 'started_at']]) {
     const { issues, summaries } = verify(create(n))
     assert.deepEqual(issues, [{ planKey, taskId: 'PT-5', operationId: 'other', phase: 'intent', path, code: 'mismatch' }])
     assert.deepEqual(summaries.map(s => s.taskId), [taskId])
+    for (const phase of phaseNames.keys()) rejects(fixture({ phase, started: n }), 'mismatch')
   }
 })
 

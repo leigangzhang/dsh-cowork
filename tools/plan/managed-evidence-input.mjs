@@ -242,12 +242,12 @@ function shape(type, value, path, parent, ctx) {
   check(value && typeof value === 'object' && !Array.isArray(value), path, 'object')
   const spec = fields(variant(type, value, parent), value)
   const keys = Object.keys(value)
-  check(spec.size === keys.length, path, 'fields')
   // The parser retains input order, including embedded CLI output.
   for (const key of keys) {
-    check(spec.has(key), path + '.' + key, 'fields')
+    check(spec.has(key), path, 'fields')
     shape(spec.get(key), value[key], path + '.' + key, value, ctx)
   }
+  check(spec.size === keys.length, path, 'fields')
 }
 
 function encoded(value, path, parent, { budget, documents }) {
