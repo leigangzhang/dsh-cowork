@@ -607,7 +607,12 @@
         "at": "2026-12-30T12:40:25.310Z",
         "note": "ItsaPlan 评论 #2764：指纹批准 d00447f79fdc"
       },
-      "finish": null
+      "finish": {
+        "at": "2026-12-30T14:21:24.684Z",
+        "by": "codex:pt70_exec",
+        "headSha": "6c86d533c1255d344650ab0f727adf9fce58ac4b",
+        "checksum": "sha256:3e6499f6c66618d4fa2c7358b3148702ed120cbb1ea4bea300db156ddafa5408"
+      }
     }
   ],
   "checksum": "sha256:da379e9920fc7f471c2bb41e5075e17e552f9278c30eaa619c08d8e0d4153274"
