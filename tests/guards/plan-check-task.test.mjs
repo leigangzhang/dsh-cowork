@@ -31,7 +31,7 @@ import { scopeEntryMatchesPath, scopeMatchesPath } from '../../tools/plan/scope.
 
 /**
  * Task PR rules 11-16: target Task selection, base snapshot health, base/head
- * diff, Finish presence and freshness, scope/outOfScope matching, and the
+ * diff, first Finish, scope/outOfScope matching, and the
  * high-sensitivity approval gate, including real shallow-clone merge histories.
  */
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -408,24 +408,37 @@ test('rule 13 detects every schema field mutation and ignores only the target fi
 
 // --- rule 14: Finish --------------------------------------------------------
 
-test('rule 14: target finish must exist and differ from an existing base finish', () => {
+test('rule 14: the first Finish is required', () => {
   assert.equal(run().ok, true)
   const nullHead = standardBase()
   const missing = run({ baseSnapshot: standardBase(), headSnapshot: nullHead })
   assertRuleFailure(missing, 14)
   assert.match(missing.errors[0].message, /先标 Finish/u)
+})
 
-  const completed = standardHead()
-  const same = run({ baseSnapshot: completed, headSnapshot: completed })
-  assertRuleFailure(same, 14)
-  assert.match(same.errors[0].message, /reopen|新建 Task/u)
-
-  const previous = recomputed({
-    ...completed,
-    tasks: [targetTask({ finish: finishFor('PT', 'PT1', { at: '2026-12-24T10:00:00.000Z' }) }), otherTask()],
+const completed = standardHead()
+for (const [field, value] of Object.entries({
+  at: '2026-12-27T10:00:00.000Z',
+  by: 'another-session',
+  headSha: '2'.repeat(40),
+})) {
+  test(`rule 14: replacing finish.${field} with valid checksums fails`, () => {
+    const finish = finishFor('PT', 'PT1', { [field]: value })
+    const headSnapshot = snapshotOf([targetTask({ finish }), otherTask()])
+    assert.notEqual(finish.checksum, completed.tasks[0].finish.checksum)
+    assert.equal(headSnapshot.checksum, completed.checksum)
+    const result = run({ baseSnapshot: completed, headSnapshot })
+    assertRuleFailure(result, 14)
+    assert.match(result.errors[0].message, /不能替换.*新建 Task/u)
   })
-  const reopened = run({ baseSnapshot: previous, headSnapshot: completed })
-  assert.equal(reopened.ok, true)
+}
+
+test('rule 14: keeping or clearing an existing Finish requires a new Task', () => {
+  for (const headSnapshot of [completed, standardBase()]) {
+    const result = run({ baseSnapshot: completed, headSnapshot })
+    assertRuleFailure(result, 14)
+    assert.match(result.errors[0].message, /新建 Task/u)
+  }
 })
 
 // --- rule 15: scope and outOfScope -----------------------------------------

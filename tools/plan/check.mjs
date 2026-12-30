@@ -28,7 +28,7 @@ import { evaluateSyncRules } from './check-sync.mjs'
 import { localMergeBase, readSyncFacts } from './check-sync-git.mjs'
 import { boundedQuote, describeValue, memberPath, PLAN_KEY_PATTERN } from './format.mjs'
 import { convertScopePath, scopeMatchesPath } from './scope.mjs'
-import { canonicalJson, compareCodePoints, validateSnapshot } from './snapshot.mjs'
+import { compareCodePoints, validateSnapshot } from './snapshot.mjs'
 
 const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 export const EXIT_OK = 0
@@ -419,16 +419,11 @@ function applyRule12(result, key, input, baseHas, target) {
 }
 
 function applyRule14(result, target, base) {
-  const finish = target.finish
-  if (finish === null) {
+  if (base.target?.finish != null) {
+    failRule(result, 14, `规则 14：base 中的 Task ${boundedQuote(target.key)} 已有 Finish，不能替换或清空；下一步：保留原 Finish，重做请新建 Task`)
+  } else if (target.finish === null) {
     failRule(result, 14, `规则 14：目标 Task ${boundedQuote(target.key)} 的 finish 为 null；下一步：先标 Finish，再推送这个 Task PR`)
-    return
   }
-  if (!base.valid || base.target === undefined) return
-  const previous = base.target.finish
-  if (previous === null || previous === undefined) return
-  if (canonicalJson(previous) !== canonicalJson(finish)) return
-  failRule(result, 14, `规则 14：目标 Task ${boundedQuote(target.key)} 的 finish 与 base 相同（at=${boundedQuote(finish.at)}，by=${boundedQuote(finish.by)}，headSha=${boundedQuote(finish.headSha)}）；下一步：这个 Task 已经完成，要先 reopen 或新建 Task`)
 }
 
 function applyRule15(result, target, key, entries) {
