@@ -544,8 +544,8 @@ test('preflight documentation gives the execution order and complexity budget', 
   const development = read('docs/development.md')
   const template = read('.agents/skills/dispatcher-sessions/assets/stages/TEMPLATE.md')
   assert.match(development, /dev:preflight -- --complexity[^\n]*\n[^\n]*find-simplifications[^\n]*\n[^\n]*npm run dev:preflight/u)
-  assert.match(template, /圈复杂度.*10.*表驱动.*解析.*校验.*执行/u)
-  assert.match(template, /写完一个函数或测试.*dev:preflight -- --complexity/u)
+  assert.match(template, /cyclomatic complexity at most 10 per function.*table-driven.*parsing.*validation.*execution/u)
+  assert.match(template, /After each function or test.*dev:preflight -- --complexity.*Before pushing.*npm run dev:preflight/u)
 })
 
 // Pin CI's ordered commands, conditions, and environment. The runtime reads the gate graph.

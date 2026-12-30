@@ -20,7 +20,7 @@ Profiles supply roles, models, effort, tool policies, and a short protocol. Choo
 
 Read-only audits, competing failure hypotheses, and multi-script fan-out use `ad-hoc` or a dispatcher session instead.
 
-Use `approval: "automatic"` only when the owner explicitly asks to start immediately, and state the roster and DAG in the reply; it conflicts with a plan that waits for Web approval. `automatic` does not authorize a merge, release, or deployment. Profiles are installed with [apply-profile.mjs](../assets/README.md#安装-profile); never install one as part of a check.
+Use `approval: "automatic"` only when the owner explicitly asks to start immediately, and state the roster and DAG in the reply; it conflicts with a plan that waits for Web approval. `automatic` does not authorize a merge, release, or deployment. Profiles are installed with [apply-profile.mjs](../assets/README.md#install-the-profile); never install one as part of a check.
 
 ## Build the DAG
 
