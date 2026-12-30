@@ -27,18 +27,18 @@ Guards reject invalid fixtures and accept the live tree. List each once. `index-
 | [evidence-gate.test.mjs](evidence-gate.test.mjs) | Committed release evidence matches catalog structure. |
 | [fallow-gate.test.mjs](fallow-gate.test.mjs) | Fallow accepts clean ranges, blocks introductions. |
 | [gate-artifact.test.mjs](gate-artifact.test.mjs) | Artifact head, diff hash, porcelain and scope. |
-| [gate-timeout.test.mjs](gate-timeout.test.mjs) | Hung, interrupted, and lock-waiting gates terminate with groups, release lock. |
-| [gates-cli.test.mjs](gates-cli.test.mjs) | Gates CLI parses options, rejects malformed invocations. |
-| [gates-graph.test.mjs](gates-graph.test.mjs) | Gate graph validates; gates declare legal fields. |
+| [gate-timeout.test.mjs](gate-timeout.test.mjs) | Hung, interrupted, lock-waiting gates terminate groups, release locks. |
+| [gates-cli.test.mjs](gates-cli.test.mjs) | CLI options, malformed invocation rejection. |
+| [gates-graph.test.mjs](gates-graph.test.mjs) | Graph validity, legal gate fields. |
 | [gates-record.test.mjs](gates-record.test.mjs) | Reuse keys cover inputs, artifacts, toolchain versions. |
 | [gates-rerun.test.mjs](gates-rerun.test.mjs) | Heavy reruns counted; later reruns need approval. |
 | [gates-reuse.test.mjs](gates-reuse.test.mjs) | Record reuses passing channels at current or ancestor heads. |
 | [gates-runner.test.mjs](gates-runner.test.mjs) | Gate order and ledger output. |
 | [heavy-gate.test.mjs](heavy-gate.test.mjs) | Heavy artifact identity and blocking exits. |
-| [heavy-lock.test.mjs](heavy-lock.test.mjs) | Heavy-lock parsing and holder liveness hold. |
+| [heavy-lock.test.mjs](heavy-lock.test.mjs) | Heavy-lock parsing, holder liveness. |
 | [heavy-nightly.test.mjs](heavy-nightly.test.mjs) | Nightly runs on main; reports one issue. |
 | [heavy-nightly-script.test.mjs](heavy-nightly-script.test.mjs) | Nightly variables and verdict reject invalid inputs. |
-| [heavy-runner-action-cache.test.mjs](heavy-runner-action-cache.test.mjs) | Action archive scan and check modes hold. |
+| [heavy-runner-action-cache.test.mjs](heavy-runner-action-cache.test.mjs) | Action archive scan, check modes. |
 | [heavy-steps.test.mjs](heavy-steps.test.mjs) | Heavy helpers reject missing inputs. |
 | [heavy-workflow.test.mjs](heavy-workflow.test.mjs) | Same-repository heavy reuses matching unit coverage. |
 | [hooks-install.test.mjs](hooks-install.test.mjs) | Hooks are executable and install idempotently. |
@@ -92,6 +92,8 @@ Guards reject invalid fixtures and accept the live tree. List each once. `index-
 | [plan-store.test.mjs](plan-store.test.mjs) | SQLite schema, migrations, events, backup. |
 | [plan-store-write.test.mjs](plan-store-write.test.mjs) | Write validation, types, rollback, parity. |
 | [plan-workflow.test.mjs](plan-workflow.test.mjs) | Dispatch, done, review, submissions, reviews. |
+|[plan-pipeline.test.mjs](plan-pipeline.test.mjs)|Templates, policy permissions, retries, circuit breakers, gates, lease expiry.|
+|[plan-worktree.test.mjs](plan-worktree.test.mjs)|Worktrees|
 | [public-surface.test.mjs](public-surface.test.mjs) | Public tool, route, preset, export surface keeps size and ownership. |
 | [recon-guard.test.mjs](recon-guard.test.mjs) | Recon findings have one home; only parsed table rows count. |
 | [release-gate.test.mjs](release-gate.test.mjs) | Release self-tests cover rules and report blockers. |
