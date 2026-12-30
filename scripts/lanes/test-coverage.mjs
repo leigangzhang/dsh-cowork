@@ -492,6 +492,25 @@ async function measureFiles({ ordered, jobs, cwd, rawDir, moduleGroups, argsFor,
   return measured
 }
 
+async function prepareUnitOutput(cwd, outputDir, attempt, environment) {
+  if (outputDir === undefined) {
+    attempt ??= await startCoverage(cwd, UNIT, environment)
+    outputDir = attempt.dir
+    if (!attempt.scheduled) environment = independentEnvironment(environment)
+  }
+  mkdirSync(outputDir, { recursive: true })
+  const reportPath = join(outputDir, 'unit.lcov')
+  const metaPath = join(outputDir, 'unit.json')
+  rmSync(reportPath, { force: true })
+  rmSync(metaPath, { force: true })
+  const gateRun = attempt?.ref.runId ?? (environment.DSH_GATE_RUN?.trim() || null)
+  const rawDir = join(outputDir, 'unit-raw', gateRun ?? 'local')
+  rmSync(rawDir, { recursive: true, force: true })
+  mkdirSync(rawDir, { recursive: true })
+  rmSync(join(outputDir, 'istanbul'), { recursive: true, force: true })
+  return { outputDir, attempt, environment, reportPath, metaPath, rawDir, gateRun }
+}
+
 /**
  * Run every test file in its own process and merge the LCOV reports.
  *
@@ -521,21 +540,11 @@ export async function runUnitCoverage({
   isTTY = process.stdout.isTTY === true,
   progressWrite = (text) => process.stdout.write(text),
 } = {}) {
-  if (outputDir === undefined) {
-    attempt ??= await startCoverage(cwd, UNIT, environment)
-    outputDir = attempt.dir
-    if (!attempt.scheduled) environment = independentEnvironment(environment)
-  }
-  mkdirSync(outputDir, { recursive: true })
-  const reportPath = join(outputDir, 'unit.lcov')
-  const metaPath = join(outputDir, 'unit.json')
-  rmSync(reportPath, { force: true })
-  rmSync(metaPath, { force: true })
-  const gateRun = attempt?.ref.runId ?? (environment.DSH_GATE_RUN?.trim() || null)
-  const rawDir = join(outputDir, 'unit-raw', gateRun ?? 'local')
-  rmSync(rawDir, { recursive: true, force: true })
-  mkdirSync(rawDir, { recursive: true })
-  rmSync(join(outputDir, 'istanbul'), { recursive: true, force: true })
+  const output = await prepareUnitOutput(cwd, outputDir, attempt, environment)
+  const { reportPath, metaPath, rawDir, gateRun } = output
+  outputDir = output.outputDir
+  attempt = output.attempt
+  environment = output.environment
   const startedAt = new Date()
   const started = Date.now()
   const ordered = [...testFiles].sort()

@@ -498,16 +498,16 @@ function sourceForGate(ctx, id, gateId) {
   return ref
 }
 
+function requiredSources(gateId) {
+  if (gateId === 'check-code-health') return [UNIT]
+  if (gateId === LAYER) return [UNIT, BROWSER]
+  if (gateId === UNIT || gateId === BROWSER) return []
+  return COVERAGE_GATES
+}
+
 export function gateSources(ctx, gateId) {
-  if (gateId === UNIT || gateId === BROWSER) return {}
   if (gateId === 'coverage-gaps' && participatingRows(ctx).some(row => !acceptedCoverage(row))) return unavailableSources()
-  const sources = {}
-  for (const id of COVERAGE_GATES) {
-    if (gateId === 'check-code-health' && id !== UNIT) continue
-    if (gateId === LAYER && id === LAYER) continue
-    sources[id] = sourceForGate(ctx, id, gateId)
-  }
-  return sources
+  return Object.fromEntries(requiredSources(gateId).map(id => [id, sourceForGate(ctx, id, gateId)]))
 }
 
 export function consumesCoverage(gateId) {
@@ -684,14 +684,7 @@ function claimRequest(endpoint, request) {
   })
 }
 
-export async function claimCoverage(cwd, gateId, env = process.env) {
-  const raw = env[CLAIM]
-  delete env[CLAIM]
-  // A different gate can invoke an independent CLI with explicit inputs.
-  if (!raw && env.DSH_GATE_ID !== gateId) return null
-  requireMatch(raw && consumesCoverage(gateId), 'missing coverage authorization')
-  const endpoint = JSON.parse(raw)
-  checkSocket(endpoint.path)
+function requestedContext(cwd, gateId, env, endpoint) {
   const { nested, attempt } = endpoint.context
   const context = { runId: env.DSH_GATE_RUN, gateId, mode: env.DSH_GATE_MODE, attempt, cwd: realpathSync(cwd) }
   if (nested) {
@@ -705,6 +698,18 @@ export async function claimCoverage(cwd, gateId, env = process.env) {
     requireMatch(env.DSH_GATE_ID === gateId, 'wrong coverage authorization')
     if (COVERAGE_GATES.includes(gateId)) requireMatch(env.DSH_COVERAGE_ATTEMPT === attempt, 'wrong coverage attempt')
   }
+  return context
+}
+
+export async function claimCoverage(cwd, gateId, env = process.env) {
+  const raw = env[CLAIM]
+  delete env[CLAIM]
+  // A different gate can invoke an independent CLI with explicit inputs.
+  if (!raw && env.DSH_GATE_ID !== gateId) return null
+  requireMatch(raw && consumesCoverage(gateId), 'missing coverage authorization')
+  const endpoint = JSON.parse(raw)
+  checkSocket(endpoint.path)
+  const context = requestedContext(cwd, gateId, env, endpoint)
   requireMatch(isDeepStrictEqual(endpoint.context, context), 'wrong coverage authorization')
   return claimRequest(endpoint, { context, challenge: randomUUID() })
 }
