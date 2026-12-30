@@ -1,6 +1,8 @@
 /** Per-attempt reports are immutable. Shared coverage/ paths are exports. */
 import { generateKeyPairSync, randomUUID, sign, verify } from 'node:crypto'
 import { once } from 'node:events'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { channel as diagnosticsChannel } from 'node:diagnostics_channel'
 import { setImmediate as yieldToEvents } from 'node:timers/promises'
 import { createConnection, createServer } from 'node:net'
 import { closeSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -787,6 +789,153 @@ export function independentEnvironment(env) {
     delete result[name]
   }
   return result
+}
+
+
+export function sameResource(row, original) {
+  return !!row && row.pid === original.pid && row.ppid === original.ppid
+    && row.pgid === original.pgid && row.startTime === original.startTime
+}
+
+export function trackMembers(resource, rows) {
+  const { owner, members } = resource
+  const live = new Map(rows.filter(row => !row.stat.startsWith('Z')).map(row => [row.pid, row]))
+  const roots = new Set([owner.pid])
+  checkKnownMembers(resource, live, roots)
+  trackDescendants(live, roots, members)
+  if (owner.pid === owner.pgid) {
+    for (const row of live.values()) {
+      if (row.pgid === owner.pgid && !roots.has(row.pid)) resource.unknown = true
+    }
+  }
+}
+
+function checkKnownMembers(resource, live, roots) {
+  for (const [pid, known] of resource.members) {
+    const row = live.get(pid)
+    if (!row) continue
+    if (!sameResource(row, known)) resource.unknown = true
+    else roots.add(pid)
+  }
+  const { owner } = resource
+  const root = live.get(owner.pid)
+  if (!sameResource(root, owner)) {
+    roots.delete(owner.pid)
+    if (root) resource.unknown = true
+  }
+}
+
+function trackDescendants(live, roots, members) {
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const row of live.values()) {
+      if (!roots.has(row.ppid) || roots.has(row.pid)) continue
+      if (!members.has(row.pid)) members.set(row.pid, row)
+      roots.add(row.pid)
+      changed = true
+    }
+  }
+}
+
+export function resourceAlive(resource, rows) {
+  if (resource.unknown) return true
+  const { owner, members } = resource
+  return rows.some(row => !row.stat.startsWith('Z') &&
+    (row.pid === owner.pid || members.has(row.pid) || owner.pid === owner.pgid && row.pgid === owner.pgid))
+}
+
+// Only a spawn in this launch's async context can supply a browser handle.
+const launchContext = new AsyncLocalStorage()
+let activeLaunch
+
+export async function captureBrowserLaunch(launch, capture) {
+  if (activeLaunch) throw new Error('overlapping Chromium launch')
+  const token = {}
+  const onSpawn = ({ process: child }) => {
+    if (launchContext.getStore() === token) capture(child)
+  }
+  activeLaunch = token
+  const channel = diagnosticsChannel('child_process')
+  channel.subscribe(onSpawn)
+  try {
+    return await launchContext.run(token, launch)
+  } finally {
+    channel.unsubscribe(onSpawn)
+    activeLaunch = undefined
+  }
+}
+
+export async function browserProcesses(browser) {
+  const session = await browser.newBrowserCDPSession()
+  try {
+    const { processInfo } = await session.send('SystemInfo.getProcessInfo')
+    const roots = processInfo.filter(item => item.type === 'browser')
+    if (roots.length !== 1 || processInfo.some(item => !Number.isSafeInteger(item.id) || item.id <= 0)) {
+      throw new Error('Chromium identity unavailable')
+    }
+    return { pid: roots[0].id, pids: processInfo.map(item => item.id) }
+  } finally {
+    await session.detach()
+  }
+}
+
+export const COVERAGE_CONTROL = 'coverage-child'
+
+export function sendCoverageMessage(target, message) {
+  return new Promise((resolve, reject) => {
+    if (!target.connected) return reject(new Error('coverage IPC disconnected'))
+    target.send(message, error => error ? reject(error) : resolve())
+  })
+}
+
+function waitForAck(message, deadline, signal) {
+  const ack = Promise.withResolvers()
+  const onMessage = response => {
+    if (response?.channel === COVERAGE_CONTROL && response.type === 'ack' && response.sequence === message.sequence) ack.resolve()
+  }
+  const disconnect = () => ack.reject(new Error('coverage IPC disconnected'))
+  const cancel = () => ack.reject(signal.reason)
+  const timer = setTimeout(() => ack.reject(new Error('coverage owner confirmation unavailable')), Math.max(0, deadline - performance.now()))
+  process.on('message', onMessage)
+  process.on('disconnect', disconnect)
+  signal?.addEventListener('abort', cancel, { once: true })
+  const sent = sendCoverageMessage(process, message)
+  return Promise.all([sent, ack.promise]).finally(() => {
+    clearTimeout(timer)
+    process.off('message', onMessage)
+    process.off('disconnect', disconnect)
+    signal?.removeEventListener('abort', cancel)
+  })
+}
+
+/** The nested caller retains its channel through the last acknowledged resource. */
+export function coverageIpc(ref, control, grace, fallback) {
+  let sequence = 0
+  let pending = 0
+  const send = async (type, detail) => {
+    const closing = detail.phase === 'closed'
+    if (!closing) checkDeadline(control.deadline, control.signal)
+    const end = closing ? control.stopAt + grace : control.deadline
+    const deadline = Math.min(end, performance.now() + fallback)
+    const message = { channel: COVERAGE_CONTROL, type, runId: ref.runId, attemptId: ref.attemptId, sequence: ++sequence, ...detail }
+    pending++
+    try {
+      await waitForAck(message, deadline, closing ? undefined : control.signal)
+    } finally {
+      pending--
+    }
+  }
+  return {
+    relay: (slot, phase, pid, parentSlot) => send('resource', { slot, phase, pid, parentSlot }),
+    async finish() {
+      if (pending) throw new Error('coverage IPC confirmation pending')
+      await send('terminal', {})
+      checkDeadline(control.deadline, control.signal)
+      if (!process.connected || pending) throw new Error('coverage IPC disconnected before exit')
+      process.channel.unref()
+    },
+  }
 }
 
 export async function startCoverage(cwd, gateId, env = process.env) {

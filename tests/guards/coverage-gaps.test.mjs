@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { runCoverageChild } from '../../tools/gates/process.mjs'
 import { once } from 'node:events'
@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { withBuildLock } from '../../scripts/lib/build-record.mjs'
 import { beginCoverage, finishCoverage, publishIndex, coverageSources, readCoverage, UNIT, BROWSER, LAYER, gateSources, prepareCoverageEndpoint, claimCoverage, coverageIndex } from '../../tools/gates/coverage-bundle.mjs'
-import { claimRun, publishStandalone } from '../../tools/gates/coverage-bundle.mjs'
+import { claimRun, publishStandalone, trackMembers, resourceAlive } from '../../tools/gates/coverage-bundle.mjs'
 import { laneResultPath, writeLaneResult } from '../../scripts/lib/lane-result.mjs'
 import { gitState, sha256 } from '../../scripts/lib/identity.mjs'
 import { parseLcov } from '../../scripts/lib/coverage-lcov.mjs'
@@ -204,6 +204,210 @@ test('a detached child holding a pipe cannot delay coverage exit indefinitely', 
   await assert.rejects(result, /pipes remained open/u)
   assert.deepEqual(coverageSources(cwd), { [UNIT]: null, [BROWSER]: null, [LAYER]: null })
 })
+
+function ipcFixture(t, mode, body = '') {
+  const project = tempRepo()
+  t.after(project.cleanup)
+  const cwd = project.root
+  const runId = randomUUID()
+  claimRun(cwd, runId)
+  writeFileSync(join(cwd, 'child.mjs'), `
+    import { startCoverage, BROWSER } from '${new URL('../../tools/gates/coverage-bundle.mjs', import.meta.url)}'
+    import { withCoverageControl, coverageResources } from '${new URL('../../tools/gates/process.mjs', import.meta.url)}'
+    import { spawn } from 'node:child_process'
+    import { once } from 'node:events'
+    import { writeFileSync } from 'node:fs'
+    const attempt = await startCoverage(process.cwd(), BROWSER)
+    const mode = process.env.FIXTURE_MODE
+    if (mode === 'no-terminal') process.exit(0)
+    await withCoverageControl(attempt, async control => {
+      if (mode === 'disconnect') process.disconnect()
+      if (mode === 'sync-error') process.send = () => { throw new Error('IPC send failed') }
+      if (mode === 'bad-send') process.send = (_, callback) => callback(new Error('IPC send failed'))
+      if (mode === 'pending-ack') {
+        const send = process.send.bind(process)
+        process.send = (message, done) => send(message, error => {
+          process.disconnect()
+          done(error)
+        })
+      }
+      if (mode === 'after-ack') process.on('message', message => {
+        if (message.type === 'ack') setImmediate(() => process.disconnect())
+      })
+      ${body}
+    })
+  `)
+  const result = runCoverageChild({
+    cwd, runId, gateId: BROWSER, attemptId: randomUUID(), args: ['child.mjs'],
+    env: { PATH: process.env.PATH, TMPDIR: cwd, FIXTURE_MODE: mode },
+    timeout: 5_000, maxBuffer: 4096, nested: 'browser',
+  })
+  return { cwd, result }
+}
+
+test('a nested child with only IPC listeners exits naturally after the final ACK', async t => {
+  const { result } = ipcFixture(t, 'normal')
+  assert.equal((await result).status, 0)
+})
+
+for (const mode of ['no-terminal', 'disconnect', 'pending-ack', 'after-ack', 'bad-send', 'sync-error']) {
+  test('coverage rejects premature IPC termination: ' + mode, async t => {
+    const { result, cwd } = ipcFixture(t, mode)
+    await assert.rejects(result, /IPC|disconnect|terminal|confirmation/u)
+    assert.deepEqual(coverageSources(cwd), { [UNIT]: null, [BROWSER]: null, [LAYER]: null })
+  })
+}
+
+const chromiumFixture = `
+  const owner = coverageResources(attempt, control).browser
+  const spawnBrowser = () => spawn(process.execPath, ['-e', 'process.once("message", () => process.exit(0))'], {
+    detached: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+  })
+  const close = async child => {
+    const exit = once(child, 'close')
+    child.send('close')
+    await exit
+  }
+  const browser = child => ({
+    newBrowserCDPSession: async () => ({
+      send: async () => ({ processInfo: [{ type: 'browser', id: child.pid }] }),
+      detach: async () => {},
+    }),
+    close: () => close(child),
+  })
+  await owner.reserve()
+  let child
+  try {
+    const launch = async () => {
+      child = spawnBrowser()
+      return browser(child)
+    }
+    if (mode === 'stranger') child = spawnBrowser()
+    const active = mode === 'stranger' ? browser(child) : await owner.launch(launch)
+    if (mode === 'mismatch') active.newBrowserCDPSession = async () => ({
+      send: async () => ({ processInfo: [{ type: 'browser', id: process.pid }] }),
+      detach: async () => {},
+    })
+    await owner.start(active)
+    if (mode === 'lost') active.newBrowserCDPSession = async () => { throw new Error('Chromium unconfirmed') }
+    await owner.beforeClose(active)
+    await active.close()
+    await owner.closed()
+  } finally {
+    if (child?.connected) await close(child)
+    writeFileSync('fixture-closed', 'yes')
+  }
+`
+
+test('a matching launch handle and browser session allow confirmed exit', async t => {
+  const { result } = ipcFixture(t, 'matched', chromiumFixture)
+  assert.equal((await result).status, 0)
+})
+
+for (const mode of ['stranger', 'mismatch', 'lost']) {
+  test('a unique process cannot substitute for verified Chromium: ' + mode, async t => {
+    const { result, cwd } = ipcFixture(t, mode, chromiumFixture)
+    await assert.rejects(result, /unconfirmed|Chromium|identity/u)
+    assert.equal(readFileSync(join(cwd, 'fixture-closed'), 'utf8'), 'yes')
+    assert.deepEqual(coverageSources(cwd), { [UNIT]: null, [BROWSER]: null, [LAYER]: null })
+  })
+}
+
+test('a known child cannot disappear from the closure check by leaving its group', () => {
+  const owner = { pid: 21, ppid: 20, pgid: 21, stat: 'S', startTime: 'first' }
+  const child = { pid: 22, ppid: 21, pgid: 21, stat: 'S', startTime: 'second' }
+  const resource = { owner, members: new Map() }
+  trackMembers(resource, [owner, child])
+  const moved = { ...child, ppid: 1, pgid: 22 }
+  trackMembers(resource, [moved])
+  assert.equal(resourceAlive(resource, [moved]), true)
+  assert.equal(resourceAlive(resource, []), true)
+})
+
+test('an unrelated group member cannot confirm a browser child identity', () => {
+  const owner = { pid: 21, ppid: 20, pgid: 21, stat: 'S', startTime: 'first' }
+  const other = { pid: 22, ppid: 19, pgid: 21, stat: 'S', startTime: 'second' }
+  const resource = { owner, members: new Map() }
+  trackMembers(resource, [owner, other])
+  assert.equal(resource.members.has(other.pid), false)
+  assert.equal(resourceAlive(resource, []), true)
+})
+
+async function unitCancellation(t, nested) {
+  const project = tempRepo()
+  t.after(project.cleanup)
+  const cwd = project.root
+  const server = createServer()
+  server.listen(join(cwd, 'watch'))
+  await once(server, 'listening')
+  const sockets = []
+  t.after(() => {
+    for (const socket of sockets) socket.end()
+    server.close()
+  })
+  const ready = Promise.withResolvers()
+  let started = 0
+  server.on('connection', socket => {
+    sockets.push(socket)
+    socket.once('data', () => {
+      if (++started === 2) ready.resolve()
+    })
+  })
+  const testFiles = ['a', 'b', 'c'].map(name => join(cwd, 'tests', name + '.test.mjs'))
+  for (const file of testFiles.slice(0, 2)) writeFileSync(file, `
+    import { createConnection } from 'node:net'
+    import { once } from 'node:events'
+    const socket = createConnection('watch')
+    socket.once('connect', () => socket.write('ready'))
+    socket.once('end', () => process.exit(1))
+    await once(socket, 'close')
+  `)
+  writeFileSync(testFiles[2], "import { writeFileSync } from 'node:fs'; writeFileSync('late-start', 'yes')")
+  writeFileSync(join(cwd, 'unit.mjs'), `
+    import { withCoverageControl } from '${new URL('../../tools/gates/process.mjs', import.meta.url)}'
+    import { startCoverage, LAYER } from '${new URL('../../tools/gates/coverage-bundle.mjs', import.meta.url)}'
+    import { runUnitCoverage } from '${new URL('../../scripts/lanes/test-coverage.mjs', import.meta.url)}'
+    const cwd = process.cwd()
+    const attempt = await startCoverage(cwd, LAYER)
+    await withCoverageControl(attempt, control => runUnitCoverage({
+      cwd, control, testFiles: ${JSON.stringify(testFiles)}, jobs: 2, outputDir: 'coverage',
+    })).catch(() => { process.exitCode = 1 })
+  `)
+  const env = { PATH: process.env.PATH, TMPDIR: cwd }
+  const runId = randomUUID()
+  claimRun(cwd, runId)
+  const controller = new AbortController()
+  const child = nested ? null : spawn(process.execPath, ['unit.mjs'], { cwd, env, stdio: 'ignore' })
+  const result = child ? once(child, 'close') : runCoverageChild({
+    cwd, runId, gateId: LAYER, attemptId: randomUUID(), args: ['unit.mjs'], env,
+    timeout: 15_000, nested: 'private', control: { signal: controller.signal, deadline: Infinity, stopAt: Infinity },
+  })
+  const exits = ready.promise.then(() => Promise.all(sockets.map(socket => once(socket, 'close'))))
+  const outcome = Promise.allSettled([result])
+  let recovered = false
+  const watchdog = setTimeout(() => {
+    recovered = true
+    for (const socket of sockets) socket.end()
+  }, 20_000)
+  t.after(() => clearTimeout(watchdog))
+  await ready.promise
+  if (child) child.kill('SIGTERM')
+  else controller.abort(new Error('coverage unit cancelled'))
+  const [state] = await outcome
+  await exits
+  if (child) assert.notEqual(state.value[0], 0)
+  else assert.match(state.reason.message, /cancelled/u)
+  assert.equal(recovered, false)
+  assert.equal(sockets.every(socket => socket.destroyed), true)
+  assert.equal(fs.existsSync(join(cwd, 'late-start')), false)
+  assert.deepEqual(coverageSources(cwd), { [UNIT]: null, [BROWSER]: null, [LAYER]: null })
+}
+
+for (const nested of [false, true]) {
+  test('unit cancellation stops queued and running files in ' + (nested ? 'gaps' : 'layered'), { timeout: 25_000 }, async t => {
+    await unitCancellation(t, nested)
+  })
+}
 
 test('cancelling a coverage publication during lock acquisition preserves the old index', async t => {
   const { cwd } = gapFixture(t)

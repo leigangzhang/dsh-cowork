@@ -29,6 +29,8 @@
  * sets it. The gate itself never writes the baseline.
  */
 import { spawn } from 'node:child_process'
+import { superviseUnit } from '../../tools/gates/process.mjs'
+import { checkDeadline } from '../lib/build-record.mjs'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
@@ -277,13 +279,27 @@ function canonicalRecords(records) {
  * @param {Record<string, string|undefined>} [input.environment] Parent environment.
  * @returns {Promise<{code: number|null, output: string}>} Exit status and combined output.
  */
-function runTestFile({ cwd, testFile, reportPath, tapPath, argsFor, environment = process.env }) {
+async function runTestFile({ cwd, testFile, reportPath, tapPath, argsFor, environment = process.env, control, index }) {
+  const slot = 'unit:' + String(index)
+  if (control) {
+    await control.relay?.(slot, 'reserve')
+    checkDeadline(control.deadline, control.signal)
+  }
+  const child = spawn(process.execPath, argsFor(testFile, reportPath, tapPath), {
+    cwd,
+    env: childTestEnvironment(environment),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  const result = collectTestOutput(child, cwd, testFile, control)
+  if (!control) return result
+  const [outcome, cleanup] = await Promise.allSettled([result, superviseUnit(control, child, slot)])
+  if (cleanup.status === 'rejected') throw cleanup.reason
+  if (outcome.status === 'rejected') throw outcome.reason
+  return outcome.value
+}
+
+function collectTestOutput(child, cwd, testFile, control) {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(process.execPath, argsFor(testFile, reportPath, tapPath), {
-      cwd,
-      env: childTestEnvironment(environment),
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
     let output = ''
     let overflow = false
     let timedOut = false
@@ -292,19 +308,27 @@ function runTestFile({ cwd, testFile, reportPath, tapPath, argsFor, environment 
       if (settled) return
       settled = true
       clearTimeout(timer)
+      control?.signal.removeEventListener('abort', cancel)
       callback(value)
     }
+    const cancel = () => finish(reject, control.signal.reason)
+    const stop = reason => {
+      if (control) control.cancel(new Error(reason))
+      else child.kill('SIGKILL')
+    }
     const collect = (chunk) => {
+      if (overflow) return
       output += chunk.toString('utf8')
       if (Buffer.byteLength(output, 'utf8') > MAX_CHILD_OUTPUT_BYTES) {
         overflow = true
-        child.kill('SIGKILL')
+        stop('unit coverage output limit exceeded')
       }
     }
     const timer = setTimeout(() => {
       timedOut = true
-      child.kill('SIGKILL')
+      stop('unit coverage timed out')
     }, TEST_FILE_TIMEOUT_MS)
+    control?.signal.addEventListener('abort', cancel, { once: true })
     child.stdout.on('data', collect)
     child.stderr.on('data', collect)
     child.on('error', (error) => finish(reject, error))
@@ -328,12 +352,12 @@ function runTestFile({ cwd, testFile, reportPath, tapPath, argsFor, environment 
  * @param {(item: T, index: number) => Promise<R>} worker Work function.
  * @returns {Promise<R[]>} Results in item order.
  */
-async function workerPool(items, limit, worker) {
+async function workerPool(items, limit, worker, control) {
   const results = new Array(items.length)
   let next = 0
   let firstError = null
   const consume = async () => {
-    while (firstError === null) {
+    while (firstError === null && !control?.signal.aborted) {
       const index = next
       next += 1
       if (index >= items.length) return
@@ -346,6 +370,7 @@ async function workerPool(items, limit, worker) {
   }
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, consume))
   if (firstError !== null) throw firstError
+  control?.signal.throwIfAborted()
   return results
 }
 
@@ -413,7 +438,7 @@ function classifyAttempt({ cwd, testFile, reportPath, tapPath, outcome }) {
   return failedFileOutcome({ relativeFile, reportPath, tapPath, outcome })
 }
 
-async function measureTestFile({ cwd, rawDir, moduleGroups, argsFor, environment, log, testFile, index }) {
+async function measureTestFile({ cwd, rawDir, moduleGroups, argsFor, environment, log, testFile, index, control }) {
   const group = moduleGroups.get(testModuleOf(testFile, cwd))
   const reportPath = join(rawDir, reportSlug(index, testFile, cwd))
   const tapPath = tapPathOf(reportPath)
@@ -421,9 +446,10 @@ async function measureTestFile({ cwd, rawDir, moduleGroups, argsFor, environment
   const startedAt = Date.now()
   let result
   try {
-    const outcome = await runTestFile({ cwd, testFile, reportPath, tapPath, argsFor, environment })
+    const outcome = await runTestFile({ cwd, testFile, reportPath, tapPath, argsFor, environment, control, index })
     result = classifyAttempt({ cwd, testFile, reportPath, tapPath, outcome })
   } catch (error) {
+    control?.signal.throwIfAborted()
     result = thrownFailure(relativeFile, error)
   }
   updateGroupTiming(group, startedAt, Date.now())
@@ -455,7 +481,7 @@ function publishCoverageFile(rawDir, destination, contents) {
   renameSync(temporary, destination)
 }
 
-async function measureFiles({ ordered, jobs, cwd, rawDir, moduleGroups, argsFor, environment, log, isTTY, progressWrite }) {
+async function measureFiles({ ordered, jobs, cwd, rawDir, moduleGroups, argsFor, environment, log, isTTY, progressWrite, control }) {
   const showProgress = isTTY && environment.GITHUB_ACTIONS !== 'true' && log === defaultLog
   let progressDone = 0
   let progressShown = false
@@ -481,13 +507,14 @@ async function measureFiles({ ordered, jobs, cwd, rawDir, moduleGroups, argsFor,
       argsFor,
       environment,
       log: logLine,
+      control,
       testFile,
       index,
     })
     progressDone += 1
     renderProgress()
     return result
-  })
+  }, control)
   clearProgress()
   return measured
 }
@@ -537,9 +564,11 @@ export async function runUnitCoverage({
   jobs = resolveJobs(),
   environment = process.env,
   attempt,
+  control,
   isTTY = process.stdout.isTTY === true,
   progressWrite = (text) => process.stdout.write(text),
 } = {}) {
+  control?.signal.throwIfAborted()
   const output = await prepareUnitOutput(cwd, outputDir, attempt, environment)
   const { reportPath, metaPath, rawDir, gateRun } = output
   outputDir = output.outputDir
@@ -549,7 +578,8 @@ export async function runUnitCoverage({
   const started = Date.now()
   const ordered = [...testFiles].sort()
   const moduleGroups = createModuleGroups(ordered, cwd)
-  const measured = await measureFiles({ ordered, jobs, cwd, rawDir, moduleGroups, argsFor, environment, log, isTTY, progressWrite })
+  const measured = await measureFiles({ ordered, jobs, cwd, rawDir, moduleGroups, argsFor, environment, log, isTTY, progressWrite, control })
+  control?.signal.throwIfAborted()
   const failures = measured.filter((entry) => !entry.ok)
   if (failures.length > 0) throw new Error(failures.map((entry) => entry.error).join('\n'))
   const records = mergeLcovRecords(...measured.map((entry) => entry.record))
@@ -557,6 +587,7 @@ export async function runUnitCoverage({
   const tests = new Map(ordered.map((file, index) => [file, measured[index].tests]))
   const reportText = renderLcov(canonical)
   const diagnostics = totalsOf(records)
+  control?.signal.throwIfAborted()
   publishCoverageFile(rawDir, reportPath, reportText)
   const istanbul = istanbulCoverageFromRecords(records, { root: cwd })
   const istanbulEntries = Object.values(istanbul)
@@ -594,6 +625,7 @@ export async function runUnitCoverage({
   }
   publishCoverageFile(rawDir, metaPath, `${JSON.stringify(meta, null, 2)}\n`)
   rmSync(rawDir, { recursive: true, force: true })
+  control?.signal.throwIfAborted()
   const bundle = attempt ? finishCoverage(attempt) : null
   return { reportPath, metaPath, meta, records, tests, bundle, scheduled: attempt?.scheduled }
 }

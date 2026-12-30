@@ -624,19 +624,32 @@ function timeoutAfter(promise, ms, message) {
 
 async function closeBrowserResource(browser, errors, owner) {
   try {
-    await timeoutAfter(browser.close(), BROWSER_CLOSE_TIMEOUT_MS, `browser.close timed out after ${String(BROWSER_CLOSE_TIMEOUT_MS)}ms`)
+    const close = async () => {
+      try {
+        if (owner) await timeoutAfter(owner.beforeClose(browser), BROWSER_KILL_WAIT_MS, 'browser ownership unconfirmed')
+      }
+      finally { await browser.close() }
+    }
+    await timeoutAfter(close(), BROWSER_CLOSE_TIMEOUT_MS, `browser.close timed out after ${String(BROWSER_CLOSE_TIMEOUT_MS)}ms`)
     if (owner) await owner.closed()
   } catch (error) {
     const forced = owner ? false : await forceKillBrowser(browser)
     const outcome = forced ? 'force-terminated the browser process group' : 'failed to force-terminate the browser process'
     errors.push({ message: `browser: ${errorText(error)}; ${outcome}`, fatal: !forced })
+  } finally {
+    owner?.dispose()
   }
+}
+
+async function closeLaunchedBrowser(resources, errors) {
+  const browser = resources.browser ?? await resources.launch.catch(() => null)
+  if (browser) await closeBrowserResource(browser, errors, resources.owner?.browser)
 }
 
 async function disposeLaneResources(resources) {
   const errors = []
   const tasks = []
-  if (resources.browser !== undefined) tasks.push(closeBrowserResource(resources.browser, errors, resources.owner?.browser))
+  if (resources.browser || resources.launch) tasks.push(closeLaunchedBrowser(resources, errors))
   if (resources.host !== undefined) tasks.push(closeResource('host', () => resources.host.stop(), errors))
   if (resources.planHost !== undefined) tasks.push(closeResource('plan host', () => resources.planHost.stop(), errors))
   if (resources.model !== undefined) tasks.push(closeResource('model', () => resources.model.close(), errors))
@@ -793,9 +806,11 @@ async function startLane({ chromium, primaryRepo, secondaryRepo, emptyRepo, plan
   }
   await resources.owner?.browser.reserve()
   resources.control?.signal.throwIfAborted()
-  const browser = await chromium.launch({ headless: !HEADFUL })
+  const launch = () => chromium.launch({ headless: !HEADFUL })
+  if (resources.owner) resources.launch = resources.owner.browser.launch(launch)
+  const browser = await (resources.launch ?? launch())
   resources.browser = browser
-  await resources.owner?.browser.start()
+  await resources.owner?.browser.start(browser)
   resources.control?.signal.throwIfAborted()
   const page = await openBrowserPage(browser, host, state)
   // A blank Session renders no conversation views (and no view tabs); the

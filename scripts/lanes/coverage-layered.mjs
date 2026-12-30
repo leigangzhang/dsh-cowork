@@ -116,12 +116,14 @@ async function runBrowserLane(artifact, runId, attemptId, build, control) {
 }
 
 /** Report and fail when the unit gate itself is red; the browser cost is not paid. */
-async function runUnitGate(artifact, runId) {
+async function runUnitGate(artifact, runId, control) {
   const attempt = beginCoverage(REPO_ROOT, UNIT, { runId })
   const jobs = resolveJobs()
-  const unit = await runUnitCoverage({ cwd: REPO_ROOT, gateArtifact: artifact, jobs, attempt })
+  const unit = await runUnitCoverage({ cwd: REPO_ROOT, gateArtifact: artifact, jobs, attempt, control })
+  control.signal.throwIfAborted()
   const check = runCoverageCheck({ cwd: REPO_ROOT, reports: { unit: unit.bundle, unitMeta: unit.meta } })
   if (check.ok) {
+    control.signal.throwIfAborted()
     writeCoverageLane({ ...unit, jobs })
     return { unit, check }
   }
@@ -198,9 +200,13 @@ async function measureLayered(artifact, attempt, control) {
   delete process.env.DSH_GATE_RUN
   delete process.env.DSH_BUILD_GENERATION
   const build = await consumerBuild(REPO_ROOT)
-  const unitGate = await runUnitGate(artifact, attempt.ref.runId)
+  control.signal.throwIfAborted()
+  const unitGate = await runUnitGate(artifact, attempt.ref.runId, control)
+  control.signal.throwIfAborted()
   verifyInputs(REPO_ROOT, attempt.start)
+  control.signal.throwIfAborted()
   const browser = await runBrowserGate(artifact, unitGate.unit, unitGate.check, build, control)
+  control.signal.throwIfAborted()
   await mergeLayered(artifact, attempt, { [UNIT]: unitGate.unit.bundle.ref, [BROWSER]: browser.ref }, true, browser.laneSha256, control)
 }
 
