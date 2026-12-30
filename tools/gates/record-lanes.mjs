@@ -737,6 +737,18 @@ function fullCommitSha(value) {
   return value
 }
 
+function validCoverageRecord(prior, record) {
+  if (record.reusedFrom || record.signal || record.exitCode !== 0 || record.command?.exitCode !== 0) return false
+  return !prior.abortReason && !!record.coverageRef && !!record.coverageLaneSha256
+}
+
+function uniquePassingRecord(prior, id) {
+  if (!Array.isArray(prior.gates)) return null
+  const rows = prior.gates.filter(row => row?.id === id)
+  if (rows.length !== 1 || rows[0].state !== 'passed') return null
+  return rows[0]
+}
+
 /**
  * The passed record for one gate, when its reuse key matches.
  *
@@ -744,14 +756,9 @@ function fullCommitSha(value) {
  * @returns {object|null} Gate record, or null when it cannot back a reuse.
  */
 function priorPassedRecord({ prior, gate, key }) {
-  if (!Array.isArray(prior.gates)) return null
-  const record = prior.gates.find((entry) => entry?.id === gate.id)
-  if (record === undefined || record.state !== 'passed') return null
-  if (prior.gates.filter(row => row.id === gate.id).length !== 1) return null
-  if (gate.id === UNIT || gate.id === BROWSER) {
-    if (record.reusedFrom || record.signal || record.exitCode !== 0 || record.command?.exitCode !== 0) return null
-    if (prior.abortReason || !record.coverageRef || !record.coverageLaneSha256) return null
-  }
+  const record = uniquePassingRecord(prior, gate.id)
+  if (!record) return null
+  if ((gate.id === UNIT || gate.id === BROWSER) && !validCoverageRecord(prior, record)) return null
   if (typeof record.reuseKey !== 'string' || record.reuseKey !== key.key) return null
   if (!isCommandRecord(record.command)) return null
   return record

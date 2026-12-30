@@ -145,6 +145,11 @@ function validateUnit(files, meta, source) {
   requireMatch(entries.reduce((sum, entry) => sum + Object.keys(entry.fnMap).length, 0) === meta.istanbul.functions, 'Istanbul function mismatch')
 }
 
+function verifyMeasurement(meta, source, limit) {
+  requireMatch(meta.artifact?.head === source.headSha && meta.artifact.dirty === !!source.porcelain.length, 'measurement identity mismatch')
+  requireMatch(isDeepStrictEqual(meta.artifact.gitStatus, source.porcelain.slice(0, limit)), 'measurement status mismatch')
+}
+
 function validateFiles(files, manifest) {
   const { gateId, source } = manifest
   const meta = JSON.parse(files[FILES[gateId][0]])
@@ -154,9 +159,7 @@ function validateFiles(files, manifest) {
   }
   const records = parseLcov(files[FILES[gateId][1]].toString('utf8'))
   requireMatch(records.size > 0 && meta.formatVersion === 1, 'invalid coverage report')
-  requireMatch(meta.artifact?.head === source.headSha && meta.artifact.dirty === !!source.porcelain.length, 'measurement identity mismatch')
-  const limit = gateId === UNIT ? 200 : 100
-  requireMatch(isDeepStrictEqual(meta.artifact.gitStatus, source.porcelain.slice(0, limit)), 'measurement status mismatch')
+  verifyMeasurement(meta, source, gateId === UNIT ? 200 : 100)
   if (gateId === UNIT) validateUnit(files, meta, source)
   else requireMatch(Array.isArray(meta.files) && meta.files.length && meta.artifact.build?.generation, 'invalid browser coverage')
   return meta
@@ -289,28 +292,33 @@ export function publishStandalone(cwd, refs) {
   })
 }
 
+function committedLedger(cwd, ref, digest) {
+  const gates = buildDirectory(cwd, ['gates'])
+  const path = join(gates, ref.runId + '.json')
+  const receipt = join(buildDirectory(cwd, ['gates', ref.runId]), 'coverage-ledger.json')
+  const content = readRegular(existsSync(path) ? path : receipt, MAX_FILE)
+  requireMatch(sha256(content) === digest, 'coverage ledger changed')
+  const ledger = JSON.parse(content)
+  const row = ledger.gates.find(gate => gate.id === ref.gateId)
+  requireMatch(ledger.runId === ref.runId && ledger.summary?.verdict === 'passed' && !ledger.abortReason, 'uncommitted coverage')
+  requireMatch(row?.state === 'passed' && isDeepStrictEqual(row.coverageRef, ref), 'uncommitted coverage')
+}
+
+function committedLane(cwd, ref, digest) {
+  const path = join(buildDirectory(cwd, ['lanes', ref.runId]), ref.gateId + '.json')
+  const content = readRegular(path, MAX_FILE)
+  const lane = JSON.parse(content)
+  requireMatch(sha256(content) === digest && !laneResultProblems(lane, ref).length && isDeepStrictEqual(lane.results?.coverageRef, ref), 'coverage lane changed')
+}
+
 function committedEntry(cwd, entry) {
   const { ref, ledgerSha256, laneSha256 } = entry
   requireMatch(ledgerSha256 === null || /^[a-f0-9]{64}$/u.test(ledgerSha256), 'invalid coverage ledger digest')
   requireMatch(laneSha256 === null || /^[a-f0-9]{64}$/u.test(laneSha256), 'invalid coverage lane digest')
   assertRunId(ref.runId)
   requireMatch(Object.hasOwn(FILES, ref.gateId), 'invalid coverage index gate')
-  if (ledgerSha256) {
-    const gates = buildDirectory(cwd, ['gates'])
-    const path = join(gates, ref.runId + '.json')
-    const receipt = join(buildDirectory(cwd, ['gates', ref.runId]), 'coverage-ledger.json')
-    const content = readRegular(existsSync(path) ? path : receipt, MAX_FILE)
-    requireMatch(sha256(content) === ledgerSha256, 'coverage ledger changed')
-    const ledger = JSON.parse(content)
-    const row = ledger.gates.find(gate => gate.id === ref.gateId)
-    requireMatch(ledger.runId === ref.runId && ledger.summary?.verdict === 'passed' && !ledger.abortReason && row?.state === 'passed' && isDeepStrictEqual(row.coverageRef, ref), 'uncommitted coverage')
-  }
-  if (laneSha256) {
-    const path = join(buildDirectory(cwd, ['lanes', ref.runId]), ref.gateId + '.json')
-    const content = readRegular(path, MAX_FILE)
-    const lane = JSON.parse(content)
-    requireMatch(sha256(content) === laneSha256 && !laneResultProblems(lane, ref).length && isDeepStrictEqual(lane.results?.coverageRef, ref), 'coverage lane changed')
-  }
+  if (ledgerSha256) committedLedger(cwd, ref, ledgerSha256)
+  if (laneSha256) committedLane(cwd, ref, laneSha256)
   return ref
 }
 
@@ -373,27 +381,31 @@ export function verifyAccepted(ctx) {
   }
 }
 
+function verifyHealthSource(ctx, ref) {
+  const ledger = readJson(join(buildDirectory(ctx.cwd, ['gates']), ref.runId + '.json'))
+  const row = ledger.gates.find(gate => gate.id === UNIT)
+  requireMatch(ledger.mode === 'unit' && row?.coverageExport?.githubRunId === ctx.env.GITHUB_RUN_ID, 'wrong CI health source')
+}
+
+function independentSource(ctx, id, gateId) {
+  if (id === UNIT && ctx.mode === 'heavy' && ctx.env.GITHUB_RUN_ID) return readHandoff(ctx.cwd, ctx.env)
+  const ref = coverageSource(ctx.cwd, id, ctx.coverageIndex)
+  if (id === UNIT && gateId === 'check-code-health' && ctx.env.GITHUB_RUN_ID && ref) verifyHealthSource(ctx, ref)
+  return ref
+}
+
 export function gateSources(ctx, gateId) {
   const sources = {}
   for (const id of [UNIT, BROWSER, LAYER]) {
-    const row = ctx.records.get(id)
     if (gateId === 'check-code-health' && id !== UNIT) continue
     if (gateId === LAYER && id === LAYER) continue
-    if (row && row.state !== 'not-selected') {
-      sources[id] = row.coverageRef ?? null
-      if (row.coverageRef) readCoverage(ctx.cwd, row.coverageRef)
-    } else {
-      if (id === UNIT && ctx.mode === 'heavy' && ctx.env.GITHUB_RUN_ID) {
-        sources[id] = readHandoff(ctx.cwd, ctx.env)
-      } else {
-        sources[id] = coverageSource(ctx.cwd, id, ctx.coverageIndex)
-        if (id === UNIT && gateId === 'check-code-health' && ctx.env.GITHUB_RUN_ID && sources[id]) {
-          const ledger = readJson(join(buildDirectory(ctx.cwd, ['gates']), sources[id].runId + '.json'))
-          const row = ledger.gates.find(gate => gate.id === UNIT)
-          requireMatch(ledger.mode === 'unit' && row?.coverageExport?.githubRunId === ctx.env.GITHUB_RUN_ID, 'wrong CI health source')
-        }
-      }
+    const row = ctx.records.get(id)
+    if (!row || row.state === 'not-selected') {
+      sources[id] = independentSource(ctx, id, gateId)
+      continue
     }
+    sources[id] = row.coverageRef ?? null
+    if (row.coverageRef) readCoverage(ctx.cwd, row.coverageRef)
   }
   return sources
 }

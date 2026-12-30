@@ -346,6 +346,28 @@ function matchingReports(cwd, ref, artifact, pinned) {
   }
 }
 
+function gapSources(cwd) {
+  if (process.env.DSH_COVERAGE_SOURCES) return JSON.parse(process.env.DSH_COVERAGE_SOURCES)
+  try {
+    return coverageSources(cwd)
+  } catch {
+    return {}
+  }
+}
+
+async function gapReports({ cwd, base, identity, runLayered }) {
+  const sources = gapSources(cwd)
+  const reports = sources[LAYER] && matchingReports(cwd, sources[LAYER], identity, sources)
+  if (reports) return { reports, reused: true, exitCode: 0 }
+  if (process.env.DSH_GATE_RUN && process.env.DSH_COVERAGE_PARTICIPANTS === '1') {
+    throw new Error('current layered coverage unavailable')
+  }
+  const result = await runLayered({ cwd, base })
+  const fresh = matchingReports(cwd, result.ref, identity)
+  if (!fresh) throw new Error('coverage reports are not readable for this run')
+  return { reports: fresh, reused: false, exitCode: Number.isInteger(result.status) ? result.status : 1 }
+}
+
 function shortSha(sha) {
   return typeof sha === 'string' ? sha.slice(0, 12) : 'unknown'
 }
@@ -376,36 +398,15 @@ export async function collectCoverageGaps({
 }) {
   const identity = artifact ?? collectGateArtifact(['--base', base], cwd)
   const paths = changedPaths ?? changedWorktreePaths(cwd, base)
-  const pinned = process.env.DSH_COVERAGE_SOURCES ? JSON.parse(process.env.DSH_COVERAGE_SOURCES) : null
-  const scheduled = process.env.DSH_GATE_RUN && process.env.DSH_COVERAGE_PARTICIPANTS === '1'
-  let sources = pinned
-  if (!sources) {
-    try {
-      sources = coverageSources(cwd)
-    } catch {
-      sources = {}
-    }
-  }
-  let ref = sources[LAYER]
-  const reused = ref ? !!matchingReports(cwd, ref, identity, pinned) : false
-  let exitCode = 0
-  if (!reused) {
-    if (scheduled) throw new Error('current layered coverage unavailable')
-    const result = await runLayered({ cwd, base })
-    ref = result.ref
-    exitCode = Number.isInteger(result?.status) ? result.status : 1
-  }
-  const reports = matchingReports(cwd, ref, identity)
-  if (!reports) throw new Error('coverage reports are not readable for this run')
+  const { reports, reused, exitCode } = await gapReports({ cwd, base, identity, runLayered })
   const { unitRecords, browserRecords, coverageOk } = reports
-  if (coverageOk === false && exitCode === 0) exitCode = 1
   const manifest = readJson(resolve(cwd, COVERAGE_GAP_PATHS.manifest))
   const surfaces = surfaceKeys ?? await changedSurfaceKeys(paths)
   return {
     artifact: identity,
     changedPaths: paths,
     reused,
-    exitCode,
+    exitCode: coverageOk === false && exitCode === 0 ? 1 : exitCode,
     coverageOk,
     fileGaps: changedFileGaps({ changedPaths: paths, unitRecords, browserRecords, cwd }),
     missingSurfaces: missingManifestCovers(manifest, surfaces),

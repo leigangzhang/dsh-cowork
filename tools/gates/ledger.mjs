@@ -234,15 +234,17 @@ function applyReuse(ctx, gate) {
   const lane = copyReuse(ctx, gate, decision)
   if (lane === undefined) return false
   checkDeadline(limits.deadline, limits.signal)
-  if (lane?.results?.coverageRef) {
-    const { coverageRef } = lane.results
-    const target = verifyLaneCoverage(ctx.cwd, lane, coverageRef, ctx.builds.get('build'))
-    readCoverage(ctx.cwd, target.manifest.origin, false)
-    if (laneDigest(ctx.cwd, decision.coverageRef) !== decision.coverageLaneSha256) throw new Error('source lane changed before reuse')
-    checkDeadline(limits.deadline, limits.signal)
-  }
+  if (lane?.results?.coverageRef) verifyRestoredCoverage(ctx, lane, decision, limits)
   settleReuse(ctx, gate, decision, lane, limits)
   return true
+}
+
+function verifyRestoredCoverage(ctx, lane, decision, limits) {
+  const { coverageRef } = lane.results
+  const target = verifyLaneCoverage(ctx.cwd, lane, coverageRef, ctx.builds.get('build'))
+  readCoverage(ctx.cwd, target.manifest.origin, false)
+  if (laneDigest(ctx.cwd, decision.coverageRef) !== decision.coverageLaneSha256) throw new Error('source lane changed before reuse')
+  checkDeadline(limits.deadline, limits.signal)
 }
 
 function copyReuse(ctx, gate, decision) {

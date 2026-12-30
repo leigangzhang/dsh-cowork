@@ -36,7 +36,7 @@ function tempRepo() {
   mkdirSync(join(root, 'src'), { recursive: true })
   writeFileSync(join(root, '.gitignore'), 'coverage/\n.dsh-cowork/\n')
   const git = args => execFileSync('git', args, { cwd: root })
-  git(['init', '-q'])
+  git(['init', '-q', '-b', 'main'])
   git(['add', '.gitignore'])
   git(['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'base'])
   return { root, cleanup: () => rmSync(root, { recursive: true, force: true }) }

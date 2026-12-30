@@ -111,7 +111,7 @@ async function unitFixture({ reuse = true } = {}) {
     const result = spawnSync('git', args, { cwd: workspace })
     assert.equal(result.status, 0, result.stderr.toString())
   }
-  git(['init', '-q'])
+  git(['init', '-q', '-b', 'main'])
   await writeFile(join(workspace, '.gitignore'), 'coverage/\n.dsh-cowork/\n')
   git(['add', '.gitignore'])
   git(['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture'])
