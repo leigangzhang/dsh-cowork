@@ -1146,8 +1146,7 @@ test('archive baseline ref prefers explicit env, then GitHub pull_request HEAD^1
 })
 
 test('Markdown doc checks skip archived notes while hygiene checks keep scanning them', () => {
-  const workflow = JSON.parse(read('tools/workflow.json'))
-  const byId = new Map(workflow.checks.map((check) => [check.id, check]))
+  const byId = new Map(JSON.parse(read('tools/workflow.json')).checks.map((check) => [check.id, check]))
   for (const id of ['publish-manifest', 'markdown-links', 'kind-manifest', 'markdown-size', 'no-ignored-evidence-links', 'no-time-based-test-sync', 'banned-spellings']) {
     assert.ok((byId.get(id)?.exclude ?? []).includes('.agents/notes/archived/**'), `${id} must exclude the archive`)
   }
@@ -1160,20 +1159,21 @@ test('Markdown doc checks skip archived notes while hygiene checks keep scanning
     mkdirSync(archivedDir, { recursive: true })
     mkdirSync(join(dir, 'docs'), { recursive: true })
     writeFileSync(join(dir, 'docs/target.md'), '# target\n')
-    writeFileSync(
-      join(dir, 'docs/active.md'),
-      '[ok](target.md) [history](../.agents/notes/archived/feature/2026-01-01-old.md)\n',
-    )
+    writeFileSync(join(dir, 'docs/active.md'), '[ok](target.md) [old](../.agents/notes/archived/feature/2026-01-01-old.md)\n  await ready()')
     const archivedPath = join(archivedDir, '2026-01-01-old.md')
+    const example = '~~~\n\n  sleep(250)\n~~~'
     const fakeSecret = `${['sk', ''].join('-')}${'a'.repeat(24)}`
-    writeFileSync(archivedPath, `[broken](missing.md)\n散文\n<<<<<<< HEAD\n${fakeSecret}\n`)
+    writeFileSync(archivedPath, `[broken](missing.md)\n散文\n<<<<<<< HEAD\n${fakeSecret}\n${example}`)
+    const errors = (id) => checkForbiddenRegex(dir, byId.get(id))
+    assert.deepEqual(errors('no-time-based-test-sync'), [])
+    writeFileSync(join(dir, 'bad.md'), example)
+    assert.match(errors('no-time-based-test-sync').join(), /^bad\.md:3:/u)
     assert.deepEqual(checkLinkTarget(dir, byId.get('markdown-links')), [])
-    assert.deepEqual(checkForbiddenRegex(dir, byId.get('banned-spellings')), [])
-    assert.ok(checkForbiddenRegex(dir, byId.get('no-conflict-markers')).some((error) => error.includes('archived')))
-    assert.ok(checkForbiddenRegex(dir, byId.get('no-secrets')).some((error) => error.includes('archived')))
+    assert.deepEqual(errors('banned-spellings'), [])
+    const archived = (id) => errors(id).join().includes('archived')
+    for (const id of ['no-conflict-markers', 'no-secrets']) assert.ok(archived(id))
     writeFileSync(archivedPath, `See https://manual.example/?token=${fakeSecret}\n`)
-    assert.ok(checkForbiddenRegex(dir, byId.get('no-secrets')).some((error) => error.includes('archived')),
-      'a fake secret joined into an external URL must still fail no-secrets')
+    assert.ok(archived('no-secrets'))
     rmSync(archivedPath)
     assert.ok(checkLinkTarget(dir, byId.get('markdown-links')).some((error) => error.includes('does not exist')))
   } finally {

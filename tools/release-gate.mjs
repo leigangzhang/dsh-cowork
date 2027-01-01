@@ -20,6 +20,7 @@
  * the guard tests, and `--self-test` judge the same rules.
  */
 
+import { commandOwner } from '../scripts/lib/build-record.mjs'
 import { RELEASE_LANES as GRAPH_RELEASE_LANES } from './gates/graph.mjs'
 import { computedInvariantStatus, evidenceSummary, hostMatrixProblems, hostMatrixWarnings } from './invariant-evidence.mjs'
 import { isNonEmptyString } from './invariant-rules.mjs'
@@ -37,14 +38,14 @@ const KI_ID = /^KI-\d+$/u
  * without a matcher fails closed at import instead of passing unverified.
  */
 const LANE_MATCHERS = Object.freeze({
-  build: (command) => command.includes('npm run build') && !command.includes('dev:build-client'),
-  unit: (command) => command.includes('node --test'),
-  'keyless-e2e': (command) => command.includes('scripts/lanes/e2e.mjs') && !command.includes('--mode live'),
-  browser: (command) => command.includes('scripts/lanes/browser-panel.mjs'),
-  live: (command) => command.includes('scripts/lanes/e2e.mjs') && command.includes('--mode live'),
-  budget: (command) => command.includes('scripts/lanes/budget.mjs'),
-  negative: (command) => command.includes('scripts/lanes/negative-controls.mjs'),
-  reproduction: (command) => command.includes('tests/acceptance/reproductions/index.mjs'),
+  build: command => commandOwner(command) === 'build',
+  unit: command => /^node --test (?:--test-reporter=tap )?tests\/[^\s]+\.test\.mjs$/u.test(command),
+  'keyless-e2e': command => commandOwner(command) === 'test-e2e',
+  browser: command => commandOwner(command) === 'test-browser',
+  live: command => commandOwner(command) === 'test-e2e-live',
+  budget: command => commandOwner(command) === 'test-budget',
+  negative: command => commandOwner(command) === 'test-negative-controls',
+  reproduction: command => commandOwner(command) === 'test-reproductions',
 })
 
 /**

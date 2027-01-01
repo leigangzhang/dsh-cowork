@@ -1,13 +1,22 @@
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { measureInputs, verifyInputs, readCoverage, coverageSources, claimRun, gateSources, UNIT, BROWSER, LAYER } from '../../tools/gates/coverage-bundle.mjs'
 import { runGates } from '../../tools/gates/scheduler.mjs'
+import { GATES } from '../../tools/gates/graph.mjs'
+import { tryReuseGate } from '../../tools/gates/ledger.mjs'
+import { publishLaneResult, laneResultPath } from '../../scripts/lib/lane-result.mjs'
+import { withBuildLock } from '../../scripts/lib/build-record.mjs'
+import { prepareLiveEndpoint } from '../../scripts/lib/live-runner.mjs'
+import { startGate } from '../../tools/gates/process.mjs'
 import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'
 
 /**
@@ -63,6 +72,7 @@ function gate(id, spec = {}) {
     releaseLane: null,
     base: 'none',
     cleanupBudgetMs: 15_000,
+    timeoutMs: 60_000,
     summary: id === 'test-unit' ? 'unit' : id === 'check-invariant-delta' ? 'invariant-delta' : 'gate',
     prepare: null,
     ...spec,
@@ -90,21 +100,51 @@ const REUSE_VERSIONS = Object.freeze({ nodeVersion: 'v-fixture', dshVersion: 'ds
 function channelSource(laneResultUrl) {
   return `
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { writeLaneResult } from '${laneResultUrl}'
+import { laneIdentity, writeLaneResult } from '${laneResultUrl}'
+import { fixtureBuild } from '${pathToFileURL(resolve(root, 'tests/guards/build-fixture.mjs')).href}'
+import { artifactIdentity, readBuildReceipt } from '${pathToFileURL(resolve(root, 'scripts/lib/build-record.mjs')).href}'
 appendFileSync(process.env.FIXTURE_LOG, \`\${process.env.FIXTURE_NAME}\\n\`)
 const lane = process.env.FIXTURE_LANE ?? ''
+const { startCoverage, finishCoverage, exportCoverage } = await import('${pathToFileURL(resolve(root, 'tools/gates/coverage-bundle.mjs')).href}')
+const { gitState, sha256 } = await import('${pathToFileURL(resolve(root, 'scripts/lib/identity.mjs')).href}')
+const { istanbulCoverageFromRecords } = await import('${pathToFileURL(resolve(root, 'scripts/lib/coverage-istanbul.mjs')).href}')
+const { parseLcov } = await import('${pathToFileURL(resolve(root, 'scripts/lib/coverage-lcov.mjs')).href}')
+const attempt = ['test-unit', 'test-browser'].includes(lane) ? await startCoverage(process.cwd(), lane) : null
+const lcov = 'TN:\\nSF:src/a.ts\\nDA:1,1\\nend_of_record\\n'
+if (lane === 'test-unit') {
+  const data = JSON.stringify(istanbulCoverageFromRecords(parseLcov(lcov), { root: process.cwd() }))
+  mkdirSync(attempt.dir + '/istanbul')
+  writeFileSync(attempt.dir + '/istanbul/coverage-final.json', data)
+  writeFileSync(attempt.dir + '/unit.lcov', lcov)
+  writeFileSync(attempt.dir + '/unit.json', JSON.stringify({
+    formatVersion: 1, lane: 'unit', gateRun: attempt.ref.runId, exitCode: 0,
+    artifact: gitState(process.cwd()), istanbul: { sha256: sha256(data), files: 1, functions: 0 },
+  }))
+}
+if (lane === 'test-browser') {
+  const { createHash } = await import('node:crypto')
+  const hash = path => createHash('sha256').update(readFileSync(path)).digest('hex')
+  const { record } = readBuildReceipt(process.cwd(), process.env.DSH_GATE_RUN, 'build')
+  writeFileSync(attempt.dir + '/browser.lcov', lcov)
+  writeFileSync(attempt.dir + '/client.json', JSON.stringify({ formatVersion: 1, files: [{ file: 'src/a.ts' }], artifact: {
+    ...gitState(process.cwd()), build: { ...artifactIdentity(record), generation: record.generation },
+    clientSha256: hash('lib/client.js'), mapSha256: hash('lib/client.js.map'),
+  } }))
+}
+const bundle = attempt ? finishCoverage(attempt) : null
+if (bundle) exportCoverage(process.cwd(), bundle)
 if (lane !== '') {
   writeLaneResult({
     cwd: process.cwd(),
     gateId: lane,
+    identity: laneIdentity(process.cwd(), lane === 'test-browser' ? readBuildReceipt(process.cwd(), process.env.DSH_GATE_RUN, 'build').record : null),
     runId: process.env.DSH_GATE_RUN,
     command: { command: 'node scripts/run.mjs', exitCode: 0, startedAt: new Date().toISOString(), finishedAt: new Date().toISOString() },
-    results: { marker: process.env.FIXTURE_NAME },
+    results: { marker: process.env.FIXTURE_NAME, coverageRef: bundle?.ref },
   })
 }
 if (process.env.FIXTURE_WRITE_LIB === '1') {
-  mkdirSync('lib', { recursive: true })
-  writeFileSync('lib/index.js', readFileSync('inputs/data.txt'))
+  await fixtureBuild(process.cwd(), process.env.DSH_GATE_RUN)
 }
 process.exit(Number(process.env.FIXTURE_EXIT ?? '0'))
 `
@@ -131,7 +171,7 @@ async function reuseRepo() {
   await writeFile(join(cwd, 'other/data.txt'), 'other\n')
   await writeFile(join(cwd, 'tests/a.test.mjs'), '// fixture test\n')
   await writeFile(join(cwd, 'lib/index.js'), 'export const built = 1\n')
-  await writeFile(join(cwd, '.gitignore'), '.dsh-cowork/\nlib/\n')
+  await writeFile(join(cwd, '.gitignore'), '.dsh-cowork/\nlib/\ncoverage/\n')
   const laneResultUrl = pathToFileURL(resolve(root, 'scripts/lib/lane-result.mjs')).href
   await writeFile(join(cwd, 'scripts/run.mjs'), channelSource(laneResultUrl))
   await gitIn(cwd, ['init', '-q', '-b', 'main'])
@@ -230,6 +270,273 @@ test('record reuses a passing channel at the same HEAD without rerunning it', as
   } finally {
     await repo.cleanup()
   }
+})
+
+test('a missing unit sidecar forces execution before the ledger can claim reuse', async () => {
+  const repo = await reuseRepo()
+  try {
+    const unit = channelGate(repo, 'test-unit', {
+      inputs: ['inputs/**'], reuse: 'inputs', releaseLane: 'unit',
+      env: { ...repo.env, FIXTURE_NAME: 'test-unit', FIXTURE_LANE: 'test-unit' },
+    })
+    const graph = graphOf([unit], { record: ['test-unit'] })
+    const first = await runReuse(graph, 'record', repo)
+    assert.equal(first.exitCode, 0)
+    const { runId, attemptId } = first.ledger.gates[0].coverageRef
+    await rm(join(repo.cwd, '.dsh-cowork/gates', runId, 'coverage/test-unit', attemptId, 'unit.json'))
+    const missing = await runReuse(graph, 'record', repo)
+    assert.equal(missing.ledger.gates[0].state, 'passed')
+    assert.equal(missing.ledger.gates[0].reusedFrom, null)
+    assert.deepEqual(await channelCounts(repo), { 'test-unit': 2 })
+  } finally {
+    await repo.cleanup()
+  }
+})
+
+test('same-length untracked input changes invalidate a measurement', async t => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const file = join(repo.cwd, 'tests', 'probe.test.mjs')
+  await writeFile(file, 'callA()')
+  const before = measureInputs(repo.cwd)
+  assert.deepEqual(verifyInputs(repo.cwd, before), before.identity)
+  await writeFile(file, 'callB()')
+  const after = measureInputs(repo.cwd)
+  assert.equal(before.identity.headSha, after.identity.headSha)
+  assert.equal(before.identity.diffSha256, after.identity.diffSha256)
+  assert.deepEqual(before.identity.porcelain, after.identity.porcelain)
+  assert.notEqual(before.identity.inputs, after.identity.inputs)
+  assert.throws(() => verifyInputs(repo.cwd, before), /inputs changed/)
+  await writeFile(file, 'callA()')
+  assert.throws(() => verifyInputs(repo.cwd, before), /inputs changed/)
+})
+
+test('a transient test file and ignored source edits invalidate a measurement', async t => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const { cwd } = repo
+  const temp = join(cwd, 'tests/transient.test.mjs')
+  const before = measureInputs(cwd)
+  await writeFile(temp, 'probe()')
+  await rm(temp)
+  assert.throws(() => verifyInputs(cwd, before), /inputs changed/)
+  await mkdir(join(cwd, 'src'))
+  await writeFile(join(cwd, '.gitignore'), 'src/a.ts\n')
+  const file = join(cwd, 'src/a.ts')
+  await writeFile(file, 'const a = 1')
+  const source = measureInputs(cwd)
+  await writeFile(file, 'const a = 2')
+  assert.notEqual(measureInputs(cwd).identity.inputs, source.identity.inputs)
+})
+
+test('a unit index binds the successful ledger even with an alternate ledger directory', async t => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const unit = channelGate(repo, UNIT, {
+    env: { ...repo.env, FIXTURE_NAME: UNIT, FIXTURE_LANE: UNIT },
+  })
+  const graph = graphOf([unit], { unit: [UNIT] })
+  const result = await runReuse(graph, 'unit', repo, { ledgerDir: join(repo.cwd, '.dsh-cowork', 'alternate') })
+  assert.equal(result.exitCode, 0)
+  const ref = result.ledger.gates[0].coverageRef
+  assert.deepEqual(coverageSources(repo.cwd, {})[UNIT], ref)
+  assert.throws(() => claimRun(repo.cwd, result.ledger.runId), /already exists/)
+  const input = { cwd: repo.cwd, mode: 'run', records: new Map(), env: {}, coverageIndex: { version: 1 } }
+  assert.deepEqual(gateSources(input, 'check-code-health'), { [UNIT]: null })
+  input.records.set(UNIT, { state: 'failed' })
+  input.records.set(BROWSER, { state: 'passed', coverageRef: null })
+  assert.deepEqual(gateSources(input, LAYER), { [UNIT]: null, [BROWSER]: null })
+})
+
+test('an index becomes unusable if the committed ledger changes after publication', async t => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const unit = channelGate(repo, UNIT, { env: { ...repo.env, FIXTURE_NAME: UNIT, FIXTURE_LANE: UNIT } })
+  const graph = graphOf([unit], { unit: [UNIT] })
+  const { ledger, ledgerPath } = await runReuse(graph, 'unit', repo)
+  assert.deepEqual(coverageSources(repo.cwd, {})[UNIT], ledger.gates[0].coverageRef)
+  const index = join(repo.cwd, '.dsh-cowork/gates/coverage-index/current.json')
+  const original = await readFile(index)
+  await writeFile(ledgerPath, JSON.stringify({ ...ledger, abortReason: 'failure after index publication' }))
+  assert.throws(() => coverageSources(repo.cwd, {}), /ledger changed/)
+  await writeFile(index, JSON.stringify({ ...JSON.parse(original), [UNIT]: { ref: { runId: '../other' } } }))
+  assert.throws(() => coverageSources(repo.cwd, {}), /wrong coverage index entry/)
+  await writeFile(index, original)
+  const recovered = await runReuse(graph, 'unit', repo)
+  assert.equal(recovered.exitCode, 0)
+  assert.deepEqual(coverageSources(repo.cwd, {})[UNIT], recovered.ledger.gates[0].coverageRef)
+})
+
+test('health consumes this run only after unit settles, including failure and skip', async t => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const health = gate('check-code-health', {
+    after: [UNIT],
+    args: ['--input-type=module', '-e', `
+      import { claimCoverage } from '${pathToFileURL(resolve(root, 'tools/gates/coverage-bundle.mjs')).href}'
+      import { writeFileSync } from 'node:fs'
+      const grant = await claimCoverage(process.cwd(), 'check-code-health')
+      writeFileSync('coverage/seen', JSON.stringify(grant.sources))
+    `],
+  })
+  const unit = channelGate(repo, UNIT, {
+    env: { ...repo.env, FIXTURE_NAME: UNIT, FIXTURE_LANE: UNIT },
+  })
+  const graph = graphOf([unit, health], { pr: [unit.id, health.id], unit: [unit.id], quick: [health.id] })
+  const seen = async () => JSON.parse(await readFile(join(repo.cwd, 'coverage/seen'), 'utf8'))[UNIT]
+  const standalone = await runReuse(graph, 'unit', repo)
+  assert.equal(standalone.exitCode, 0)
+  await runReuse(graph, 'quick', repo)
+  assert.deepEqual(await seen(), standalone.ledger.gates[0].coverageRef)
+  const both = await runReuse(graph, 'pr', repo)
+  assert.equal(both.exitCode, 0)
+  assert.deepEqual(await seen(), both.ledger.gates[0].coverageRef)
+  assert.ok(Date.parse(both.ledger.gates[0].finishedAt) <= Date.parse(both.ledger.gates[1].startedAt))
+  const skipped = await runReuse(graph, 'pr', repo, { skip: [UNIT] })
+  assert.equal(skipped.ledger.gates[1].state, 'passed')
+  assert.equal(await seen(), null)
+  const failed = await runReuse(graph, 'pr', repo, { failFast: false, env: cleanEnv({ ...repo.env, FIXTURE_EXIT: '1' }) })
+  assert.equal(failed.ledger.gates[0].state, 'failed')
+  assert.equal(failed.ledger.gates[1].state, 'passed')
+  assert.equal(await seen(), null)
+  assert.deepEqual(await channelCounts(repo), { [UNIT]: 3 })
+})
+
+test('gaps keeps a failed or skipped unit unavailable and preserves the scheduler verdict', async t => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const unit = channelGate(repo, UNIT, {
+    env: { ...repo.env, FIXTURE_NAME: UNIT, FIXTURE_LANE: UNIT },
+  })
+  const gaps = gate('coverage-gaps', {
+    allowFailure: true, after: [UNIT],
+    args: ['--input-type=module', '-e', `
+      import { claimCoverage } from '${pathToFileURL(resolve(root, 'tools/gates/coverage-bundle.mjs')).href}'
+      import { appendFileSync } from 'node:fs'
+      const grant = await claimCoverage(process.cwd(), 'coverage-gaps')
+      appendFileSync('coverage/grants', JSON.stringify(grant) + '\\n')
+      process.exitCode = 1
+    `],
+  })
+  const graph = graphOf([unit, gaps], { pr: [UNIT, gaps.id], unit: [UNIT], quick: [gaps.id] })
+  const first = await runReuse(graph, 'unit', repo)
+  assert.equal(first.exitCode, 0)
+  const grants = join(repo.cwd, 'coverage/grants')
+  const env = cleanEnv({ ...repo.env, FIXTURE_EXIT: '1' })
+  const failed = await runReuse(graph, 'pr', repo, { failFast: false, env })
+  assert.equal(failed.ledger.summary.verdict, 'failed')
+  assert.deepEqual(states(failed.ledger), { [UNIT]: 'failed', [gaps.id]: 'failed' })
+  const stopped = await runReuse(graph, 'pr', repo, { failFast: true, env })
+  assert.equal(stopped.ledger.gates[1].state, 'skipped')
+  const skipped = await runReuse(graph, 'pr', repo, {
+    affected: { paths: [], reach: new Set() }, skip: [UNIT],
+  })
+  assert.equal(skipped.ledger.summary.verdict, 'incomplete')
+  assert.equal(skipped.ledger.gates[1].state, 'failed')
+  const observed = await runReuse(graph, 'quick', repo)
+  assert.equal(observed.exitCode, 0)
+  assert.equal(observed.ledger.gates[0].state, 'failed')
+  const claims = (await readFile(grants, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+  assert.deepEqual(claims.map(claim => claim.participates), [true, true, false])
+  assert.deepEqual(claims.map(claim => claim.sources[UNIT]), [null, null, null])
+  for (const result of [failed, stopped, skipped, observed]) assert.equal(result.ledger.abortReason, undefined)
+})
+
+test('a zero exit without a coverage claim is a failed gate', async t => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const health = gate('check-code-health')
+  const result = await runReuse(graphOf([health], { quick: [health.id] }), 'quick', repo)
+  assert.equal(result.exitCode, 1)
+  assert.equal(result.ledger.gates[0].state, 'failed')
+})
+
+test('a source lost after lane publication reruns the unit gate before reuse is settled', async t => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const unit = channelGate(repo, UNIT, {
+    inputs: ['inputs/**'], reuse: 'inputs', releaseLane: 'unit',
+    env: { ...repo.env, FIXTURE_NAME: UNIT, FIXTURE_LANE: UNIT },
+  })
+  const graph = graphOf([unit], { record: [UNIT] })
+  const first = await runReuse(graph, 'record', repo)
+  const source = readCoverage(repo.cwd, first.ledger.gates[0].coverageRef)
+  // Publication resolves the root before linking the lane. On macOS /tmp aliases /private/tmp.
+  const target = laneResultPath(fs.realpathSync(repo.cwd), 'next', UNIT)
+  const log = []
+  const commandsFile = join(dirname(repo.log), 'commands')
+  const { renameSync, linkSync } = fs
+  let triggered = false
+  function interruptAfterPublish(operation) {
+    return (from, to) => {
+      operation(from, to)
+      if (to === target && !triggered) {
+        triggered = true
+        fs.unlinkSync(join(source.dir, 'unit.lcov'))
+      }
+    }
+  }
+  fs.renameSync = interruptAfterPublish(renameSync)
+  fs.linkSync = interruptAfterPublish(linkSync)
+  syncBuiltinESMExports()
+  let result
+  try {
+    result = await runReuse(graph, 'record', repo, { runId: 'next', commandsFile, log: line => log.push(line) })
+  } finally {
+    Object.assign(fs, { renameSync, linkSync })
+    syncBuiltinESMExports()
+  }
+  assert.equal(triggered, true)
+  assert.equal(result.exitCode, 0, result.ledger.abortReason)
+  assert.equal(result.ledger.gates[0].state, 'passed')
+  assert.equal(result.ledger.gates[0].reusedFrom, null)
+  assert.equal(log.some(line => line.startsWith('REUSE ')), false)
+  assert.doesNotMatch(await readFile(commandsFile, 'utf8'), /reusedFrom/u)
+  assert.deepEqual(await channelCounts(repo), { [UNIT]: 2 })
+})
+
+test('standalone readers ignore uncommitted coverage and reject a proofless index', async t => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const unit = channelGate(repo, UNIT, { env: { ...repo.env, FIXTURE_NAME: UNIT, FIXTURE_LANE: UNIT } })
+  const result = await runReuse(graphOf([unit], { record: [UNIT] }), 'record', repo)
+  const ref = result.ledger.gates[0].coverageRef
+  assert.equal(coverageSources(repo.cwd, { DSH_COVERAGE_SOURCES: JSON.stringify({ [UNIT]: ref }) })[UNIT], null)
+  const index = join(repo.cwd, '.dsh-cowork/gates/coverage-index/current.json')
+  await mkdir(dirname(index), { recursive: true })
+  await writeFile(index, JSON.stringify({ version: 1, [UNIT]: { ref, laneSha256: null, ledgerSha256: null } }))
+  assert.throws(() => coverageSources(repo.cwd, {}), /proof|commit|digest/u)
+})
+
+test('a reused unit follows the nominated source and ignores a different shared export', async t => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const unit = channelGate(repo, 'test-unit', {
+    inputs: ['inputs/**'], reuse: 'inputs', releaseLane: 'unit',
+    env: { ...repo.env, FIXTURE_NAME: 'test-unit', FIXTURE_LANE: 'test-unit' },
+  })
+  const graph = graphOf([unit], { record: ['test-unit'] })
+  const first = await runReuse(graph, 'record', repo)
+  const source = readCoverage(repo.cwd, first.ledger.gates[0].coverageRef)
+  const shared = join(repo.cwd, 'coverage', 'unit.json')
+  await writeFile(shared, '{}')
+  const second = await runReuse(graph, 'record', repo)
+  const restored = readCoverage(repo.cwd, second.ledger.gates[0].coverageRef)
+  assert.equal(second.ledger.gates[0].state, 'reused')
+  assert.deepEqual(restored.files, source.files)
+  assert.equal(await readFile(shared, 'utf8'), '{}')
+  assert.deepEqual(await channelCounts(repo), { 'test-unit': 1 })
+  for (const name of ['unit.lcov', 'istanbul/coverage-final.json', 'unit.json']) {
+    const invalid = join(source.dir, name)
+    await writeFile(invalid, Buffer.alloc(source.files[name].length, 65))
+    assert.throws(() => readCoverage(repo.cwd, source.ref), /coverage file mismatch/)
+    await writeFile(invalid, source.files[name])
+  }
+  await writeFile(join(source.dir, 'unit.lcov'), 'corrupt')
+  const third = await runReuse(graph, 'record', repo)
+  assert.equal(third.ledger.gates[0].state, 'passed')
+  assert.equal(third.ledger.gates[0].reusedFrom, null)
+  assert.deepEqual(await channelCounts(repo), { 'test-unit': 2 })
 })
 
 test('reuse follows an ancestor HEAD when the inputs did not change', async () => {
@@ -424,6 +731,81 @@ test('a prior HEAD that is not an ancestor is never reused', async () => {
   }
 })
 
+test('a handshaken live gate has a finite production deadline and fails on timeout', { timeout: 20_000 }, async t => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const live = GATES.find(item => item.id === 'test-e2e-live')
+  assert.ok(Number.isSafeInteger(live.timeoutMs) && live.timeoutMs > 0)
+  const protocol = pathToFileURL(resolve(root, 'scripts/lib/live-runner.mjs')).href
+  await writeFile(join(repo.cwd, 'package.json'), JSON.stringify({ scripts: { 'test:e2e:live': 'node lane.mjs' } }))
+  await writeFile(join(repo.cwd, 'lane.mjs'), `
+    import { connectLiveRunner } from '${protocol}'
+    import { writeFileSync } from 'node:fs'
+    const control = new AbortController()
+    await connectLiveRunner(control.signal, () => control.abort())
+    writeFileSync(process.env.FIXTURE_LOG, String(process.pid))
+    setInterval(() => {}, 1000)
+  `)
+  const timeoutMs = 2_000
+  const graph = graphOf([{ ...live, needs: [], requiresBuild: false, releaseLane: null, timeoutMs }], { record: [live.id] })
+  const result = await runReuse(graph, 'record', repo, { reuse: false, timeoutKillGraceMs: 250 })
+  const pid = Number(await readFile(repo.log, 'utf8'))
+  assert.ok(pid > 1, 'live handshake must complete before the timeout')
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+  assert.equal(result.exitCode, 1)
+  const [row] = result.ledger.gates
+  assert.equal(row.state, 'failed')
+  assert.equal(row.attempts, 1)
+  assert.match(row.skipReason, /timeout after 2000ms/u)
+  assert.equal(existsSync(lockPath), false)
+})
+
+test('the production live entry refuses a zero exit without a handshake', async (t) => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  await writeFile(join(repo.cwd, 'package.json'), JSON.stringify({ scripts: { 'test:e2e:live': 'node -e ""' } }))
+  const live = gate('test-e2e-live', { command: 'npm', args: ['run', 'test:e2e:live'] })
+  const result = await runReuse(graphOf([live], { record: [live.id] }), 'record', repo)
+  assert.equal(states(result.ledger)[live.id], 'failed')
+})
+
+test('the production live entry requires confirmation and reuses only a completed run', async (t) => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const protocol = pathToFileURL(resolve(root, 'scripts/lib/live-runner.mjs')).href
+  await writeFile(join(repo.cwd, 'package.json'), JSON.stringify({ scripts: { 'test:e2e:live': 'node lane.mjs' } }))
+  await writeFile(join(repo.cwd, 'lane.mjs'), `
+    import { connectLiveRunner } from '${protocol}'
+    import { appendFileSync } from 'node:fs'
+    import { writeLaneResult } from '${pathToFileURL(resolve(root, 'scripts/lib/lane-result.mjs')).href}'
+    const control = new AbortController()
+    const peer = await connectLiveRunner(control.signal, () => control.abort())
+    appendFileSync(process.env.FIXTURE_LOG, 'started\\n')
+    writeLaneResult({
+      gateId: 'test-e2e-live',
+      command: { command: 'node lane.mjs', exitCode: 0, startedAt: new Date().toISOString(), finishedAt: new Date().toISOString() },
+      results: { marker: 'simulation' },
+    })
+    if (process.env.SKIP_CONFIRM === '1') process.exit(0)
+    await peer.finish()
+  `)
+  await gitIn(repo.cwd, ['add', 'package.json', 'lane.mjs'])
+  await gitIn(repo.cwd, ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'fixture'])
+  const live = gate('test-e2e-live', {
+    command: 'npm', args: ['run', 'test:e2e:live'], inputs: ['lane.mjs'], reuse: 'inputs',
+    resource: 'live', testGate: true,
+  })
+  const graph = graphOf([live], { record: [live.id] })
+  const versions = { ...REUSE_VERSIONS, modelVersion: 'fixture/v1' }
+  const first = await runReuse(graph, 'record', repo, { env: cleanEnv({ ...repo.env, SKIP_CONFIRM: '1' }), versions })
+  assert.equal(states(first.ledger)[live.id], 'failed')
+  const second = await runReuse(graph, 'record', repo, { versions })
+  assert.equal(states(second.ledger)[live.id], 'passed')
+  const third = await runReuse(graph, 'record', repo, { versions })
+  assert.equal(states(third.ledger)[live.id], 'reused')
+  assert.deepEqual(await channelRuns(repo), ['started', 'started'])
+})
+
 test('live reuses only while the model version is unchanged', async () => {
   const repo = await reuseRepo()
   try {
@@ -455,47 +837,65 @@ test('live reuses only while the model version is unchanged', async () => {
 test('the build artifact hash is recorded and gates dependents reuse it', async () => {
   const repo = await reuseRepo()
   try {
+    const { fixtureInputs } = await import('./build-fixture.mjs')
+    fixtureInputs(repo.cwd)
+    await gitIn(repo.cwd, ['add', '-A'])
+    await gitIn(repo.cwd, ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'build inputs'])
     const graph = graphOf([
       channelGate(repo, 'build', {
         inputs: ['inputs/**'],
         reuse: 'inputs',
         env: { ...repo.env, FIXTURE_NAME: 'build', FIXTURE_WRITE_LIB: '1' },
       }),
-      channelGate(repo, 'test-host-smoke', {
+      channelGate(repo, 'test-browser', {
         needs: ['build'],
         inputs: ['inputs/**'],
         reuse: 'inputs',
+        requiresBuild: true,
         resource: 'host',
-        env: { ...repo.env, FIXTURE_NAME: 'test-host-smoke', FIXTURE_LANE: 'test-host-smoke' },
+        env: { ...repo.env, FIXTURE_NAME: 'test-browser', FIXTURE_LANE: 'test-browser' },
         testGate: true,
       }),
-    ], { record: ['build', 'test-host-smoke'] })
+    ], { record: ['build', 'test-browser'] })
     const first = await runReuse(graph, 'record', repo)
-    assert.equal(first.exitCode, 0)
+    assert.equal(first.exitCode, 0, first.ledger.gates.map(row => row.skipReason).join(' '))
     const buildRecord = first.ledger.gates.find((entry) => entry.id === 'build')
     assert.match(buildRecord.artifactSha256, /^[0-9a-f]{64}$/u)
     const artifact = buildRecord.artifactSha256
-    assert.equal(first.ledger.gates.find((entry) => entry.id === 'test-host-smoke').artifactSha256, artifact)
+    assert.equal(first.ledger.gates.find((entry) => entry.id === 'test-browser').artifactSha256, artifact)
     assert.equal(buildRecord.reuseKey !== null, true)
 
     // Same artifact on disk: the build and its dependent may both reuse.
     const second = await runReuse(graph, 'record', repo)
-    assert.deepEqual(states(second.ledger), { build: 'reused', 'test-host-smoke': 'reused' })
-    assert.deepEqual(await channelCounts(repo), { build: 1, 'test-host-smoke': 1 })
+    assert.deepEqual(states(second.ledger), { build: 'reused', 'test-browser': 'reused' })
+    assert.deepEqual(await channelCounts(repo), { build: 1, 'test-browser': 1 })
 
     // A missing artifact is never treated as unchanged: the build must rerun.
     await rm(join(repo.cwd, 'lib'), { recursive: true, force: true })
     const third = await runReuse(graph, 'record', repo)
     assert.equal(states(third.ledger).build, 'passed')
     assert.equal(third.ledger.gates.find((entry) => entry.id === 'build').reusedFrom, null)
-    assert.deepEqual(await channelCounts(repo), { build: 2, 'test-host-smoke': 1 })
+    assert.deepEqual(await channelCounts(repo), { build: 2, 'test-browser': 1 })
+
+    const sidecar = JSON.parse(await readFile(join(repo.cwd, 'coverage/client.json'), 'utf8'))
+    const lane = JSON.parse(await readFile(join(repo.cwd, '.dsh-cowork/lanes', third.ledger.runId, 'test-browser.json')))
+    assert.equal(lane.identity.originalGeneration, sidecar.artifact.build.generation)
+    assert.notEqual(lane.identity.originalGeneration, lane.identity.generation)
+    sidecar.artifact.mapSha256 = '0'.repeat(64)
+    await writeFile(join(repo.cwd, 'coverage/client.json'), JSON.stringify(sidecar))
+    const shared = await runReuse(graph, 'record', repo)
+    assert.equal(states(shared.ledger)['test-browser'], 'reused')
+    const { runId, attemptId } = first.ledger.gates.find(row => row.id === 'test-browser').coverageRef
+    await writeFile(join(repo.cwd, '.dsh-cowork/gates', runId, 'coverage/test-browser', attemptId, 'client.json'), JSON.stringify(sidecar))
+    const damaged = await runReuse(graph, 'record', repo)
+    assert.deepEqual(states(damaged.ledger), { build: 'reused', 'test-browser': 'passed' })
 
     // A changed build input changes the artifact, so the dependent reruns.
     await writeFile(join(repo.cwd, 'inputs/data.txt'), 'three\n')
     await gitIn(repo.cwd, ['add', '-A'])
     await gitIn(repo.cwd, ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-q', '-m', 'change build input'])
     const fourth = await runReuse(graph, 'record', repo)
-    assert.deepEqual(states(fourth.ledger), { build: 'passed', 'test-host-smoke': 'passed' })
+    assert.deepEqual(states(fourth.ledger), { build: 'passed', 'test-browser': 'passed' })
     assert.notEqual(fourth.ledger.gates.find((entry) => entry.id === 'build').artifactSha256, artifact)
   } finally {
     await repo.cleanup()
@@ -554,4 +954,73 @@ test('startGate samples queue time before the reuse key is hashed', () => {
   assert.ok(startedAt >= 0 && startedAt < queueAt, 'startedAtMs must be sampled before queueMs')
   assert.ok(queueAt < beforeSpawn && beforeSpawn < spawn, 'queueMs must be sampled before beforeSpawn and spawn')
   assert.ok(startReady.indexOf('reuseKeyFor(') > startReady.indexOf('startGate('), 'reuseKeyFor must run in the before-spawn callback')
+})
+
+test('an expired reuse attempt cannot start a fresh child on a later scheduling pass', async (t) => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const build = channelGate(repo, 'build', { timeoutMs: 60_000, reuse: 'inputs' })
+  const deadline = performance.now() - 1
+  const ctx = {
+    cwd: repo.cwd, env: cleanEnv(repo.env), mode: 'record', base: 'HEAD', runId: 'expired',
+    reuseEnabled: true, reuseContext: { artifactDependent: new Set(['build']) },
+    reuseDeadlines: new Map([['build', deadline]]), readyAt: new Map(), records: new Map([['build', { attempts: 0 }]]),
+    lock: { held: false }, buildAbort: new AbortController(), ledgerDir: join(repo.cwd, '.dsh-cowork/gates'),
+  }
+  assert.equal(await tryReuseGate(ctx, build), false)
+  assert.equal(ctx.reuseDeadlines.get('build'), deadline)
+  assert.throws(() => startGate(ctx, build), /deadline/)
+  assert.deepEqual(await channelRuns(repo), [])
+})
+
+test('a live startup deadline elapsed during synchronous preparation prevents spawn', async t => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const live = gate('test-e2e-live', { command: 'npm', args: ['run', 'test:e2e:live'] })
+  const ctx = {
+    cwd: repo.cwd, env: cleanEnv(repo.env), mode: 'record', base: 'HEAD', runId: 'expired',
+    reuseDeadlines: new Map(), readyAt: new Map(), records: new Map([[live.id, { attempts: 0 }]]),
+    lock: { held: false }, buildAbort: new AbortController(), ledgerDir: join(repo.cwd, '.dsh-cowork/gates'),
+    running: new Map(), pending: [live], terminations: new Set(),
+  }
+  const endpoint = await prepareLiveEndpoint(ctx.buildAbort.signal)
+  const path = endpoint.environment.DSH_LIVE_RUNNER_SOCKET
+  const expire = () => t.mock.method(performance, 'now', () => Number.MAX_SAFE_INTEGER)
+  try {
+    assert.throws(() => startGate(ctx, live, expire, endpoint), /deadline/)
+    assert.equal(ctx.running.size, 0)
+  } finally {
+    t.mock.restoreAll()
+    await endpoint.close()
+    const entry = ctx.running.get(live.id)
+    if (entry) {
+      entry.child.kill('SIGKILL')
+    }
+  }
+  assert.equal(existsSync(path), false)
+})
+
+test('live publication cancels both during lock contention and just before rename', async t => {
+  const repo = await reuseRepo()
+  t.after(() => repo.cleanup())
+  const input = {
+    cwd: repo.cwd, runId: 'publication', gateId: 'test-e2e-live', results: { marker: 'fixture' },
+    command: { command: 'node lane.mjs', exitCode: 0, startedAt: new Date().toISOString(), finishedAt: new Date().toISOString() },
+  }
+  const path = laneResultPath(repo.cwd, input.runId, input.gateId)
+  const controller = new AbortController()
+  await withBuildLock(repo.cwd, async () => {
+    const publishing = publishLaneResult(input, {}, controller.signal)
+    controller.abort()
+    await assert.rejects(publishing, /cancelled|aborted/)
+  })
+  assert.equal(existsSync(path), false)
+  const { writeLaneResult } = await import('../../scripts/lib/lane-result.mjs')
+  const guard = {
+    throwIfAborted() {
+      if (readdirSync(dirname(path)).some(file => file.includes('.tmp-'))) throw new Error('cancel before rename')
+    },
+  }
+  assert.throws(() => writeLaneResult({ ...input, signal: guard }), /cancel before rename/)
+  assert.deepEqual(readdirSync(dirname(path)), [])
 })

@@ -13,7 +13,8 @@
  * The graph is validated before anything runs, so an invalid graph costs no
  * process. `--dry-run` prints the selected gates and their scheduler layers
  * without writing a ledger; `report` aggregates the ledgers written since one
- * git ref. `record` reuses passing channel results from an ancestor HEAD by
+ * git ref. Record defaults to the verified origin/main merge base and reuses
+ * passing channel results from an ancestor HEAD by
  * default (PLAN-V0.4 §7 E6); `--no-reuse` forces every channel to run and also
  * records no reuse keys. Exit codes: 0 only when the verdict is `passed`, 1 when
  * a gate failed or a blocking gate was skipped, and 2 for a usage or graph error.
@@ -23,6 +24,7 @@ import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { singleGateIds } from './graph.mjs'
 import { GRAPH, defaultFailFast } from './modes.mjs'
 import { describeHeavyRerun, runHeavyRerun } from './rerun.mjs'
 import { validateGraph } from './graph-validation.mjs'
@@ -191,7 +193,7 @@ function runRequest(mode, values) {
   return {
     command: 'run',
     mode,
-    base: values.base ?? 'HEAD',
+    base: modeBase(mode, values.base),
     affected: values.affected,
     failFast: !values['no-fail-fast'] && defaultFailFast(mode),
     max,
@@ -200,6 +202,10 @@ function runRequest(mode, values) {
     commandsFile: values['commands-file'],
     reuse: values['no-reuse'] ? false : undefined,
   }
+}
+
+function modeBase(mode, base) {
+  return mode === 'record' ? base : base ?? 'HEAD'
 }
 
 /**
@@ -379,7 +385,7 @@ function resolveRunTarget(parsed, graph, stderr) {
       stderr(`gates: unknown gate "${parsed.gate}"; known gates: ${graph.gates.map((gate) => gate.id).join(', ')}`)
       return null
     }
-    return { graph: { ...graph, modes: { ...graph.modes, run: [parsed.gate] } }, mode: 'run' }
+    return { graph: { ...graph, modes: { ...graph.modes, run: singleGateIds(graph.gates.find((gate) => gate.id === parsed.gate)) } }, mode: 'run' }
   }
   if (!Object.hasOwn(graph.modes, parsed.mode)) {
     stderr(`gates: unknown mode "${parsed.mode}"; known modes: ${Object.keys(graph.modes).join(', ')}`)
@@ -454,9 +460,9 @@ export async function main(argv, options = {}) {
   }
   const builtin = runBuiltinCommand(parsed, cwd, stdout, stderr, options)
   if (builtin !== null) return builtin
-  const target = resolveRunTarget(parsed, graph, stderr)
-  if (target === null) return 2
   try {
+    const target = resolveRunTarget(parsed, graph, stderr)
+    if (target === null) return 2
     return await executeModeRun({ parsed, target, cwd, stdout, stderr, env: options.env, argv })
   } catch (error) {
     stderr(`gates: ${error.message}`)

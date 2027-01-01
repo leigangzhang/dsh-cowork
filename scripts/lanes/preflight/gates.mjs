@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { readCoverage } from '../../../tools/gates/coverage-bundle.mjs'
 import { LEDGER_HOME, ledgerStructureProblems } from '../../../tools/gates/ledger.mjs'
 import { runChild } from './process.mjs'
 
@@ -54,14 +55,13 @@ function bindingOwner(meta, runId, digest) {
 function coverageSnapshot(ctx, ledger) {
   const gate = ledger?.gates.find(({ id }) => id === 'test-unit')
   if (!gate?.startedAt) throw new Error('unit 未产出本次覆盖率')
-  const source = join(ctx.cwd, 'coverage')
-  const metaPath = join(source, 'unit.json')
-  const istanbul = join(source, 'istanbul', 'coverage-final.json')
+  if (gate.state !== 'passed' || gate.coverageRef?.runId !== ledger.runId) throw new Error('unit 未产出本次覆盖率')
+  const { files } = readCoverage(ctx.cwd, gate.coverageRef)
+  const before = files['unit.json']
   const snapshot = join(ctx.temp, 'coverage-final.json')
-  const before = readFileSync(metaPath)
-  copyFileSync(join(source, 'unit.lcov'), join(ctx.temp, 'unit.lcov'))
-  copyFileSync(istanbul, snapshot)
-  const evidence = snapshotEvidence({ before, metaPath, istanbul, snapshot })
+  writeFileSync(join(ctx.temp, 'unit.lcov'), files['unit.lcov'])
+  writeFileSync(snapshot, files['istanbul/coverage-final.json'])
+  const evidence = snapshotEvidence(snapshot, files['istanbul/coverage-final.json'])
   const owner = coverageOwner(JSON.parse(before), gate, { head: ctx.head, runId: ledger.runId, ...evidence })
   if (!owner) throw new Error('覆盖率无法绑定到本次 unit')
   if (owner === 'historical') console.log('旧版覆盖率报告，归属按时间窗判断')
@@ -69,9 +69,9 @@ function coverageSnapshot(ctx, ledger) {
   return snapshot
 }
 
-function snapshotEvidence({ before, metaPath, istanbul, snapshot }) {
+function snapshotEvidence(snapshot, istanbul) {
   const digest = sha256(readFileSync(snapshot))
-  if (!before.equals(readFileSync(metaPath)) || sha256(readFileSync(istanbul)) !== digest) {
+  if (sha256(istanbul) !== digest) {
     throw new Error('复制时覆盖率发生变化')
   }
   const coverage = readJson(snapshot)

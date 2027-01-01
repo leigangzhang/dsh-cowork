@@ -59,10 +59,18 @@ export function resolveAuditInvocation({ args = [], coverageExists = false, base
   return { args: resolved, hint: null }
 }
 
+import { withIstanbul } from '../gates/coverage-bundle.mjs'
+
 function main() {
+  const args = process.argv.slice(2)
+  if (hasFlag(args, '--coverage')) return runAudit(args)
+  return withIstanbul(REPOSITORY_ROOT, path => runAudit(path ? [...args, '--coverage', path] : args))
+}
+
+function runAudit(args) {
   const invocation = resolveAuditInvocation({
-    args: process.argv.slice(2),
-    coverageExists: existsSync(resolve(REPOSITORY_ROOT, COVERAGE_PATH)),
+    args,
+    coverageExists: false,
     baselineExists: existsSync(resolve(REPOSITORY_ROOT, DUPES_BASELINE_PATH)),
   })
   if (invocation.hint !== null) process.stderr.write(`fallow-audit: ${invocation.hint}\n`)

@@ -14,7 +14,6 @@
  * workflow-provided `HEAVY_GAP_REPORT` observation file. It never edits a
  * floor, manifest, or committed evidence file.
  */
-import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -22,6 +21,9 @@ import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { collectChangeScope } from '../scripts/review/change-scope.mjs'
 import { collectGateArtifact } from '../scripts/review/gate-artifact.mjs'
 import { CLIENT_BROWSER_BLOCKED } from '../scripts/lib/client-coverage.mjs'
+import { claimCoverage, coverageSources, readCoverage, UNIT, BROWSER, LAYER, claimRun, independentEnvironment, publishStandalone } from './gates/coverage-bundle.mjs'
+import { randomUUID } from 'node:crypto'
+import { runCoverageChild, withCoverageControl } from './gates/process.mjs'
 import { parseLcov, uncoveredLines } from '../scripts/lib/coverage-lcov.mjs'
 import { isTypeOnly, sourceFilesIn, validateOwnershipMap } from '../scripts/lib/coverage-owners.mjs'
 import { runScript } from '../scripts/lib/cli-support.mjs'
@@ -292,39 +294,85 @@ export function changedWorktreePaths(cwd, base) {
  */
 export function reportsMatchArtifact({ cwd = REPO_ROOT, artifact }) {
   if (artifact === null || typeof artifact !== 'object') return false
-  const layered = readOptionalJson(resolve(cwd, COVERAGE_GAP_PATHS.layered))
-  const unitMeta = readOptionalJson(resolve(cwd, COVERAGE_GAP_PATHS.unitMeta))
-  const browserClient = readOptionalJson(resolve(cwd, COVERAGE_GAP_PATHS.browserClient))
-  if (layered === null || unitMeta === null || browserClient === null) return false
-  if (!sameJson(layered.artifact, artifact)) return false
-  if (!sameJson(unitMeta.gateArtifact, artifact)) return false
-  if (!sameJson(browserClient.artifact?.gateArtifact, artifact)) return false
-  return existsSync(resolve(cwd, COVERAGE_GAP_PATHS.unitLcov))
-    && existsSync(resolve(cwd, COVERAGE_GAP_PATHS.browserLcov))
-}
-
-function runLayeredCoverage({ cwd, base }) {
-  const result = spawnSync(process.execPath, ['scripts/lanes/coverage-layered.mjs', '--base', base], {
-    cwd,
-    stdio: 'inherit',
-    timeout: 60 * 60_000,
-    env: process.env,
-  })
-  if (result.error !== undefined) throw result.error
-  return { status: result.status ?? 1 }
-}
-
-function readReports(cwd) {
-  let unitRecords
-  let browserRecords
   try {
-    unitRecords = parseLcov(readFileSync(resolve(cwd, COVERAGE_GAP_PATHS.unitLcov), 'utf8'))
-    browserRecords = parseLcov(readFileSync(resolve(cwd, COVERAGE_GAP_PATHS.browserLcov), 'utf8'))
-  } catch (error) {
-    throw new Error(`coverage reports are not readable; run npm run coverage:layered -- --base <ref>: ${error instanceof Error ? error.message : String(error)}`)
+    const ref = coverageSources(cwd)[LAYER]
+    return !!matchingReports(cwd, ref, artifact)
+  } catch {
+    return false
   }
-  const layered = readOptionalJson(resolve(cwd, COVERAGE_GAP_PATHS.layered))
-  return { unitRecords, browserRecords, coverageOk: layered?.ok ?? null }
+}
+
+const LAYER_TIMEOUT_MS = 60 * 60_000
+
+async function runLayeredCoverage({ cwd, base, scheduled, control }) {
+  const runId = 'gaps-' + randomUUID()
+  claimRun(cwd, runId)
+  const env = independentEnvironment(process.env)
+  delete env.COVERAGE_GATE_ARTIFACT
+  delete env.GITHUB_STEP_SUMMARY
+  delete env.DSH_COVERAGE_MERGE_ONLY
+  const attemptId = randomUUID()
+  const result = await runCoverageChild({
+    cwd, runId, gateId: LAYER, attemptId, nested: scheduled ? 'private' : 'standalone',
+    args: ['scripts/lanes/coverage-layered.mjs', '--base', base],
+    timeout: LAYER_TIMEOUT_MS, control,
+    env,
+  })
+  if (result.status !== 0) throw new Error('layered coverage failed')
+  const { browserLaneSha256, ...ref } = readJson(resolve(cwd, '.dsh-cowork/gates', runId, 'layered-ref.json'))
+  if (ref.runId !== runId || ref.gateId !== LAYER || ref.attemptId !== attemptId) throw new Error('wrong layered coverage run')
+  const { sources } = readCoverage(cwd, ref).meta
+  if (sources[UNIT].runId !== runId || sources[BROWSER].runId !== runId || !browserLaneSha256) {
+    throw new Error('wrong layered coverage receipt')
+  }
+  return { status: 0, ref, browserLaneSha256, refs: [sources[UNIT], sources[BROWSER], ref] }
+}
+
+function matchingReports(cwd, ref, artifact, pinned) {
+  try {
+    const layer = readCoverage(cwd, ref)
+    if (!sameJson(layer.meta.artifact, artifact)) return null
+    const sources = layer.meta.sources
+    for (const id of [UNIT, BROWSER]) {
+      if (pinned && (!Object.hasOwn(pinned, id) || !pinned[id] || !sameJson(pinned[id], sources[id]))) return null
+    }
+    const unit = readCoverage(cwd, sources[UNIT])
+    const browser = readCoverage(cwd, sources[BROWSER])
+    return {
+      unitRecords: parseLcov(unit.files['unit.lcov'].toString()),
+      browserRecords: parseLcov(browser.files['browser.lcov'].toString()),
+      coverageOk: layer.meta.ok,
+    }
+  } catch {
+    return null
+  }
+}
+
+function gapSources(cwd) {
+  try {
+    return coverageSources(cwd)
+  } catch {
+    return {}
+  }
+}
+
+async function gapReports({ cwd, base, identity, runLayered, authorization, control }) {
+  const sources = authorization?.sources ?? gapSources(cwd)
+  const reports = sources[LAYER] && matchingReports(cwd, sources[LAYER], identity, sources)
+  if (reports) return { reports, reused: true, exitCode: 0 }
+  if (authorization?.participates) {
+    throw new Error('current layered coverage unavailable')
+  }
+  const result = await runLayered({ cwd, base, scheduled: !!authorization, control })
+  return freshGapReports(cwd, identity, result, authorization)
+}
+
+function freshGapReports(cwd, identity, result, authorization) {
+  const fresh = matchingReports(cwd, result.ref, identity)
+  if (!fresh) throw new Error('coverage reports are not readable for this run')
+  return { reports: fresh, reused: false, exitCode: Number.isInteger(result.status) ? result.status : 1,
+    publication: authorization ? undefined : result,
+  }
 }
 
 function shortSha(sha) {
@@ -354,24 +402,32 @@ export async function collectCoverageGaps({
   changedPaths = null,
   surfaceKeys = null,
   runLayered = runLayeredCoverage,
+  authorization,
 }) {
   const identity = artifact ?? collectGateArtifact(['--base', base], cwd)
   const paths = changedPaths ?? changedWorktreePaths(cwd, base)
-  const reused = reportsMatchArtifact({ cwd, artifact: identity })
-  let exitCode = 0
-  if (!reused) {
-    const result = await runLayered({ cwd, base })
-    exitCode = Number.isInteger(result?.status) ? result.status : 1
-  }
-  const { unitRecords, browserRecords, coverageOk } = readReports(cwd)
-  if (coverageOk === false && exitCode === 0) exitCode = 1
+  const controlOptions = { timeout: LAYER_TIMEOUT_MS, deadlineNs: authorization?.request?.context?.deadlineNs }
+  return withCoverageControl(controlOptions, async control => {
+    const result = await gapReports({ cwd, base, identity, runLayered, authorization, control })
+    const report = await buildGapReport(cwd, paths, identity, surfaceKeys, result)
+    if (report.exitCode === 0 && result.publication?.refs) {
+      const { refs, browserLaneSha256 } = result.publication
+      await publishStandalone(cwd, refs, browserLaneSha256, control)
+    }
+    control.signal.throwIfAborted()
+    return report
+  })
+}
+
+async function buildGapReport(cwd, paths, identity, surfaceKeys, { reports, reused, exitCode }) {
+  const { unitRecords, browserRecords, coverageOk } = reports
   const manifest = readJson(resolve(cwd, COVERAGE_GAP_PATHS.manifest))
   const surfaces = surfaceKeys ?? await changedSurfaceKeys(paths)
   return {
     artifact: identity,
     changedPaths: paths,
     reused,
-    exitCode,
+    exitCode: coverageOk === false && exitCode === 0 ? 1 : exitCode,
     coverageOk,
     fileGaps: changedFileGaps({ changedPaths: paths, unitRecords, browserRecords, cwd }),
     missingSurfaces: missingManifestCovers(manifest, surfaces),
@@ -441,7 +497,8 @@ async function main() {
     return
   }
   if (values.base === undefined || values.base.trim() === '') throw new Error('missing required --base <verified-base>')
-  const report = await collectCoverageGaps({ base: values.base, cwd: REPO_ROOT })
+  const authorization = await claimCoverage(REPO_ROOT, 'coverage-gaps')
+  const report = await collectCoverageGaps({ base: values.base, cwd: REPO_ROOT, authorization })
   emitCoverageGaps(report)
   if (report.exitCode !== 0) process.exitCode = report.exitCode
 }

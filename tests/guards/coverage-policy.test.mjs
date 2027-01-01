@@ -16,6 +16,9 @@ import {
   uncoveredLines,
 } from '../../scripts/lib/coverage-lcov.mjs'
 import { runCoverageCheck } from '../../scripts/lib/coverage-check.mjs'
+import { fixtureBuild } from './build-fixture.mjs'
+import { artifactIdentity } from '../../scripts/lib/build-record.mjs'
+import { sha256 } from '../../scripts/lib/identity.mjs'
 import { laneIdentityProblems, mergeCoverage } from '../../scripts/lib/coverage-merge.mjs'
 import { CLIENT_BROWSER_BLOCKED } from '../../scripts/lib/client-coverage.mjs'
 import { isTypeOnly, sourceFilesIn, validateOwnershipMap } from '../../scripts/lib/coverage-owners.mjs'
@@ -849,9 +852,15 @@ test('the unit collector produces an identical merged report at one and six work
   }
 })
 
-test('evidence:coverage-merge refuses mismatched identities and missing reports', () => {
+test('evidence:coverage-merge refuses mismatched identities and missing reports', async () => {
   const project = tempProject()
   try {
+    const build = await fixtureBuild(project.dir)
+    const browser = JSON.parse(readFileSync(project.paths.browserClient, 'utf8'))
+    browser.artifact.build = { ...artifactIdentity(build.record), generation: build.record.generation }
+    browser.artifact.clientSha256 = sha256(readFileSync(join(build.packageRoot, 'lib/client.js')))
+    browser.artifact.mapSha256 = sha256(readFileSync(join(build.packageRoot, 'lib/client.js.map')))
+    writeJson(project.paths.browserClient, browser)
     const merged = mergeCoverage({
       cwd: project.dir,
       expectedArtifact: project.identity,

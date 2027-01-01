@@ -39,12 +39,16 @@
  * on that HEAD takes their passing lanes instead of running them again.
  */
 
-import { mkdirSync, readdirSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readdirSync } from 'node:fs'
+import { assertRunId, createBuildRun, EVIDENCE_PATH, evidenceSnapshot, outputPath, verifyBuildRecord, withBuildLock } from '../../scripts/lib/build-record.mjs'
+import { catalogDigestOf, verifyStagedEvidence } from '../../scripts/evidence/evidence-compose.mjs'
 import { cpus } from 'node:os'
 import { join, resolve } from 'node:path'
+import { claimRun, coverageIndex, verifyAccepted } from './coverage-bundle.mjs'
 import { defaultFailFast } from './modes.mjs'
 import { validateGraph } from './graph-validation.mjs'
-import { finalizeRun } from './finalize.mjs'
+import { finalizeRecord, finalizeRun } from './finalize.mjs'
 import {
   BASE_EQUALS_HEAD_SKIP_REASON,
   LEDGER_HOME,
@@ -58,6 +62,7 @@ import {
 } from './ledger.mjs'
 import { DEFAULT_LOCK_WAIT_SECONDS } from './lock.mjs'
 import { DEFAULT_GATE_OUTPUT_LIMIT_BYTES, TIMEOUT_EXIT_FALLBACK_MS } from './process.mjs'
+import { createProcessTree } from './process-tree.mjs'
 import { abortRun, installRunnerSignals, runGateLoop } from './run-loop.mjs'
 import { selectGates } from './selection.mjs'
 
@@ -128,7 +133,7 @@ export function defaultMaxGates() {
  * @param {object} options.graph Gate graph.
  * @param {string} options.mode Aggregate name.
  * @param {string} [options.cwd] Repository root.
- * @param {string} [options.base] Verified base ref (default `HEAD`).
+ * @param {string} [options.base] Verified base ref. Record defaults to the unique origin/main merge base, other modes to HEAD.
  * @param {number} [options.max] Global concurrency (default `min(cpu, 6)`).
  * @param {boolean} [options.failFast] Stop after the first blocking failure.
  * @param {{reach: Set<string>, paths: string[]} | null} [options.affected] Affected scope.
@@ -142,6 +147,9 @@ export function defaultMaxGates() {
  * @param {number} [options.lockWaitSeconds] Lock wait bound.
  * @param {number} [options.timeoutKillGraceMs] Time between SIGTERM and SIGKILL for a timed-out or interrupted gate.
  * @param {number} [options.timeoutExitFallbackMs] Bound on draining pipes of a terminating gate after escalation.
+ * @param {object} [options.processTree] Injected process-tree registry (tests supply injected enumerators).
+ * @param {object} [options.processTreeOptions] Options forwarded to `createProcessTree` when no registry is injected.
+ * @param {(target: number, signal: string) => void} [options.killProcess] Signal primitive forwarded to the process tree.
  * @param {number} [options.gateOutputLimitBytes] Memory cap before a gate's output spills to a log file.
  * @param {string|null} [options.commandsFile] JSONL file receiving `{name, exitCode}`
  *   rows in aggregate order after each run (the heavy workflow's publisher input).
@@ -160,16 +168,43 @@ export function defaultMaxGates() {
 export async function runGates(options) {
   const ctx = prepareRun(options)
   const uninstallSignals = installRunnerSignals(ctx)
+  ctx.processTree.start()
   try {
     try {
       await runGateLoop(ctx)
-      return finalizeRun(ctx)
+      return await finishRun(ctx)
     } catch (error) {
+      if (ctx.committed) return committedFailure(ctx, error)
       return await abortRun(ctx, error)
     }
   } finally {
-    uninstallSignals()
+    try {
+      uninstallSignals()
+      ctx.processTree.stop()
+      ctx.processTree.clearRegistered?.()
+    } catch (error) {
+      if (!ctx.committed) throw error
+      committedFailure(ctx, error)
+    }
   }
+}
+
+async function finishRun(ctx) {
+  if (ctx.builds.size === 0 && !ctx.selectedIds.has('evidence-compose') && !ctx.coverageIndex) return finalizeRun(ctx)
+  const digest = ctx.records.get('evidence-compose')?.state === 'passed' ? await catalogDigestOf(ctx.cwd) : null
+  return withBuildLock(ctx.cwd, () => {
+    verifyRunBuilds(ctx)
+    verifyAccepted(ctx)
+    if (ctx.mode !== 'record') return finalizeRun(ctx)
+    return finalizeRecord(ctx, () => verifyStagedEvidence(ctx.cwd, ctx.runId, ctx.previousEvidence, digest))
+  }, { signal: ctx.buildAbort.signal })
+}
+
+function committedFailure(ctx, error) {
+  ctx.committed.exitCode = 2
+  ctx.committed.aborted = true
+  ctx.errorLog(`COMMITTED ${ctx.runId}: post-publication failure: ${error.message}`)
+  return ctx.committed
 }
 
 /**
@@ -188,13 +223,16 @@ function summaryDirFor(run) {
 
 /** Build the mutable scheduler context for one prepared run. */
 function buildRunContext({ options, graph, mode, modeGateIds, run, selection, identity, startedMs, reuseContext }) {
-  return {
+  const ctx = {
     ...run,
     graph, mode, modeGateIds, selection, identity, startedMs,
     summaryDir: summaryDirFor(run),
     startedAt: new Date(startedMs).toISOString(),
     reuseContext,
     reuseKeys: new Map(),
+    reuseDeadlines: new Map(),
+    builds: new Map(),
+    buildAbort: new AbortController(),
     selectedIds: new Set(selection.gates.map((gate) => gate.id)),
     skippedByUser: new Set(selection.skippedByUser),
     records: initialRecords(modeGateIds),
@@ -206,18 +244,27 @@ function buildRunContext({ options, graph, mode, modeGateIds, run, selection, id
     terminations: new Set(),
     // An inherited lock means an outer heavy command already owns the machine;
     // taking it again would deadlock, so gates run directly and inherit the flag.
-    lock: { held: run.env.DSH_HEAVY_LOCK_HELD === '1', acquiring: null, abort: null, release: null, error: null, queueMs: 0, waiterSpawn: null },
+    lock: { held: run.env.DSH_HEAVY_LOCK_HELD === '1', acquiring: null, abort: null, release: null, registerTarget: null, error: null, queueMs: 0, waiterSpawn: null },
     stopReason: null,
     commandResults: new Map(),
     commandSignals: new Map(),
     commandsPath: options.commandsFile == null ? null : resolve(run.cwd, options.commandsFile),
     errorLog: options.errorLog ?? ((line) => process.stderr.write(`${line}\n`)),
+    processTree: null,
+    killProcess: options.killProcess,
+    signalReceived: null,
     onReady: options.onReady ?? null,
     readyReported: false,
     abortError: null,
     abortReason: null,
     abortWake: null,
   }
+  ctx.processTree = options.processTree ?? createProcessTree({
+    log: run.log,
+    ...(options.processTreeOptions ?? {}),
+    onDetachedDescendant: (target) => ctx.lock.registerTarget?.(target),
+  })
+  return ctx
 }
 
 /** Attach the scheduler's fatal-error callback to one context. */
@@ -230,6 +277,130 @@ function attachRunReporting(ctx) {
   }
 }
 
+function verifyRunBuilds(ctx) {
+  for (const [gateId, build] of ctx.builds) {
+    try {
+      verifyBuildRecord(ctx.cwd, build.record.mode, build.runId, build.record.generation)
+    } catch (error) {
+      const record = ctx.records.get(gateId)
+      record.state = 'failed'
+      record.skipReason = error.message
+    }
+  }
+}
+
+function recordOutputPaths(ctx) {
+  const { cwd, runId } = ctx
+  assertRunId(runId)
+  const defaultDir = join(cwd, ...LEDGER_HOME)
+  const ledgerDir = resolve(ctx.ledgerDir)
+  const ledger = join(ledgerDir, runId + '.json')
+  const runDir = join(ledgerDir, runId)
+  const internal = ledgerDir === defaultDir
+  const rawReports = join(defaultDir, runId)
+  for (const name of ['invariant-delta.json', 'budget.raw.json']) {
+    outputPath(cwd, join(rawReports, name), { internal: true })
+  }
+  outputPath(cwd, ledgerDir, { directory: true, internal, reserved: [join(cwd, EVIDENCE_PATH)] })
+  if (existsSync(ledger)) throw new Error('record output already exists')
+  outputPath(cwd, runDir, { directory: true, internal: true })
+  for (const gate of ctx.selection.gates) {
+    const log = join(runDir, gate.id + '.log')
+    if (existsSync(log)) throw new Error('record log output already exists')
+    outputPath(cwd, log, { internal: true })
+  }
+  return [join(cwd, EVIDENCE_PATH), ledger, runDir, rawReports]
+}
+
+function validateRecordOutputs(ctx) {
+  const { cwd, runId, env } = ctx
+  const reserved = recordOutputPaths(ctx)
+  if (ctx.commandsPath) {
+    for (const path of [ctx.commandsPath, ctx.commandsPath + '.' + runId]) {
+      outputPath(cwd, path, { reserved })
+      reserved.push(path)
+    }
+    if (existsSync(ctx.commandsPath + '.' + runId)) throw new Error('record command output already exists')
+  }
+  const dir = env.DSH_SUMMARY_DIR
+    ? outputPath(cwd, ctx.summaryDir, { directory: true, reserved })
+    : outputPath(cwd, ctx.summaryDir, { directory: true, internal: true })
+  for (const name of ['test-unit', 'fallow-health', 'fallow-gate', 'invariant-delta', 'static-budget-warnings', 'unit-budget-warnings']) {
+    outputPath(cwd, join(dir, name + '.json'), { internal: true })
+  }
+  if (env.DSH_SUMMARY_DIR) reserved.push(dir)
+  ctx.reservedOutputs = reserved
+  if (env.GITHUB_STEP_SUMMARY && env.DSH_JOB_SUMMARY_EXTERNAL !== '1') {
+    outputPath(cwd, resolve(env.GITHUB_STEP_SUMMARY), { reserved })
+  }
+}
+
+function prepareBuildRun(ctx) {
+  if (ctx.mode === 'record') validateRecordOutputs(ctx)
+  if (ctx.selectedIds.has('build') || ctx.selectedIds.has('release-build')) createBuildRun(ctx.cwd, ctx.runId)
+  if (ctx.selectedIds.has('evidence-compose')) {
+    ctx.evidenceSnapshot = evidenceSnapshot(ctx.cwd)
+    ctx.previousEvidence = ctx.evidenceSnapshot?.sha256 ?? null
+  }
+}
+
+const MAIN_REF = 'refs/remotes/origin/main'
+const GIT_TIMEOUT_MS = 10_000
+
+function recordBaseError(reason) {
+  return new Error(`record base: ${reason}. Verify local history and ${MAIN_REF}, or pass --base <ref>`)
+}
+
+function recordGit(cwd, args, subject) {
+  const result = spawnSync('git', args, {
+    cwd, encoding: 'utf8', timeout: GIT_TIMEOUT_MS,
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', LC_ALL: 'C' },
+  })
+  if (result.error) throw recordBaseError(`${subject}: ${result.error.message}`)
+  if (result.status !== 0) throw recordBaseError(`${subject}: ${result.stderr.trim() || 'git failed'}`)
+  return result.stdout.trim()
+}
+
+function recordMain(cwd) {
+  const id = recordGit(cwd, ['show-ref', '--verify', '--hash', MAIN_REF], `missing or invalid ${MAIN_REF}`)
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(id)) throw recordBaseError(`invalid object ID for ${MAIN_REF}`)
+  const type = recordGit(cwd, ['cat-file', '-t', id], `missing object for ${MAIN_REF}`)
+  if (type !== 'commit') throw recordBaseError(`${MAIN_REF} points to ${type}, expected commit`)
+  return id
+}
+
+function recordHead(cwd) {
+  return recordGit(cwd, ['rev-parse', '--verify', '--end-of-options', 'HEAD^{commit}'], 'invalid HEAD')
+}
+
+function resolveRecordBase(cwd) {
+  if (recordGit(cwd, ['rev-parse', '--is-shallow-repository'], 'history check') !== 'false') {
+    throw recordBaseError('shallow or incomplete history')
+  }
+  const main = recordMain(cwd)
+  const head = recordHead(cwd)
+  const bases = recordGit(cwd, ['merge-base', '--all', main, head], `no common ancestor of ${MAIN_REF} and HEAD`).split(/\r?\n/u)
+  if (bases.length !== 1 || !/^[a-f0-9]+$/u.test(bases[0]) || bases[0].length !== main.length) {
+    throw recordBaseError(`expected one merge base of ${MAIN_REF} and HEAD, found ${bases.length}`)
+  }
+  const [base] = bases
+  for (const tip of [main, head]) {
+    recordGit(cwd, ['merge-base', '--is-ancestor', base, tip], `invalid merge base for ${MAIN_REF} and HEAD`)
+  }
+  return { main, head, base }
+}
+
+function collectRunIdentity(run) {
+  if (run.base !== undefined) return collectIdentity(run.cwd, run.base)
+  const snapshot = resolveRecordBase(run.cwd)
+  run.base = snapshot.base
+  const identity = collectIdentity(run.cwd, run.base)
+  if (identity.headSha !== snapshot.head || recordHead(run.cwd) !== snapshot.head || recordMain(run.cwd) !== snapshot.main) {
+    throw recordBaseError(`${MAIN_REF} or HEAD changed during identity collection`)
+  }
+  return identity
+}
+
 function prepareRun(options) {
   const graph = options.graph
   validateGraph(graph)
@@ -237,12 +408,17 @@ function prepareRun(options) {
   const modeGateIds = graph.modes[mode]
   if (!Array.isArray(modeGateIds)) throw new Error(`unknown gate mode "${mode}"`)
   const run = resolveRunOptions(options, mode)
+  const identity = collectRunIdentity(run)
   const selection = selectGates(graph, mode, { affected: options.affected ?? null, skip: options.skip ?? [] })
   assertVisualBaselinesReady({ cwd: run.cwd, gates: selection.gates })
-  const identity = collectIdentity(run.cwd, run.base)
   const startedMs = Date.now()
   const reuseContext = buildReuseContext(mode, selection, identity, run, graph, options)
   const ctx = buildRunContext({ options, graph, mode, modeGateIds, run, selection, identity, startedMs, reuseContext })
+  if (selection.gates.some(gate => ['test-unit', 'test-browser', 'coverage-layered', 'coverage-gaps', 'check-code-health'].includes(gate.id))) {
+    ctx.coverageIndex = coverageIndex(run.cwd)
+    claimRun(run.cwd, run.runId, run.ledgerDir)
+  }
+  prepareBuildRun(ctx)
   attachRunReporting(ctx)
   if (mode === 'record') mkdirSync(join(run.ledgerDir, run.runId), { recursive: true })
   if (ctx.commandsPath !== null) writeCommandResults(ctx)
@@ -286,7 +462,7 @@ function resolveSchedulerOptions(options, mode) {
   return {
     max,
     cwd: options.cwd ?? process.cwd(),
-    base: options.base ?? 'HEAD',
+    base: mode === 'record' ? options.base : options.base ?? 'HEAD',
     failFast: options.failFast ?? defaultFailFast(mode),
     reuseEnabled: options.reuse ?? mode === 'record',
   }

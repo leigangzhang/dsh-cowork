@@ -15,10 +15,11 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { durableWrite, outputPath } from '../lib/build-record.mjs'
 import { RELEASE_GATE_FORMAT_VERSION, releaseGateReport } from '../../tools/release-gate.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -126,9 +127,9 @@ function decisionPayload(decision, report) {
 
 /** Write the machine-readable decision when the caller asked for it. */
 function writeDecision(path, decision, report) {
-  const target = resolve(root, path)
+  const target = outputPath(root, path)
   mkdirSync(dirname(target), { recursive: true })
-  writeFileSync(target, `${JSON.stringify(decisionPayload(decision, report), null, 2)}\n`, 'utf8')
+  durableWrite(outputPath(root, path), `${JSON.stringify(decisionPayload(decision, report), null, 2)}\n`)
   console.log(`WROTE ${path}`)
 }
 

@@ -79,7 +79,7 @@ const REQUIRED_FIELDS = [
 ]
 const MODE_NAMES = ['quick', 'pr', 'record', 'static', 'unit', 'release', 'heavy', 'nightly']
 /** The lanes `record` adds on top of the whole `pr` aggregate. */
-const RECORD_EXTRAS = ['test-host-smoke-floor', 'test-e2e-floor', 'test-negative-controls', 'test-reproductions', 'test-e2e-live', 'test-budget', 'release-build', 'evidence-compose']
+const RECORD_EXTRAS = ['test-host-smoke-floor', 'test-e2e-floor', 'test-negative-controls', 'test-reproductions', 'test-e2e-live', 'test-budget', 'evidence-compose']
 
 /** The pre-R2 mode sets; the composition guard pins every allowed delta. */
 const PRE_R2_MODES = Object.freeze({
@@ -106,7 +106,8 @@ const PRE_R2_MODES = Object.freeze({
 /**
  * The gate-set deltas R2 allows against {@link PRE_R2_MODES}.
  *
- * The plan names three intentional differences: visual joins pr and record,
+ * PT adds check-plan-check to the static set. Release-build joins pr, heavy and nightly.
+ * Visual joins pr and record,
  * nightly expands from check-typescript to the whole static set, and release
  * stays unchanged. `coverage-gaps` belongs to the `change` base set, so the
  * composed `pr` and `record` also gain it; the base-set table and the
@@ -116,13 +117,13 @@ const PRE_R2_MODES = Object.freeze({
  */
 const ALLOWED_MODE_DELTAS = Object.freeze({
   quick: { added: ['check-plan-check'], removed: [] },
-  pr: { added: ['check-plan-check', 'coverage-gaps', 'test-visual'], removed: [] },
+  pr: { added: ['check-plan-check', 'coverage-gaps', 'test-visual', 'release-build'], removed: [] },
   record: { added: ['check-plan-check', 'coverage-gaps'], removed: [] },
   static: { added: ['check-plan-check'], removed: [] },
   unit: { added: [], removed: [] },
   release: { added: [], removed: [] },
-  heavy: { added: [], removed: [] },
-  nightly: { added: ['check-invariant-delta', 'check-plan-check', 'check-repo-rules', 'check-rules-self-test'], removed: [] },
+  heavy: { added: ['release-build'], removed: [] },
+  nightly: { added: ['check-invariant-delta', 'check-plan-check', 'check-repo-rules', 'check-rules-self-test', 'release-build'], removed: [] },
 })
 
 /** Whether two id collections hold the same members. */
@@ -268,6 +269,20 @@ test('GATES declares every field with a legal shape on every gate', () => {
   assert.equal(new Set(GATES.map((gate) => gate.id)).size, GATES.length)
 })
 
+test('record rejects a missing or unrepresentable deadline for every gate, including live', () => {
+  for (const enabled of [true, false]) {
+    const modes = buildModes(enabled)
+    for (const id of modes.record) {
+      const gate = GATES.find(item => item.id === id)
+      assert.ok(Number.isSafeInteger(gate.timeoutMs) && gate.timeoutMs > 0, id)
+      for (const timeoutMs of [undefined, null, 0, -1, 0.5, NaN, Infinity, 2 ** 31]) {
+        const gates = GATES.map(item => item === gate ? { ...item, timeoutMs } : item)
+        assert.throws(() => validateGraph({ ...GRAPH, gates, modes }), /timeoutMs/u, id)
+      }
+    }
+  }
+})
+
 test('every heavy gate declares a bounded timeout within the heavy job budget', () => {
   const byId = new Map(GATES.map((gate) => [gate.id, gate]))
   for (const id of MODES.heavy) {
@@ -275,6 +290,7 @@ test('every heavy gate declares a bounded timeout within the heavy job budget', 
     assert.ok(Number.isSafeInteger(gate.timeoutMs) && gate.timeoutMs > 0, `heavy gate ${id} has no timeoutMs`)
   }
   assert.equal(byId.get('build').timeoutMs, 60_000)
+  assert.equal(byId.get('release-build').timeoutMs, 60_000)
   assert.equal(byId.get('test-host-smoke').timeoutMs, 120_000)
   assert.equal(byId.get('test-e2e').timeoutMs, 240_000)
   assert.equal(byId.get('check-transcripts').timeoutMs, 90_000)
@@ -475,10 +491,14 @@ test('every reusable gate hashes its runner import closure through its inputs', 
   assert.deepEqual(importClosureProblems(GATES), [])
   // The exact regression t6 found: a shared runner outside the key. Dropping it
   // must turn the guard red, not merely shrink the list silently.
-  const droppedE2e = GATES.map((gate) => (gate.id === 'test-e2e'
+  const missingOwnership = GATES.map(gate => gate.id === 'test-e2e-live'
+    ? { ...gate, inputs: gate.inputs.filter(path => path !== 'tools/gates/process-tree.mjs') }
+    : gate)
+  assert.deepEqual(importClosureProblems(missingOwnership), ['test-e2e-live: tools/gates/process-tree.mjs'])
+  const droppedE2e = GATES.map((gate) => (gate.id === 'test-e2e-live'
     ? { ...gate, inputs: gate.inputs.filter((pattern) => pattern !== 'scripts/lib/lane-result.mjs') }
     : gate))
-  assert.deepEqual(importClosureProblems(droppedE2e), ['test-e2e: scripts/lib/lane-result.mjs'])
+  assert.deepEqual(importClosureProblems(droppedE2e), ['test-e2e-live: scripts/lib/lane-result.mjs'])
   // The browser lane reaches store fixtures through the TS hook; a module that
   // is only visible in the closure must also be reported.
   const droppedBrowser = GATES.map((gate) => (gate.id === 'test-browser'
@@ -499,7 +519,7 @@ test('every reusable gate hashes its own runner script through its inputs', () =
 })
 
 test('the machine-sensitive gates can never be reused', () => {
-  for (const id of ['test-budget', 'evidence-compose', 'release-build', 'coverage-layered', 'evidence-verify', 'check-invariant-delta', 'check-plan-check']) {
+  for (const id of ['test-host-smoke', 'test-e2e', 'test-budget', 'evidence-compose', 'release-build', 'coverage-layered', 'evidence-verify', 'check-invariant-delta', 'check-plan-check']) {
     const gate = GATES.find((entry) => entry.id === id)
     assert.equal(gate.reuse, 'never', `${id} must not be reusable`)
   }
@@ -826,6 +846,13 @@ test('fail-fast defaults on for CI aggregates and off for quick', () => {
   for (const mode of ['pr', 'record', 'static', 'unit', 'heavy', 'nightly', 'release']) assert.equal(defaultFailFast(mode), true)
 })
 
+test('code health waits for the selected unit gate but can run on its own', () => {
+  const health = GATES.find((gate) => gate.id === 'check-code-health')
+  assert.ok(health.after.includes('test-unit'))
+  assert.ok(!health.needs.includes('test-unit'))
+  assert.ok(selectGates(GRAPH, 'quick').gates.includes(health))
+})
+
 test('the layered gate merges the coverage lanes instead of rerunning them', () => {
   const layered = GATES.find((gate) => gate.id === 'coverage-layered')
   // Without this flag the command rebuilds `lib/` and reruns the unit and
@@ -882,14 +909,14 @@ test('the plan-named scheduling shape survives: budget alone, live on its own re
   assert.equal(GATES.find((gate) => gate.id === 'test-negative-controls').shards, 2)
   assert.equal(GATES.find((gate) => gate.id === 'evidence-verify').needs.includes('evidence-compose'), true)
   assert.equal(GATES.find((gate) => gate.id === 'evidence-compose').needs.includes('release-build'), true)
-  assert.equal(GATES.find((gate) => gate.id === 'release-build').exclusive, true)
+  assert.equal(GATES.find((gate) => gate.id === 'release-build').exclusive, false)
   assert.equal(GATES.find((gate) => gate.id === 'coverage-gaps').allowFailure, true)
   assert.equal(GATES.find((gate) => gate.id === 'test-e2e-bash').allowFailure, true)
 })
 
 test('observation gates wait for the input they read', () => {
-  assert.deepEqual(GATES.find((gate) => gate.id === 'coverage-gaps').after, ['test-browser', 'coverage-layered'])
-  assert.deepEqual(GATES.find((gate) => gate.id === 'test-e2e-bash').after, ['build'])
+  assert.deepEqual(GATES.find((gate) => gate.id === 'coverage-gaps').after, ['test-unit', 'test-browser', 'coverage-layered'])
+  assert.deepEqual(GATES.find((gate) => gate.id === 'test-e2e-bash').needs, ['build'])
 })
 
 test('the graph counterexamples stay wired into check:rules-self-test through the shared validator', () => {
