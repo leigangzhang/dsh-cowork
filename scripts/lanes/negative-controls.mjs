@@ -30,7 +30,8 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { BUDGET_FAULTS } from './budget.mjs'
-import { commandRecord, hashInputs, resolveRunId, writeLaneResult } from '../lib/lane-result.mjs'
+import { consumerBuild } from '../build/build-artifact.mjs'
+import { commandRecord, hashInputs, resolveRunId, publishLaneResult } from '../lib/lane-result.mjs'
 import { FAULTS } from '../lib/faults.mjs'
 import { BROWSER_FAULTS } from '../../tests/browser/faults.mjs'
 import { TRANSCRIPT_FAULTS } from '../../tests/acceptance/transcripts/faults.mjs'
@@ -341,15 +342,15 @@ function selectedControls(all, requested) {
  * @param {{index: number, count: number}|null} shard Shard selector the rows came from.
  * @returns {void}
  */
-function writeLane(results, shard) {
-  writeLaneResult({
+function writeLane(build, results, shard) {
+  return publishLaneResult({
     cwd: ACCEPTANCE_ROOT,
     gateId: 'test-negative-controls',
     runId: resolveRunId(),
     command: commandRecord({ cwd: ACCEPTANCE_ROOT }),
     results: { controls: results, shard },
     inputsSha256: hashInputs(ACCEPTANCE_ROOT, ['package.json', 'tests/acceptance/invariants.json']),
-  })
+  }, build)
 }
 
 /**
@@ -361,7 +362,7 @@ function writeLane(results, shard) {
  * @param {{index: number, count: number}|null} shard Shard selector the rows came from.
  * @returns {void}
  */
-function reportControls(results, jsonPath, shard) {
+async function reportControls(build, results, jsonPath, shard) {
   for (const result of results) {
     console.log(`${result.passed ? 'PASS' : 'FAIL'} negative-control ${result.id}: ${result.evidence}`)
   }
@@ -370,7 +371,7 @@ function reportControls(results, jsonPath, shard) {
   if (failed.length > 0) {
     throw new Error(`${String(failed.length)} of ${String(results.length)} negative control(s) failed: ${failed.map((result) => result.id).join(', ')}`)
   }
-  writeLane(results, shard)
+  await writeLane(build, results, shard)
   console.log(`PASS verify:negative: ${String(results.length)} controls`)
 }
 
@@ -404,7 +405,7 @@ function listControls(rows) {
   }
 }
 
-function main() {
+async function main() {
   const values = parseNegativeArgs()
   if (values.help) {
     console.log('usage: node scripts/lanes/negative-controls.mjs [--check <id>]... [--shard <i>/<n>] [--list] [--json <path>]')
@@ -420,7 +421,9 @@ function main() {
   }
   const selected = shardControls(selectedControls(all, requested), shard)
   if (selected.length === 0) throw new Error(`--shard ${String(values.shard)} selected no controls`)
-  reportControls(selected.map(runControl), values.json, shard)
+  const build = await consumerBuild(ACCEPTANCE_ROOT)
+  process.env.DSH_BUILD_GENERATION = build.record.generation
+  await reportControls(build, selected.map(runControl), values.json, shard)
 }
 
 /** Whether this module is the process entry point. */
@@ -430,7 +433,7 @@ function isMain() {
 
 if (isMain()) {
   try {
-    main()
+    await main()
   } catch (error) {
     console.error(`FAIL verify:negative: ${error instanceof Error ? error.message : String(error)}`)
     process.exitCode = 1

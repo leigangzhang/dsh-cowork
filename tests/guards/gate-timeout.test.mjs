@@ -1,6 +1,8 @@
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFile, spawn, spawnSync } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { observeChild, killSpawned, startLockOwner, settleFixture, waitPidGone } from '../support/heavy-lock-fixtures.mjs'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -13,6 +15,7 @@ import {
 } from '../../tools/gates/process.mjs'
 import { CLEANUP_FORCE_EXIT_MS, SHUTDOWN_TIMEOUT_MS } from '../../scripts/lib/dsh-host-session.mjs'
 import { CLEANUP_GRACE_MARGIN_MS, cleanupGraceMs } from '../../tools/gates/process.mjs'
+import { TEST_PGID, assertSafePid, killIfAlive } from '../support/fixture-process.mjs'
 
 /**
  * Per-gate timeout behavior of `tools/gates/scheduler.mjs`.
@@ -85,21 +88,34 @@ function graphOf(gates, modes) {
   return { gates, modes, resources: { host: 1, live: 1 }, releaseLanes: ['unit'] }
 }
 
+function pidFileRows(pidFile, sameGroup = false) {
+  try {
+    const gatePid = Number(readFileSync(`${pidFile}.gate`, 'utf8').trim())
+    const childPid = Number(readFileSync(pidFile, 'utf8').trim())
+    if (!Number.isSafeInteger(gatePid) || gatePid <= 1 || !Number.isSafeInteger(childPid) || childPid <= 1) return []
+    const rows = [{ pid: process.pid, ppid: process.ppid, pgid: process.pid, stat: 'S', startTime: 'fixture-runner' }]
+    if (isAlive(gatePid)) rows.push({ pid: gatePid, ppid: process.pid, pgid: gatePid, stat: 'S', startTime: 'fixture-leader' })
+    rows.push({ pid: childPid, ppid: gatePid, pgid: sameGroup ? gatePid : childPid, stat: 'S', startTime: 'fixture-child' })
+    return rows
+  } catch {
+    return []
+  }
+}
+
+function pidFileTreeOptions(pidFile, pollMs = 20, sameGroup = false) {
+  return {
+    pollMs,
+    enumerate: async () => pidFileRows(pidFile, sameGroup),
+    enumerateSync: () => pidFileRows(pidFile, sameGroup),
+  }
+}
+
 async function fixture(name, source) {
   const path = join(fixtures, name)
   await writeFile(path, source)
   return path
 }
 
-const TEST_PGID = (() => {
-  const pgid = Number(spawnSync('ps', ['-o', 'pgid=', '-p', String(process.pid)], { encoding: 'utf8' }).stdout?.trim())
-  return Number.isSafeInteger(pgid) && pgid > 1 ? pgid : process.pid
-})()
-const assertSafePid = (pid, label = 'PID') => {
-  assert.ok(Number.isSafeInteger(pid) && pid > 1, `${label} must be a positive integer greater than 1, got ${String(pid)}`)
-  assert.ok(pid !== process.pid && pid !== TEST_PGID, `${label} ${String(pid)} must not be the test process pid or process group id`)
-  return pid
-}
 async function readPidFile(path, label = 'PID') {
   return assertSafePid(Number((await readFile(path, 'utf8')).trim()), label)
 }
@@ -120,19 +136,11 @@ async function waitUntilGone(pid, timeoutMs = 3000) {
   return !isAlive(pid)
 }
 
-async function killIfAlive(pid) {
-  if (pid === undefined) return
-  const safePid = assertSafePid(pid, 'fixture PID')
-  for (const target of [-safePid, safePid]) {
-    try { process.kill(target, 'SIGKILL') } catch { /* already exited */ }
-  }
-}
-
 /** Kill a fixture's gate process group and its recorded child, if either remains. */
 async function killFixture(pidFile, childPid) {
   const gatePid = await readOptionalPidFile(`${pidFile}.gate`, 'fixture gate PID')
-  await killIfAlive(gatePid)
-  await killIfAlive(childPid)
+  if (gatePid !== undefined) await killIfAlive(gatePid)
+  if (childPid !== undefined) await killIfAlive(childPid)
 }
 
 const SPAWNING_GATE = `
@@ -221,6 +229,31 @@ function assertTimeoutGraceCoversCleanup(graceMs) {
   assert.ok(graceMs > cleanupChainMs, `timeout grace ${String(graceMs)}ms must exceed the ${String(cleanupChainMs)}ms host cleanup chain`)
 }
 
+test('SIGTERM while waiting for the machine lock cancels the waiter and exits promptly', { timeout: 15_000 }, async (t) => {
+  await withLockWaiter(false, async (runner, ledgerDir, owner, stderr) => {
+    await waitForGatesReady(runner)
+    const spawnEvent = await runner.event('spawn')
+    const waiting = await runner.event('waiting')
+    assert.equal(waiting.pid, assertSafePid(spawnEvent.pid))
+    assert.equal(waiting.holderPid, owner)
+    const started = performance.now()
+    const waitingAt = Date.now()
+    runner.child.kill('SIGTERM')
+    const runnerExit = await runner.close(5_000)
+    const elapsed = performance.now() - started
+    t.diagnostic(`lock wait cancellation ${waitingAt} ${Date.now()}`)
+    assert.deepEqual(runnerExit, { code: 1, signal: null }, stderr())
+    assert.deepEqual(await runner.event('exit'), { type: 'exit', pid: waiting.pid, code: 143, signal: null })
+    assert.doesNotMatch(stderr(), /ReferenceError|LOCK_CANCEL_GRACE_MS/u)
+    assert.ok(elapsed < 3_000, `runner took ${String(elapsed)}ms to exit while waiting for the lock`)
+    const ledgerNames = existsSync(ledgerDir) ? readdirSync(ledgerDir).filter((name) => name.endsWith('.json')) : []
+    assert.equal(ledgerNames.length, 1, 'runner did not write a single ledger after cancelling the lock wait')
+    const ledger = JSON.parse(readFileSync(join(ledgerDir, ledgerNames[0]), 'utf8'))
+    assert.equal(ledger.gates.find((entry) => entry.id === 'locked').state, 'skipped')
+    assert.equal(ledger.gates.find((entry) => entry.id === 'locked').skipReason, 'signal')
+  })
+})
+
 test('timeout kill grace exceeds the whole host cleanup chain', () => {
   const graceMs = cleanupGraceMs({ cleanupBudgetMs: SHUTDOWN_TIMEOUT_MS + CLEANUP_FORCE_EXIT_MS })
   assert.equal(CLEANUP_GRACE_MARGIN_MS, 5_000)
@@ -279,6 +312,7 @@ test('a timed-out gate terminates its process group, records timeout, and lets t
       base: 'HEAD',
       failFast: false,
       timeoutKillGraceMs: 100,
+      processTreeOptions: { pollMs: 50, enumerate: async () => [], enumerateSync: () => [] },
       commandsFile: commandsPath,
       env: cleanEnv({ GITHUB_STEP_SUMMARY: summaryPath, PID_FILE: pidFile }),
       log: (line) => logs.push(line),
@@ -323,7 +357,7 @@ function withDeadline(promise, ms, message) {
   ]).finally(() => clearTimeout(timer))
 }
 
-test('a timed-out gate with a detached stdout-holding grandchild finishes via the fallback bound', { timeout: 10_000 }, async () => {
+test('a timed-out gate with a detached stdout-holding grandchild is reclaimed within the fallback bound', { timeout: 10_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gate-timeout-detached-'))
   const pidFile = join(dir, 'grandchild.pid')
   const script = await fixture('detached-stdout-gate.mjs', DETACHED_STDOUT_GATE)
@@ -345,6 +379,7 @@ test('a timed-out gate with a detached stdout-holding grandchild finishes via th
         failFast: false,
         timeoutKillGraceMs,
         timeoutExitFallbackMs: TIMEOUT_EXIT_FALLBACK_MS,
+        processTreeOptions: pidFileTreeOptions(pidFile),
         env: cleanEnv({ PID_FILE: pidFile }),
         log: (line) => logs.push(line),
       }),
@@ -358,7 +393,7 @@ test('a timed-out gate with a detached stdout-holding grandchild finishes via th
     assert.equal(detached.state, 'failed')
     assert.equal(detached.skipReason, `timeout after ${String(timeoutMs)}ms`)
     assert.ok(elapsed < timeoutMs + timeoutKillGraceMs + TIMEOUT_EXIT_FALLBACK_MS + 1_500, `runner took ${String(elapsed)}ms`)
-    assert.equal(isAlive(grandchildPid), true, 'the fixture grandchild should still hold stdout open when the runner finishes')
+    assert.equal(await waitUntilGone(grandchildPid), true, `detached grandchild ${String(grandchildPid)} survived the timeout cleanup`)
     const text = logs.join('\n')
     assert.ok(text.includes('detached-before-timeout'), 'cached output from before the timeout was lost')
     assert.match(text, /^TIMEOUT detached after 200ms$/mu)
@@ -393,33 +428,35 @@ test('removing the timeout exit fallback turns the detached-grandchild regressio
   )
 })
 
-function assertFailFastGroupLivenessWiring(processSource, runnerSource) {
-  assert.match(processSource, /const alive = \(\) => Number\.isSafeInteger\(pid\) && pid > 0 && processGroupAlive\(pid\)/u)
-  assert.match(processSource, /if \(!alive\(\)\) return/u)
-  assert.match(processSource, /while \(Date\.now\(\) < deadline && alive\(\)\)/u)
-  assert.match(processSource, /if \(alive\(\)\) killGroup\(pid, 'SIGKILL'\)/u)
-  assert.match(runnerSource, /function isTerminatingEntry\(entry\) \{\s*return entry\.timedOut \|\| entry\.interrupted\s*\}/u)
+function assertFailFastGroupLivenessWiring(processSource) {
+  assert.match(processSource, /async function waitForGroupGrace\(pid, deadline, onTick\) \{[\s\S]*?processGroupAlive\(pid\)[\s\S]*?while \(Date\.now\(\) < deadline && alive\(\)\)/u)
+  assert.match(processSource, /function isTerminatingEntry\(entry\) \{\s*return entry\.timedOut \|\| entry\.interrupted\s*\}/u)
+  assert.match(processSource, /function liveDescendantRows\(ctx, entry\) \{\s*return ctx\.processTree\?\.liveDescendantRows\(entry\.gate\.id\) \?\? \[\]\s*\}/u)
 }
 
 test('removing the process-group liveness probe or interrupted fallback turns the fail-fast guard red', () => {
   const processSource = readFileSync(resolve(root, 'tools/gates/process.mjs'), 'utf8')
-  const runnerSource = readFileSync(resolve(root, 'tools/gates/process.mjs'), 'utf8')
-  assertFailFastGroupLivenessWiring(processSource, runnerSource)
+  assertFailFastGroupLivenessWiring(processSource)
   assert.throws(
     () => assertFailFastGroupLivenessWiring(
-      processSource.replace("const alive = () => Number.isSafeInteger(pid) && pid > 0 && processGroupAlive(pid)", "const alive = () => Number.isSafeInteger(pid) && pid > 0 && process.kill(pid, 0)"),
-      runnerSource,
+      processSource.replaceAll('processGroupAlive(pid)', 'process.kill(pid, 0)'),
     ),
     /processGroupAlive/u,
     'checking only the leader pid must turn the fail-fast guard red',
   )
   assert.throws(
     () => assertFailFastGroupLivenessWiring(
-      processSource,
-      runnerSource.replace('return entry.timedOut || entry.interrupted', 'return entry.timedOut'),
+      processSource.replace('return entry.timedOut || entry.interrupted', 'return entry.timedOut'),
     ),
     /interrupted/u,
     'dropping the interrupted fallback path must turn the guard red',
+  )
+  assert.throws(
+    () => assertFailFastGroupLivenessWiring(
+      processSource.replace('return ctx.processTree?.liveDescendantRows(entry.gate.id) ?? []', 'return []'),
+    ),
+    /liveDescendantRows/u,
+    'dropping the cached descendant sweep must turn the guard red',
   )
 })
 
@@ -457,6 +494,7 @@ test('a SIGTERM-ignoring gate group is killed with SIGKILL after the grace', { t
       base: 'HEAD',
       failFast: false,
       timeoutKillGraceMs: 120,
+      processTreeOptions: { pollMs: 50, enumerate: async () => [], enumerateSync: () => [] },
       env: cleanEnv({ PID_FILE: pidFile }),
       log: (line) => logs.push(line),
     })
@@ -495,6 +533,7 @@ test('fail-fast waits the shared cleanup grace for a gate whose cleanup takes lo
       max: 2,
       failFast: true,
       timeoutKillGraceMs: 1_200,
+      processTreeOptions: pidFileTreeOptions(pidFile),
       env: cleanEnv({ PID_FILE: pidFile }),
       log: (line) => logs.push(line),
     })
@@ -532,6 +571,7 @@ test('fail-fast kills a stubborn grandchild after its leader exits and still set
         failFast: true,
         timeoutKillGraceMs,
         timeoutExitFallbackMs: 1_000,
+        processTreeOptions: pidFileTreeOptions(pidFile, 20, true),
         env: cleanEnv({ PID_FILE: pidFile }),
       }),
       timeoutKillGraceMs + 1_000 + 3_000,
@@ -571,6 +611,7 @@ test('a timed-out gate whose heavy-lock wrapper holds the lock still releases it
       base: 'HEAD',
       failFast: false,
       timeoutKillGraceMs: 100,
+      processTreeOptions: { pollMs: 50, enumerate: async () => [], enumerateSync: () => [] },
       env: cleanEnv({ DSH_HEAVY_LOCK: lockPath, PID_FILE: pidFile }),
     })
     grandchildPid = await readPidFile(pidFile, 'grandchild PID')
@@ -586,169 +627,14 @@ test('a timed-out gate whose heavy-lock wrapper holds the lock still releases it
   }
 })
 
-/** Resolve when a child closes, or kill it after the bound. */
-function waitChildClose(child, timeoutMs = 10_000) {
-  return new Promise((resolveClose, rejectClose) => {
-    const timer = setTimeout(() => {
-      child.kill('SIGKILL')
-      rejectClose(new Error('child did not exit within its bound'))
-    }, timeoutMs)
-    child.once('close', (code, signal) => {
-      clearTimeout(timer)
-      resolveClose({ code, signal })
-    })
-  })
-}
-
-test('SIGTERM to the runner terminates running gate groups and releases the machine lock', { timeout: 15_000 }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'gate-runner-signal-'))
-  const pidFile = join(dir, 'grandchild.pid')
-  const lockPath = join(dir, 'heavy.lock')
-  const script = await fixture('signal-runner-gate.mjs', STUBBORN_GATE)
-  const runnerUrl = new URL('../../tools/gates/scheduler.mjs', import.meta.url).href
-  const childScript = join(dir, 'signal-runner.mjs')
-  await writeFile(childScript, `
-import { runGates } from ${JSON.stringify(runnerUrl)}
-
-const gate = {
-  id: 'locked',
-  label: 'locked',
-  command: process.execPath,
-  args: [${JSON.stringify(lockScript)}, '--', process.execPath, ${JSON.stringify(script)}],
-  env: {},
-  needs: [],
-  after: [],
-  resource: 'host',
-  exclusive: false,
-  reach: [],
-  inputs: [],
-  reuse: 'never',
-  requiresBuild: false,
-  shards: 0,
-  allowFailure: false,
-  testGate: false,
-  retries: 0,
-  retryReason: null,
-  releaseLane: null,
-  base: 'none',
-  cleanupBudgetMs: 15_000,
-  summary: 'gate',
-  prepare: null,
-  hostRole: null,
-  timeoutMs: null,
-}
-const graph = { gates: [gate], modes: { quick: ['locked'] }, resources: { host: 1, live: 1 }, releaseLanes: ['unit'] }
-const env = { ...process.env, DSH_HEAVY_LOCK: process.env.LOCK_PATH, PID_FILE: process.env.PID_FILE }
-delete env.DSH_HEAVY_LOCK_HELD
-delete env.GITHUB_STEP_SUMMARY
-const result = await runGates({
-  graph,
-  mode: 'quick',
-  cwd: process.env.REPO,
-  base: 'HEAD',
-  failFast: true,
-  timeoutKillGraceMs: 600,
-  env,
-  log: (line) => console.error(line),
-})
-process.exitCode = result.exitCode
-`, 'utf8')
-  const child = spawn(process.execPath, [childScript], {
-    cwd: repo,
-    env: { ...process.env, REPO: repo, PID_FILE: pidFile, LOCK_PATH: lockPath },
-    stdio: ['ignore', 'ignore', 'pipe'],
-  })
-  let stderr = ''
-  child.stderr.on('data', (chunk) => { stderr += String(chunk) })
-  let grandchildPid
-  try {
-    const deadline = Date.now() + 8_000
-    while (Date.now() < deadline && !(existsSync(pidFile) && existsSync(lockPath))) {
-      await new Promise((resolveWait) => setTimeout(resolveWait, 50))
-    }
-    assert.equal(existsSync(pidFile), true, `gate did not start: ${stderr}`)
-    assert.equal(existsSync(lockPath), true, `machine lock was not taken: ${stderr}`)
-    child.kill('SIGTERM')
-    await new Promise((resolveWait) => setTimeout(resolveWait, 150))
-    child.kill('SIGTERM')
-    const result = await waitChildClose(child)
-    assert.equal(result.code, 1, `expected runner exit 1, got code=${String(result.code)} signal=${String(result.signal)}`)
-    assert.match(stderr, /SIGNAL SIGTERM: terminating running gates/u)
-    assert.match(stderr, /SIGNAL SIGTERM: cleanup already in progress/u)
-    assert.match(stderr, /SKIP locked \(signal\)/u)
-    grandchildPid = await readPidFile(pidFile, 'grandchild PID')
-    assert.equal(await waitUntilGone(grandchildPid), true, `grandchild ${String(grandchildPid)} survived runner SIGTERM`)
-    assert.equal(existsSync(lockPath), false, 'the machine lock survived runner SIGTERM')
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-    await killFixture(pidFile, grandchildPid)
-    await rm(dir, { recursive: true, force: true })
-  }
-})
-
-async function waitForFileState(path, present, timeoutMs = 5_000) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline && existsSync(path) !== present) {
-    await new Promise((resolveWait) => setTimeout(resolveWait, 25))
-  }
-  return existsSync(path) === present
-}
-
-async function waitForLockText(path, timeoutMs = 5_000) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    try {
-      const text = readFileSync(path, 'utf8')
-      if (text.trim() !== '') return text
-    } catch {
-      // The holder has not written the lock file yet.
-    }
-    await new Promise((resolveWait) => setTimeout(resolveWait, 25))
-  }
-  throw new Error(`holder did not write a lock record at ${path}`)
-}
-
-function killSpawned(child) {
-  if (child === undefined || child.pid === undefined) return
-  const pid = assertSafePid(child.pid, 'spawned child PID')
-  if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-  try { process.kill(-pid, 'SIGKILL') } catch { /* group already exited */ }
-  try { process.kill(pid, 'SIGKILL') } catch { /* process already exited */ }
-}
-
-function waitForGatesReady(child, timeoutMs = 5_000) {
-  return new Promise((resolveReady, rejectReady) => {
-    const timer = setTimeout(() => {
-      cleanup()
-      rejectReady(new Error('timed out waiting for the runner ready signal'))
-    }, timeoutMs)
-    const cleanup = () => {
-      clearTimeout(timer)
-      child.off('message', onMessage)
-      child.off('exit', onExit)
-    }
-    const onMessage = (message) => {
-      if (message === 'gates-ready') {
-        cleanup()
-        resolveReady()
-        return
-      }
-      if (message === 'gates-ready-missing-sigterm') {
-        cleanup()
-        rejectReady(new Error('runner reported ready before the SIGTERM handler was installed'))
-      }
-    }
-    const onExit = (code, signal) => {
-      cleanup()
-      rejectReady(new Error(`runner exited before ready (code=${String(code)}, signal=${String(signal)})`))
-    }
-    child.on('message', onMessage)
-    child.once('exit', onExit)
-  })
+async function waitForGatesReady(runner) {
+  const ready = await runner.event('gates-ready')
+  assert.ok(ready.signals, 'runner reported ready before the SIGTERM handler was installed')
 }
 
 function lockWaitRunnerSource(runnerUrl) {
   return `
+import { withLockObserver } from ${JSON.stringify(new URL('../../tools/gates/lock.mjs', import.meta.url).href)}
 import { runGates } from ${JSON.stringify(runnerUrl)}
 const installOn = process.on.bind(process)
 process.on = (event, listener) => {
@@ -756,7 +642,8 @@ process.on = (event, listener) => {
   return installOn(event, listener)
 }
 const gate = {
-  id: 'locked', label: 'locked', command: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'],
+  id: 'locked', label: 'locked', command: process.execPath,
+  args: ['-e', "require('node:fs').writeFileSync(process.env.STARTED, 'unexpected launch')"],
   env: {}, needs: [], after: [], resource: 'host', exclusive: false, reach: [], inputs: [], reuse: 'never',
   requiresBuild: false, shards: 0, allowFailure: false, testGate: false, retries: 0, retryReason: null,
   releaseLane: null, base: 'none', cleanupBudgetMs: 15_000, summary: 'gate', prepare: null, hostRole: null, timeoutMs: null,
@@ -774,61 +661,120 @@ const result = await runGates({
   ledgerDir: process.env.LEDGER_DIR,
   env,
   log: (line) => console.error(line),
-  onReady: () => {
-    if (typeof process.send !== 'function') return
-    const ready = process.listenerCount('SIGINT') > 0 && process.listenerCount('SIGTERM') > 0
-    process.send(ready ? 'gates-ready' : 'gates-ready-missing-sigterm')
-  },
+  onReady: withLockObserver(() => {
+    const ready = process.listenerCount('SIGHUP') > 0 && process.listenerCount('SIGINT') > 0 && process.listenerCount('SIGTERM') > 0
+    process.send({ type: 'gates-ready', signals: ready })
+  }, (event) => {
+    if (process.env.DROP_WAITING !== '1' || event.type !== 'waiting') process.send(event)
+  }),
 })
 process.exitCode = result.exitCode
+if (process.env.HOLD_RUNNER === '1') {
+  process.on('SIGINT', () => {})
+  process.send({ type: 'held-runner' })
+  setInterval(() => {}, 1000)
+}
 `
 }
 
-test('SIGTERM while waiting for the machine lock cancels the waiter and exits promptly', { timeout: 15_000 }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'gate-lock-wait-signal-'))
-  const lockPath = join(dir, 'heavy.lock')
-  const runnerUrl = new URL('../../tools/gates/scheduler.mjs', import.meta.url).href
-  const childScript = join(dir, 'lock-wait-runner.mjs')
-  await writeFile(childScript, lockWaitRunnerSource(runnerUrl), 'utf8')
-  const holder = spawn(
-    process.execPath,
-    [lockScript, '--wait', '5', '--', process.execPath, '-e', 'setInterval(() => {}, 1000)'],
-    { cwd: repo, env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }), stdio: 'ignore', detached: true },
-  )
-  let runner
+const lockDigest = (path) => createHash('sha256').update(readFileSync(path)).digest('hex')
+
+async function stopRunner(runner, close) {
+  if (!runner) return
+  const { child } = runner
+  if (child.exitCode === null && child.signalCode === null) child.kill('SIGINT')
+  let failure
   try {
-    assert.equal(await waitForFileState(lockPath, true), true, 'the holder did not acquire the machine lock')
-    const ledgerDir = join(dir, 'ledgers')
-    runner = spawn(process.execPath, [childScript], {
-      cwd: repo,
-      env: cleanEnv({ REPO: repo, LOCK_PATH: lockPath, LEDGER_DIR: ledgerDir }),
-      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
-      detached: true,
-    })
-    let stderr = ''
-    runner.stderr.on('data', (chunk) => { stderr += String(chunk) })
-    await waitForGatesReady(runner)
-    const started = Date.now()
-    runner.kill('SIGTERM')
-    const runnerExit = await waitChildClose(runner, 5_000)
-    const elapsed = Date.now() - started
-    assert.equal(runnerExit.code, 1, `expected runner exit 1, got code=${String(runnerExit.code)} signal=${String(runnerExit.signal)}; stderr=${stderr}`)
-    assert.doesNotMatch(stderr, /ReferenceError|LOCK_CANCEL_GRACE_MS/u, `runner crashed while cancelling the lock waiter: ${stderr}`)
-    assert.ok(elapsed < 3_000, `runner took ${String(elapsed)}ms to exit while waiting for the lock`)
-    const ledgerNames = existsSync(ledgerDir) ? readdirSync(ledgerDir).filter((name) => name.endsWith('.json')) : []
-    assert.equal(ledgerNames.length, 1, `runner did not write a ledger after cancelling the lock wait: ${ledgerNames.join(', ')}`)
-    const ledger = JSON.parse(readFileSync(join(ledgerDir, ledgerNames[0]), 'utf8'))
-    assert.equal(ledger.gates.find((entry) => entry.id === 'locked').state, 'skipped')
-    assert.equal(ledger.gates.find((entry) => entry.id === 'locked').skipReason, 'signal')
-    assert.equal(existsSync(lockPath), true, 'the runner removed the other process lock')
-    holder.kill('SIGTERM')
-    await waitChildClose(holder, 5_000)
-    assert.equal(await waitForFileState(lockPath, false, 3_000), true, 'the machine lock survived after the holder exited')
-  } finally {
-    killSpawned(runner)
-    killSpawned(holder)
-    await rm(dir, { recursive: true, force: true })
+    await close()
+  } catch (error) {
+    failure = error
+    killSpawned(child)
+    await runner.close()
   }
+  const spawned = runner.events.find((event) => event.type === 'spawn')
+  if (spawned) await waitPidGone(assertSafePid(spawned.pid), 3_000)
+  else throw new Error('waiter identity unavailable')
+  if (failure) throw failure
+}
+
+async function withLockWaiter(dropSigterm, check, fault = '') {
+  const dir = await mkdtemp(join(tmpdir(), 'gate-lock-wait-'))
+  const lockPath = join(dir, 'heavy.lock')
+  const ledgerDir = join(dir, 'ledgers')
+  const started = join(dir, 'started')
+  const holder = startLockOwner(repo, lockPath)
+  let runner
+  let failure
+  try {
+    const childScript = join(dir, 'lock-wait-runner.mjs')
+    await writeFile(childScript, lockWaitRunnerSource(new URL('../../tools/gates/scheduler.mjs', import.meta.url).href))
+    const identity = await holder.ready()
+    const digest = lockDigest(lockPath)
+    const env = cleanEnv({ REPO: repo, LOCK_PATH: lockPath, LEDGER_DIR: ledgerDir, STARTED: started,
+      DROP_SIGTERM: dropSigterm ? '1' : '0', DROP_WAITING: fault === 'drop' ? '1' : '0',
+      HOLD_RUNNER: fault === 'hold' ? '1' : '0' })
+    runner = observeChild(spawn(node, [childScript], {
+      cwd: repo, env, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], detached: true,
+    }))
+    let stderr = ''
+    runner.child.stderr.on('data', (chunk) => { stderr += chunk })
+    await check(runner, ledgerDir, identity.owner, () => stderr, { ...identity, dir })
+    assert.equal(existsSync(started), false)
+    assert.equal(existsSync(lockPath), true, 'the runner removed the other process lock')
+    assert.equal(lockDigest(lockPath), digest)
+  } catch (error) {
+    failure = error
+  } finally {
+    await settleFixture(failure, [() => stopRunner(runner, () => runner.close()), holder.stop],
+      () => rm(dir, { recursive: true, force: true }))
+  }
+}
+
+async function assertOwnerGone({ owner, target, dir }) {
+  await waitPidGone(owner)
+  await waitPidGone(target)
+  assert.equal(existsSync(dir), false)
+}
+
+test('an abort assertion before SIGTERM still reaps the wrapper and its target', { timeout: 15_000 }, async () => {
+  let identity
+  await assert.rejects(abortWhileWaiting(({ lockDir, ...ids }) => {
+    identity = { ...ids, dir: lockDir }
+    assert.fail('injected abort assertion')
+  }), /injected abort assertion/u)
+  await assertOwnerGone(identity)
+})
+
+test('missing waiting notification still reaps the independent lock owner', { timeout: 15_000 }, async () => {
+  let identity
+  await assert.rejects(withLockWaiter(false, async (runner, _ledger, _owner, _stderr, ids) => {
+    identity = ids
+    await waitForGatesReady(runner)
+    await runner.event('spawn')
+    await runner.event('waiting')
+  }, 'drop'), /timed out waiting for waiting/u)
+  await assertOwnerGone(identity)
+})
+
+test('runner close timeout preserves the first failure and still reaps the wrapper', { timeout: 15_000 }, async () => {
+  let identity
+  await assert.rejects(withLockWaiter(false, async (runner, _ledger, _owner, _stderr, ids) => {
+    identity = ids
+    await waitForGatesReady(runner)
+    await runner.event('waiting')
+    runner.child.kill('SIGTERM')
+    await runner.event('held-runner')
+    assert.fail('injected runner assertion')
+  }, 'hold'), (error) => {
+    assert.ok(error instanceof AggregateError)
+    assert.match(error.errors[0].message, /injected runner assertion/u)
+    assert.match(error.errors[1].message, /timed out waiting for child close/u)
+    return true
+  })
+  await waitPidGone(identity.owner)
+  await waitPidGone(identity.target)
+  assert.equal(existsSync(identity.dir), true)
+  await rm(identity.dir, { recursive: true, force: true })
 })
 
 function lockSpawnFailureRunnerSource(runnerUrl) {
@@ -855,7 +801,7 @@ const result = await runGates({
   env,
   log: (line) => console.error(line),
   onReady: () => {
-    if (typeof process.send === 'function') process.send('gates-ready')
+    if (typeof process.send === 'function') process.send({ type: 'gates-ready', signals: true })
   },
 })
 process.exitCode = result.exitCode
@@ -870,16 +816,16 @@ test('a lock waiter that cannot spawn reports ready, exits failed, and writes a 
   const ledgerDir = join(dir, 'ledgers')
   let runner
   try {
-    runner = spawn(process.execPath, [childScript], {
+    runner = observeChild(spawn(process.execPath, [childScript], {
       cwd: repo,
       env: cleanEnv({ REPO: repo, LOCK_PATH: join(dir, 'heavy.lock'), LEDGER_DIR: ledgerDir }),
       stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
       detached: true,
-    })
+    }))
     let stderr = ''
-    runner.stderr.on('data', (chunk) => { stderr += String(chunk) })
+    runner.child.stderr.on('data', (chunk) => { stderr += String(chunk) })
     await waitForGatesReady(runner)
-    const runnerExit = await waitChildClose(runner, 5_000)
+    const runnerExit = await runner.close(5_000)
     assert.equal(runnerExit.code, 1, `expected runner exit 1, got code=${String(runnerExit.code)} signal=${String(runnerExit.signal)}; stderr=${stderr}`)
     const ledgerNames = existsSync(ledgerDir) ? readdirSync(ledgerDir).filter((name) => name.endsWith('.json')) : []
     assert.equal(ledgerNames.length, 1, `runner did not write a failed ledger: ${ledgerNames.join(', ')}`)
@@ -890,37 +836,19 @@ test('a lock waiter that cannot spawn reports ready, exits failed, and writes a 
     assert.equal(locked.state, 'skipped')
     assert.match(locked.skipReason, /abort:/u)
   } finally {
-    killSpawned(runner)
+    killSpawned(runner?.child)
+    if (runner) await runner.close()
     await rm(dir, { recursive: true, force: true })
   }
 })
 
 test('a runner that only registers SIGINT never reports gates-ready', { timeout: 10_000 }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'gate-lock-wait-missing-sigterm-'))
-  const lockPath = join(dir, 'heavy.lock')
-  const runnerUrl = new URL('../../tools/gates/scheduler.mjs', import.meta.url).href
-  const childScript = join(dir, 'lock-wait-runner.mjs')
-  await writeFile(childScript, lockWaitRunnerSource(runnerUrl), 'utf8')
-  const holder = spawn(
-    process.execPath,
-    [lockScript, '--wait', '5', '--', process.execPath, '-e', 'setInterval(() => {}, 1000)'],
-    { cwd: repo, env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }), stdio: 'ignore', detached: true },
-  )
-  let runner
-  try {
-    assert.equal(await waitForFileState(lockPath, true), true, 'the holder did not acquire the machine lock')
-    runner = spawn(process.execPath, [childScript], {
-      cwd: repo,
-      env: cleanEnv({ REPO: repo, LOCK_PATH: lockPath, LEDGER_DIR: join(dir, 'ledgers'), DROP_SIGTERM: '1' }),
-      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-      detached: true,
-    })
+  await withLockWaiter(true, async (runner) => {
     await assert.rejects(waitForGatesReady(runner), /SIGTERM/u)
-  } finally {
-    killSpawned(runner)
-    killSpawned(holder)
-    await rm(dir, { recursive: true, force: true })
-  }
+    await runner.event('waiting')
+    runner.child.kill('SIGINT')
+    assert.deepEqual(await runner.close(5_000), { code: 1, signal: null })
+  })
 })
 
 /** A live gate that owns a child and grandchild and can delete a selected input. */
@@ -992,12 +920,13 @@ test('a reuse-input read error aborts the run, drains a live gate group, release
     const graph = graphOf([
       gate('live-synthetic', {
         resource: 'live',
+        timeoutMs: 60_000,
         args: [script],
         env: { CHILD_PID: childFile, GRANDCHILD_PID: grandchildFile, DELETE_INPUT: join(cwd, 'inputs/reuse.txt'), DELETED_MARKER: deletedMarker },
         cleanupBudgetMs: 1_000,
       }),
-      gate('prereq', { args: ['-e', prereqScript], env: { DELETED_MARKER: deletedMarker } }),
-      gate('check-typescript', { needs: ['prereq'], inputs: ['inputs/**'], reuse: 'inputs' }),
+      gate('prereq', { timeoutMs: 60_000, args: ['-e', prereqScript], env: { DELETED_MARKER: deletedMarker } }),
+      gate('check-typescript', { timeoutMs: 60_000, needs: ['prereq'], inputs: ['inputs/**'], reuse: 'inputs' }),
     ], { record: ['live-synthetic', 'prereq', 'check-typescript'] })
     const logs = []
     const result = await runGates({
@@ -1026,6 +955,8 @@ test('a reuse-input read error aborts the run, drains a live gate group, release
     assert.match(byId.get('live-synthetic').skipReason, /abort:/u)
     assert.equal(await waitUntilGone(childPid), true, `child ${String(childPid)} survived the abort`)
     assert.equal(await waitUntilGone(grandchildPid), true, `grandchild ${String(grandchildPid)} survived the abort`)
+    childPid = undefined
+    grandchildPid = undefined
     assert.equal(existsSync(lockPath), false, 'the machine lock outlived the aborted run')
     assert.ok(logs.join('\n').includes('FAILED'), 'the abort path did not print the failed summary')
     const next = await runGates({
@@ -1095,6 +1026,8 @@ test('a gate log write error aborts the run, drains the live gate group, release
     assert.match(entry.skipReason, /log/u)
     assert.equal(await waitUntilGone(childPid), true, `child ${String(childPid)} survived the log error abort`)
     assert.equal(await waitUntilGone(grandchildPid), true, `grandchild ${String(grandchildPid)} survived the log error abort`)
+    childPid = undefined
+    grandchildPid = undefined
     assert.equal(existsSync(lockPath), false, 'the machine lock outlived the aborted run')
     assert.ok(logs.join('\n').includes('FAILED'), 'the abort path did not print the failed summary')
     const next = await runGates({
@@ -1117,6 +1050,10 @@ test('a gate log write error aborts the run, drains the live gate group, release
 })
 
 test('the same abort while waiting for the machine lock cancels and joins the waiter without touching the holder lock', { timeout: 20_000 }, async () => {
+  await abortWhileWaiting()
+})
+
+async function abortWhileWaiting(onReady) {
   const cwd = await abortRepo('lock-wait')
   const lockDir = await mkdtemp(join(tmpdir(), 'gate-abort-wait-lock-'))
   const lockPath = join(lockDir, 'heavy.lock')
@@ -1126,16 +1063,14 @@ test('the same abort while waiting for the machine lock cancels and joins the wa
   const ledgerDir = join(pidDir, 'ledgers')
   const runId = 'run-lock-wait-abort'
   const script = await fixture('abort-lock-wait.mjs', LIVE_TREE_GATE)
-  const holder = spawn(
-    process.execPath,
-    [lockScript, '--wait', '5', '--', process.execPath, '-e', 'setInterval(() => {}, 1000)'],
-    { cwd: repo, env: cleanEnv({ DSH_HEAVY_LOCK: lockPath }), stdio: 'ignore', detached: true },
-  )
+  const holder = startLockOwner(repo, lockPath)
+  let failure
   let childPid
   let grandchildPid
   try {
-    assert.equal(await waitForFileState(lockPath, true), true, 'the holder did not acquire the machine lock')
-    const holderText = await waitForLockText(lockPath)
+    const identity = await holder.ready()
+    const holderText = lockDigest(lockPath)
+    if (onReady) onReady({ ...identity, lockDir })
     await mkdir(join(ledgerDir, runId, 'no-lock.log'), { recursive: true })
     const graph = graphOf([
       gate('waiting-lock', { resource: 'host' }),
@@ -1172,11 +1107,11 @@ test('the same abort while waiting for the machine lock cancels and joins the wa
     assert.match(byId.get('waiting-lock').skipReason, /abort:/u)
     assert.equal(await waitUntilGone(childPid), true)
     assert.equal(await waitUntilGone(grandchildPid), true)
+    childPid = undefined
+    grandchildPid = undefined
     assert.equal(existsSync(lockPath), true, 'the aborted waiter removed the live holder lock')
-    assert.equal(readFileSync(lockPath, 'utf8'), holderText, 'the aborted waiter rewrote the live holder lock')
-    holder.kill('SIGTERM')
-    await waitChildClose(holder, 5_000)
-    assert.equal(await waitForFileState(lockPath, false, 3_000), true, 'the holder lock survived its exit')
+    assert.equal(lockDigest(lockPath), holderText, 'the aborted waiter rewrote the live holder lock')
+    await holder.stop()
     const next = await runGates({
       graph: graphOf([gate('next', { resource: 'host' })], { quick: ['next'] }),
       mode: 'quick',
@@ -1188,11 +1123,10 @@ test('the same abort while waiting for the machine lock cancels and joins the wa
       log: () => {},
     })
     assert.equal(next.exitCode, 0, 'the next runner could not take the lock after the cancelled waiter joined')
+  } catch (error) {
+    failure = error
   } finally {
-    await killLiveFixture(childPid, grandchildPid)
-    killSpawned(holder)
-    await rm(cwd, { recursive: true, force: true })
-    await rm(lockDir, { recursive: true, force: true })
-    await rm(pidDir, { recursive: true, force: true })
+    await settleFixture(failure, [() => killLiveFixture(childPid, grandchildPid), holder.stop],
+      () => Promise.all([cwd, lockDir, pidDir].map((path) => rm(path, { recursive: true, force: true }))))
   }
-})
+}

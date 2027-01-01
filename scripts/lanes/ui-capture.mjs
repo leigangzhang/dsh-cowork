@@ -32,6 +32,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { consumerBuild } from '../build/build-artifact.mjs'
 import { installSignalCleanup, startDshHost } from '../lib/dsh-host-session.mjs'
 import { sanitizeEvidenceText } from '../lib/evidence-sanitize.mjs'
 import { readPlaywrightVersion } from '../lib/playwright-version.mjs'
@@ -910,6 +911,7 @@ async function startScriptedHost() {
   const model = await startScriptedModel()
   model.setHandler(() => text(VIEWER_SESSION_REPLY))
   const host = await startDshHost({
+      build: await consumerBuild(root),
     patchRepoPath: WORK_REPO,
     cwd: WORK_REPO,
     profileName: 'cowork-ui-capture',

@@ -7,6 +7,7 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { durableWrite, EVIDENCE_PATH, outputPath } from './build-record.mjs'
 
 /** Ceiling for one job summary file. */
 export const MAX_SUMMARY_BYTES = 1024 * 1024
@@ -32,8 +33,12 @@ const STATUS_LABEL = Object.freeze({
 export function writeSummaryFragment(name, fragment, { environment = process.env } = {}) {
   const directory = environment.DSH_SUMMARY_DIR
   if (typeof directory !== 'string' || directory === '') return false
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(name)) throw new Error('invalid summary fragment name')
+  const target = join(directory, name + '.json')
+  const options = { internal: true, reserved: [join(process.cwd(), EVIDENCE_PATH)] }
+  outputPath(process.cwd(), target, options)
   mkdirSync(directory, { recursive: true })
-  writeFileSync(join(directory, `${name}.json`), `${JSON.stringify(fragment, null, 2)}\n`)
+  durableWrite(outputPath(process.cwd(), target, options), JSON.stringify(fragment, null, 2) + '\n')
   return true
 }
 

@@ -20,7 +20,7 @@
  * `gates-graph` guard proves that mechanically for every reusable gate.
  *
  * `reuse` is `'inputs'` for a channel whose result depends only on those files,
- * and `'never'` for a channel that measures the live machine (`test-budget`), writes
+ * and `'never'` for a channel that measures the live machine (`test-budget`), stages
  * the evidence (`evidence-compose`), or merges the current run's artifacts (`coverage-layered`,
  * `release-build`). An empty `inputs` list means the channel always reruns.
  */
@@ -237,12 +237,19 @@ const EVIDENCE_LIBRARY = Object.freeze([
   'scripts/lib/file-walk.mjs',
   'scripts/lib/identity.mjs',
   'scripts/lib/lane-result.mjs',
+  'scripts/lib/build-record.mjs',
+  'scripts/build/build-artifact.mjs',
+  'scripts/build/build-client.mjs',
+  'scripts/dev/heavy-lock.mjs',
 ])
 
 /** The host-session, version-parser, and machine-lock helpers host lanes import. */
 const HOST_LIBRARY = Object.freeze([
-  'scripts/dev/heavy-lock.mjs',
+  'scripts/lib/pack-artifact.mjs',
+  'scripts/build/checkout-paths.mjs',
   'scripts/lib/dsh-host-session.mjs',
+  'scripts/lib/live-host-ownership.mjs',
+  'tools/gates/process-tree.mjs',
   'scripts/lib/versions.mjs',
 ])
 
@@ -260,6 +267,7 @@ const E2E_SUPPORT_LIBRARY = Object.freeze([
   'scripts/lib/faults.mjs',
   'scripts/lib/lane-timeouts.mjs',
   'scripts/lib/live-budget.mjs',
+  'scripts/lib/live-runner.mjs',
   'scripts/lib/scripted-model.mjs',
   'scripts/lib/turns.mjs',
 ])
@@ -297,10 +305,10 @@ export const NIGHTLY_JOB_RESERVE_MS = 60 * 60 * 1000
  * single heavy runner past its job timeout. `test-mutation` keeps the engine's
  * 15-minute deadline and gets five extra minutes for setup and partial ledger
  * writing. `check-typescript` and `test-unit` run in the nightly aggregate,
- * so they also carry bounds (`test-unit` measured ~75-113s locally, given
- * 240s); `test-visual` and the floor host gates carry bounds too. Other non-heavy
- * gates leave `timeoutMs: null` and rely on their job timeout; local pr/record
- * runs have no job timeout for those gates.
+ * so they also carry bounds (`test-unit` given 375s: the hosted runner measured
+ * 170-203s, and twice slowed past 240s on slower CI runners);
+ * Record bounds every gate, including the whole serial control and reproduction
+ * runs. Their outer deadlines can stop an individual command before its own limit.
  *
  * `needs` gates must pass before this gate starts and propagate a skip when an
  * upstream fails or is skipped; `after` only orders and never propagates
@@ -343,12 +351,14 @@ const GATE_DECLARATIONS = [
   // `reuse: 'never'` because the result depends on the `{base}` ref, which the
   // reuse key does not carry.
   gate('check-code-health', '代码健康复杂度（本地与 CI 同口径）', {
+    timeoutMs: 300_000,
     args: ['run', 'check:code-health', '--', '--base', '{base}'],
     base: 'required',
     summary: 'code-health',
+    after: ['test-unit'],
     inputs: [
       '.fallowrc.jsonc', 'tools/fallow-health-baseline.json', 'tools/fallow-dupes-baseline.json',
-      'tools/code-health/cli.mjs', 'tools/code-health/fallow-audit.mjs', 'tools/code-health/fallow-gate.mjs',
+      'tools/gates/coverage-bundle.mjs', 'tools/code-health/cli.mjs', 'tools/code-health/fallow-audit.mjs', 'tools/code-health/fallow-gate.mjs',
       'tools/code-health/fallow-script-support.mjs', 'scripts/lib/job-summary.mjs',
       'scripts/lib/gate-summary-fragments.mjs', 'scripts/lib/summary-format.mjs',
       'src/**', 'package.json', 'package-lock.json',
@@ -383,7 +393,7 @@ const GATE_DECLARATIONS = [
     args: ['run', 'build'],
     base: 'none',
     timeoutMs: 60_000,
-    inputs: ['src/**', 'scripts/build/**', 'tsconfig.json', 'tsconfig.client.json', 'cordis.patch.yml', 'package.json', 'package-lock.json'],
+    inputs: ['src/**', 'scripts/build/**', 'scripts/lib/build-record.mjs', 'scripts/lib/pack-artifact.mjs', 'README.md', 'LICENSE', 'tsconfig.json', 'tsconfig.client.json', 'cordis.patch.yml', 'package.json', 'package-lock.json'],
     reuse: 'inputs',
     releaseLane: 'build',
   }),
@@ -392,12 +402,12 @@ const GATE_DECLARATIONS = [
     base: 'none',
     timeoutMs: 120_000,
     env: { DSH_HOST_SMOKE_STRICT: '1' },
-    needs: ['build'],
+    needs: ['build', 'release-build'],
     resource: 'host',
     reach: ['cross-process'],
     roles: ['latest', 'floor'],
     inputs: ['scripts/lanes/host-smoke.mjs', 'scripts/cli-entry.mjs', ...EVIDENCE_LIBRARY, ...HOST_LIBRARY, 'cordis.patch.yml', 'src/**', 'package.json'],
-    reuse: 'inputs',
+    reuse: 'never',
     requiresBuild: true,
     testGate: true,
   }),
@@ -414,7 +424,7 @@ const GATE_DECLARATIONS = [
       ...EVIDENCE_LIBRARY, ...HOST_LIBRARY, ...SUPPORT_LIBRARY, ...E2E_SUPPORT_LIBRARY,
       'tests/acceptance/invariants.json', 'tests/acceptance/journeys.json', 'cordis.patch.yml', 'package.json',
     ],
-    reuse: 'inputs',
+    reuse: 'never',
     requiresBuild: true,
     testGate: true,
     releaseLane: 'keyless-e2e',
@@ -440,6 +450,7 @@ const GATE_DECLARATIONS = [
   }),
   gate('test-browser', '浏览器面板通道', {
     args: ['run', 'test:browser'],
+    env: { DSH_BROWSER_STRICT: '1' },
     base: 'none',
     timeoutMs: 480_000,
     needs: ['build'],
@@ -450,7 +461,8 @@ const GATE_DECLARATIONS = [
       'scripts/lanes/browser-panel.mjs', 'scripts/lanes/ui-capture.mjs',
       'scripts/lib/ui-capture-support.mjs', 'scripts/lib/browser-evidence.mjs',
       'scripts/lib/evidence-sanitize.mjs', 'scripts/lib/cli-support.mjs', 'scripts/cli-entry.mjs',
-      'scripts/lib/client-coverage.mjs', 'scripts/lib/coverage-check.mjs',
+      'tools/gates/process.mjs', 'tools/gates/graph.mjs', 'scripts/lib/live-runner.mjs',
+      'tools/gates/coverage-bundle.mjs', 'scripts/lib/client-coverage.mjs', 'scripts/lib/coverage-check.mjs', 'scripts/lib/coverage-merge.mjs',
       'scripts/lib/coverage-lcov.mjs', 'scripts/lib/coverage-istanbul.mjs',
       'scripts/lib/coverage-owners.mjs',
       'scripts/lanes/test-coverage.mjs', 'scripts/lib/lane-environment.mjs',
@@ -493,6 +505,8 @@ const GATE_DECLARATIONS = [
     testGate: true,
   }),
   gate('test-e2e-live', '真实提供方评估', {
+    // Nine trials allow 4,185s in total. The remainder covers setup and confirmation.
+    timeoutMs: 4_500_000,
     args: ['run', 'test:e2e:live'],
     base: 'none',
     needs: ['build'],
@@ -514,6 +528,7 @@ const GATE_DECLARATIONS = [
     releaseLane: 'live',
   }),
   gate('test-budget', '预算测量（独占）', {
+    timeoutMs: 900_000,
     args: ['run', 'test:budget', '--', '--json', '.dsh-cowork/gates/{runId}/budget.raw.json'],
     base: 'none',
     needs: ['build'],
@@ -529,9 +544,10 @@ const GATE_DECLARATIONS = [
     releaseLane: 'budget',
   }),
   gate('test-negative-controls', '变异负向控制', {
+    timeoutMs: 3_600_000,
     args: ['run', 'test:negative-controls'],
     base: 'none',
-    after: ['build'],
+    needs: ['build'],
     resource: 'host',
     shards: 2,
     // The runner refuses to reuse this lane after any `tests/**` change, not
@@ -552,9 +568,10 @@ const GATE_DECLARATIONS = [
     releaseLane: 'negative',
   }),
   gate('test-reproductions', '缺陷复现运行器', {
+    timeoutMs: 1_800_000,
     args: ['run', 'test:reproductions'],
     base: 'none',
-    after: ['build'],
+    needs: ['build'],
     resource: 'host',
     inputs: [
       'tests/acceptance/reproductions/**', 'tests/acceptance/dispositions.json', 'tests/browser/**',
@@ -566,22 +583,14 @@ const GATE_DECLARATIONS = [
     testGate: true,
     releaseLane: 'reproduction',
   }),
-  // `release-build` rebuilds `lib/` in release mode, so it always runs; the
-  // measurement build it reuses is keyed by the artifact it measured.
   gate('release-build', '发布构建（去 sourcemap）', {
-    args: ['run', 'release:build'],
+    args: ['run', 'release:build', '--', '--run', '{runId}'],
     base: 'none',
-    env: { DSH_COWORK_SOURCEMAP: '0' },
-    needs: ['build', 'test-host-smoke', 'test-e2e', 'check-transcripts', 'test-browser', 'test-e2e-live', 'test-budget', 'test-negative-controls', 'test-reproductions'],
-    exclusive: true,
+    timeoutMs: 60_000,
+    needs: ['build'],
     reuse: 'never',
   }),
-  // `coverage-layered` merges the coverage sidecars of the `test-unit` and `test-browser`
-  // gates of this run. It must not run either lane again: a record run that
-  // reuses both lanes would otherwise repeat them inside this gate and lose the
-  // saving that reuse claims (PLAN-V0.4 §3 G3). `record-lanes.mjs` rebinds a
-  // reused lane's sidecar to the current HEAD before this gate starts. The gate
-  // never reuses a previous result and declares no inputs.
+  // Merge only the accepted sources. A second measurement would invalidate reuse.
   gate('coverage-layered', '分层覆盖率合并', {
     args: ['run', 'coverage:layered', '--', '--base', '{base}'],
     base: 'identity-only',
@@ -595,9 +604,14 @@ const GATE_DECLARATIONS = [
     testGate: true,
   }),
   gate('evidence-compose', '证据组装', {
+    timeoutMs: 300_000,
     args: ['run', 'evidence:compose', '--', '--run', '{runId}'],
     base: 'identity-only',
-    needs: ['release-build'],
+    needs: [
+      'build', 'test-unit', 'test-host-smoke', 'test-host-smoke-floor', 'test-e2e', 'test-e2e-floor',
+      'check-transcripts', 'test-browser', 'test-e2e-live', 'test-budget', 'test-negative-controls',
+      'test-reproductions', 'coverage-layered', 'release-build',
+    ],
     prepare: 'record-lanes',
     requiresBuild: true,
   }),
@@ -628,13 +642,10 @@ const GATE_DECLARATIONS = [
     args: ['run', 'coverage:gaps', '--', '--base', '{base}'],
     base: 'required',
     timeoutMs: 45_000,
-    // The report reads coverage/layered.json. `coverage-layered` also binds the shared
-    // coverage/unit.json and coverage/client.json sidecars, so running the two
-    // together makes the second binder fail with "already carries a layered
-    // identity"; `test-browser` produces the browser report both of them read.
-    after: ['test-browser', 'coverage-layered'],
+    // Gaps reads the layer and its exact sources from this run.
+    after: ['test-unit', 'test-browser', 'coverage-layered'],
     allowFailure: true,
-    inputs: ['tools/coverage-gaps.mjs', 'tools/coverage-*.json'],
+    inputs: ['tools/coverage-gaps.mjs', 'tools/gates/coverage-bundle.mjs', 'tools/coverage-*.json'],
     testGate: true,
   }),
   gate('test-e2e-bash', 'bash 沙箱（观察）', {
@@ -642,7 +653,7 @@ const GATE_DECLARATIONS = [
     base: 'none',
     timeoutMs: 90_000,
     // The scenario boots the built host and fails without `lib/` from `build`.
-    after: ['build'],
+    needs: ['build'],
     allowFailure: true,
     resource: 'host',
     inputs: ['tests/e2e/**'],
@@ -704,18 +715,25 @@ export const HOST_MATRIX_GATES = Object.freeze({
  */
 export const HOST_FLOOR_COVERING_GATE = EXPANDED_HOST_GATES.covering
 
+/** A single gate prepares only the artifact it consumes. */
+export function singleGateIds(gate) {
+  if (gate.id === 'evidence-compose') throw new Error('evidence-compose needs a record run')
+  if (gate.needs.includes('release-build')) return ['release-build', gate.id]
+  if (gate.requiresBuild && gate.testGate && gate.needs.includes('build')) return ['build', gate.id]
+  return [gate.id]
+}
+
 /**
  * Gates that no aggregate schedules because their step runs outside a gate run.
  *
  * `evidence-verify` binds the recorded evidence to HEAD, the catalog, and the packed
  * tarball, and it owns the freshness check that the evidence is still current.
- * The `evidence-compose` gate writes `tests/acceptance/evidence/release.json`, which
- * leaves the worktree dirty, so the current worktree diff no longer matches the
- * identity the lanes recorded and `evidence:verify` can only pass after that
- * evidence-only change is committed. R1's order is `npm run gates -- record`
- * → commit the evidence-only change → `npm run gates -- release`; adding `evidence-verify`
- * back to `record` would make every record run fail at its last step. Every
- * gate now belongs to a base set and a mode; this list stays empty.
+ * The `evidence-compose` gate stages the report for its run. The runner replaces
+ * `tests/acceptance/evidence/release.json` after all blocking gates pass and the
+ * completed ledger is durable. The replacement changes the worktree diff, so
+ * `evidence:verify` needs the evidence-only commit. Run `npm run gates -- record`,
+ * commit the evidence-only change, then run `npm run gates -- release`.
+ * Every gate belongs to a base set and a mode, so this list stays empty.
  */
 export const STANDALONE_GATES = Object.freeze([])
 

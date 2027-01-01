@@ -44,11 +44,13 @@ The unit gate also writes `coverage/istanbul/coverage-final.json` from merged re
 
 Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits on `ctx.sessionNotices` (KI-40), type-only files need no report, and an unloaded runtime file fails. Every owner-mapped unit module must reach 100% lines; debt is empty and a stale report is red. The unit loader strips TypeScript in line-preserving mode; every `src` file must stay strip-compatible ([coverage-policy.test.mjs](../tests/guards/coverage-policy.test.mjs) pins it).
 
-`coverage:layered` rebuilds `lib/` and binds both gates to one gate artifact, rejecting missing results, mismatched identities, incomplete surfaces, floor violations, and undeclared navigation; standalone `test:browser` is diagnostic. `evidence:coverage-merge` applies the same checks to existing reports without rerunning a gate or rebuilding `lib/`. `pr`, `record`, `heavy`, and `nightly` set `DSH_COVERAGE_MERGE_ONLY=1`; their layered gate merges the `test-unit` and `test-browser` gates without rerunning.
+`coverage:layered` verifies the measurement build and binds both gates to one gate artifact, rejecting missing results, mismatched identities, incomplete surfaces, floor violations, and undeclared navigation; standalone `test:browser` is diagnostic. `evidence:coverage-merge` applies the same checks to existing reports without rerunning a gate or rebuilding `lib/`. `pr`, `record`, `heavy`, and `nightly` set `DSH_COVERAGE_MERGE_ONLY=1`; their layered gate merges the `test-unit` and `test-browser` gates without rerunning.
+
+Matching cold builds share one private compilation. Waiters verify the committed generation under the worktree lock. Each acquisition has a ten-second limit within the build deadline.
 
 ## Commands
 
-`npm run gates -- <mode>` schedules the modes in [tools/gates/modes.mjs](../tools/gates/modes.mjs) over gates declared in [tools/gates/graph.mjs](../tools/gates/graph.mjs); `npm run check:repo-rules` rejects an aggregate or `gates:<mode>` marker the modes lack, so no workflow or document copies the list. `npm run gates -- run <gate>` runs one gate through the same runner lock, timeout, and ledger; a `base: 'required'` gate records skipped when base equals HEAD instead of an empty run.
+`npm run gates -- <mode>` reads [modes](../tools/gates/modes.mjs) and the [graph](../tools/gates/graph.mjs). `check:repo-rules` rejects unknown modes. `npm run gates -- run <gate>` uses the same lock, timeout and ledger. A gate requiring a base skips when base equals HEAD.
 
 | Aggregate | Command | Runs | When |
 |---|---|---|---|
@@ -57,8 +59,8 @@ Each source file has one owner: `unit`, `browser`, or `dev`; `notice.tsx` waits 
 | `static` | `npm run gates -- static --base <merge-base>` | Static gates: `check-repo-rules`, `check-rules-self-test`, `check-invariant-delta`, `check-typescript` | Hosted `static` job; every PR, including docs-only |
 | `unit` | `npm run gates -- unit --base <merge-base>` | `test-unit`; CI runs `check-code-health` in the same job | Hosted `unit` job on non-docs PRs |
 | `release` | `npm run gates -- release` | `build`, `evidence-verify`, `release-verify`, `release-pack-check`; precheck first | Release workflow; `dry_run` dispatch |
-| `heavy` | `npm run gates -- heavy --base <merge-base>` | Host channels on the heavy runner; merges the CI unit mode | Same-repo PR with `heavy_run` |
-| `record` | `npm run gates -- record` | `pr` plus hosts (same-version floor reuses latest), `test-e2e-live`, `test-budget`, `test-negative-controls`, `test-reproductions`, `release-build`, `evidence-compose` | After review on final HEAD |
+| `heavy` | `npm run gates -- heavy --base <merge-base>` | Host channels with isolated release smoke; merges CI unit coverage | Same-repo PR with `heavy_run` |
+| `record` | `npm run gates -- record` | `pr` plus hosts (same-version floor reuses latest), `test-e2e-live`, `test-budget`, `test-negative-controls`, `test-reproductions`, `evidence-compose` | [After review](heavy-run.md#8-宿主矩阵地板与最新) |
 | `nightly` | `npm run gates -- nightly --base <merge-base>` | `heavy` minus `test-mutation`/`coverage-gaps`, with `test-unit` and `check-typescript` plus floor hosts (same-version reuse); [modes.mjs](../tools/gates/modes.mjs) owns the list | Nightly on `main` |
 
 `npm run gates -- report --since <ref>` summarises ledgers; a failing blocking gate fails its aggregate (`coverage-gaps`/`test-e2e-bash` stay observational). Test discovery is recursive through [test-coverage.mjs](../scripts/lanes/test-coverage.mjs), so a moved test cannot be skipped.
@@ -73,7 +75,7 @@ live 已暂停（GitHub 手动停用：`gh workflow disable live.yml`）；触�
 
 ## Determinism
 
-- No fixed waits for readiness: wait on state or a bounded retry.
+- The process under test must report readiness. Poll its state if needed. Timeouts only bound failure.
 - Tests use temporary paths and their own cache and `DSH_HOME`; never write `~/.dsh` or a real profile.
 - Coverage merging is a set union; the guard requires identical LCOV at one and six workers.
 - Line attribution is exact: the loader is strip-only and a two-line fixture proves it.

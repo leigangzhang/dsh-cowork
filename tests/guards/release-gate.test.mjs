@@ -26,8 +26,49 @@ test('the release gate self-test covers every rule and is green', () => {
   assert.deepEqual(releaseGateSelfTestFailures(), [])
 })
 
-test('the current release evidence is blocked by its critical and high invariants', () => {
+test('the current release evidence agrees with the catalog and its recorded summary', () => {
   const decision = releaseGateReport({ catalog, report })
+  assert.deepEqual(decision.summary, report.summary)
+  assert.deepEqual(
+    decision.rows.map(({ id, status }) => ({ id, status })),
+    catalog.invariants.map(({ id, status }) => ({ id, status })),
+  )
+  assert.ok(decision.rows.every((row) => ['holds', 'violated', 'unverified'].includes(row.status)))
+})
+
+const sampleCatalog = {
+  invariants: [
+    { id: 'INV-FLOW-1', severity: 'critical', checks: [{ id: 'flow', state: 'passing' }] },
+    { id: 'INV-ROUTE-1', severity: 'high', checks: [{ id: 'route', state: 'passing' }] },
+  ],
+}
+const completeReport = {
+  hosts: [
+    { role: 'floor', version: '1.0.0', binarySha256: 'a'.repeat(64), gates: ['test-host-smoke-floor', 'test-e2e-floor'] },
+    { role: 'latest', version: '1.0.0', binarySha256: 'b'.repeat(64), gates: ['test-host-smoke', 'test-e2e'] },
+  ],
+  commands: [
+    'npm run build',
+    'node --test tests/a.test.mjs',
+    'node scripts/lanes/e2e.mjs',
+    'node scripts/lanes/browser-panel.mjs',
+    'node scripts/lanes/e2e.mjs --mode live',
+    'node scripts/lanes/budget.mjs --json /tmp/budget.json',
+    'node scripts/lanes/negative-controls.mjs',
+    'node tests/acceptance/reproductions/index.mjs',
+  ].map((command) => ({ command, exitCode: 0 })),
+  checks: ['flow', 'route'].map((id) => ({ id, status: 'passing', negativeControl: { passed: true } })),
+}
+
+test('a violated critical invariant and an unverified high invariant block a release', () => {
+  const blocked = structuredClone(sampleCatalog)
+  blocked.invariants[0].reproductions = [{ id: 'flow-repro' }]
+  const evidence = {
+    ...completeReport,
+    checks: [],
+    reproductions: [{ id: 'flow-repro', matched: true }],
+  }
+  const decision = releaseGateReport({ catalog: blocked, report: evidence })
   assert.ok(decision.blockers.length > 0, 'the unfixed product must block a release')
   assert.ok(decision.blockers.some((blocker) => /INV-FLOW-1: critical invariant is (?:violated|unverified)/u.test(blocker)), JSON.stringify(decision.blockers))
   assert.ok(decision.blockers.some((blocker) => /INV-ROUTE-1: high invariant is (?:violated|unverified)/u.test(blocker)), JSON.stringify(decision.blockers))
@@ -35,22 +76,60 @@ test('the current release evidence is blocked by its critical and high invariant
 })
 
 test('the release gate matches lane commands by their scripts/lanes paths', () => {
-  const migrated = report.commands.map((row) => ({
-    ...row,
-    command: row.command.replaceAll('scripts/evidence/', 'scripts/lanes/'),
-  }))
-  const coverage = laneCoverage(migrated)
+  const coverage = laneCoverage(completeReport.commands)
   assert.deepEqual(coverage.problems, [])
   assert.equal(coverage.lanes.length, 8)
   assert.ok(coverage.lanes.every((lane) => lane.passed))
-  // The committed evidence predates the lane move; exact path matching rejects
-  // the old scripts/evidence commands until the evidence is re-recorded.
-  const stale = laneCoverage(report.commands)
+  const decision = releaseGateReport({ catalog: sampleCatalog, report: completeReport })
+  assert.deepEqual(decision.blockers, [])
+  assert.ok(decision.rows.every((row) => row.status === 'holds'))
+
+  const legacy = [
+    'node scripts/evidence/e2e.mjs',
+    'node scripts/evidence/browser-panel.mjs',
+    'node scripts/evidence/e2e.mjs --mode live',
+    'node scripts/evidence/budget.mjs --json /tmp/budget.json',
+    'node scripts/evidence/negative-controls.mjs',
+  ].map((command) => ({ command, exitCode: 0 }))
+  const stale = laneCoverage(legacy)
   for (const lane of ['keyless-e2e', 'browser', 'live', 'budget', 'negative']) {
     assert.ok(stale.problems.some((problem) => problem.includes(`blocking lane ${lane} has no recorded command`)), `${lane} must reject the old scripts/evidence path`)
   }
   const basenameOnly = laneCoverage([{ command: 'node e2e.mjs --out /tmp/e2e.json', exitCode: 0 }])
   assert.ok(basenameOnly.problems.some((problem) => problem.includes('blocking lane keyless-e2e has no recorded command')), 'a bare basename must not satisfy the lane matcher')
+})
+
+test('only the executable entry can cover a lane, even with a matching path suffix', () => {
+  for (const command of [
+    'node other/e2e.mjs',
+    'node other/scripts/lanes/e2e.mjs',
+    'node scripts/lanes/e2e.mjs.bak',
+    'node other/e2e.mjs --out scripts/lanes/e2e.mjs',
+    'node scripts/lanes/e2e.mjs --mode live --mode keyless',
+    'node scripts/lanes/e2e.mjs --out /tmp/file --mode live',
+  ]) {
+    const { lanes } = laneCoverage([{ command, exitCode: 0 }])
+    assert.ok(lanes.every(lane => !lane.passed), command)
+  }
+  const { lanes } = laneCoverage([
+    { command: 'node scripts/lanes/e2e.mjs', exitCode: 0 },
+    { command: 'node scripts/lanes/e2e.mjs', exitCode: 1 },
+    { command: 'DSH_BROWSER_STRICT=1 node scripts/lanes/browser-panel.mjs', exitCode: 0 },
+    { command: 'node --test --test-reporter=tap tests/a.test.mjs', exitCode: 0 },
+  ])
+  assert.deepEqual(lanes.filter(lane => lane.passed).map(lane => lane.id), ['unit', 'browser'])
+})
+
+test('E2E mode options use the executable token, including equals syntax', () => {
+  const passed = args => laneCoverage([{ command: 'node scripts/lanes/e2e.mjs ' + args, exitCode: 0 }])
+    .lanes.filter(lane => lane.passed).map(lane => lane.id)
+  assert.deepEqual(passed('--mode=live --out /tmp/live.json'), ['live'])
+  assert.deepEqual(passed('--mode=keyless'), ['keyless-e2e'])
+  assert.deepEqual(passed('--mode keyless'), ['keyless-e2e'])
+  for (const args of ['--mode=bash', '--mode=unknown', '--mode=', '--mode', '--mode live --mode=keyless',
+    '--mode=live --mode=live', '--mode keyless --mode=bash', '--out x --mode=live']) {
+    assert.deepEqual(passed(args), [], args)
+  }
 })
 
 test('the release workflow runs the release aggregate after precheck and before publishing', () => {

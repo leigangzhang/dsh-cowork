@@ -10,18 +10,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 
-echo "=== Typecheck src (host) ==="
-./node_modules/.bin/tsc -p tsconfig.json --noEmit
-echo "=== Typecheck src/client (browser half) ==="
-./node_modules/.bin/tsc -p tsconfig.client.json --noEmit
-
 if [ "${1:-}" = "--no-emit" ]; then
+  ./node_modules/.bin/tsc -p tsconfig.json --noEmit
+  ./node_modules/.bin/tsc -p tsconfig.client.json --noEmit
   exit 0
 fi
 
-echo "=== Compiling src → lib ==="
-rm -rf lib
-./node_modules/.bin/tsc -p tsconfig.json
-echo "=== Building src/client → lib/client.js ==="
-node scripts/build/build-client.mjs
-echo "=== Build complete ==="
+exec node scripts/build/build-artifact.mjs "$@"

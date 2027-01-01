@@ -10,9 +10,11 @@
  * Coverage is line/function only. V8 precise ranges are not a branch metric;
  * manufacturing one would make the report look stricter than it is.
  */
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { SourceMap } from 'node:module'
-import { extname, relative, resolve, sep } from 'node:path'
+import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import { readMeasurementClient, readRegular } from './build-record.mjs'
 
 /** Files whose browser execution is blocked by a known host capability. */
 export const CLIENT_BROWSER_BLOCKED = Object.freeze({
@@ -219,6 +221,17 @@ export function positionsOf(text) {
   return { lineAt, columnAt }
 }
 
+function sourceCoverage(file, content) {
+  return {
+    file,
+    content,
+    lineCount: content === '' ? null : content.split('\n').length,
+    executableLines: new Set(),
+    executedLines: new Set(),
+    functions: new Map(),
+  }
+}
+
 function indexClientSources({ sourceMapPayload, repoRoot, mapDirectory, sourceExists, sectionIndex }) {
   const sourceByFile = new Map()
   flattenSourceMapSources(sourceMapPayload, sectionIndex).forEach(({ source, content }) => {
@@ -227,14 +240,7 @@ function indexClientSources({ sourceMapPayload, repoRoot, mapDirectory, sourceEx
     })
     if (file === null) return
     if (!CLIENT_SOURCE_EXTENSIONS.includes(extname(file))) return
-    sourceByFile.set(source, {
-      file,
-      content,
-      lineCount: content === '' ? null : content.split('\n').length,
-      executableLines: new Set(),
-      executedLines: new Set(),
-      functions: new Map(),
-    })
+    sourceByFile.set(source, sourceCoverage(file, content))
   })
   return sourceByFile
 }
@@ -346,10 +352,14 @@ function sourceForOrigin(origin, sourceByFile) {
   return source
 }
 
+function mappedOrigin(sourceMap, generatedRange, line, column) {
+  return sourceMap.findOrigin(line - (generatedRange?.originLine ?? 0) + 1, column + 1)
+}
+
 function mapLineCoverage({ sourceText, lineAt, columnAt, sourceMap, sourceByFile, covered, generatedRange }) {
   for (let offset = 0; offset < sourceText.length; offset += 1) {
     if (!insideGeneratedRange(lineAt[offset], generatedRange)) continue
-    const origin = sourceMap.findOrigin(lineAt[offset] + 1, columnAt[offset] + 1)
+    const origin = mappedOrigin(sourceMap, generatedRange, lineAt[offset], columnAt[offset])
     const source = sourceForOrigin(origin, sourceByFile)
     if (source === null) continue
     source.executableLines.add(origin.lineNumber)
@@ -384,7 +394,7 @@ function locatedFunction(fn, context) {
   const start = rangeStart(firstRange(fn.ranges))
   if (!validFunctionStart(start, context.sourceText.length)) return null
   if (!insideGeneratedRange(context.lineAt[start], context.generatedRange)) return null
-  const origin = context.sourceMap.findOrigin(context.lineAt[start] + 1, context.columnAt[start] + 1)
+  const origin = mappedOrigin(context.sourceMap, context.generatedRange, context.lineAt[start], context.columnAt[start])
   const source = sourceForOrigin(origin, context.sourceByFile)
   return source === null ? null : { origin, source }
 }
@@ -462,8 +472,7 @@ function entryRanges(entry, functions) {
  * Every entry contributes to the same sets, so separate collection phases
  * union instead of replacing each other.
  */
-function accumulateEntry({ entry, sourceMap, generatedRange, sourceByFile }) {
-  const sourceText = entrySourceText(entry)
+function accumulateEntry({ entry, sourceMap, generatedRange, sourceByFile, sourceText = entrySourceText(entry) }) {
   const functions = entryFunctions(entry)
   const { lineAt, columnAt } = positionsOf(sourceText)
   const { starts, ends } = buildRangeIndex(entryRanges(entry, functions), sourceText)
@@ -471,6 +480,158 @@ function accumulateEntry({ entry, sourceMap, generatedRange, sourceByFile }) {
   mapLineCoverage({ sourceText, lineAt, columnAt, sourceMap, sourceByFile, covered, generatedRange })
   mapFunctionCoverage({ functions, sourceText, lineAt, columnAt, sourceMap, sourceByFile, generatedRange })
   return sourceText.length
+}
+
+const CLIENT_PACKAGE = 'dsh-project-cowork'
+const PLUGIN_MAP_URL = new URL('/plugins/' + CLIENT_PACKAGE + '/client.js.map', 'http://dsh.invalid')
+const SOURCE_URL_TRAILER = /(?:\r?\n)?\/\/# sourceURL=[^\r\n]+(?:\r?\n)?$/
+const SOURCE_MAP_TRAILER = /(?:\r?\n)?\/\/# sourceMappingURL=[^\r\n]*(?:\r?\n)?$/
+const COMBO_RESOURCE = /^((?:@[a-zA-Z0-9][a-zA-Z0-9._-]*\/)?[a-zA-Z0-9][a-zA-Z0-9._-]*)\/client\.js$/
+const COMBO_QUERY = /^\?\?([^&]+)&rev=([a-f0-9]{12})$/
+
+// DSH resolves authored relative paths against the plugin map URL. That loses
+// the directory depth, so only the original build paths can establish ownership.
+function projectSource(source) {
+  if (typeof source !== 'string' || !source || source.startsWith('/') || /[?#\\]/.test(source)
+      || /^[A-Za-z][A-Za-z\d+.-]*:/.test(source) || /%(?![0-9a-fA-F]{2})|%2f|%5c|%2e/i.test(source)) {
+    throw new Error('invalid measurement source path')
+  }
+  const url = new URL(source, PLUGIN_MAP_URL)
+  if (url.origin !== PLUGIN_MAP_URL.origin) throw new Error('cross-origin measurement source')
+  return url.pathname
+}
+
+function projectedMap(authored) {
+  if (authored?.version !== 3 || authored.sections !== undefined
+      || (authored.sourceRoot !== undefined && authored.sourceRoot !== '')
+      || !Array.isArray(authored.sources) || !Array.isArray(authored.sourcesContent)
+      || authored.sources.length !== authored.sourcesContent.length
+      || !Array.isArray(authored.names) || typeof authored.mappings !== 'string') {
+    throw new Error('invalid measurement client source map')
+  }
+  const projected = { ...authored, sources: authored.sources.map(projectSource) }
+  delete projected.sourceRoot
+  return projected
+}
+
+function measuredSources(authored, projected, repoRoot, mapDirectory) {
+  const sources = new Map()
+  const files = new Set()
+  const seen = new Set()
+  for (const [index, source] of authored.sources.entries()) {
+    const key = projected.sources[index]
+    const path = resolve(mapDirectory, source)
+    const file = repoRelative(repoRoot, path)
+    if (file === '..' || file.startsWith('../') || isAbsolute(file)) throw new Error('measurement source outside repository')
+    const client = file.startsWith('src/client/') && CLIENT_SOURCE_EXTENSIONS.includes(extname(file))
+    if (sources.has(key) || (client && (seen.has(key) || files.has(file)))) {
+      throw new Error('ambiguous measurement client source')
+    }
+    seen.add(key)
+    if (!client) continue
+    const content = authored.sourcesContent[index]
+    if (source !== repoRelative(mapDirectory, path) || realpathSync(path) !== path
+        || typeof content !== 'string' || !readRegular(path).equals(Buffer.from(content))) {
+      throw new Error('measurement client source does not match the repository')
+    }
+    files.add(file)
+    sources.set(key, sourceCoverage(file, content))
+  }
+  return sources
+}
+
+function comboResources(entryUrl) {
+  const url = new URL(entryUrl)
+  const query = COMBO_QUERY.exec(url.search)
+  if (!['http:', 'https:'].includes(url.protocol) || !url.pathname.endsWith('/plugins/')
+      || url.username || url.password || url.hash || url.href !== entryUrl || !query
+      || /%2f|%5c/i.test(url.pathname)) {
+    throw new Error('invalid browser combo URL')
+  }
+  const ids = query[1].split(',').map(resource => COMBO_RESOURCE.exec(resource)?.[1])
+  if (ids.includes(undefined) || new Set(ids).size !== ids.length || !ids.includes(CLIENT_PACKAGE)) {
+    throw new Error('invalid browser combo resources')
+  }
+  const maps = ids.map(id => id + '/client.js.map').join(',')
+  const trailer = '//# sourceMappingURL=??' + maps + '&rev=' + query[2] + '\n'
+  return { index: ids.indexOf(CLIENT_PACKAGE), count: ids.length, trailer }
+}
+
+function sectionStarts(payload, count) {
+  if (payload?.version !== 3 || payload.file !== 'client.js'
+      || !Array.isArray(payload.sections) || payload.sections.length !== count) {
+    throw new Error('invalid browser combo source map')
+  }
+  const starts = []
+  for (const section of payload.sections) {
+    const line = section?.offset?.line
+    if (!Number.isSafeInteger(line) || line < 0 || section.offset.column !== 0
+        || line <= starts.at(-1) || section.map?.version !== 3 || !Array.isArray(section.map.sources)
+        || typeof section.map.mappings !== 'string') {
+      throw new Error('invalid browser combo section')
+    }
+    starts.push(line)
+  }
+  if (starts[0] !== 0) throw new Error('invalid browser combo start')
+  return starts
+}
+
+function measuredLayout(url, payload, projected) {
+  const { index, count, trailer } = comboResources(url)
+  const starts = sectionStarts(payload, count)
+  const map = payload.sections[index].map
+  if (!isDeepStrictEqual(map, projected)) throw new Error('browser combo source map differs from measurement build')
+  return { starts, index, trailer, sourceMap: new SourceMap(map) }
+}
+
+function measuredFragment(script) {
+  const text = script.toString('utf8').replace(SOURCE_URL_TRAILER, '').replace(SOURCE_MAP_TRAILER, '')
+  return text + (text.endsWith('\n') ? '' : '\n') + ';\n'
+}
+
+// URL and map identity can survive a reload. Check the executed text for every
+// entry before attributing its V8 ranges, including when the URL was seen before.
+function measuredRange(source, { starts, index, trailer }, fragment) {
+  if (!source.endsWith(trailer)) throw new Error('browser combo source map trailer mismatch')
+  const body = source.slice(0, -trailer.length)
+  const lines = body.split('\n')
+  const endLine = lines.length - 1
+  if (lines.at(-1) !== '' || starts.at(-1) >= endLine
+      || starts.some((_, i) => lines[(starts[i + 1] ?? endLine) - 1] !== ';')) {
+    throw new Error('browser combo section boundary mismatch')
+  }
+  const start = starts[index]
+  const end = starts[index + 1] ?? endLine
+  const slice = lines.slice(start, end).join('\n') + '\n'
+  if (slice !== fragment || body.indexOf(fragment) !== body.lastIndexOf(fragment)) {
+    throw new Error('browser combo script differs from measurement build')
+  }
+  return { start, end, originLine: start }
+}
+
+function measuredCoverage({ entries, repoRoot, mapDirectory, sourceMapPayload, sourceMaps, sectionIndex }) {
+  const { script, map } = readMeasurementClient(repoRoot, mapDirectory)
+  const authored = JSON.parse(map.toString('utf8'))
+  const projected = projectedMap(authored)
+  const fragment = measuredFragment(script)
+  const layouts = new Map()
+  for (const { url } of entries) {
+    if (!layouts.has(url)) layouts.set(url, measuredLayout(url, sourceMaps.get(url), projected))
+  }
+  const firstUrl = entries[0].url
+  if (layouts.get(firstUrl).index !== sectionIndex || !isDeepStrictEqual(sourceMapPayload, sourceMaps.get(firstUrl))) {
+    throw new Error('browser combo reference mismatch')
+  }
+  const sourceByFile = measuredSources(authored, projected, repoRoot, mapDirectory)
+  let generatedLength = 0
+  for (const entry of entries) {
+    const layout = layouts.get(entry.url)
+    const sourceText = entrySourceText(entry)
+    const generatedRange = measuredRange(sourceText, layout, fragment)
+    const length = accumulateEntry({ entry, sourceText, sourceMap: layout.sourceMap, generatedRange, sourceByFile })
+    generatedLength = Math.max(generatedLength, length)
+  }
+  return { generatedLength, files: coverageFiles(sourceByFile) }
 }
 
 /**
@@ -486,23 +647,31 @@ function accumulateEntry({ entry, sourceMap, generatedRange, sourceByFile }) {
  * @param {Array<object>} input.entries Playwright JSCoverage entries from every phase.
  * @param {object} input.sourceMapPayload Parsed combo source map served to the page.
  * @param {string} input.repoRoot Repository root used for source paths.
- * @param {string} [input.mapDirectory] Directory the authored source map lives in.
- * @param {(path: string) => boolean} [input.sourceExists] File-existence check for mapped sources.
+ * @param {string} [input.mapDirectory] Required measurement package lib directory for served combos.
+ * @param {(path: string) => boolean} [input.sourceExists] Probe for standalone maps or synthetic combos without a directory.
  * @param {number|null} [input.sectionIndex] Section in the reference combo map.
  * @param {ReadonlyMap<string, object>} [input.sourceMaps] Each entry URL’s own combo map.
  * @returns {{generatedLength: number, files: Array<object>}}
+ * @throws If a served combo cannot be bound to the measurement build and its executed script.
  */
 export function clientCoverageFromEntries({
   entries,
   sourceMapPayload,
   repoRoot,
-  mapDirectory = resolve(repoRoot, 'lib'),
-  sourceExists = existsSync,
+  mapDirectory,
+  sourceExists,
   sectionIndex = null,
   sourceMaps,
 }) {
   if (!Array.isArray(entries) || entries.length === 0) {
     throw new Error('client coverage needs at least one entry')
+  }
+  const synthetic = mapDirectory === undefined && typeof sourceExists === 'function'
+  if (sourceMaps !== undefined && !synthetic) {
+    if (typeof mapDirectory !== 'string' || sourceExists !== undefined) {
+      throw new Error('browser combo needs a measurement directory without a synthetic probe')
+    }
+    return measuredCoverage({ entries, sourceMapPayload, repoRoot, mapDirectory, sectionIndex, sourceMaps })
   }
   const sourceMap = new SourceMap(sourceMapPayload)
   const generatedRange = comboGeneratedRange(sourceMapPayload, sectionIndex)

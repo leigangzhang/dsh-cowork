@@ -2,11 +2,12 @@ import { spawn } from 'node:child_process'
 import { createWriteStream } from 'node:fs'
 import { finished } from 'node:stream/promises'
 import { setTimeout as delay } from 'node:timers/promises'
-import { cleanupGraceMs, processGroupAlive, terminateProcessGroup } from '../../../tools/gates/process.mjs'
+import { cleanupGraceMs, killGroup, processGroupAlive } from '../../../tools/gates/process.mjs'
 import { DEFAULT_GATE_CLEANUP_BUDGET_MS } from '../../../tools/gates/graph.mjs'
 
 const RUNNER_GRACE = cleanupGraceMs({ cleanupBudgetMs: DEFAULT_GATE_CLEANUP_BUDGET_MS }) + 5000
 const GROUP_GRACE = 1000
+const STOP_POLL_MS = 50
 const CONFIRM_MS = 10_000
 
 function waitForClose(close, grace) {
@@ -17,14 +18,36 @@ function waitForClose(close, grace) {
 
 async function confirmGroup(pid) {
   const deadline = Date.now() + CONFIRM_MS
-  while (processGroupAlive(pid) && Date.now() < deadline) await delay(50)
+  while (processGroupAlive(pid) && Date.now() < deadline) await delay(STOP_POLL_MS)
   return !processGroupAlive(pid)
+}
+
+// Only detached preflight helpers use this group cleanup. The gate runner owns its process tree.
+async function terminatePreflightGroup(pid) {
+  const alive = () => Number.isSafeInteger(pid) && pid > 0 && processGroupAlive(pid)
+  if (!alive()) return
+  let failure
+  try {
+    killGroup(pid, 'SIGTERM')
+  } catch (error) {
+    failure = error
+  }
+  const deadline = Date.now() + GROUP_GRACE
+  while (Date.now() < deadline && alive()) {
+    await delay(Math.min(STOP_POLL_MS, Math.max(1, deadline - Date.now())))
+  }
+  try {
+    if (alive()) killGroup(pid, 'SIGKILL')
+  } catch (error) {
+    failure ??= error
+  }
+  if (failure !== undefined) throw failure
 }
 
 async function stopChild(child, close, runner, signal) {
   if (!child.pid) return true
   if (!runner) {
-    await terminateProcessGroup(child.pid, GROUP_GRACE)
+    await terminatePreflightGroup(child.pid)
     return confirmGroup(child.pid)
   }
   child.kill(signal)

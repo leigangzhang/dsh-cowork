@@ -1,13 +1,24 @@
+import { recordCheckedClaims } from '../../scripts/lanes/transcripts.mjs'
+import { readBuildReceipt } from '../../scripts/lib/build-record.mjs'
+import { fixtureRecord } from './build-fixture.mjs'
+import { laneIdentity } from '../../scripts/lib/lane-result.mjs'
+import { gitDiffSha256 } from '../../scripts/lib/identity.mjs'
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, fork } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import { cpSync, existsSync, linkSync, symlinkSync } from 'node:fs'
+import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'
+import { runGates } from '../../tools/gates/scheduler.mjs'
+import { fixtureInputs } from './build-fixture.mjs'
+import { once } from 'node:events'
+import { claimCoverage, prepareCoverageEndpoint } from '../../tools/gates/coverage-bundle.mjs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { GATES } from '../../tools/gates/graph.mjs'
+import { startGate } from '../../tools/gates/process.mjs'
 import { MODES } from '../../tools/gates/modes.mjs'
 import {
   DERIVED_LANES,
@@ -18,7 +29,6 @@ import {
   deriveRecordLanes,
   findReusedGate,
   parseGateCommands,
-  rebindReusedCoverageSidecar,
   requiredRecordLanes,
   reuseKeyOf,
   reuseVersions,
@@ -68,7 +78,7 @@ function command(commandLine) {
 function gateCommands({ buildExit = 0, omit = [] } = {}) {
   const entries = [
     { id: 'build', command: 'npm run build', exitCode: buildExit, ...TIMES },
-    { id: 'release-build', command: 'DSH_COWORK_SOURCEMAP=0 npm run build', exitCode: 0, ...TIMES },
+    { id: 'release-build', command: 'npm run release:build -- --run run-2026-12-03-fixture', exitCode: 0, ...TIMES },
     { id: 'test-unit', command: 'npm run test:unit', exitCode: 0, ...TIMES },
     { id: 'test-budget', command: `npm run test:budget -- --json ${budgetReportPath(RUN_ID)}`, exitCode: 0, ...TIMES },
   ]
@@ -85,9 +95,10 @@ async function makeRun(name = 'run', options = {}) {
   const cwd = join(fixtures, name)
   await mkdir(join(cwd, 'tests/acceptance'), { recursive: true })
   await mkdir(join(cwd, '.dsh-cowork/gates', RUN_ID), { recursive: true })
-  await writeFile(join(cwd, 'package.json'), '{"name":"fixture"}\n')
+  await writeFile(join(cwd, 'package.json'), '{"name":"fixture","version":"1.0.0"}\n')
   await writeFile(join(cwd, 'package-lock.json'), '{"lockfileVersion":3}\n')
   await writeFile(join(cwd, 'tests/acceptance/invariants.json'), JSON.stringify({ formatVersion: 2, invariants: [] }))
+  const { measurement } = await fixtureRecord(cwd, RUN_ID)
   const lanes = [
     lane('test-unit', 'node scripts/lanes/test-coverage.mjs', {
       jobs: 2,
@@ -109,7 +120,7 @@ async function makeRun(name = 'run', options = {}) {
   ]
   for (const entry of lanes) {
     if (options.omitLane === entry.gateId) continue
-    writeLaneResult({ cwd, gateId: entry.gateId, runId: RUN_ID, identity: IDENTITY, command: entry.command, results: entry.results })
+    writeLaneResult({ cwd, gateId: entry.gateId, runId: RUN_ID, identity: laneIdentity(cwd, entry.gateId === 'test-unit' ? null : measurement.record), command: entry.command, results: entry.results })
   }
   if (options.omitBudgetReport !== true) {
     await writeFile(join(cwd, budgetReportPath(RUN_ID)), JSON.stringify({ metrics: { 'budget-check': { passed: true, samples: 3 } } }))
@@ -204,7 +215,7 @@ test('the reuse decision refuses machine gates, missing versions, a dirty tree, 
     /no prior passing run/u,
   )
   const dependentGraph = {
-    gates: [GATES.find((gate) => gate.id === 'build'), GATES.find((gate) => gate.id === 'test-e2e')],
+    gates: [GATES.find((gate) => gate.id === 'build'), GATES.find((gate) => gate.id === 'test-browser')],
     modes: {},
     resources: {},
     releaseLanes: [],
@@ -219,7 +230,7 @@ test('the reuse decision refuses machine gates, missing versions, a dirty tree, 
     graph: dependentGraph,
   })
   assert.match(
-    findReusedGate({ gate: GATES.find((gate) => gate.id === 'test-e2e'), context: missingArtifact }).reason,
+    findReusedGate({ gate: GATES.find((gate) => gate.id === 'test-browser'), context: missingArtifact }).reason,
     /build artifact hash is missing/u,
     'a gate that depends on build must not reuse without the artifact digest',
   )
@@ -251,7 +262,7 @@ test('a reused channel contributes its provenance to the derived unit lane', asy
     cwd,
     gateId: 'test-unit',
     runId: RUN_ID,
-    identity: IDENTITY,
+    identity: laneIdentity(cwd),
     command: command('node scripts/lanes/test-coverage.mjs'),
     results: { testFiles: { 'tests/tools/route.test.mjs': { 'layer 1 reuses the focus topic': true } } },
     reusedFrom: REUSED,
@@ -299,68 +310,21 @@ test('a reuse record without the original HEAD is refused by the command reader 
   )
 })
 
-test('a reused coverage lane re-points its sidecar for the merge-only layered gate', async () => {
+test('a missing or invalid source cannot relabel a shared sidecar', async () => {
   const cwd = await makeRun('reuse-sidecar')
   await mkdir(join(cwd, 'coverage'), { recursive: true })
-  const oldHead = IDENTITY.headSha
-  const currentHead = 'f'.repeat(40)
-  await writeFile(join(cwd, 'coverage/unit.json'), JSON.stringify({
-    formatVersion: 1,
-    artifact: { head: oldHead, dirty: false, gitStatus: [] },
-    gateArtifact: { formatVersion: 1 },
-  }))
-  await writeFile(join(cwd, 'coverage/client.json'), JSON.stringify({
-    formatVersion: 1,
-    artifact: { head: oldHead, dirty: false, gitStatus: [], gateArtifact: { formatVersion: 1 } },
-    files: { kept: true },
-  }))
-  const laneFor = (gateId, results) => ({ identity: IDENTITY, command: command(`node ${gateId}`), results })
-  const reuse = (gateId) => ({ ...REUSED, gateId })
-
-  writeReusedLane({
-    cwd,
-    runId: RUN_ID,
-    gateId: 'test-browser',
-    reusedFrom: reuse('test-browser'),
-    key: { key: 'd'.repeat(64), files: 3 },
-    lane: laneFor('test-browser', { scenarios: [] }),
-    headSha: currentHead,
-    diffSha256: 'b'.repeat(64),
-  })
-  const client = JSON.parse(await readFile(join(cwd, 'coverage/client.json'), 'utf8'))
-  assert.equal(client.artifact.head, currentHead, 'the merge-only layered gate refuses another HEAD')
-  assert.equal(client.artifact.dirty, false)
-  assert.deepEqual(client.artifact.gitStatus, [])
-  assert.equal(client.artifact.gateArtifact, undefined, 'the previous layered binding must not survive')
-  assert.deepEqual(client.files, { kept: true }, 'the measured coverage data stays')
-  const unitBefore = JSON.parse(await readFile(join(cwd, 'coverage/unit.json'), 'utf8'))
-  assert.equal(unitBefore.artifact.head, oldHead, 'a different channel sidecar is untouched')
-
-  writeReusedLane({
-    cwd,
-    runId: RUN_ID,
-    gateId: 'test-unit',
-    reusedFrom: reuse('test-unit'),
-    key: { key: 'e'.repeat(64), files: 2 },
-    lane: laneFor('test-unit', { testFiles: { 'tests/tools/route.test.mjs': { ok: true } } }),
-    headSha: currentHead,
-    diffSha256: 'b'.repeat(64),
-  })
-  const unit = JSON.parse(await readFile(join(cwd, 'coverage/unit.json'), 'utf8'))
-  assert.equal(unit.artifact.head, currentHead)
-  assert.equal(unit.gateArtifact, undefined, 'the top-level layered binding must be removed')
-  assert.deepEqual(unit.artifact.gitStatus, [])
-})
-
-test('a missing or invalid coverage sidecar is left to the layered gate to report', async () => {
-  const cwd = await makeRun('reuse-sidecar-missing')
-  const headSha = 'f'.repeat(40)
-  assert.equal(rebindReusedCoverageSidecar({ cwd, gateId: 'test-browser', headSha }), false, 'an absent sidecar is not invented')
-  await mkdir(join(cwd, 'coverage'), { recursive: true })
-  await writeFile(join(cwd, 'coverage/client.json'), '{"formatVersion":1}\n')
-  assert.equal(rebindReusedCoverageSidecar({ cwd, gateId: 'test-browser', headSha }), false, 'a sidecar without an identity is not stamped')
-  await writeFile(join(cwd, 'coverage/unit.json'), '{"artifact":null}\n')
-  assert.equal(rebindReusedCoverageSidecar({ cwd, gateId: 'test-unit', headSha }), false)
+  for (const gateId of ['test-unit', 'test-browser']) {
+    const file = join(cwd, 'coverage', gateId === 'test-unit' ? 'unit.json' : 'client.json')
+    const original = JSON.stringify({ artifact: { head: IDENTITY.headSha }, gateArtifact: { formatVersion: 1 } })
+    await writeFile(file, original)
+    assert.throws(() => writeReusedLane({
+      cwd, runId: RUN_ID, gateId, reusedFrom: { ...REUSED, gateId },
+      key: { key: 'd'.repeat(64), files: 3 },
+      lane: { identity: IDENTITY, command: command('node fixture'), results: {} },
+      headSha: 'f'.repeat(40), diffSha256: 'b'.repeat(64),
+    }), /wrong lane reference/u)
+    assert.equal(await readFile(file, 'utf8'), original)
+  }
 })
 
 /** The commands one lane contributed, in compose's order. */
@@ -376,7 +340,7 @@ test('the record graph derives the three lanes no channel script writes', async 
   const cwd = await makeRun('complete')
   const result = deriveRecordLanes({ cwd, runId: RUN_ID, commands: parseGateCommands(gateCommands()) })
   assert.deepEqual(result.lanes, [...REQUIRED_LANES])
-  assert.deepEqual(result.identity, IDENTITY)
+  assert.ok(result.identity.artifactSha256)
 
   const lanes = readLaneResults({ cwd, runId: RUN_ID })
   const unit = lanes.get('unit')
@@ -395,11 +359,11 @@ test('the record graph derives the three lanes no channel script writes', async 
   })
   assert.match(unit.results.derivedFrom.command, /npm run test:unit/u)
   assert.equal(unit.command.command, 'npm run test:unit')
-  assert.deepEqual(unit.identity, IDENTITY)
+  assert.deepEqual(unit.identity, result.identity)
 
   const build = lanes.get('build')
-  assert.deepEqual(build.results.commands.map((row) => row.command), ['npm run build', 'DSH_COWORK_SOURCEMAP=0 npm run build'])
-  assert.equal(build.command.command, 'DSH_COWORK_SOURCEMAP=0 npm run build')
+  assert.deepEqual(build.results.commands.map((row) => row.command), ['npm run build', 'npm run release:build -- --run run-2026-12-03-fixture'])
+  assert.equal(build.command.command, 'npm run release:build -- --run run-2026-12-03-fixture')
 
   const budget = lanes.get('budget')
   assert.deepEqual(budget.results.budgets, { metrics: { 'budget-check': { passed: true, samples: 3 } } })
@@ -430,8 +394,51 @@ test('the unit lane needs the coverage lane it derives from', async () => {
   const cwd = await makeRun('missing-coverage', { omitLane: 'test-unit' })
   assert.throws(
     () => deriveRecordLanes({ cwd, runId: RUN_ID, commands: parseGateCommands(gateCommands()) }),
-    /test-unit lane is missing.*no measured identity/u,
+    /invalid test-unit source identity/u,
   )
+})
+
+test('checked transcript captures publish actual claim results only for a passing catalog entry', async () => {
+  const cwd = await makeRun('checked-transcripts', { omitLane: 'check-transcripts' })
+  const build = readBuildReceipt(cwd, RUN_ID, 'build')
+  const options = { cwd, runId: RUN_ID, mode: 'record' }
+  const capture = { presets: {} }
+  const transcripts = join(cwd, 'tests/acceptance/transcripts')
+  await mkdir(transcripts, { recursive: true })
+  for (const file of ['snapshots.json', 'cowork-master.txt', 'cowork-topic.txt', 'cowork-reviewer.txt']) {
+    await writeFile(join(transcripts, file), 'fixture')
+  }
+  const catalog = join(cwd, 'tests/acceptance/invariants.json')
+  await recordCheckedClaims(build, capture, options)
+  assert.equal(readLaneResults({ cwd, runId: RUN_ID }).has('check-transcripts'), false)
+  await writeFile(catalog, JSON.stringify({ invariants: [{ checks: [{ lane: 'transcript', state: 'passing' }] }] }))
+  await recordCheckedClaims(build, capture, { ...options, mode: 'pr' })
+  assert.equal(readLaneResults({ cwd, runId: RUN_ID }).has('check-transcripts'), false)
+  await recordCheckedClaims(build, capture, options)
+  const lane = readLaneResults({ cwd, runId: RUN_ID }).get('check-transcripts')
+  assert.equal(lane.identity.generation, build.record.generation)
+  assert.ok(lane.results.claims.length > 0)
+  assert.ok(lane.results.claims.every(claim => claim.passed === false))
+})
+
+test('derived unit evidence rejects a malformed, failed or build-bound source', async () => {
+  const cwd = await makeRun('invalid-unit')
+  const path = join(cwd, '.dsh-cowork/lanes', RUN_ID, 'test-unit.json')
+  const unit = JSON.parse(await readFile(path, 'utf8'))
+  for (const mutate of [
+    row => { row.runId = 'other' },
+    row => { row.command.exitCode = 1 },
+    row => { row.results = null },
+    row => { row.identity.generation = 'other' },
+    row => { row.identity.artifactMode = 'measurement' },
+    row => { row.identity.artifactFileCount = 1 },
+    row => { delete row.identity.artifactDigestVersion },
+  ]) {
+    const row = structuredClone(unit)
+    mutate(row)
+    await writeFile(path, JSON.stringify(row))
+    assert.throws(() => deriveRecordLanes({ cwd, runId: RUN_ID, commands: parseGateCommands(gateCommands()) }))
+  }
 })
 
 test('the budget lane needs the budget gate report', async () => {
@@ -458,6 +465,218 @@ test('a lane is never derived from a missing or failing command record', async (
   assert.throws(() => parseGateCommands('[{"id":"x"}]'), /incomplete command record/u)
 })
 
+test('scheduled browser fails on missing tools even when the caller disables strictness', async () => {
+  const cwd = await mkdtemp(join(fixtures, 'browser-tools-'))
+  for (const path of ['scripts', 'tools', 'tests', 'src', 'package.json', 'package-lock.json']) {
+    cpSync(join(root, path), join(cwd, path), { recursive: true })
+  }
+  fixtureInputs(cwd)
+  const browser = GATES.find(item => item.id === 'test-browser')
+  const build = {
+    ...GATES.find(item => item.id === 'build'),
+    command: process.execPath,
+    args: ['--input-type=module', '-e', `import { fixtureBuild } from './tests/guards/build-fixture.mjs'
+      await fixtureBuild(process.cwd(), process.env.DSH_GATE_RUN)`],
+  }
+  const graph = { gates: [build, browser], modes: { record: ['build', browser.id] }, resources: { host: 1 }, releaseLanes: ['build', 'browser'] }
+  const env = withoutLaneEnvironment(process.env, {
+    DSH_HEAVY_LOCK: join(cwd, 'heavy.lock'),
+    DSH_BROWSER_STRICT: '0',
+    DSH_BIN: join(cwd, 'missing-dsh'),
+    PLAYWRIGHT_BROWSERS_PATH: join(cwd, 'empty-browsers'),
+  })
+  for (const [runId, dsh, reason] of [['host', env.DSH_BIN, /not available/u], ['chromium', process.execPath, /Chromium is not installed/u]]) {
+    const result = await runGates({ cwd, mode: 'record', graph, base: 'HEAD', reuse: false, runId, env: { ...env, DSH_BIN: dsh }, log: () => {} })
+    const [producer, panel] = result.ledger.gates
+    assert.equal(producer.state, 'passed', producer.skipReason)
+    assert.equal(result.exitCode, 1)
+    assert.equal(panel.state, 'failed')
+    const output = await readFile(join(cwd, '.dsh-cowork/gates', runId, 'test-browser.log'), 'utf8')
+    assert.match(output, reason)
+    assert.match(output, /FAIL browser-panel/u)
+    assert.doesNotMatch(output, /SKIP browser-panel/u)
+    assert.equal(existsSync(join(cwd, '.dsh-cowork/lanes', runId, 'test-browser.json')), false)
+  }
+  const standalone = await exec(process.execPath, ['scripts/lanes/browser-panel.mjs'], { cwd, env, timeout: 30_000 })
+  assert.match(standalone.stdout, /SKIP browser-panel: .*not available/u)
+  await assert.rejects(exec(process.execPath, ['scripts/lanes/browser-panel.mjs'], {
+    cwd, env: { ...env, DSH_BROWSER_STRICT: '1' }, timeout: 30_000,
+  }), error => error.code === 1 && /FAIL browser-panel: .*not available/u.test(error.stderr))
+})
+
+test('record does not start a gate whose synchronous preparation crosses the deadline', async t => {
+  const cwd = await mkdtemp(join(fixtures, 'deadline-'))
+  const gate = GATES.find(item => item.id === 'test-reproductions')
+  const deadline = performance.now() + gate.timeoutMs
+  const ctx = {
+    cwd, mode: 'record', runId: 'expired', env: {}, ledgerDir: join(cwd, '.dsh-cowork/gates'),
+    reuseDeadlines: new Map([[gate.id, deadline]]), readyAt: new Map(), records: new Map([[gate.id, { attempts: 0 }]]),
+    lock: { held: false }, buildAbort: new AbortController(), running: new Map(), pending: [gate],
+  }
+  const expire = () => t.mock.method(performance, 'now', () => deadline)
+  try {
+    assert.throws(() => startGate(ctx, gate, expire), /deadline/u)
+    assert.equal(ctx.running.size, 0)
+  } finally {
+    t.mock.restoreAll()
+  }
+})
+
+test('the serial record deadline stops the last item before its individual timer', async () => {
+  for (const [id, count] of [['test-negative-controls', 57], ['test-reproductions', 11]]) {
+    const cwd = await mkdtemp(join(fixtures, 'serial-'))
+    fixtureInputs(cwd)
+    const gate = {
+      ...GATES.find(item => item.id === id), command: process.execPath, needs: [], requiresBuild: false,
+      resource: null, releaseLane: null, timeoutMs: 1_000,
+      args: ['-e', `const { appendFileSync } = require('node:fs')
+        for (let index = 1; index <= ${count}; index++) appendFileSync('items', index + '\\n')
+        setTimeout(() => appendFileSync('success', 'late'), 10_000)`],
+    }
+    const graph = { gates: [gate], modes: { record: [id] }, resources: {}, releaseLanes: [] }
+    const result = await runGates({ graph, mode: 'record', cwd, base: 'HEAD', reuse: false, log: () => {} })
+    const items = (await readFile(join(cwd, 'items'), 'utf8')).trim().split('\n').map(Number)
+    assert.deepEqual(items, Array.from({ length: count }, (_, index) => index + 1))
+    assert.equal(result.exitCode, 1)
+    assert.equal(result.ledger.gates[0].state, 'failed')
+    assert.equal(result.ledger.gates[0].attempts, 1)
+    assert.match(result.ledger.gates[0].skipReason, /timeout after 1000ms/u)
+    assert.equal(existsSync(join(cwd, 'success')), false)
+    assert.equal(existsSync(join(cwd, '.dsh-cowork/lanes')), false)
+  }
+})
+
+async function summaryRun(cwd, options) {
+  const script = `import { reportBudgetWarnings } from '${new URL('../../scripts/lib/job-summary.mjs', import.meta.url)}'
+    reportBudgetWarnings('static', [])
+    reportBudgetWarnings('unit', [])`
+  const gate = { ...GATES.find(item => item.id === 'check-repo-rules'), command: process.execPath, args: ['--input-type=module', '-e', script] }
+  return runGates({
+    cwd, mode: 'record', runId: 'release', reuse: false, base: 'HEAD',
+    graph: { gates: [gate], modes: { record: [gate.id] }, resources: {}, releaseLanes: [] },
+    env: { ...process.env, ...options.env }, log: () => {},
+    processTreeOptions: { enumerate: async () => [], enumerateSync: () => [] },
+    ...options,
+  })
+}
+
+test('a reused lane retains the worktree digest when record has an earlier base', async () => {
+  const cwd = await mkdtemp(join(fixtures, 'reuse-diff-'))
+  fixtureInputs(cwd)
+  const opts = { cwd, timeout: 10_000 }
+  const git = async (...args) => (await exec('git', args, opts)).stdout.trim()
+  const base = await git('rev-parse', 'HEAD')
+  await mkdir(join(cwd, 'tests'))
+  await writeFile(join(cwd, 'src/fixture.ts'), 'export const value = 1\n')
+  await writeFile(join(cwd, 'tests/fixture.test.mjs'), "import '../src/fixture.ts'\n")
+  await writeFile(join(cwd, '.gitignore'), '.dsh-cowork/\nlib/\nnode_modules/\n')
+  await git('add', '-A')
+  await git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'inputs')
+  const script = `import { runUnitCoverage } from '${new URL('../../scripts/lanes/test-coverage.mjs', import.meta.url)}'
+    const { bundle } = await runUnitCoverage({ cwd: process.cwd(), jobs: 1 })
+    import { writeLaneResult } from '${new URL('../../scripts/lib/lane-result.mjs', import.meta.url)}'
+    writeLaneResult({ cwd: process.cwd(), runId: process.env.DSH_GATE_RUN, gateId: 'test-unit',
+      command: ${JSON.stringify(command('node --test tests/fixture.test.mjs'))}, results: { coverageRef: bundle.ref } })`
+  const gate = {
+    ...GATES.find(item => item.id === 'test-unit'), command: process.execPath,
+    args: ['--input-type=module', '-e', script], needs: [], after: [], inputs: ['package.json'],
+  }
+  const run = runId => runGates({
+    cwd, mode: 'record', runId, base, graph: { gates: [gate], modes: { record: [gate.id] }, resources: {}, releaseLanes: ['unit'] },
+    versions: { nodeVersion: process.version, dshVersion: 'fixture' }, log: () => {},
+    processTreeOptions: { enumerate: async () => [], enumerateSync: () => [] },
+  })
+  const first = await run('first')
+  assert.equal(first.exitCode, 0, JSON.stringify(first.ledger.gates))
+  const second = await run('second')
+  assert.equal(second.ledger.gates[0].state, 'reused')
+  const lane = readLaneResults({ cwd, runId: 'second' }).get('test-unit')
+  assert.equal(lane.reusedFrom.runId, 'first')
+  assert.notEqual(second.ledger.identity.diffSha256, gitDiffSha256(cwd))
+  assert.equal(lane.identity.diffSha256, gitDiffSha256(cwd))
+})
+
+test('record rejects budget fragment and raw report aliases before a child starts', async () => {
+  for (const name of ['static-budget-warnings.json', 'unit-budget-warnings.json', 'budget.raw.json', 'invariant-delta.json']) {
+    for (const present of [true, false]) {
+      const cwd = await mkdtemp(join(fixtures, 'budget-'))
+      fixtureInputs(cwd)
+      const target = join(cwd, 'tests/acceptance/evidence/release.json')
+      const summary = join(cwd, 'fragments')
+      const raw = name.endsWith('warnings.json') ? summary : join(cwd, '.dsh-cowork/gates/release')
+      await mkdir(dirname(target), { recursive: true })
+      await mkdir(raw, { recursive: true })
+      if (present) await writeFile(target, 'old')
+      symlinkSync(target, join(raw, name))
+      await assert.rejects(summaryRun(cwd, { env: { DSH_SUMMARY_DIR: summary }, ledgerDir: join(cwd, 'alternate') }), /output/)
+      assert.equal(existsSync(target), present)
+      if (present) assert.equal(await readFile(target, 'utf8'), 'old')
+    }
+  }
+})
+
+test('the budget child writes both fragments and rejects a link introduced after preflight', async () => {
+  for (const linked of [false, true]) {
+    const cwd = await mkdtemp(join(fixtures, 'budget-child-'))
+    fixtureInputs(cwd)
+    const target = join(cwd, 'tests/acceptance/evidence/release.json')
+    const summary = join(cwd, 'fragments')
+    await mkdir(summary)
+    const result = await summaryRun(cwd, {
+      env: { DSH_SUMMARY_DIR: summary },
+      onReady: () => {
+        if (linked) symlinkSync(target, join(summary, 'unit-budget-warnings.json'))
+      },
+    })
+    assert.equal(result.exitCode, linked ? 1 : 0, result.ledger.abortReason)
+    assert.equal(result.ledger.gates[0].state, linked ? 'failed' : 'passed')
+    assert.equal(existsSync(target), false)
+    for (const job of linked ? ['static'] : ['static', 'unit']) {
+      const bytes = await readFile(join(summary, job + '-budget-warnings.json'), 'utf8')
+      assert.deepEqual(JSON.parse(bytes), { job, budgetWarnings: [] })
+    }
+  }
+})
+
+test('record rejects output aliases before a summary or command list can replace evidence', async () => {
+  const cwd = await mkdtemp(join(fixtures, 'outputs-'))
+  fixtureInputs(cwd)
+  const parent = join(cwd, 'tests/acceptance/evidence')
+  await mkdir(parent, { recursive: true })
+  const target = join(parent, 'release.json')
+  const summary = path => ({ env: { GITHUB_STEP_SUMMARY: path } })
+  await assert.rejects(summaryRun(cwd, summary(target)), /output|evidence/)
+  assert.equal(existsSync(target), false)
+  await writeFile(target, 'old')
+  symlinkSync(parent, join(cwd, 'alias'))
+  symlinkSync(target, join(cwd, 'test-unit.json'))
+  linkSync(target, join(cwd, 'linked'))
+  for (const options of [
+    summary(join(cwd, 'alias/release.json')),
+    summary(join(cwd, 'linked')),
+    { env: { DSH_SUMMARY_DIR: cwd } },
+    { commandsFile: target },
+    { ledgerDir: parent },
+  ]) {
+    await assert.rejects(summaryRun(cwd, options), /output|evidence/)
+    assert.equal(await readFile(target, 'utf8'), 'old')
+  }
+})
+
+test('a record summary failure fails the ledger without attempting the same write again', async () => {
+  const cwd = await mkdtemp(join(fixtures, 'summary-'))
+  fixtureInputs(cwd)
+  const summary = join(cwd, 'summary.md')
+  const result = await summaryRun(cwd, {
+    env: { GITHUB_STEP_SUMMARY: summary },
+    onReady: () => { symlinkSync('missing', summary) },
+  })
+  assert.equal(result.exitCode, 1)
+  assert.equal(result.ledger.summary.verdict, 'failed')
+  assert.match(result.ledger.abortReason, /summary|output/)
+  assert.equal(existsSync(join(cwd, 'missing')), false)
+})
+
 test('every required lane keeps a writer in the record graph', () => {
   assert.deepEqual([...REQUIRED_LANES], ['build', 'unit', 'test-e2e', 'test-browser', 'test-e2e-live', 'budget', 'test-negative-controls', 'test-reproductions'])
   assert.deepEqual([...DERIVED_LANES], ['build', 'unit', 'budget'])
@@ -475,7 +694,7 @@ test('every required lane keeps a writer in the record graph', () => {
   }
   const compose = GATES.find((gate) => gate.id === 'evidence-compose')
   assert.equal(compose.prepare, 'record-lanes', 'compose must prepare the derived lanes first')
-  assert.deepEqual(compose.needs, ['release-build'])
+  assert.deepEqual(compose.needs, ['build', 'test-unit', 'test-host-smoke', 'test-host-smoke-floor', 'test-e2e', 'test-e2e-floor', 'check-transcripts', 'test-browser', 'test-e2e-live', 'test-budget', 'test-negative-controls', 'test-reproductions', 'coverage-layered', 'release-build'])
   assert.ok(recordGates.has('release-build'), 'release-build must still run before compose')
 })
 
@@ -503,4 +722,71 @@ test('the CLI writes the lanes for a run and refuses an incomplete one', async (
   const fixture = JSON.parse(await readFile(join(cwd, '.dsh-cowork/lanes', RUN_ID, 'build.json'), 'utf8'))
   assert.equal(fixture.gateId, 'build')
   assert.equal(fixture.runId, RUN_ID)
+})
+
+const HEALTH = 'check-code-health'
+
+function claimFixture(cwd) {
+  const gate = { id: HEALTH }
+  const entry = { gate }
+  const ctx = {
+    cwd, mode: 'quick', runId: 'claim-fixture', records: new Map(), env: {}, coverageIndex: { version: 1 },
+    running: new Map([[HEALTH, entry]]), buildAbort: new AbortController(),
+  }
+  return { gate, entry, ctx }
+}
+
+function claimEnv(endpoint) {
+  return { DSH_GATE_RUN: 'claim-fixture', DSH_GATE_MODE: 'quick', DSH_GATE_ID: HEALTH, ...endpoint.environment }
+}
+
+test('coverage claims require a running gate and are consumed once', async t => {
+  const { gate, entry, ctx } = claimFixture(fixtures)
+  const endpoint = await prepareCoverageEndpoint(ctx, gate, Infinity)
+  t.after(() => endpoint.close())
+  const env = claimEnv(endpoint)
+  await assert.rejects(claimCoverage(ctx.cwd, HEALTH, { ...env }), /authorization unavailable/u)
+  endpoint.activate(entry)
+  await assert.rejects(claimCoverage(ctx.cwd, 'coverage-gaps', { ...env }), /wrong coverage authorization/u)
+  const results = await Promise.allSettled([1, 2].map(() => claimCoverage(ctx.cwd, HEALTH, { ...env })))
+  assert.equal(results.filter(item => item.status === 'fulfilled').length, 1)
+  assert.deepEqual(results.find(item => item.status === 'fulfilled').value.sources, { 'test-unit': null })
+  assert.equal(endpoint.completed, true)
+  await assert.rejects(claimCoverage(ctx.cwd, HEALTH, { ...env }), /authorization unavailable/u)
+})
+
+test('a cancelled or expired coverage claim cannot start a fresh attempt', async t => {
+  const { gate, entry, ctx } = claimFixture(fixtures)
+  await assert.rejects(prepareCoverageEndpoint(ctx, gate, performance.now() - 1), /deadline/u)
+  const endpoint = await prepareCoverageEndpoint(ctx, gate, Infinity)
+  t.after(() => endpoint.close())
+  endpoint.activate(entry)
+  ctx.buildAbort.abort()
+  await assert.rejects(claimCoverage(ctx.cwd, HEALTH, claimEnv(endpoint)), /authorization unavailable/u)
+  assert.equal(endpoint.completed, false)
+})
+
+test('a forced runner exit leaves no usable coverage authorization', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'rr5-claim-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'runner.mjs')
+  await writeFile(file, `
+    import { prepareCoverageEndpoint } from '${new URL('../../tools/gates/coverage-bundle.mjs', import.meta.url)}'
+    const HEALTH = 'check-code-health'
+    ${claimFixture.toString()}
+    ${claimEnv.toString()}
+    const { gate, entry, ctx } = claimFixture(process.cwd())
+    const endpoint = await prepareCoverageEndpoint(ctx, gate, Infinity)
+    if (process.env.PHASE === 'started') endpoint.activate(entry)
+    process.send(claimEnv(endpoint))
+    process.on('message', () => {})
+  `)
+  for (const phase of ['prepared', 'started']) {
+    const runner = fork(file, [], { cwd: dir, env: { PATH: process.env.PATH, TMPDIR: dir, PHASE: phase }, silent: true })
+    const stopped = once(runner, 'exit')
+    const [env] = await once(runner, 'message')
+    runner.kill('SIGKILL')
+    assert.equal((await stopped)[1], 'SIGKILL')
+    await assert.rejects(claimCoverage(dir, HEALTH, env), /authorization unavailable/u)
+  }
 })

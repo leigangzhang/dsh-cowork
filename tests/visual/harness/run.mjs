@@ -2,9 +2,8 @@
 /**
  * `npm run test:visual` / `npm run dev:visual-update`.
  *
- * The heavy aggregate's `build` gate already produced `lib/client.js`, so this
- * runner only rebuilds it when it is missing or older than `src/client` (a
- * first local run, or a source edit without a build). It then starts Playwright
+ * The visual runner verifies a measurement build and pins its generation.
+ * It starts Playwright
  * with the visual config; `--update` rewrites the local baselines, which stay
  * out of git.
  *
@@ -18,7 +17,9 @@
  *   npm run dev:visual-update [-- --spec <spec>]... [--grep <pattern>]
  */
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { existsSync } from 'node:fs'
+import { recheckBuild } from '../../../scripts/lib/build-record.mjs'
+import { consumerBuild } from '../../../scripts/build/build-artifact.mjs'
 import { createServer } from 'node:net'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -27,8 +28,6 @@ import { parseArgs } from 'node:util'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../../..')
 const VISUAL_DIR = resolve(ROOT, 'tests', 'visual')
-const CLIENT_BUNDLE = join(ROOT, 'lib', 'client.js')
-const BUILD_SCRIPT = join(ROOT, 'scripts', 'build', 'build-client.mjs')
 const CLI = join(ROOT, 'node_modules', '@playwright', 'test', 'cli.js')
 const CONFIG = join(HERE, '..', 'playwright.config.ts')
 const SERVER = join(HERE, 'server.mjs')
@@ -221,24 +220,6 @@ export async function stopHarnessServer(serverOrChild, timeoutMs = SERVER_STOP_T
   })
 }
 
-/** The newest modification time under one directory, recursively. */
-function newestMtime(dir) {
-  let newest = 0
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name)
-    newest = Math.max(newest, entry.isDirectory() ? newestMtime(path) : statSync(path).mtimeMs)
-  }
-  return newest
-}
-
-/** Whether the built bundle is missing or predates the sources that produce it. */
-function clientBundleStale() {
-  if (!existsSync(CLIENT_BUNDLE)) return true
-  const builtAt = statSync(CLIENT_BUNDLE).mtimeMs
-  const sourcesAt = Math.max(newestMtime(join(ROOT, 'src', 'client')), statSync(BUILD_SCRIPT).mtimeMs)
-  return builtAt < sourcesAt
-}
-
 /** Collapse one Playwright failure message to its first non-empty line. */
 function firstLine(message) {
   const line = String(message ?? '').split('\n').find((text) => text.trim() !== '')
@@ -354,10 +335,8 @@ if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)
     console.error('visual: --grep needs a pattern')
     process.exit(2)
   }
-  if (clientBundleStale()) {
-    const built = run(process.execPath, [BUILD_SCRIPT])
-    if (built !== 0) process.exit(built)
-  }
+  const build = await consumerBuild(ROOT)
+  process.env.DSH_BUILD_GENERATION = build.record.generation
   const port = await pickFreePort()
   const server = await startHarnessServer(port)
   const env = { ...process.env, VISUAL_HARNESS_PORT: String(port), VISUAL_HARNESS_EXTERNAL_SERVER: '1' }
@@ -391,5 +370,6 @@ if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)
     process.off('SIGINT', onSignal)
     await stopHarnessServer(server)
   }
+  if (exitCode === 0) recheckBuild(ROOT, build)
   process.exit(exitCode)
 }

@@ -2,8 +2,8 @@
 /**
  * Merge the two coverage lanes from their existing reports.
  *
- * `npm run evidence:coverage-merge` reads `coverage/unit.lcov` + `coverage/unit.json`
- * (the unit lane) and `coverage/browser.lcov` + `coverage/client.json` (the
+ * `npm run evidence:coverage-merge` reads the selected unit LCOV and JSON
+ * and the selected browser LCOV and JSON (the
  * browser lane), refuses reports whose artifact identities disagree or whose
  * worktree identity is stale, applies the layered gate
  * (`runCoverageCheck` with the browser lane required), and writes
@@ -19,11 +19,13 @@
  *   npm run evidence:coverage-merge [-- --base <verified-base>]
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { runCoverageCheck } from './coverage-check.mjs'
 import { runScript } from './cli-support.mjs'
+import { beginCoverage, coverageSources, exportCoverage, finishCoverage, publishStandalone, readCoverage, UNIT, BROWSER, LAYER } from '../../tools/gates/coverage-bundle.mjs'
+import { assertBrowserBuild, durableWrite, verifyBuildRecord } from './build-record.mjs'
 import { gitState } from './identity.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -35,7 +37,7 @@ export const REPO_ROOT = resolve(here, '../..')
 export const LAYERED_REPORT = 'coverage/layered.json'
 
 /** The build step the layered runner owns; recorded in the report for context. */
-export const BUILD = Object.freeze({ command: 'bash scripts/build/build.sh' })
+export const BUILD = Object.freeze({ command: 'npm run build' })
 
 /** The four report files the merge reads. */
 export const COVERAGE_INPUTS = Object.freeze({
@@ -298,23 +300,79 @@ export function printLayeredSummary(report) {
  * @param {object} [input.checkOptions] Extra `runCoverageCheck` options (fixture overrides).
  * @returns {{ok: boolean, failures: string[], check: object|null, report: object|null}} Merge verdict.
  */
-export function mergeCoverage({ cwd = REPO_ROOT, expectedArtifact = null, currentWorktree = null, checkOptions = {} } = {}) {
+export function boundView(bundle, artifact) {
+  const meta = structuredClone(bundle.meta)
+  const reused = bundle.manifest.origin !== null
+  if (reused) {
+    meta.artifact.head = bundle.manifest.identity.headSha
+    meta.artifact.gitStatus = bundle.manifest.identity.porcelain
+    meta.artifact.dirty = false
+    if (bundle.ref.gateId === BROWSER) {
+      meta.artifact.originalGeneration = meta.artifact.build.generation
+      meta.artifact.build.generation = verifyBuildRecord(bundle.cwd, 'measurement').record.generation
+    }
+  }
+  if (!artifact) return meta
+  const holder = bundle.ref.gateId === UNIT ? meta : meta.artifact
+  if (!reused && holder.gateArtifact && !isDeepStrictEqual(holder.gateArtifact, artifact)) {
+    throw new Error('coverage lane already bound to a different artifact')
+  }
+  holder.gateArtifact = artifact
+  return meta
+}
+
+export function checkedViews({ cwd, expectedArtifact, currentWorktree, unit, browser, scheduled }) {
   const failures = []
-  const unitMeta = readSidecar(cwd, COVERAGE_INPUTS.unitMeta, failures)
-  const browserClient = readSidecar(cwd, COVERAGE_INPUTS.browserClient, failures)
-  if (failures.length > 0) return { ok: false, failures, check: null, report: null }
+  if (unit && browser && !scheduled) {
+    const problem = oneSidedIdentityProblem(unit.meta.gateArtifact ?? null, browser.meta.artifact.gateArtifact ?? null)
+    if (problem) return { failures: [problem] }
+  }
+  const unitMeta = unit ? boundView(unit, expectedArtifact) : readSidecar(cwd, COVERAGE_INPUTS.unitMeta, failures)
+  const browserClient = browser ? boundView(browser, expectedArtifact) : readSidecar(cwd, COVERAGE_INPUTS.browserClient, failures)
+  if (failures.length > 0) return { failures }
   failures.push(...laneIdentityProblems({ unitMeta, browserClient, expectedArtifact }))
+  try {
+    assertBrowserBuild(browserClient.artifact, verifyBuildRecord(cwd, 'measurement'))
+  } catch (error) {
+    failures.push(`coverage/client.json: ${error.message}`)
+  }
   const current = currentWorktree ?? gitState(cwd)
   failures.push(...browserFreshnessProblems(browserClient, current))
+  if (failures.length > 0) return { failures }
+  return { unitMeta, browserClient, failures }
+}
+
+export function independentViews(cwd, sources, expectedArtifact) {
+  const unit = readCoverage(cwd, sources[UNIT])
+  const browser = readCoverage(cwd, sources[BROWSER])
+  let artifact = expectedArtifact
+  if (sources[LAYER]) {
+    const layer = readCoverage(cwd, sources[LAYER])
+    const pair = { [UNIT]: unit.ref, [BROWSER]: browser.ref }
+    if (!isDeepStrictEqual(layer.meta.sources, pair)) throw new Error('coverage layer sources changed')
+    if (artifact && !isDeepStrictEqual(layer.meta.artifact, artifact)) throw new Error('coverage layer artifact mismatch')
+    artifact = layer.meta.artifact
+  } else if (artifact || unit.meta.gateArtifact || browser.meta.artifact.gateArtifact) {
+    throw new Error('missing committed coverage layer')
+  }
+  const { failures, unitMeta, browserClient } = checkedViews({ cwd, expectedArtifact: artifact, unit, browser })
+  if (failures.length) throw new Error(failures.join('\n'))
+  return { unit, browser, unitMeta, browserClient }
+}
+
+export function mergeCoverage({ cwd = REPO_ROOT, expectedArtifact = null, currentWorktree = null, checkOptions = {}, unit, browser, scheduled = false } = {}) {
+  const { failures, unitMeta, browserClient } = checkedViews({ cwd, expectedArtifact, currentWorktree, unit, browser, scheduled })
   if (failures.length > 0) return { ok: false, failures, check: null, report: null }
-  const check = runCoverageCheck({ cwd, requireBrowser: true, expectedArtifact, currentWorktree, ...checkOptions })
+  const check = runCoverageCheck({ cwd, requireBrowser: true, expectedArtifact, currentWorktree, ...checkOptions,
+    ...(unit && browser ? { reports: { unit, browser, unitMeta, browserClient } } : {}),
+  })
   const report = buildLayeredReport({
     artifact: expectedArtifact ?? (unitMeta?.gateArtifact ?? unitMeta?.artifact ?? null),
     unitMeta,
     browserClient,
     check,
   })
-  writeLayeredReport(cwd, report)
+  if (!unit) writeLayeredReport(cwd, report)
   printLayeredSummary(report)
   return { ok: check.ok, failures: check.failures, check, report }
 }
@@ -336,7 +394,18 @@ async function main() {
     const { collectGateArtifact } = await import('../review/gate-artifact.mjs')
     expectedArtifact = collectGateArtifact(['--base', values.base], REPO_ROOT)
   }
-  const result = mergeCoverage({ cwd: REPO_ROOT, expectedArtifact })
+  const attempt = beginCoverage(REPO_ROOT, LAYER)
+  const sources = coverageSources(REPO_ROOT, process.env, [UNIT, BROWSER])
+  const unit = readCoverage(REPO_ROOT, sources[UNIT])
+  const browser = readCoverage(REPO_ROOT, sources[BROWSER])
+  const result = mergeCoverage({ cwd: REPO_ROOT, expectedArtifact, unit, browser })
+  if (result.ok) {
+    const report = { ...result.report, sources }
+    durableWrite(join(attempt.dir, 'layered.json'), JSON.stringify(report) + '\n')
+    const layer = finishCoverage(attempt, sources)
+    exportCoverage(REPO_ROOT, layer)
+    await publishStandalone(REPO_ROOT, [layer.ref])
+  } else if (result.report) writeLayeredReport(REPO_ROOT, result.report)
   for (const failure of result.failures) console.error(`coverage: ${failure}`)
   if (!result.ok) process.exitCode = 1
 }

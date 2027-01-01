@@ -7,7 +7,9 @@ import { fileURLToPath } from 'node:url'
 import {
   CLIENT_BUNDLE_LIMIT_BYTES,
   CLIENT_CHUNKS,
+  buildClient,
   bundleClient,
+  bundleChunk,
   chunkBuildArgs,
   clientBuildArgs,
   clientBundleSizeProblems,
@@ -32,23 +34,34 @@ function withSourcemapEnv(value, callback) {
   }
 }
 
-/** The first-screen bundle size: the built artifact when present, else a fresh build. */
-function firstScreenSize() {
-  const file = resolve(root, 'lib/client.js')
-  if (existsSync(file)) return statSync(file).size
-  const temp = mkdtempSync(join(tmpdir(), 'cowork-bundle-size-'))
-  try {
-    const outfile = join(temp, 'client.js')
-    const built = bundleClient({ root, outfile, sourcemap: false, minify: true })
-    return statSync(built.outfile).size
-  } finally {
-    rmSync(temp, { recursive: true, force: true })
+test('the first-screen client bundle stays within the 4 MiB guard', (t) => {
+  assert.equal(CLIENT_BUNDLE_LIMIT_BYTES, 4 * 1024 * 1024)
+  const outDir = mkdtempSync(join(tmpdir(), 'cowork-bundle-size-'))
+  t.after(() => rmSync(outDir, { recursive: true, force: true }))
+  buildClient({ root, outDir, sourcemap: false, minify: true })
+  const mainFile = join(outDir, 'client.js')
+  assert.deepEqual(clientBundleSizeProblems(statSync(mainFile).size), [])
+  const main = readFileSync(mainFile, 'utf8')
+  assert.equal(main.includes('excalidraw'), true, 'the loader chunk name stays in the main bundle')
+  assert.equal(main.includes('Symbol.for("react.element")'), false)
+  for (const chunk of CLIENT_CHUNKS) {
+    const outfile = join(outDir, `client.${chunk.name}.js`)
+    const text = readFileSync(outfile, 'utf8')
+    assert.equal(text.includes(`window.__ModuleLoader__.load({ id: "dsh-project-cowork", chunk: "client.${chunk.name}.js"`), true)
+    assert.equal(/require\(["']node:/.test(text), false)
+    assert.equal(existsSync(outfile + '.map'), false)
   }
-}
+  assert.equal(existsSync(mainFile + '.map'), false)
+})
 
-test('the first-screen client bundle stays within the 4 MiB guard', () => {
-  assert.equal(CLIENT_BUNDLE_LIMIT_BYTES, 4 * 1024 * 1024, 'the 4 MiB ceiling is not raised by this change')
-  assert.deepEqual(clientBundleSizeProblems(firstScreenSize()), [])
+test('bundle and chunk creation share the caller deadline and cancellation', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-client-deadline-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const outfile = join(dir, 'client.js')
+  const signal = AbortSignal.abort()
+  assert.throws(() => bundleClient({ outfile, signal }), /cancelled/)
+  assert.throws(() => bundleChunk({ outfile, chunk: CLIENT_CHUNKS[0], deadline: 0 }), /deadline/)
+  assert.equal(existsSync(outfile), false)
 })
 
 test('the size guard rejects an oversized synthetic bundle', () => {
@@ -81,17 +94,5 @@ test('source maps are opt-in, builds are minified, and every heavy chunk is regi
     const args = chunkBuildArgs({ chunk })
     const banner = args.find((arg) => arg.startsWith('--banner:js=')) ?? ''
     assert.match(banner, new RegExp(`chunk: "client\\.${chunk.name}\\.js"`))
-    const outfile = join(root, 'lib', `client.${chunk.name}.js`)
-    if (!existsSync(outfile)) continue
-    const text = readFileSync(outfile, 'utf8')
-    assert.equal(text.includes(`window.__ModuleLoader__.load({ id: "dsh-project-cowork", chunk: "client.${chunk.name}.js"`), true)
-    assert.equal(/require\(["']node:/.test(text), false)
-  }
-  const mainFile = join(root, 'lib/client.js')
-  if (existsSync(mainFile)) {
-    // The main bundle must not carry the heavy libraries it used to inline.
-    const main = readFileSync(mainFile, 'utf8')
-    assert.equal(main.includes('excalidraw'), true, 'the loader chunk name stays in the main bundle')
-    assert.equal(main.includes('Symbol.for("react.element")'), false)
   }
 })
