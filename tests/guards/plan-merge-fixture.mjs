@@ -383,6 +383,20 @@ export function legacyAssignments(rows) {
   })
 }
 
+function restoreBeforeMerge(db, current, version) {
+  if (current >= 4 && version < 4) {
+    db.exec(`DROP TABLE gates; DROP TABLE merges; DROP TABLE merge_intents;
+      DELETE FROM meta WHERE key = 'merge_rows_after_seq'`)
+  }
+  if (current >= 3 && version < 3) {
+    db.exec(`DROP TABLE submissions; DROP TABLE reviews;
+      DELETE FROM meta WHERE key = 'workflow_rows_after_seq'`)
+  }
+  if (current >= 2 && version < 2) {
+    db.exec("DROP TABLE command_log; DROP TABLE leases; DELETE FROM meta WHERE key = 'snapshot_content_digest'")
+  }
+}
+
 export function legacyStore(db, version) {
   const current = db.pragma('user_version', { simple: true })
   assert.ok(Number.isInteger(version) && version >= 1 && version <= 7 && version <= current)
@@ -395,17 +409,7 @@ export function legacyStore(db, version) {
       }
     }
     if (current >= 5 && version < 5) db.exec('DROP TABLE sync_state; DROP TABLE sync_run')
-    if (current >= 4 && version < 4) {
-      db.exec(`DROP TABLE gates; DROP TABLE merges; DROP TABLE merge_intents;
-        DELETE FROM meta WHERE key = 'merge_rows_after_seq'`)
-    }
-    if (current >= 3 && version < 3) {
-      db.exec(`DROP TABLE submissions; DROP TABLE reviews;
-        DELETE FROM meta WHERE key = 'workflow_rows_after_seq'`)
-    }
-    if (current >= 2 && version < 2) {
-      db.exec("DROP TABLE command_log; DROP TABLE leases; DELETE FROM meta WHERE key = 'snapshot_content_digest'")
-    }
+    restoreBeforeMerge(db, current, version)
     db.pragma(`user_version = ${version}`)
   })()
 }

@@ -138,6 +138,7 @@ type AssignmentEvent = Extract<
   DomainEvent,
   { type: 'assignment.reserved' | 'assignment.dispatched' | 'assignment.progress' | 'assignment.released' }
 >
+type AssignmentDispatchedEvent = Extract<DomainEvent, { type: 'assignment.dispatched' }>
 type AssignmentProgressEvent = Extract<DomainEvent, { type: 'assignment.progress' }>
 type InboxEvent = Extract<DomainEvent, { type: 'inbox.item_added' | 'inbox.item_resolved' }>
 type MiscEvent = Extract<DomainEvent, { type: 'host.suspended' | 'document.created' | 'project.run_params_changed' }>
@@ -423,6 +424,22 @@ function foldTaskAndFeatureEvent(state: FoldState, event: TaskAndFeatureEvent): 
   }
 }
 
+function foldAssignmentDispatchedEvent(state: FoldState, event: AssignmentDispatchedEvent): void {
+  const current = requireAssignment(state.assignments, event.seq, event.payload.assignmentId)
+  if (current.state !== 'reserved') {
+    throw new ProjectionError(event.seq, `指派状态是 ${current.state}，不是 reserved`)
+  }
+  state.assignments.set(event.payload.assignmentId, {
+    ...current,
+    state: 'dispatched',
+    topicId: event.payload.topicId,
+    branch: event.payload.branch ?? null,
+    sessionId: event.payload.sessionId,
+    dispatchedAt: event.at,
+    tokensAtStart: event.payload.sessionTokens ?? current.tokensAtStart,
+  })
+}
+
 function foldAssignmentProgressEvent(state: FoldState, event: AssignmentProgressEvent): void {
   const current = requireAssignment(state.assignments, event.seq, event.payload.assignmentId)
   if (current.state === 'released') {
@@ -450,22 +467,9 @@ function foldAssignmentEvent(state: FoldState, event: AssignmentEvent): true {
       state.assignments.set(event.payload.assignment.assignmentId, event.payload.assignment)
       return true
     }
-    case 'assignment.dispatched': {
-      const current = requireAssignment(state.assignments, event.seq, event.payload.assignmentId)
-      if (current.state !== 'reserved') {
-        throw new ProjectionError(event.seq, `指派状态是 ${current.state}，不是 reserved`)
-      }
-      state.assignments.set(event.payload.assignmentId, {
-        ...current,
-        state: 'dispatched',
-        topicId: event.payload.topicId,
-        branch: event.payload.branch ?? null,
-        sessionId: event.payload.sessionId,
-        dispatchedAt: event.at,
-        tokensAtStart: event.payload.sessionTokens ?? current.tokensAtStart,
-      })
+    case 'assignment.dispatched':
+      foldAssignmentDispatchedEvent(state, event)
       return true
-    }
     case 'assignment.progress':
       foldAssignmentProgressEvent(state, event)
       return true

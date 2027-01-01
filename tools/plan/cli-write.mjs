@@ -203,6 +203,14 @@ const WORKFLOW_ALLOWED_FIELDS = Object.freeze({
     'planSession', 'planGeneration', 'idempotencyKey',
   ]),
 })
+function applyOption(state, field, value) {
+  if (field === 'options') {
+    state.options ??= []
+    state.options.push(value)
+    return
+  }
+  state[field] = value
+}
 export function collectOptions(rest) {
   const state = { ...INITIAL_OPTIONS }
   for (let index = 0; index < rest.length; index += 1) {
@@ -218,13 +226,7 @@ export function collectOptions(rest) {
     if (field === 'branch' && state.branch !== null) throw new Error('--branch 只能提供一次')
     const { value, consumed } = parseOptionValue(rest, index, name)
     index += consumed - 1
-    const parsed = OPTION_PARSERS.get(field)(value)
-    if (field === 'options') {
-      if (state.options === null) state.options = []
-      state.options.push(parsed)
-    } else {
-      state[field] = parsed
-    }
+    applyOption(state, field, OPTION_PARSERS.get(field)(value))
   }
   return state
 }

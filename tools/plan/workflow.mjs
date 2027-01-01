@@ -146,12 +146,15 @@ function requeueEvents(db, task, projectId, now) {
   events.push(statusEvent(now, projectId, task.task_id, 'suspect', 'ready', 'requeued'))
   return events
 }
-function assertDispatchBranch({ branch, planKey, taskId, snapshot }) {
-  if (branch === undefined) return
+function isTaskBranch(branch, planKey) {
   const parsed = parseBranch(branch)
   // parseBranch 已限制字符和路径层级，Git 还禁止连续点、尾点和 .lock 后缀。
-  if (parsed?.kind !== 'task' || parsed.key !== planKey || branch.includes('..') ||
-      branch.endsWith('.') || branch.endsWith('.lock')) {
+  return parsed?.kind === 'task' && parsed.key === planKey &&
+    !branch.includes('..') && !branch.endsWith('.') && !branch.endsWith('.lock')
+}
+function assertDispatchBranch({ branch, planKey, taskId, snapshot }) {
+  if (branch === undefined) return
+  if (!isTaskBranch(branch, planKey)) {
     throw new PlanWriteError('invalid_branch', '--branch 必须是当前 Plan 的合法 Task 分支')
   }
   const { matches } = matchTargetTask(snapshot.tasks, planKey, branch)
