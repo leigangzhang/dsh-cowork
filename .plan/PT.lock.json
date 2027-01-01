@@ -9,7 +9,7 @@
     "initiativeId": 2,
     "documentId": 9,
     "documentVersion": 2,
-    "exportedAt": "2027-01-01T08:03:40.479Z"
+    "exportedAt": "2027-01-01T10:20:36.518Z"
   },
   "approval": null,
   "tasks": [
@@ -196,7 +196,12 @@
       ],
       "sensitivity": "high",
       "resources": [],
-      "approval": null,
+      "approval": {
+        "decision": "approved",
+        "by": "9p2CNkyX78CpVRhDDEDbZqQKRDVddmmU",
+        "at": "2027-01-01T10:10:23.660Z",
+        "note": "ItsaPlan 评论 #3079：普通批准"
+      },
       "finish": null
     },
     {
@@ -654,5 +659,5 @@
       }
     }
   ],
-  "checksum": "sha256:4e70e043df9fb6da8035bac0763ec83954c5e822ab7af93b17e3c9f9333751af"
+  "checksum": "sha256:69dd450f60ee35f680d4ef74b8eae5a1a24abe7b3e578066352aff14b16cb4a9"
 }
