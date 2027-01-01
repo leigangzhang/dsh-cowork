@@ -109,15 +109,80 @@ test('dispatch through a v7 upgrade syncs only the latest branch to a fake board
   } finally { await server.close() }
 }))
 
+function assignBranch(ctx, attempt, branch) {
+  withStore(ctx.path, db => db.prepare(
+    "INSERT INTO assignment_state (assignment_id,task_id,state,reserved_at,branch) VALUES (?,'PT-1','running',?,?)"
+  ).run('PT-1#' + attempt, at, branch))
+}
+
+for (const [cut, next, manual, history] of [
+  ['after_pending', null, null, false],
+  ['before_guard', 'task/PT-1-next', null, false],
+  ['after_guard', null, 'manual', true],
+  ['before_send', 'task/PT-1-next', 'manual', true],
+]) {
+  test(`reassignment at ${cut} cancels a stale branch write and restores sync history`, async (t) => {
+    const ctx = await fixture(t)
+    first(ctx).startDate = '2026-03-07'
+    const field = first(ctx).fields.find(row => row.name === 'branch')
+    field.value = manual
+    assignBranch(ctx, 1, 'task/PT-1-work')
+    if (history) {
+      withStore(ctx.path, db => db.prepare(`
+        INSERT INTO sync_state VALUES ('PT-1','branch','1','confirmed','pending',?,'superseded',1,'error',2)
+      `).run(now - 20_000))
+    }
+    const before = state(ctx, 'branch')
+    const checkpoint = point => {
+      if (point === cut) assignBranch(ctx, 2, next)
+    }
+    const result = await applySync(ctx, { force: true }, { checkpoint })
+    assert.equal(writes(ctx).length, 0)
+    assert.equal(field.value, manual)
+    assert.equal(result.exitCode, 0)
+    const row = result.fields.find(item => item.field === 'branch')
+    assert.deepEqual([row.action, row.reason], ['skip', 'target_changed'])
+    assert.deepEqual(state(ctx, 'branch'), before)
+    const retry = await applySync(ctx, { force: true })
+    assert.equal(retry.exitCode, 0)
+    assert.equal(field.value, next ?? manual)
+    assert.equal(writes(ctx).length, next === null ? 0 : 1)
+    if (next === null) assert.equal(retry.fields.find(item => item.field === 'branch').reason, 'no_target')
+  })
+}
+
+test('a new branch target at before_send prevents archiving on a stale field set', async (t) => {
+  const ctx = await fixture(t)
+  withStore(ctx.path, db => db.exec("UPDATE task_state SET status = 'cancelled'"))
+  const result = await applySync(ctx, { force: true }, {
+    checkpoint(point) {
+      if (point === 'before_send') assignBranch(ctx, 1, 'task/PT-1-work')
+    },
+  })
+  assert.equal(result.fields.find(row => row.field === 'column').reason, 'target_changed')
+  assert.equal(first(ctx).columnId, 6)
+  assert.equal(writes(ctx).length, 0)
+  assert.equal(state(ctx), undefined)
+})
+
+test('a generation change at before_send fences the sender without overwriting pending history', async (t) => {
+  const ctx = await fixture(t)
+  first(ctx).startDate = '2026-03-07'
+  assignBranch(ctx, 1, 'task/PT-1-work')
+  const result = await applySync(ctx, {}, { checkpoint(point) {
+    if (point === 'before_send') withStore(ctx.path, db => db.exec('UPDATE leases SET generation = generation + 1'))
+  } })
+  assert.equal(writes(ctx).length, 0)
+  assert.equal(result.error.code, 'lease_not_held')
+  assert.equal(state(ctx, 'branch').pending_value, 'task/PT-1-work')
+})
+
 test('branch sync reads back writes and preserves manual values without a target', async (t) => {
   const ctx = await fixture(t)
   const branch = 'task/PT-1-work'
   first(ctx).startDate = '2026-03-07'
   const field = first(ctx).fields.find(row => row.name === 'branch')
-  const assign = (id, value) => withStore(ctx.path, db => db.prepare(
-    "INSERT INTO assignment_state (assignment_id,task_id,state,reserved_at,branch) VALUES (?,'PT-1','running',?,?)"
-  ).run('PT-1#' + id, at, value))
-  assign(1, branch)
+  assignBranch(ctx, 1, branch)
   assert.equal((await applySync(ctx)).exitCode, 0)
   assert.equal(field.value, branch)
   assert.equal(state(ctx, 'branch').confirmed_value, branch)
@@ -133,13 +198,13 @@ test('branch sync reads back writes and preserves manual values without a target
   assert.equal(writes(ctx).length, 1)
   assert.equal((await applySync(ctx, { force: true })).exitCode, 0)
   assert.equal(field.value, branch)
-  assign(2, null)
+  assignBranch(ctx, 2, null)
   field.value = 'manual'
   const skipped = await applySync(ctx, { force: true })
   assert.equal(skipped.fields.find(row => row.field === 'branch').reason, 'no_target')
   assert.equal(field.value, 'manual')
   assert.deepEqual(writes(ctx).map(row => row.path), ['/issues/1/fields/1', '/issues/1/fields/1'])
-  assign(3, 'task/PT-1-next')
+  assignBranch(ctx, 3, 'task/PT-1-next')
   first(ctx).columnId = 10
   const archived = await applySync(ctx, { force: true })
   assert.equal(archived.fields.find(row => row.field === 'branch').reason, 'archived')
