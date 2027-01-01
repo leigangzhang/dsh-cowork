@@ -9,7 +9,7 @@
     "initiativeId": 2,
     "documentId": 9,
     "documentVersion": 2,
-    "exportedAt": "2026-12-30T18:38:07.264Z"
+    "exportedAt": "2027-01-01T08:03:40.479Z"
   },
   "approval": null,
   "tasks": [
@@ -622,6 +622,7 @@
         "tests/guards/plan-sync-process.test.mjs",
         "tests/guards/plan-sync.test.mjs",
         "tests/guards/plan-workflow.test.mjs",
+        "tools/itsaplan/sync-field.mjs",
         "tools/itsaplan/sync-rules.mjs",
         "tools/itsaplan/sync-targets.mjs",
         "tools/plan/cli-write.mjs",
@@ -642,11 +643,11 @@
       "approval": {
         "decision": "approved",
         "by": "9p2CNkyX78CpVRhDDEDbZqQKRDVddmmU",
-        "at": "2026-12-30T18:35:19.689Z",
-        "note": "ItsaPlan 评论 #3019：指纹批准 e33029c3069c"
+        "at": "2027-01-01T07:54:41.287Z",
+        "note": "ItsaPlan 评论 #3051：指纹批准 5e79b9b95b57"
       },
       "finish": null
     }
   ],
-  "checksum": "sha256:defcfb69e3b3013edcba7791da3fd652d776289f72059d568e1f01c3199910f5"
+  "checksum": "sha256:4e70e043df9fb6da8035bac0763ec83954c5e822ab7af93b17e3c9f9333751af"
 }
