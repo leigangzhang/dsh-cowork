@@ -645,7 +645,12 @@
         "at": "2026-12-30T18:35:19.689Z",
         "note": "ItsaPlan 评论 #3019：指纹批准 e33029c3069c"
       },
-      "finish": null
+      "finish": {
+        "at": "2027-01-01T07:24:06.839Z",
+        "by": "codex:pt80_exec",
+        "headSha": "74343a012cd9d03f5c8e11b291ccd8598a79d06b",
+        "checksum": "sha256:c5f0eb1cfdb4c14508f0e36d57ff2708a115fa30a898757c56b2e936be87e66f"
+      }
     }
   ],
   "checksum": "sha256:defcfb69e3b3013edcba7791da3fd652d776289f72059d568e1f01c3199910f5"
