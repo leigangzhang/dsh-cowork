@@ -11,6 +11,7 @@
 import './loader.mjs'
 import { DEFAULT_RUN_PARAMS, SIZE_ESTIMATE_MINUTES } from '../../src/protocol/index.ts'
 import { isLowerHexSha } from './format.mjs'
+import { matchTargetTask, parseBranch } from './check.mjs'
 import { defaultTtlMinutes, isHttpsUrl, isLeaseExpired } from './lease.mjs'
 import { ACTOR, statusEvent, unfinishedDependencies } from './ready.mjs'
 import { appendEventsInTransaction } from './store.mjs'
@@ -145,7 +146,20 @@ function requeueEvents(db, task, projectId, now) {
   events.push(statusEvent(now, projectId, task.task_id, 'suspect', 'ready', 'requeued'))
   return events
 }
-function dispatchEvents({ db, task, snapshotTask, session, assignmentId, leaseUntil, now }) {
+function assertDispatchBranch({ branch, planKey, taskId, snapshot }) {
+  if (branch === undefined) return
+  const parsed = parseBranch(branch)
+  // parseBranch 已限制字符和路径层级，Git 还禁止连续点、尾点和 .lock 后缀。
+  if (parsed?.kind !== 'task' || parsed.key !== planKey || branch.includes('..') ||
+      branch.endsWith('.') || branch.endsWith('.lock')) {
+    throw new PlanWriteError('invalid_branch', '--branch 必须是当前 Plan 的合法 Task 分支')
+  }
+  const { matches } = matchTargetTask(snapshot.tasks, planKey, branch)
+  if (matches.length !== 1 || matches[0].key !== taskId) {
+    throw new PlanWriteError('invalid_branch', '--branch 必须唯一匹配 --task 指定的任务')
+  }
+}
+function dispatchEvents({ db, task, snapshotTask, session, branch, assignmentId, leaseUntil, now }) {
   const projectId = projectIdOf(db)
   const events = []
   if (task.status === 'pending') {
@@ -160,7 +174,10 @@ function dispatchEvents({ db, task, snapshotTask, session, assignmentId, leaseUn
   events.push(statusEvent(now, projectId, task.task_id, 'reserved', 'dispatched', 'delivered'))
   events.push({
     at: now, projectId, type: 'assignment.dispatched', actor: ACTOR,
-    payload: { assignmentId, topicId: task.task_id, sessionId: session, route: 'create', sessionTokens: null },
+    payload: {
+      assignmentId, topicId: task.task_id, sessionId: session, route: 'create', sessionTokens: null,
+      ...(branch === undefined ? {} : { branch }),
+    },
   })
   return events
 }
@@ -177,6 +194,7 @@ export function dispatchTask(dbPath, options) {
   return withWriteStore(dbPath, (db) => {
     const request = {
       command: 'dispatch', key: options.planKey, taskId: options.taskId, session: options.session,
+      ...(options.branch === undefined ? {} : { branch: options.branch }),
       planSession: options.planSession, planGeneration: options.planGeneration, ttlMinutes: options.ttlMinutes ?? null,
     }
     const lease = planLeaseOption(options.planSession, options.planGeneration)
@@ -186,6 +204,7 @@ export function dispatchTask(dbPath, options) {
       (now) => {
         const task = ensurePlanTaskWrite(db, options, now)
         const snapshotTask = snapshotTaskOf(options.snapshot, options.taskId)
+        assertDispatchBranch(options)
         assertDispatchPreconditions(db, snapshotTask)
         dispatchMode(task)
         const existing = assertTaskLeaseInactive(db, options.taskId, now)
@@ -194,7 +213,8 @@ export function dispatchTask(dbPath, options) {
         })
         const assignmentId = `${options.taskId}#${task.attempts + 1}`
         const events = dispatchEvents({
-          db, task, snapshotTask, session: options.session, assignmentId, leaseUntil: leaseRow.expires_at, now,
+          db, task, snapshotTask, session: options.session, branch: options.branch,
+          assignmentId, leaseUntil: leaseRow.expires_at, now,
         })
         appendEventsInTransaction(db, events)
         const extra = { taskId: options.taskId, assignmentId, generation: leaseRow.generation }

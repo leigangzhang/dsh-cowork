@@ -353,6 +353,7 @@ export interface LeaseDeadlines {
 
 /** 一次派发一条 Assignment；轮换时换 sessionId。 */
 export interface Assignment {
+  readonly branch?: string | null
   readonly assignmentId: AssignmentId
   readonly taskId: TaskId
   readonly topicId: TopicId | null

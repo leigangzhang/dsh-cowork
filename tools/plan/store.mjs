@@ -27,7 +27,7 @@
  * pulled, so a done Task with a merges row and no finish is a warning, while a
  * done Task without a merges row stays an error.
  */
-import { SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7 } from './store-schema.mjs'
+import { SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8 } from './store-schema.mjs'
 import Database from 'better-sqlite3'
 import { createHash } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
@@ -42,8 +42,8 @@ const { EMPTY_PROJECTION, projectEvents } = await import(
   new URL('../../src/domains/plan/index.ts', import.meta.url).href
 )
 
-export const STORE_SCHEMA_VERSION = 7
-const READABLE_SCHEMA_VERSIONS = Object.freeze([4, 5, 6, 7])
+export const STORE_SCHEMA_VERSION = 8
+const READABLE_SCHEMA_VERSIONS = Object.freeze([4, 5, 6, 7, 8])
 
 const GENESIS_HASH = '0'.repeat(64)
 const GENESIS_HEAD_TEXT = canonicalJson({ seq: 0, hash: GENESIS_HASH })
@@ -417,6 +417,7 @@ const MIGRATIONS = [
   Object.freeze({ version: 5, apply: (db) => db.exec(SCHEMA_V5) }),
   Object.freeze({ version: 6, apply: (db) => db.exec(SCHEMA_V6) }),
   Object.freeze({ version: 7, apply: (db) => db.exec(SCHEMA_V7) }),
+  Object.freeze({ version: 8, apply: (db) => db.exec(SCHEMA_V8) }),
 ]
 
 function schemaVersionError(version, label = 'database schema version') {
@@ -514,7 +515,7 @@ export function openReadOnlyStore(dbPath) {
   }
 }
 
-/** Open a read-only store after checking it uses a readable schema version (v4 through v7). */
+/** Open a read-only store after checking it uses a readable schema version (v4 through v8). */
 export function openCurrentReadOnlyStore(dbPath) {
   const db = openReadOnlyStore(dbPath)
   try {
@@ -578,6 +579,7 @@ function assignmentStateRow(assignment) {
     tokens_at_start: assignment.tokensAtStart,
     tokens_at_end: assignment.tokensAtEnd,
     progress: assignment.progress ?? null,
+    branch: assignment.branch ?? null,
   }
 }
 
@@ -629,6 +631,7 @@ const STATE_COLUMN_SPECS = Object.freeze({
     tokens_at_start: { kind: 'integer', nullable: true },
     tokens_at_end: { kind: 'integer', nullable: true },
     progress: { kind: 'real', nullable: true },
+    branch: { kind: 'text', nullable: true },
   }),
 })
 
@@ -663,6 +666,11 @@ function validateStateRows(rows) {
   }
 }
 
+/** Read old stores without changing their schema. */
+export function assignmentBranchColumn(db) {
+  return currentVersion(db) >= 8 ? 'branch' : 'NULL AS branch'
+}
+
 /**
  * Read the three state tables in canonical row shape.
  *
@@ -682,7 +690,7 @@ export function readStateRows(db) {
     assignments: db.prepare(`
       SELECT assignment_id, task_id, state, topic_id, session_id, document_id, reserved_at,
              dispatched_at, started_at, last_progress_at, released_at, tokens_at_start,
-             tokens_at_end, progress
+             tokens_at_end, progress, ${assignmentBranchColumn(db)}
       FROM assignment_state ORDER BY assignment_id
     `).all(),
   }
@@ -815,11 +823,11 @@ function replaceStateRows(db, rows) {
     INSERT INTO assignment_state (
       assignment_id, task_id, state, topic_id, session_id, document_id, reserved_at,
       dispatched_at, started_at, last_progress_at, released_at, tokens_at_start,
-      tokens_at_end, progress
+      tokens_at_end, progress, branch
     ) VALUES (
       @assignment_id, @task_id, @state, @topic_id, @session_id, @document_id, @reserved_at,
       @dispatched_at, @started_at, @last_progress_at, @released_at, @tokens_at_start,
-      @tokens_at_end, @progress
+      @tokens_at_end, @progress, @branch
     )
   `)
   for (const row of rows.plans) insertPlan.run(row)

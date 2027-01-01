@@ -9,7 +9,7 @@ import { canonicalJson, finishChecksum, snapshotChecksum } from '../../tools/pla
 import { runCli as runPlanCli } from '../../tools/plan/cli.mjs'
 import { openReadOnlyStore, openStore } from '../../tools/plan/store.mjs'
 import {
-  indexCases, fakeGit, T0, T1, BASE, fixedClock, snapshotTask, snapshotWith, writeSnapshot, finishTask, runtimeDb, withTempDir, runCli, cli, jsonOf, assertStatus, assertRejected, readOnlyState, stateOf, withoutIntents, tamper, indexOk, indexWarning, acquirePlan, refreshSnapshot, dispatchArgs, doneArgs, reviewArgs, mergeArgs, reopenArgs, gateOpenArgs, gateAnswerArgs, markerBody, prView, makeGh, prepareMergeReady, assertMergeRejected, withMergeReady, leaveIntent, T2, T3, MERGE_COMMIT, DIFF
+  downgradeStore, legacyAssignments, indexCases, fakeGit, T0, T1, BASE, fixedClock, snapshotTask, snapshotWith, writeSnapshot, finishTask, runtimeDb, withTempDir, runCli, cli, jsonOf, assertStatus, assertRejected, readOnlyState, stateOf, withoutIntents, tamper, indexOk, indexWarning, acquirePlan, refreshSnapshot, dispatchArgs, doneArgs, reviewArgs, mergeArgs, reopenArgs, gateOpenArgs, gateAnswerArgs, markerBody, prView, makeGh, prepareMergeReady, assertMergeRejected, withMergeReady, leaveIntent, T2, T3, MERGE_COMMIT, DIFF
 } from './plan-merge-fixture.mjs'
 test('lease, dispatch, done, pass, merge, downstream ready, and downstream dispatch keep index clean', async () => {
   await withTempDir(async (directory) => {
@@ -161,7 +161,7 @@ test('Plan-scope gate, merge, and reopen commands return snapshot failures befor
     const clock = fixedClock(T0)
     await prepareMergeReady(directory, clock)
     const dbPath = runtimeDb(directory)
-    tamper(dbPath, "DROP TRIGGER gates_answer_once; DROP TRIGGER gates_no_delete; DROP TABLE gates; DROP TRIGGER merges_no_update; DROP TRIGGER merges_no_delete; DROP TABLE merges; DROP TABLE merge_intents; DROP TABLE inbox_state; DROP TABLE sync_run; DROP TABLE sync_state; DELETE FROM meta WHERE key = 'merge_rows_after_seq'; PRAGMA user_version = 3;")
+    downgradeStore(dbPath, 3)
     rmSync(join(directory, '.plan', 'PT.lock.json'))
     const beforeBytes = readFileSync(dbPath), gh = makeGh(prView())
     for (const args of [gateOpenArgs({ plan: { session: 'S1', generation: 1 } }), gateAnswerArgs('G1', 'yes'), mergeArgs('PT-1', 12), reopenArgs('PT-1', 'x')]) {
@@ -359,7 +359,7 @@ test('Plan lease expiry during merge rejects registration and ambiguous takeover
   })
 })
 indexCases(test)
-test('a v3 database upgrades to v7 with unchanged data and historical done events stay valid', async () => {
+test('a v3 database upgrades to v8 with unchanged data and historical done events stay valid', async () => {
   await withTempDir(async (directory) => {
     const clock = fixedClock(T0)
     writeSnapshot(directory, snapshotWith([snapshotTask('PT-1')]))
@@ -368,25 +368,19 @@ test('a v3 database upgrades to v7 with unchanged data and historical done event
     assertStatus(await cli(directory, doneArgs('PT-1', 'W1', 1, T1, BASE), clock), 0)
     assertStatus(await cli(directory, reviewArgs('PT-1', T1, BASE, 'pass', 'R1'), clock), 0)
     const dbPath = runtimeDb(directory)
-    tamper(dbPath, `
-      DROP TRIGGER gates_answer_once; DROP TRIGGER gates_no_delete; DROP TABLE gates;
-      DROP TRIGGER merges_no_update; DROP TRIGGER merges_no_delete; DROP TABLE merges;
-      DROP TABLE merge_intents; DROP TABLE inbox_state; DROP TABLE sync_run; DROP TABLE sync_state;
-      DELETE FROM meta WHERE key = 'merge_rows_after_seq';
-      PRAGMA user_version = 3;
-    `)
+    downgradeStore(dbPath, 3)
     const before = stateOf(dbPath)
     assert.equal(before.version, 3)
     const upgraded = openStore(dbPath)
     try {
-      assert.equal(upgraded.pragma('user_version', { simple: true }), 7)
+      assert.equal(upgraded.pragma('user_version', { simple: true }), 8)
       assert.equal(upgraded.prepare('SELECT COUNT(*) AS count FROM gates').get().count, 0)
       assert.equal(upgraded.prepare('SELECT COUNT(*) AS count FROM merges').get().count, 0)
       assert.equal(upgraded.prepare('SELECT COUNT(*) AS count FROM merge_intents').get().count, 0)
     } finally { upgraded.close() }
     const after = stateOf(dbPath)
-    assert.equal(after.version, 7)
-    assert.deepEqual({ ...after, version: 3, meta: after.meta.filter((row) => row.key !== 'merge_rows_after_seq') }, before)
+    assert.equal(after.version, 8)
+    assert.deepEqual({ ...after, assignments: legacyAssignments(after.assignments), version: 3, meta: after.meta.filter((row) => row.key !== 'merge_rows_after_seq') }, before)
     await indexOk(directory, clock)
   })
   await withTempDir(async (directory) => {
@@ -397,13 +391,7 @@ test('a v3 database upgrades to v7 with unchanged data and historical done event
     finishTask(directory, tasks, 'PT-1', T1, clock.now())
     await refreshSnapshot(directory, clock)
     const doneSeq = stateOf(dbPath).events.at(-1).seq
-    tamper(dbPath, `
-      DROP TRIGGER gates_answer_once; DROP TRIGGER gates_no_delete; DROP TABLE gates;
-      DROP TRIGGER merges_no_update; DROP TRIGGER merges_no_delete; DROP TABLE merges;
-      DROP TABLE merge_intents; DROP TABLE inbox_state; DROP TABLE sync_run; DROP TABLE sync_state;
-      DELETE FROM meta WHERE key = 'merge_rows_after_seq';
-      PRAGMA user_version = 3;
-    `)
+    downgradeStore(dbPath, 3)
     openStore(dbPath).close()
     await indexOk(directory, clock)
     const meta = new Map(readOnlyState(dbPath, (db) => db.prepare('SELECT key, value FROM meta').all().map((row) => [row.key, row.value])))

@@ -120,6 +120,22 @@ test('SIGKILL leaves recoverable local and remote state at every checkpoint', { 
   }
 })
 
+test('branch retry reconciles a lost response without a second PUT', async (t) => {
+  const ctx = await fixture(t)
+  ctx.server.state.issues[0].startDate = '2026-03-07'
+  const value = 'task/PT-1-work'
+  withStore(ctx.path, db => db.prepare(
+    "INSERT INTO assignment_state (assignment_id,task_id,state,reserved_at,branch) VALUES ('PT-1#1','PT-1','running',?,?)"
+  ).run(at, value))
+  await interrupt(t, ctx, 'after_send')
+  const branch = () => withStore(ctx.path, db => db.prepare("SELECT * FROM sync_state WHERE field='branch'").get())
+  assert.equal(branch().pending_value, value)
+  assert.equal((await applySync(ctx, {}, clock(60_000))).exitCode, 0)
+  assert.equal(branch().confirmed_value, value)
+  assert.equal(branch().pending_value, null)
+  assert.equal(read(ctx).writes, 1)
+})
+
 test('SIGKILL before recording an error or restoring W leaves the committed attempt', async (t) => {
   for (const cut of ['last_error', 'restore']) {
     const ctx = await world(t)

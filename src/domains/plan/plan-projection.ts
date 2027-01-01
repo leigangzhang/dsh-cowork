@@ -21,7 +21,7 @@
  * | feature.topic_bound | feature.topicId = topicId |
  * | task.status_changed | 当前 status ≠ from、或 canTransition(from, to) 为 false 则抛错；status = to；进入 ready 时 readySince = at，进入 pending 时 readySince = null，其他保持；进入 dispatched 时 attempts + 1 |
  * | assignment.reserved | 插入 assignment |
- * | assignment.dispatched | state = dispatched，topicId、sessionId 取载荷，dispatchedAt = at；P3：载荷 sessionTokens 非 null 时 tokensAtStart = sessionTokens；当前 state ≠ reserved 则抛错 |
+ * | assignment.dispatched | state = dispatched，topicId、sessionId 取载荷，branch 缺省为 null，dispatchedAt = at；P3：载荷 sessionTokens 非 null 时 tokensAtStart = sessionTokens；当前 state ≠ reserved 则抛错 |
  * | assignment.progress | lastProgressAt = 载荷 at；state 为 dispatched 时改为 running 并 startedAt = 载荷 at；tokensAtStart 为 null 且载荷 sessionTokens 非 null 时记下；P3：载荷 sessionTokens 非 null 时 tokensAtEnd = sessionTokens（最近读数）；已 released 则抛错；P8（1.8.0）：载荷带 progress 时 assignment.progress = 它 |
  * | assignment.released | state = released；P3：releasedAt = at；已 released 则抛错 |
  * | inbox.item_added | 插入 item |
@@ -459,6 +459,7 @@ function foldAssignmentEvent(state: FoldState, event: AssignmentEvent): true {
         ...current,
         state: 'dispatched',
         topicId: event.payload.topicId,
+        branch: event.payload.branch ?? null,
         sessionId: event.payload.sessionId,
         dispatchedAt: event.at,
         tokensAtStart: event.payload.sessionTokens ?? current.tokensAtStart,

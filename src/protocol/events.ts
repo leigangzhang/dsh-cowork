@@ -155,6 +155,7 @@ export interface EventPayloads extends DocumentEventPayloads, StudioEventPayload
   'assignment.reserved': { readonly assignment: Assignment }
   'assignment.dispatched': {
     readonly assignmentId: AssignmentId
+    readonly branch?: string
     readonly topicId: TopicId
     readonly sessionId: SessionId
     readonly route: 'reuse' | 'create' | 'rotate'

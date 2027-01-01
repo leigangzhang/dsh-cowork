@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isLowerHexSha } from '../plan/format.mjs'
 import { boardColumn } from '../plan/board.mjs'
-import { openCurrentReadOnlyStore, readPersistedEvents } from '../plan/store.mjs'
+import { assignmentBranchColumn, openCurrentReadOnlyStore, readPersistedEvents } from '../plan/store.mjs'
 import { SYNC_FIELDS, SyncError, formatReview, ptDate } from './sync-rules.mjs'
 
 const REPO_URL = /^(?:git\+)?https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/u
@@ -175,6 +175,7 @@ function targetsForTask(context, taskRow, snapshotTask) {
   const assignments = assignmentsByTask.get(taskId) ?? []
   const latestAssignment = assignments[assignments.length - 1]
   targets.set('exec_session', latestAssignment?.session_id || null)
+  targets.set('branch', latestAssignment?.branch || null)
   const review = reviews.get(taskId)
   if (review !== undefined) targets.set('review', formatReview(review))
   dateTargets(targets, events, taskRow, snapshotTask.finish, assignments)
@@ -198,7 +199,8 @@ export function queryLocalState(db, snapshot, mapping, root) {
   const merges = new Map(load('SELECT task_id, pr FROM merges').map((row) => [row.task_id, row]))
   const intents = new Map(load('SELECT task_id, pr FROM merge_intents').map((row) => [row.task_id, row]))
   const assignmentsByTask = groupByTask(load(
-    'SELECT task_id, session_id, reserved_at, started_at FROM assignment_state ORDER BY task_id, reserved_at, CAST(substr(assignment_id, length(task_id) + 2) AS INTEGER), assignment_id',
+    `SELECT task_id, session_id, reserved_at, started_at, ${assignmentBranchColumn(db)}
+     FROM assignment_state ORDER BY task_id, reserved_at, CAST(substr(assignment_id, length(task_id) + 2) AS INTEGER), assignment_id`,
   ))
   const events = loadEvents(db)
   let slug
