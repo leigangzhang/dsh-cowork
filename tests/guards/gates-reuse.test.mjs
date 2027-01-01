@@ -461,7 +461,8 @@ test('a source lost after lane publication reruns the unit gate before reuse is 
   const graph = graphOf([unit], { record: [UNIT] })
   const first = await runReuse(graph, 'record', repo)
   const source = readCoverage(repo.cwd, first.ledger.gates[0].coverageRef)
-  const target = laneResultPath(repo.cwd, 'next', UNIT)
+  // Publication resolves the root before linking the lane. On macOS /tmp aliases /private/tmp.
+  const target = laneResultPath(fs.realpathSync(repo.cwd), 'next', UNIT)
   const log = []
   const commandsFile = join(dirname(repo.log), 'commands')
   const { renameSync, linkSync } = fs

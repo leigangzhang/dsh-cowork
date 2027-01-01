@@ -4,7 +4,7 @@ import { cleanupGraceMs, runCoverageChild, TIMEOUT_EXIT_FALLBACK_MS } from '../.
 import { DEFAULT_GATE_CLEANUP_BUDGET_MS } from '../../tools/gates/graph.mjs'
 import { parseProcessTable } from '../../tools/gates/process-tree.mjs'
 import { once } from 'node:events'
-import { createServer } from 'node:net'
+import { createConnection, createServer } from 'node:net'
 import fs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { withBuildLock } from '../../scripts/lib/build-record.mjs'
@@ -353,6 +353,122 @@ exec "${ps}" "$@"
   assert.equal(fs.existsSync(join(bin, 'recovered')), true)
   assert.deepEqual(coverageSources(cwd), { [UNIT]: null, [BROWSER]: null, [LAYER]: null })
 })
+
+for (const mode of ['early', 'late', 'sample', 'cancel', 'relay']) {
+  test('coverage claim startup: ' + mode, { timeout: 25_000 }, async t => {
+    const { root: cwd, cleanup } = tempRepo()
+    t.after(cleanup)
+    const path = process.env.PATH
+    const file = name => join(cwd, name)
+    const ps = execFileSync('which', ['ps'], { encoding: 'utf8' }).trim()
+    writeFileSync(file('ps'), `#!/bin/sh
+if mkdir "${cwd}/blocked" 2>/dev/null; then
+  while ! test -f "${cwd}/release"; do sleep 0.01; done
+  if test "${mode}" = sample; then exit 1; fi
+fi
+exec "${ps}" "$@"
+`, { mode: 0o700 })
+    const runId = randomUUID()
+    claimRun(cwd, runId)
+    writeFileSync(file('child.mjs'), `
+      import { startCoverage, BROWSER } from '${new URL('../../tools/gates/coverage-bundle.mjs', import.meta.url)}'
+      import { withCoverageControl } from '${new URL('../../tools/gates/process.mjs', import.meta.url)}'
+      import { writeFileSync, existsSync, watch } from 'node:fs'
+      process.on('exit', () => writeFileSync('exit', String(process.hrtime.bigint())))
+      const barrier = '${mode}' === 'late' ? 'ready' : 'blocked'
+      if (!existsSync(barrier)) await new Promise(resolve => {
+        const watcher = watch('.', () => { if (existsSync(barrier)) { watcher.close(); resolve() } })
+        if (existsSync(barrier)) { watcher.close(); resolve() }
+      })
+      const attempt = await startCoverage(process.cwd(), BROWSER)
+      writeFileSync('response', String(process.hrtime.bigint()))
+      if (!existsSync('ready')) throw Error('authorization before registration')
+      await withCoverageControl(attempt, async () => {})
+    `)
+    const controller = new AbortController()
+    const events = []
+    const release = () => writeFileSync(file('release'), '')
+    const control = { signal: controller.signal, deadline: Infinity, stopAt: Infinity,
+      relay(name, phase) {
+        if (phase !== 'started') return
+        if (mode === 'relay') throw Error('relay refused')
+        writeFileSync(file('ready'), '')
+      },
+    }
+    process.env.PATH = cwd + ':' + path
+    let outcome
+    let blocked = false
+    try {
+      if (mode === 'late') release()
+      const result = runCoverageChild({
+        cwd, runId, gateId: BROWSER, attemptId: randomUUID(), args: ['child.mjs'],
+        env: { PATH: path, TMPDIR: cwd }, timeout: 5_000, maxBuffer: 4096, nested: 'browser', control,
+        onClaim(event) {
+          events.push([event, String(process.hrtime.bigint())])
+          if (event !== 'pending') return
+          blocked = fs.existsSync(file('blocked')) && !fs.existsSync(file('release'))
+          if (mode === 'cancel') controller.abort(Error('cancelled'))
+          release()
+        },
+      })
+      const settled = await Promise.allSettled([result])
+      outcome = settled[0]
+    } finally {
+      release()
+      process.env.PATH = path
+    }
+    assert.equal(blocked, mode !== 'late')
+    assert.equal(fs.readdirSync(cwd).some(name => name.startsWith('coverage-')), false)
+    const success = mode === 'early' || mode === 'late'
+    assert.equal(fs.existsSync(file('response')), success)
+    const times = events.map(([, time]) => time)
+    if (success) {
+      assert.equal(outcome.value?.status, 0)
+      times.push(readFileSync(file('response'), 'utf8'))
+    } else {
+      assert.match(outcome.reason?.message, /enumeration|cancelled|relay refused/u)
+      assert.deepEqual(coverageSources(cwd), { [UNIT]: null, [BROWSER]: null, [LAYER]: null })
+    }
+    times.push(readFileSync(file('exit'), 'utf8'))
+    assert.ok(times.every((time, i) => !i || BigInt(time) >= BigInt(times[i - 1])))
+    assert.deepEqual(events.map(([event]) => event), mode === 'late' ? ['issued'] : success ? ['pending', 'issued'] : ['pending'])
+    t.diagnostic(times.join(' '))
+  })
+}
+
+for (const mode of ['duplicate', 'second', 'disconnect', 'revoke', 'expiry']) {
+  test('pending coverage claim: ' + mode, { timeout: 5000 }, async t => {
+    const gate = { id: BROWSER }
+    const entry = { gate }
+    const accepted = Promise.withResolvers()
+    const ctx = { cwd: process.cwd(), mode: 'nested', nested: 'browser', runId: randomUUID(), records: new Map(),
+      running: new Map([[BROWSER, entry]]), buildAbort: new AbortController(), onClaim: accepted.resolve }
+    const endpoint = await prepareCoverageEndpoint(ctx, gate, mode === 'expiry' ? performance.now() + 500 : Infinity)
+    t.after(() => endpoint.close())
+    endpoint.activate(entry)
+    const { path, context } = JSON.parse(endpoint.environment.DSH_COVERAGE_CLAIM)
+    const socket = createConnection(path)
+    t.after(() => socket.destroy())
+    const closed = once(socket, 'close')
+    const frame = JSON.stringify({ context, challenge: randomUUID() }) + '\n'
+    let bytes = 0
+    socket.on('data', chunk => { bytes += chunk.length })
+    socket.write(frame)
+    assert.equal(await accepted.promise, 'pending')
+    if (mode === 'duplicate') socket.write(frame)
+    if (mode === 'disconnect') socket.end()
+    if (mode === 'revoke') endpoint.revoke()
+    if (mode === 'second') {
+      await assert.rejects(claimCoverage(ctx.cwd, BROWSER, { ...endpoint.environment }), /unavailable/u)
+      endpoint.release()
+    }
+    await closed
+    if (mode === 'revoke' || mode === 'expiry') assert.throws(() => endpoint.release(), /deadline/u)
+    else endpoint.release()
+    assert.equal(endpoint.completed, mode === 'second')
+    assert.equal(bytes > 0, mode === 'second')
+  })
+}
 
 const chromiumFixture = `
   const owner = coverageResources(attempt, control).browser
