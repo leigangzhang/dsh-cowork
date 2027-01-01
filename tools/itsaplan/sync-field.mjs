@@ -47,10 +47,14 @@ export function prepare(ctx, row) {
   const state = locked(ctx, (at) => {
     if (targetChanged(ctx, row)) return null
     const next = nextState(row, at, confirm)
+    // Preview history omits the original issue, error and timestamp needed to undo an unsent write.
+    const previous = confirm ? undefined : ctx.db.prepare(
+      'SELECT * FROM sync_state WHERE task_id = ? AND field = ?',
+    ).get(row.task, row.field)
     if (!confirm) renew(ctx, at)
     save(ctx, row, next, at)
     ctx.point('inside_' + stage)
-    return next
+    return { ...next, previous }
   })
   ctx.point('after_' + stage)
   return state
@@ -80,11 +84,37 @@ function confirmReadback(ctx, row, state) {
   row.action = 'written'
 }
 
+function restoreUnsent(ctx, row, previous) {
+  if (previous === undefined) {
+    ctx.db.prepare('DELETE FROM sync_state WHERE task_id = ? AND field = ?').run(row.task, row.field)
+    return
+  }
+  ctx.db.prepare(`
+    INSERT OR REPLACE INTO sync_state (
+      task_id, field, issue_id, confirmed_value, pending_value, sent_at,
+      superseded_value, superseded_sent_at, last_error, updated_at
+    ) VALUES (
+      @task_id, @field, @issue_id, @confirmed_value, @pending_value, @sent_at,
+      @superseded_value, @superseded_sent_at, @last_error, @updated_at
+    )
+  `).run(previous)
+}
+
+function canSend(ctx, row, previous) {
+  return locked(ctx, () => {
+    if (!targetChanged(ctx, row)) return true
+    restoreUnsent(ctx, row, previous)
+    return false
+  }, true)
+}
+
 export async function sendField(ctx, row, state, readBack) {
   beforeSend(ctx)
+  ctx.point('before_send')
+  // Keep the final target and lease check together, then release the lock before network I/O.
+  if (!canSend(ctx, row, state.previous)) return
   let board
   try {
-    ctx.point('before_send')
     await ctx.client.writeSyncField(row.issueId, row.field, row.target)
     ctx.point('after_send')
     ctx.point('before_readback')

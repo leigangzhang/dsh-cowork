@@ -1,66 +1,31 @@
 import '../support/ts-hook.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import Database from 'better-sqlite3'
-import { finishChecksum, snapshotChecksum } from '../../tools/plan/snapshot.mjs'
+import { canonicalJson, finishChecksum } from '../../tools/plan/snapshot.mjs'
 import { runCli as runPlanCli } from '../../tools/plan/cli.mjs'
-import { openReadOnlyStore, openStore, STORE_SCHEMA_VERSION } from '../../tools/plan/store.mjs'
+import { openStore, STORE_SCHEMA_VERSION } from '../../tools/plan/store.mjs'
+import {
+  T0, fixedClock, snapshotTask, snapshotWith as buildSnapshot, writeSnapshot, runtimeDb, withTempDir,
+  jsonOf, assertStatus, assertRejected, readOnlyState, leaseStateOf as v2StateOf, coreState, downgradeStore,
+  legacyAssignments, spawnNode, waitForText, waitForExit, cleanupChildren,
+} from './plan-merge-fixture.mjs'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../..')
-const CLEAN_ENV = (() => {
-  const env = { ...process.env }
-  for (const key of ['GITHUB_EVENT_NAME', 'PLAN_CHECK_HEAD_REF', 'PLAN_CHECK_BASE_REF']) delete env[key]
-  return env
-})()
-const T0 = Date.parse('2026-12-26T06:00:00.000Z')
 const HEAD1 = 'a'.repeat(40)
 const HEAD2 = 'c'.repeat(40)
 const BASE = 'b'.repeat(40)
-function fixedClock(startMs) {
-  let current = startMs
-  return {
-    clock: () => new Date(current),
-    advance(minutes) { current += minutes * 60_000 },
-    now() { return new Date(current).toISOString() },
-  }
-}
-function snapshotTask(key, overrides = {}) {
-  return {
-    key, title: `Task ${key}`, brief: 'Do the thing', dependsOn: [], scope: [], outOfScope: [],
-    dimension: 'structure', acceptance: ['done'], sensitivity: 'low', resources: [],
-    approval: null, finish: null, ...overrides,
-  }
-}
 function snapshotWith(tasks, overrides = {}) {
-  const body = {
-    schemaVersion: 1, key: 'PT', title: 'Plan workflow', goal: 'Workflow writes',
-    source: { kind: 'itsaplan', project: 'proj', initiativeId: 2, documentId: 9, documentVersion: 3, exportedAt: '2026-12-25T10:00:00.000Z' },
-    approval: null, tasks, ...overrides,
-  }
-  return { ...body, checksum: snapshotChecksum(body) }
+  return buildSnapshot(tasks, { title: 'Plan workflow', goal: 'Workflow writes', ...overrides })
 }
 function finishOf(taskKey, fields) {
   return { ...fields, checksum: finishChecksum('PT', taskKey, fields) }
 }
-function writeSnapshot(directory, snapshot) {
-  mkdirSync(join(directory, '.plan'), { recursive: true })
-  writeFileSync(join(directory, '.plan', `${snapshot.key}.lock.json`), `${JSON.stringify(snapshot, null, 2)}\n`)
-}
 const snapshotFile = (directory) => join(directory, '.plan', 'PT.lock.json')
-const runtimeDb = (directory) => join(directory, '.dsh-cowork', 'plan', 'PT.db')
-async function withTempDir(run) {
-  const directory = mkdtempSync(join(tmpdir(), 'cowork-plan-workflow-'))
-  try {
-    return await run(directory)
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
-}
 async function runCli(directory, args, clock) {
   let stdout = ''
   let stderr = ''
@@ -73,69 +38,14 @@ async function runCli(directory, args, clock) {
   })
   return { status, stdout, stderr }
 }
-const jsonOf = (result) => JSON.parse(result.stdout)
-function assertStatus(result, status) {
-  assert.equal(result.status, status, result.stderr || result.stdout)
-  return result
-}
-function assertRejected(result, code) {
-  assertStatus(result, 1)
-  assert.equal(jsonOf(result).code, code)
-  return result
-}
-function readOnlyState(dbPath, collect) {
-  const db = openReadOnlyStore(dbPath)
-  try {
-    return collect(db)
-  } finally {
-    db.close()
-  }
-}
-function coreState(db) {
-  return {
-    version: db.pragma('user_version', { simple: true }),
-    meta: db.prepare('SELECT key, value FROM meta ORDER BY key').all(),
-    events: db.prepare('SELECT seq, at, project_id, type, actor, payload, hash FROM events ORDER BY seq').all(),
-    plans: db.prepare('SELECT * FROM plan_state ORDER BY plan_id').all(),
-    tasks: db.prepare('SELECT * FROM task_state ORDER BY task_id').all(),
-    assignments: db.prepare('SELECT * FROM assignment_state ORDER BY assignment_id').all(),
-    leases: db.prepare('SELECT * FROM leases ORDER BY lease_key').all(),
-    commandLog: db.prepare('SELECT * FROM command_log ORDER BY idempotency_key').all(),
-  }
-}
 function stateOf(dbPath) {
   return readOnlyState(dbPath, (db) => ({
     ...coreState(db),
+    leases: db.prepare('SELECT * FROM leases ORDER BY lease_key').all(),
+    commandLog: db.prepare('SELECT * FROM command_log ORDER BY idempotency_key').all(),
     submissions: db.prepare('SELECT * FROM submissions ORDER BY task_id, seq').all(),
     reviews: db.prepare('SELECT * FROM reviews ORDER BY task_id, seq').all(),
   }))
-}
-function v2StateOf(dbPath) {
-  return readOnlyState(dbPath, coreState)
-}
-function downgradeToV2(dbPath) {
-  const raw = new Database(dbPath)
-  try {
-    raw.exec(`
-      DROP TRIGGER gates_answer_once;
-      DROP TRIGGER gates_no_delete;
-      DROP TABLE gates;
-      DROP TRIGGER merges_no_update;
-      DROP TRIGGER merges_no_delete;
-      DROP TABLE merges;
-      DROP TABLE merge_intents; DROP TABLE sync_run; DROP TABLE sync_state; DROP TABLE inbox_state;
-      DROP TRIGGER submissions_no_update;
-      DROP TRIGGER submissions_no_delete;
-      DROP TABLE submissions;
-      DROP TRIGGER reviews_no_update;
-      DROP TRIGGER reviews_no_delete;
-      DROP TABLE reviews;
-      DELETE FROM meta WHERE key IN ('workflow_rows_after_seq', 'merge_rows_after_seq');
-      PRAGMA user_version = 2;
-    `)
-  } finally {
-    raw.close()
-  }
 }
 function tamper(dbPath, sql) {
   const raw = new Database(dbPath)
@@ -174,60 +84,43 @@ async function setupSubmitted(directory, clock) {
   assertStatus(await cli(directory, dispatchArgs('T1', 'W1'), clock), 0)
   assertStatus(await cli(directory, doneArgs('T1', 'W1', 1, HEAD1, BASE), clock), 0)
 }
-function spawnNode(script, env = {}) {
-  const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
-    cwd: ROOT, env: { ...CLEAN_ENV, ...env }, stdio: ['pipe', 'pipe', 'pipe'],
-  })
-  const handle = { child, stdout: '', stderr: '', exited: false }
-  child.stdin.on('error', () => {})
-  child.stdout.setEncoding('utf8')
-  child.stderr.setEncoding('utf8')
-  child.stdout.on('data', (chunk) => { handle.stdout += chunk })
-  child.stderr.on('data', (chunk) => { handle.stderr += chunk })
-  handle.exitPromise = new Promise((resolveExit) => {
-    let settled = false
-    const settle = (result) => { if (!settled) { settled = true; handle.exited = true; resolveExit(result) } }
-    child.on('exit', (code, signal) => settle({ code, signal }))
-    child.on('error', (error) => settle({ code: null, signal: null, error }))
-  })
-  return handle
-}
-function waitForText(handle, text, timeoutMs = 15_000) {
-  const needle = `${text}\n`
-  return new Promise((resolveWait, rejectWait) => {
-    let timer
-    let settled = false
-    const cleanup = () => {
-      clearTimeout(timer)
-      handle.child.stdout.off('data', onData)
-      handle.child.off('exit', onExit)
-    }
-    const finish = (error) => {
-      if (settled) return
-      settled = true
-      cleanup()
-      if (error === undefined) resolveWait()
-      else rejectWait(error)
-    }
-    const onData = () => { if (handle.stdout.includes(needle)) finish() }
-    const onExit = () => finish(handle.stdout.includes(needle) ? undefined : new Error(`child exited: ${handle.stderr}`))
-    timer = setTimeout(() => finish(new Error(`timed out waiting for "${text}": ${handle.stderr}`)), timeoutMs)
-    handle.child.stdout.on('data', onData)
-    handle.child.on('exit', onExit)
-    onData()
-  })
-}
-function waitForExit(handle, timeoutMs = 15_000) {
-  if (handle.exited) return handle.exitPromise
-  return new Promise((resolveExit, rejectExit) => {
-    const timer = setTimeout(() => rejectExit(new Error(`timed out waiting for child exit: ${handle.stderr}`)), timeoutMs)
-    handle.exitPromise.then((result) => { clearTimeout(timer); resolveExit(result) })
-  })
-}
-async function cleanupChildren(handles) {
-  for (const handle of handles) if (!handle.exited) handle.child.kill('SIGKILL')
-  await Promise.all(handles.map((h) => (h.exited ? Promise.resolve() : waitForExit(h, 2000).catch(() => {}))))
-}
+test('dispatch validates branch before granting a lease and persists it on v8', () => withTempDir(async (dir) => {
+  const clock = fixedClock(T0)
+  const branch = 'task/PT-1-work'
+  const run = (...args) => cli(dir, dispatchArgs('PT-1', 'W1', args), clock)
+  writeSnapshot(dir, snapshotWith(['PT-1', 'PT-2'].map(key => snapshotTask(key))))
+  await acquirePlan(dir, clock)
+  const before = stateOf(runtimeDb(dir))
+  for (const value of ['main', 'plan/PT-work', 'task/XX-1-x', 'task/PT-2-x', 'task/PT-3-x',
+    'task/PT-01-x', 'task/PT-1-a..b', 'task/PT-1-a.lock', 'task/PT-1-a.', ' ']) {
+    assertRejected(await run('--branch', value), 'invalid_branch')
+  }
+  assertStatus(await run('--branch='), 2)
+  assertStatus(await run('--branch', branch, '--branch=' + branch), 2)
+  assertStatus(await cli(dir, [...doneArgs('PT-1', 'W1', 1, HEAD1, BASE), '--branch', branch], clock), 2)
+  assert.deepEqual(stateOf(runtimeDb(dir)), before)
+  const first = assertStatus(await run('--key', 'old', '--branch=' + branch, '--ttl-minutes', '5'), 0)
+  const state = stateOf(runtimeDb(dir))
+  assert.equal(state.assignments[0].branch, branch)
+  const payload = JSON.parse(state.events.find(row => row.type === 'assignment.dispatched').payload)
+  assert.deepEqual([payload.branch, payload.topicId, payload.sessionId], [branch, 'PT-1', 'W1'])
+  const retry = (...args) => run('--key', 'old', '--ttl-minutes', '5', ...args)
+  assert.deepEqual(jsonOf(assertStatus(await retry('--branch', branch), 0)), jsonOf(first))
+  assertRejected(await retry('--branch', branch + '2'), 'idempotency_conflict')
+  assertRejected(await retry(), 'idempotency_conflict')
+  assert.deepEqual(stateOf(runtimeDb(dir)), state)
+  clock.advance(6)
+  assertStatus(await cli(dir, dispatchArgs('PT-1', 'W2'), clock), 0)
+  assert.deepEqual(stateOf(runtimeDb(dir)).assignments.map(row => row.branch), [branch, null])
+  await indexOk(dir, clock)
+}))
+test('dispatch rejects ambiguous branch numbers', () => withTempDir(async (dir) => {
+  const clock = fixedClock(T0)
+  writeSnapshot(dir, snapshotWith([snapshotTask('PT1'), snapshotTask('PT-1')]))
+  await acquirePlan(dir, clock)
+  const args = dispatchArgs('PT1', 'W1', ['--branch', 'task/PT-1-work'])
+  assertRejected(await cli(dir, args, clock), 'invalid_branch')
+}))
 test('dispatch, done, review lifecycle updates state, show, and replays idempotently', async () => {
   await withTempDir(async (directory) => {
     const clock = fixedClock(T0)
@@ -248,11 +141,18 @@ test('dispatch, done, review lifecycle updates state, show, and replays idempote
     assert.equal(state.assignments[0].state, 'dispatched')
     assert.equal(state.assignments[0].topic_id, 'T1')
     assert.equal(state.assignments[0].session_id, 'W1')
+    const request = { command: 'dispatch', key: 'PT', taskId: 'T1', session: 'W1',
+      planSession: 'S1', planGeneration: 1, ttlMinutes: null }
+    assert.equal(state.commandLog[0].request_hash, createHash('sha256').update(canonicalJson(request)).digest('hex'))
+    assert.equal('branch' in JSON.parse(state.events.find(row => row.type === 'assignment.dispatched').payload), false)
+    const changed = dispatchArgs('T1', 'W1', ['--key', 'd1', '--branch', 'task/PT-1-work'])
+    assertRejected(await cli(directory, changed, clock), 'idempotency_conflict')
     const reserved = JSON.parse(state.events.find((row) => row.type === 'assignment.reserved').payload).assignment
     assert.equal(reserved.leaseUntil, dispatchJson.lease.expiresAt)
     assert.equal(reserved.lockedPaths.length, 0)
     assert.equal(reserved.deadlines.startToDoneMinutes, 60)
     await indexOk(directory, clock)
+    downgradeStore(runtimeDb(directory), 7)
     const replayDispatch = assertStatus(await cli(directory, dispatchArgs('T1', 'W1', ['--key', 'd1']), clock), 0)
     assert.deepEqual(jsonOf(replayDispatch), dispatchJson)
     assert.deepEqual(stateOf(runtimeDb(directory)), state)
@@ -392,14 +292,14 @@ test('done rejects a different session than the active assignment even when it h
     assert.deepEqual(stateOf(dbPath), before)
   })
 })
-test('a v2 database upgrades to v7 with unchanged data and empty workflow tables', async () => {
+test('a v2 database upgrades to v8 with unchanged data and empty workflow tables', async () => {
   await withTempDir(async (directory) => {
     const clock = fixedClock(T0)
     writeSnapshot(directory, snapshotWith([snapshotTask('T1')]))
     await acquirePlan(directory, clock)
     assertStatus(await cli(directory, dispatchArgs('T1', 'W1'), clock), 0)
     const dbPath = runtimeDb(directory)
-    downgradeToV2(dbPath)
+    downgradeStore(dbPath, 2)
     const before = v2StateOf(dbPath)
     assert.equal(before.version, 2)
     const upgraded = openStore(dbPath)
@@ -412,7 +312,7 @@ test('a v2 database upgrades to v7 with unchanged data and empty workflow tables
     }
     const after = v2StateOf(dbPath)
     const afterMeta = after.meta.filter((row) => !['workflow_rows_after_seq', 'merge_rows_after_seq'].includes(row.key))
-    assert.deepEqual({ ...after, meta: afterMeta, version: 2 }, before)
+    assert.deepEqual({ ...after, assignments: legacyAssignments(after.assignments), meta: afterMeta, version: 2 }, before)
     const metaAfter = new Map(after.meta.map((row) => [row.key, row.value]))
     assert.equal(metaAfter.get('workflow_rows_after_seq'), String(before.events.at(-1)?.seq ?? 0))
     assert.equal(metaAfter.get('merge_rows_after_seq'), String(before.events.at(-1)?.seq ?? 0))
@@ -431,7 +331,7 @@ test('a v2 database with historical reported and review events upgrades without 
     assertStatus(await cli(directory, reviewArgs('T2', HEAD1, BASE, 'needs_revision', 'R1'), clock), 0)
     const dbPath = runtimeDb(directory)
     const historicalLastSeq = v2StateOf(dbPath).events.at(-1).seq
-    downgradeToV2(dbPath)
+    downgradeStore(dbPath, 2)
     assert.equal(v2StateOf(dbPath).version, 2)
     assertStatus(await cli(directory, ['lease', 'renew', 'PT', '--scope', 'plan', '--session', 'S1', '--generation', '1', '--json'], clock), 0)
     const meta = readOnlyState(dbPath, (db) => new Map(db.prepare('SELECT key, value FROM meta').all().map((row) => [row.key, row.value])))
@@ -476,7 +376,7 @@ test('snapshot failures return before opening the database unless an idempotent 
     await acquirePlan(directory, clock)
     assertStatus(await cli(directory, dispatchArgs('T1', 'W1'), clock), 0)
     const dbPath = runtimeDb(directory)
-    downgradeToV2(dbPath)
+    downgradeStore(dbPath, 2)
     rmSync(snapshotFile(directory))
     const beforeBytes = readFileSync(dbPath)
     for (const args of [

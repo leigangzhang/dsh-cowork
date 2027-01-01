@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import {
-  withTempDir, legacyStore, stateOf, fixedClock, T0, prepareMergeReady,
+  withTempDir, legacyAssignments, legacyStore, stateOf, fixedClock, T0, prepareMergeReady,
   runtimeDb, leaveIntent, cli, mergeArgs, makeGh, prView, assertStatus,
 } from './plan-merge-fixture.mjs'
 import { openStore, openCurrentReadOnlyStore } from '../../tools/plan/store.mjs'
@@ -320,7 +320,7 @@ test('confirmation is unavailable while the output stream is still pending', () 
   assert.deepEqual(inspect(path), before)
   ready.resolve()
   await listingDone
-  assert.equal(inspect(path).store.version, 7)
+  assert.equal(inspect(path).store.version, 8)
 }))
 
 test('an archived issue can return and an edited document is shown again', async (t) => {
@@ -469,7 +469,7 @@ function inspect(path) {
   }
 }
 
-for (const version of [4, 5, 6]) {
+for (const version of [4, 5, 6, 7]) {
   test(`v${version} first listing and acknowledgement preserve the old store`, () => withTempDir((directory) => {
     const path = fixture(directory, version)
     const before = inspect(path)
@@ -482,7 +482,7 @@ for (const version of [4, 5, 6]) {
     const pending = readInbox(path, scope)
     assert.deepEqual(pending.confirmed, [])
     const after = inspect(path)
-    assert.equal(after.store.version, 7)
+    assert.equal(after.store.version, 8)
     assert.deepEqual({ ...after.store, version }, before.store)
     assert.deepEqual(after.sync, before.sync)
     acknowledge(path, scope, cursor)
@@ -520,7 +520,7 @@ test('failed issuance rolls back all migrations', () => withTempDir((directory) 
 }))
 
 for (const kind of ['pending', 'registered']) {
-  test(`v6 ${kind} binding survives v7 issuance and acknowledgement`, () => withTempDir(async (directory) => {
+  test(`v6 ${kind} binding survives v8 issuance and acknowledgement`, () => withTempDir(async (directory) => {
     const clock = fixedClock(T0)
     const path = runtimeDb(directory)
     if (kind === 'pending') await leaveIntent(directory, clock)
@@ -540,6 +540,7 @@ for (const kind of ['pending', 'registered']) {
     assert.notEqual(rows[0].binding, 'legacy')
     issueCursor(path, scope, readInbox(path, scope), cursor, batch)
     acknowledge(path, scope, cursor)
-    assert.deepEqual(stateOf(path), { ...before, version: 7 })
+    const after = stateOf(path)
+    assert.deepEqual({ ...after, assignments: legacyAssignments(after.assignments) }, { ...before, version: 8 })
   }))
 }

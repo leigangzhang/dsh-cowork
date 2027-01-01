@@ -6,7 +6,7 @@
  * normalized board value for one syncable field and fails on unknown shapes.
  */
 export const SYNC_FIELDS = Object.freeze([
-  'column', 'base_sha', 'head_sha', 'pr', 'exec_session', 'review', 'startDate', 'dueDate',
+  'column', 'base_sha', 'head_sha', 'pr', 'exec_session', 'branch', 'review', 'startDate', 'dueDate',
 ])
 export const FIELD_TYPES = Object.freeze({
   branch: 'text',

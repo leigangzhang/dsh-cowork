@@ -130,7 +130,7 @@ const OPTION_FIELDS = new Map(Object.entries({
   '--scope': 'scope', '--session': 'session', '--generation': 'generation',
   '--ttl-minutes': 'ttlMinutes', '--key': 'idempotencyKey',
   '--plan-session': 'planSession', '--plan-generation': 'planGeneration',
-  '--task': 'taskId', '--head': 'head', '--base': 'base', '--verdict': 'verdict',
+  '--task': 'taskId', '--branch': 'branch', '--head': 'head', '--base': 'base', '--verdict': 'verdict',
   '--model': 'model', '--reviewer-session': 'reviewerSession', '--review-url': 'reviewUrl',
   '--question': 'question', '--option': 'options', '--gate': 'gateId', '--answer': 'answer',
   '--by': 'answeredBy', '--pr': 'pr', '--reason': 'reason',
@@ -138,7 +138,7 @@ const OPTION_FIELDS = new Map(Object.entries({
 const OPTION_FLAGS = new Map([...OPTION_FIELDS].map(([flag, field]) => [field, flag]))
 const INITIAL_OPTIONS = {
   json: false, scope: null, session: null, generation: null, ttlMinutes: null,
-  planSession: null, planGeneration: null, idempotencyKey: null, taskId: null,
+  planSession: null, planGeneration: null, idempotencyKey: null, taskId: null, branch: null,
   head: null, base: null, verdict: null, model: null, reviewerSession: null, reviewUrl: null,
   question: null, options: null, gateId: null, answer: null, answeredBy: null, pr: null, reason: null,
 }
@@ -183,7 +183,7 @@ const OPTION_PARSERS = new Map([
   ['scope', parseScopeOption], ['session', identity], ['generation', (value) => parsePositiveInteger(value, '--generation')],
   ['ttlMinutes', parseTtlOption], ['idempotencyKey', parseIdempotencyKeyOption],
   ['planSession', identity], ['planGeneration', (value) => parsePositiveInteger(value, '--plan-generation')],
-  ['taskId', identity], ['head', identity], ['base', identity], ['verdict', identity],
+  ['taskId', identity], ['branch', identity], ['head', identity], ['base', identity], ['verdict', identity],
   ['model', identity], ['reviewerSession', identity], ['reviewUrl', identity],
   ['question', identity], ['options', identity], ['gateId', identity], ['answer', identity],
   ['answeredBy', identity], ['pr', (value) => parsePositiveInteger(value, '--pr')], ['reason', identity],
@@ -196,13 +196,21 @@ const LEASE_ALLOWED_FIELDS = Object.freeze({
   show: new Set(),
 })
 const WORKFLOW_ALLOWED_FIELDS = Object.freeze({
-  dispatch: new Set(['taskId', 'session', 'planSession', 'planGeneration', 'ttlMinutes', 'idempotencyKey']),
+  dispatch: new Set(['taskId', 'branch', 'session', 'planSession', 'planGeneration', 'ttlMinutes', 'idempotencyKey']),
   done: new Set(['taskId', 'session', 'generation', 'head', 'base', 'idempotencyKey']),
   review: new Set([
     'taskId', 'head', 'base', 'verdict', 'model', 'reviewerSession', 'reviewUrl',
     'planSession', 'planGeneration', 'idempotencyKey',
   ]),
 })
+function applyOption(state, field, value) {
+  if (field === 'options') {
+    state.options ??= []
+    state.options.push(value)
+    return
+  }
+  state[field] = value
+}
 export function collectOptions(rest) {
   const state = { ...INITIAL_OPTIONS }
   for (let index = 0; index < rest.length; index += 1) {
@@ -215,15 +223,10 @@ export function collectOptions(rest) {
     const name = equals >= 0 ? argument.slice(0, equals) : argument
     const field = OPTION_FIELDS.get(name)
     if (field === undefined) throw new Error(`未知选项: ${argument}`)
+    if (field === 'branch' && state.branch !== null) throw new Error('--branch 只能提供一次')
     const { value, consumed } = parseOptionValue(rest, index, name)
     index += consumed - 1
-    const parsed = OPTION_PARSERS.get(field)(value)
-    if (field === 'options') {
-      if (state.options === null) state.options = []
-      state.options.push(parsed)
-    } else {
-      state[field] = parsed
-    }
+    applyOption(state, field, OPTION_PARSERS.get(field)(value))
   }
   return state
 }
@@ -455,6 +458,7 @@ function leaseCommandOptions(parsed, loaded, io) {
 }
 function workflowCommandOptions(parsed, loaded, io) {
   return {
+    ...(parsed.branch === null ? {} : { branch: parsed.branch }),
     planKey: parsed.key, taskId: parsed.taskId, snapshot: loaded.snapshot, snapshotFailure: loaded.failure,
     session: parsed.session, generation: parsed.generation, planSession: parsed.planSession,
     planGeneration: parsed.planGeneration, ttlMinutes: parsed.ttlMinutes, head: parsed.head, base: parsed.base,

@@ -316,6 +316,7 @@ const CASES                  = [
       const a = p.assignments.get('X1')
       assert.equal(a?.state, 'running')
       assert.equal(a?.topicId, 'topic-a')
+      assert.equal(a.branch, null)
       assert.equal(a?.sessionId, 'S1')
       assert.equal(a?.dispatchedAt, at(3))
       assert.equal(a?.startedAt, at(4))
@@ -324,6 +325,27 @@ const CASES                  = [
       assert.deepEqual(a?.lockedPaths, ['src/a.ts'])
       const released = project([ev(6, 'assignment.released', { assignmentId: 'X1', reason: 'done' })], p)
       assert.equal(released.assignments.get('X1')?.state, 'released')
+    },
+  },
+  {
+    name: '指派分支在进度和释放后保留，分批重放与完整重放一致',
+    run: () => {
+      const branch = 'task/P1-2-work'
+      const events = [
+        created(),
+        ev(2, 'assignment.reserved', { assignment: assignment('X1', 'T2', { state: 'reserved' }) }),
+        ev(3, 'assignment.dispatched', {
+          assignmentId: 'X1', topicId: 'topic-a', sessionId: 'S1', route: 'create', sessionTokens: null, branch,
+        }),
+        ev(4, 'assignment.progress', { assignmentId: 'X1', at: at(4), sessionTokens: 1000 }),
+        ev(5, 'assignment.released', { assignmentId: 'X1', reason: 'done' }),
+      ]
+      let state = project(events.slice(0, 2))
+      for (const event of events.slice(2)) {
+        state = project([event], state)
+        assert.equal(state.assignments.get('X1').branch, branch)
+      }
+      assert.deepEqual(state, project(events))
     },
   },
   {

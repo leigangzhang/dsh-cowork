@@ -1,12 +1,17 @@
 import '../support/ts-hook.mjs'
+import { spawn } from 'node:child_process'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { SCHEMA_V5 } from '../../tools/plan/store-schema.mjs'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import Database from 'better-sqlite3'
 import { canonicalJson, finishChecksum, snapshotChecksum } from '../../tools/plan/snapshot.mjs'
 import { runCli as runPlanCli } from '../../tools/plan/cli.mjs'
 import { openReadOnlyStore, openStore } from '../../tools/plan/store.mjs'
+const HERE = dirname(fileURLToPath(import.meta.url))
+const ROOT = resolve(HERE, '../..')
 export const T0 = Date.parse('2026-12-26T06:00:00.000Z')
 export const T1 = 'a'.repeat(40), T2 = 'c'.repeat(40), T3 = 'e'.repeat(40)
 export const BASE = 'b'.repeat(40), MERGE_COMMIT = 'f'.repeat(40), DIFF = 'd'.repeat(64)
@@ -20,11 +25,11 @@ export function snapshotTask(key, overrides = {}) {
     dimension: 'structure', acceptance: ['done'], sensitivity: 'low', resources: [], approval: null, finish: null, ...overrides,
   }
 }
-export function snapshotWith(tasks) {
+export function snapshotWith(tasks, overrides = {}) {
   const body = {
     schemaVersion: 1, key: 'PT', title: 'Plan gate merge', goal: 'Gate and merge writes',
     source: { kind: 'itsaplan', project: 'proj', initiativeId: 2, documentId: 9, documentVersion: 3, exportedAt: '2026-12-25T10:00:00.000Z' },
-    approval: null, tasks,
+    approval: null, tasks, ...overrides,
   }
   return { ...body, checksum: snapshotChecksum(body) }
 }
@@ -68,16 +73,172 @@ export function readOnlyState(dbPath, collect) {
   const db = openReadOnlyStore(dbPath)
   try { return collect(db) } finally { db.close() }
 }
+export function coreState(db) {
+  return {
+    version: db.pragma('user_version', { simple: true }),
+    meta: db.prepare('SELECT key, value FROM meta ORDER BY key').all(),
+    events: db.prepare('SELECT seq, at, project_id, type, actor, payload, hash FROM events ORDER BY seq').all(),
+    plans: db.prepare('SELECT * FROM plan_state ORDER BY plan_id').all(),
+    tasks: db.prepare('SELECT * FROM task_state ORDER BY task_id').all(),
+    assignments: db.prepare('SELECT * FROM assignment_state ORDER BY assignment_id').all(),
+  }
+}
+export function leaseStateOf(dbPath) {
+  return readOnlyState(dbPath, (db) => ({
+    ...coreState(db),
+    leases: db.prepare('SELECT * FROM leases ORDER BY lease_key').all(),
+    commandLog: db.prepare('SELECT * FROM command_log ORDER BY idempotency_key').all(),
+  }))
+}
+export function leaseRaceScript() {
+  const cliUrl = pathToFileURL(join(ROOT, 'tools', 'plan', 'cli.mjs')).href
+  return `
+    import { readSync, writeSync } from 'node:fs'
+    import { runCli } from ${JSON.stringify(cliUrl)}
+    writeSync(1, 'ready\\n')
+    const buffer = Buffer.alloc(16)
+    readSync(0, buffer, 0, buffer.length, null)
+    let stdout = '', stderr = ''
+    const status = await runCli(['lease', 'acquire', 'PT', '--scope', 'plan', '--session', process.env.SESSION, '--json'], {
+      cwd: process.env.DIR, resolveCheckoutRoot: (root) => root,
+      clock: () => new Date(Number(process.env.NOW)),
+      stdout: { write: (text) => { stdout += text } }, stderr: { write: (text) => { stderr += text } },
+    })
+    writeSync(1, JSON.stringify({ status, stdout, stderr }) + '\\n')
+  `
+}
+export function interruptedLeaseScript() {
+  const storeUrl = pathToFileURL(join(ROOT, 'tools', 'plan', 'store.mjs')).href
+  return `
+    import { readSync, writeSync } from 'node:fs'
+    import { openStore, runWriteTransaction } from ${JSON.stringify(storeUrl)}
+    const db = openStore(process.env.DB_PATH)
+    try {
+      runWriteTransaction(db, () => {
+        const now = process.env.NOW
+        const later = new Date(Date.parse(now) + 60000).toISOString()
+        db.prepare('INSERT INTO leases (lease_key, holder_session, generation, acquired_at, heartbeat_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)').run('task:T1', 'KILL', 1, now, now, later)
+        db.prepare('INSERT INTO command_log (idempotency_key, command, request_hash, result_json, created_at) VALUES (?, ?, ?, ?, ?)').run('kill-key', 'lease.acquire', '${'0'.repeat(64)}', '{}', now)
+        writeSync(1, 'ready\\n')
+        readSync(0, Buffer.alloc(16), 0, 16, null)
+        return { ok: true }
+      })
+    } finally { db.close() }
+  `
+}
+export function lockWriterScript() {
+  const storeUrl = pathToFileURL(join(ROOT, 'tools', 'plan', 'store.mjs')).href
+  return `
+    import { readSync, writeSync } from 'node:fs'
+    import { openStore, runWriteTransaction } from ${JSON.stringify(storeUrl)}
+    const db = openStore(process.env.DB_PATH)
+    try {
+      runWriteTransaction(db, () => {
+        writeSync(1, 'locked\\n')
+        readSync(0, Buffer.alloc(16), 0, 16, null)
+        db.prepare('UPDATE meta SET value = value WHERE key = ?').run('events_head')
+      })
+    } finally { db.close() }
+  `
+}
+export function blockedRenewalScript() {
+  const writeUrl = pathToFileURL(join(ROOT, 'tools', 'plan', 'write.mjs')).href
+  return `
+    import { readFileSync, writeSync } from 'node:fs'
+    import Database from 'better-sqlite3'
+    const originalTransaction = Database.prototype.transaction
+    let atLockBoundary = false
+    Database.prototype.transaction = function patchedTransaction(...args) {
+      const transaction = originalTransaction.apply(this, args)
+      const wrapped = (...callArgs) => transaction(...callArgs)
+      wrapped.deferred = (...callArgs) => transaction.deferred(...callArgs)
+      wrapped.exclusive = (...callArgs) => transaction.exclusive(...callArgs)
+      wrapped.immediate = (...callArgs) => {
+        atLockBoundary = true
+        writeSync(1, 'ready\\n')
+        return transaction.immediate(...callArgs)
+      }
+      return wrapped
+    }
+    const { renewLease, PlanWriteError } = await import(${JSON.stringify(writeUrl)})
+    const snapshot = JSON.parse(readFileSync(process.env.SNAPSHOT_PATH, 'utf8'))
+    let status = 0, stdout = '', stderr = ''
+    try {
+      const clock = () => new Date(atLockBoundary ? Number(process.env.LATE) : Number(process.env.EARLY))
+      const result = renewLease(process.env.DB_PATH, {
+        planKey: 'PT', scopeInfo: { scope: 'plan', leaseKey: 'plan', taskId: null },
+        session: 'S1', generation: 1, clock, snapshot,
+      })
+      stdout = JSON.stringify(result)
+    } catch (error) {
+      status = error instanceof PlanWriteError ? 1 : 2
+      stderr = error.message
+      if (status === 1) stdout = JSON.stringify({ ok: false, command: 'lease.renew', code: error.code, message: error.message })
+    }
+    writeSync(1, JSON.stringify({ status, stdout, stderr }) + '\\n')
+  `
+}
+export function spawnNode(script, env = {}) {
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: ROOT, env, stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  const handle = { child, stdout: '', stderr: '', exited: false }
+  child.stdin.on('error', () => {})
+  child.stdout.setEncoding('utf8')
+  child.stderr.setEncoding('utf8')
+  child.stdout.on('data', (chunk) => { handle.stdout += chunk })
+  child.stderr.on('data', (chunk) => { handle.stderr += chunk })
+  handle.exitPromise = new Promise((resolveExit) => {
+    let settled = false
+    const settle = (result) => { if (!settled) { settled = true; handle.exited = true; resolveExit(result) } }
+    child.on('exit', (code, signal) => settle({ code, signal }))
+    child.on('error', (error) => settle({ code: null, signal: null, error }))
+  })
+  return handle
+}
+export function waitForText(handle, text, timeoutMs = 15_000) {
+  const needle = `${text}\n`
+  return new Promise((resolveWait, rejectWait) => {
+    let timer
+    let settled = false
+    const cleanup = () => {
+      clearTimeout(timer)
+      handle.child.stdout.off('data', onData)
+      handle.child.off('exit', onExit)
+    }
+    const finish = (error) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      if (error === undefined) resolveWait()
+      else rejectWait(error)
+    }
+    const onData = () => { if (handle.stdout.includes(needle)) finish() }
+    const onExit = () => finish(handle.stdout.includes(needle) ? undefined : new Error(`child exited: ${handle.stderr}`))
+    timer = setTimeout(() => finish(new Error(`timed out waiting for "${text}": ${handle.stderr}`)), timeoutMs)
+    handle.child.stdout.on('data', onData)
+    handle.child.on('exit', onExit)
+    onData()
+  })
+}
+export function waitForExit(handle, timeoutMs = 15_000) {
+  if (handle.exited) return handle.exitPromise
+  return new Promise((resolveExit, rejectExit) => {
+    const timer = setTimeout(() => rejectExit(new Error(`timed out waiting for child exit: ${handle.stderr}`)), timeoutMs)
+    handle.exitPromise.then((result) => { clearTimeout(timer); resolveExit(result) })
+  })
+}
+export async function cleanupChildren(handles) {
+  for (const handle of handles) if (!handle.exited) handle.child.kill('SIGKILL')
+  await Promise.all(handles.map((h) => (h.exited ? Promise.resolve() : waitForExit(h, 2000).catch(() => {}))))
+}
 export function stateOf(dbPath) {
   return readOnlyState(dbPath, (db) => {
     const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => row.name))
     const q = (sql) => db.prepare(sql).all()
     return {
-      version: db.pragma('user_version', { simple: true }),
-      meta: q('SELECT key, value FROM meta ORDER BY key'),
-      events: q('SELECT seq, at, project_id, type, actor, payload, hash FROM events ORDER BY seq'),
-      plans: q('SELECT * FROM plan_state ORDER BY plan_id'), tasks: q('SELECT * FROM task_state ORDER BY task_id'),
-      assignments: q('SELECT * FROM assignment_state ORDER BY assignment_id'), leases: q('SELECT * FROM leases ORDER BY lease_key'),
+      ...coreState(db),
+      leases: q('SELECT * FROM leases ORDER BY lease_key'),
       commandLog: q('SELECT * FROM command_log ORDER BY idempotency_key'),
       submissions: q('SELECT * FROM submissions ORDER BY task_id, seq'), reviews: q('SELECT * FROM reviews ORDER BY task_id, seq'),
       gates: tables.has('gates') ? q('SELECT * FROM gates ORDER BY gate_id') : [],
@@ -197,17 +358,60 @@ export async function leaveIntent(directory, clock) {
   return stateOf(runtimeDb(directory))
 }
 
-// Build the old schema on a temporary database, including its original triggers.
+// Restore the exact pre-branch schema without discarding assignment or sync data.
+function restoreV7(db) {
+  assert.equal(db.prepare('SELECT count(*) AS n FROM assignment_state WHERE branch IS NOT NULL').get().n, 0)
+  assert.equal(db.prepare("SELECT count(*) AS n FROM sync_state WHERE field = 'branch'").get().n, 0)
+  db.exec('ALTER TABLE assignment_state DROP COLUMN branch')
+  db.exec('ALTER TABLE sync_state RENAME TO sync_state_v8')
+  db.exec(SCHEMA_V5.split('CREATE TABLE sync_run')[0])
+  const columns = `task_id, field, issue_id, confirmed_value, pending_value, sent_at,
+    superseded_value, superseded_sent_at, last_error, updated_at`
+  db.exec(`INSERT INTO sync_state (${columns}) SELECT ${columns} FROM sync_state_v8; DROP TABLE sync_state_v8`)
+}
+
+// Only synthetic stores may be downgraded. Keep all schema changes in one transaction.
+export function downgradeStore(dbPath, version) {
+  const db = new Database(dbPath)
+  try { legacyStore(db, version) } finally { db.close() }
+}
+
+export function legacyAssignments(rows) {
+  return rows.map(({ branch, ...row }) => {
+    assert.equal(branch, null)
+    return row
+  })
+}
+
+function restoreBeforeMerge(db, current, version) {
+  if (current >= 4 && version < 4) {
+    db.exec(`DROP TABLE gates; DROP TABLE merges; DROP TABLE merge_intents;
+      DELETE FROM meta WHERE key = 'merge_rows_after_seq'`)
+  }
+  if (current >= 3 && version < 3) {
+    db.exec(`DROP TABLE submissions; DROP TABLE reviews;
+      DELETE FROM meta WHERE key = 'workflow_rows_after_seq'`)
+  }
+  if (current >= 2 && version < 2) {
+    db.exec("DROP TABLE command_log; DROP TABLE leases; DELETE FROM meta WHERE key = 'snapshot_content_digest'")
+  }
+}
+
 export function legacyStore(db, version) {
   const current = db.pragma('user_version', { simple: true })
-  if (current >= 7 && version < 7) db.exec('DROP TABLE inbox_state')
-  if (current >= 6 && version < 6) {
-    for (const table of ['merge_intents', 'merges']) {
-      db.exec(`DROP TRIGGER ${table}_require_binding; ALTER TABLE ${table} DROP COLUMN binding`)
+  assert.ok(Number.isInteger(version) && version >= 1 && version <= 7 && version <= current)
+  db.transaction(() => {
+    if (current >= 8) restoreV7(db)
+    if (current >= 7 && version < 7) db.exec('DROP TABLE inbox_state')
+    if (current >= 6 && version < 6) {
+      for (const table of ['merge_intents', 'merges']) {
+        db.exec(`DROP TRIGGER ${table}_require_binding; ALTER TABLE ${table} DROP COLUMN binding`)
+      }
     }
-  }
-  if (version === 4) db.exec('DROP TABLE sync_state; DROP TABLE sync_run')
-  db.pragma(`user_version = ${version}`)
+    if (current >= 5 && version < 5) db.exec('DROP TABLE sync_state; DROP TABLE sync_run')
+    restoreBeforeMerge(db, current, version)
+    db.pragma(`user_version = ${version}`)
+  })()
 }
 
 export function fakeGit(args, head = T1) {

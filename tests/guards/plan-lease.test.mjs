@@ -1,57 +1,28 @@
 import '../support/ts-hook.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import Database from 'better-sqlite3'
 import { canonicalJson, finishChecksum, snapshotChecksum } from '../../tools/plan/snapshot.mjs'
 import { runCli as runPlanCli } from '../../tools/plan/cli.mjs'
 import { parseLeaseScope } from '../../tools/plan/lease.mjs'
 import { acquireLease, PlanWriteError, releaseLease, runWriteCommand } from '../../tools/plan/write.mjs'
-import { STORE_SCHEMA_VERSION, openReadOnlyStore, openStore, readTaskStatuses } from '../../tools/plan/store.mjs'
-const HERE = dirname(fileURLToPath(import.meta.url))
-const ROOT = resolve(HERE, '../..')
-const CLEAN_ENV = (() => {
-  const env = { ...process.env }
-  for (const key of ['GITHUB_EVENT_NAME', 'PLAN_CHECK_HEAD_REF', 'PLAN_CHECK_BASE_REF']) delete env[key]
-  return env
-})()
-const T0 = Date.parse('2026-12-26T06:00:00.000Z')
+import { STORE_SCHEMA_VERSION, openStore, readTaskStatuses } from '../../tools/plan/store.mjs'
+import {
+  T0, fixedClock, snapshotTask, snapshotWith as buildSnapshot, writeSnapshot, runtimeDb, withTempDir,
+  jsonOf, assertStatus, assertRejected, readOnlyState, coreState, leaseStateOf as stateOf,
+  legacyStore, spawnNode, waitForText, waitForExit, cleanupChildren,
+  leaseRaceScript, interruptedLeaseScript, lockWriterScript, blockedRenewalScript,
+} from './plan-merge-fixture.mjs'
 const SHA = 'a'.repeat(40)
-function fixedClock(startMs) {
-  let current = startMs
-  return {
-    clock: () => new Date(current),
-    advance(minutes) { current += minutes * 60_000 },
-    now() { return new Date(current).toISOString() },
-  }
-}
-function snapshotTask(key, overrides = {}) {
-  return {
-    key, title: `Task ${key}`, brief: 'Do the thing', dependsOn: [], scope: [], outOfScope: [],
-    dimension: 'structure', acceptance: ['done'], sensitivity: 'low', resources: [],
-    approval: null, finish: null, ...overrides,
-  }
-}
 function snapshotWith(tasks, overrides = {}) {
-  const body = {
-    schemaVersion: 1, key: 'PT', title: 'Plan tooling', goal: 'Lease writes',
-    source: { kind: 'itsaplan', project: 'proj', initiativeId: 2, documentId: 9, documentVersion: 3, exportedAt: '2026-12-25T10:00:00.000Z' },
-    approval: null, tasks, ...overrides,
-  }
-  return { ...body, checksum: snapshotChecksum(body) }
+  return buildSnapshot(tasks, { title: 'Plan tooling', goal: 'Lease writes', ...overrides })
 }
 const finish = (taskKey = 'T1') => {
   const fields = { at: '2026-12-26T05:00:00.000Z', by: 'session', headSha: SHA }
   return { ...fields, checksum: finishChecksum('PT', taskKey, fields) }
-}
-function writeSnapshot(directory, snapshot) {
-  mkdirSync(join(directory, '.plan'), { recursive: true })
-  writeFileSync(join(directory, '.plan', `${snapshot.key}.lock.json`), `${JSON.stringify(snapshot, null, 2)}\n`)
 }
 function invalidateSnapshot(directory, kind) {
   const file = join(directory, '.plan', 'PT.lock.json')
@@ -76,44 +47,7 @@ function lockAwareClock(dbPath, early, late) {
 }
 function downgradeToV1(dbPath) {
   const raw = new Database(dbPath)
-  try {
-    raw.exec(`
-      DROP TRIGGER command_log_no_update;
-      DROP TRIGGER command_log_no_delete;
-      DROP TABLE command_log;
-      DROP TRIGGER leases_no_delete;
-      DROP TRIGGER leases_generation_monotonic;
-      DROP TRIGGER leases_holder_needs_generation;
-      DROP TABLE leases;
-      DROP TRIGGER gates_answer_once;
-      DROP TRIGGER gates_no_delete;
-      DROP TABLE gates;
-      DROP TRIGGER merges_no_update;
-      DROP TRIGGER merges_no_delete;
-      DROP TABLE merges;
-      DROP TABLE merge_intents; DROP TABLE sync_run; DROP TABLE sync_state; DROP TABLE inbox_state;
-      DROP TRIGGER submissions_no_update;
-      DROP TRIGGER submissions_no_delete;
-      DROP TABLE submissions;
-      DROP TRIGGER reviews_no_update;
-      DROP TRIGGER reviews_no_delete;
-      DROP TABLE reviews;
-      DELETE FROM meta WHERE key = 'snapshot_content_digest';
-      DELETE FROM meta WHERE key IN ('workflow_rows_after_seq', 'merge_rows_after_seq');
-      PRAGMA user_version = 1;
-    `)
-  } finally {
-    raw.close()
-  }
-}
-const runtimeDb = (directory) => join(directory, '.dsh-cowork', 'plan', 'PT.db')
-async function withTempDir(run) {
-  const directory = mkdtempSync(join(tmpdir(), 'cowork-plan-lease-'))
-  try {
-    return await run(directory)
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
+  try { legacyStore(raw, 1) } finally { raw.close() }
 }
 async function runCli(directory, args, clock) {
   let stdout = ''
@@ -128,101 +62,12 @@ async function runCli(directory, args, clock) {
   return { status, stdout, stderr }
 }
 const lease = (directory, args, clock) => runCli(directory, ['lease', ...args], clock)
-const jsonOf = (result) => JSON.parse(result.stdout)
-function assertStatus(result, status) {
-  assert.equal(result.status, status, result.stderr || result.stdout)
-  return result
-}
-function assertRejected(result, code) {
-  assertStatus(result, 1)
-  assert.equal(jsonOf(result).code, code)
-  return result
-}
 function legacySnapshotChecksum(snapshot) {
   const { checksum: _checksum, ...body } = snapshot
   return `sha256:${createHash('sha256').update(canonicalJson(body), 'utf8').digest('hex')}`
 }
-function coreState(db) {
-  return {
-    version: db.pragma('user_version', { simple: true }),
-    meta: db.prepare('SELECT key, value FROM meta ORDER BY key').all(),
-    events: db.prepare('SELECT seq, at, project_id, type, actor, payload, hash FROM events ORDER BY seq').all(),
-    plans: db.prepare('SELECT * FROM plan_state ORDER BY plan_id').all(),
-    tasks: db.prepare('SELECT * FROM task_state ORDER BY task_id').all(),
-    assignments: db.prepare('SELECT * FROM assignment_state ORDER BY assignment_id').all(),
-  }
-}
-function readOnlyState(dbPath, collect) {
-  const db = openReadOnlyStore(dbPath)
-  try {
-    return collect(db)
-  } finally {
-    db.close()
-  }
-}
-function stateOf(dbPath) {
-  return readOnlyState(dbPath, (db) => ({
-    ...coreState(db),
-    leases: db.prepare('SELECT * FROM leases ORDER BY lease_key').all(),
-    commandLog: db.prepare('SELECT * FROM command_log ORDER BY idempotency_key').all(),
-  }))
-}
 function v1StateOf(dbPath) {
   return readOnlyState(dbPath, coreState)
-}
-function spawnNode(script, env = {}) {
-  const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
-    cwd: ROOT, env: { ...CLEAN_ENV, ...env }, stdio: ['pipe', 'pipe', 'pipe'],
-  })
-  const handle = { child, stdout: '', stderr: '', exited: false }
-  child.stdin.on('error', () => {})
-  child.stdout.setEncoding('utf8')
-  child.stderr.setEncoding('utf8')
-  child.stdout.on('data', (chunk) => { handle.stdout += chunk })
-  child.stderr.on('data', (chunk) => { handle.stderr += chunk })
-  handle.exitPromise = new Promise((resolveExit) => {
-    let settled = false
-    const settle = (result) => { if (!settled) { settled = true; handle.exited = true; resolveExit(result) } }
-    child.on('exit', (code, signal) => settle({ code, signal }))
-    child.on('error', (error) => settle({ code: null, signal: null, error }))
-  })
-  return handle
-}
-function waitForText(handle, text, timeoutMs = 15_000) {
-  const needle = `${text}\n`
-  return new Promise((resolveWait, rejectWait) => {
-    let timer
-    let settled = false
-    const cleanup = () => {
-      clearTimeout(timer)
-      handle.child.stdout.off('data', onData)
-      handle.child.off('exit', onExit)
-    }
-    const finish = (error) => {
-      if (settled) return
-      settled = true
-      cleanup()
-      if (error === undefined) resolveWait()
-      else rejectWait(error)
-    }
-    const onData = () => { if (handle.stdout.includes(needle)) finish() }
-    const onExit = () => finish(handle.stdout.includes(needle) ? undefined : new Error(`child exited: ${handle.stderr}`))
-    timer = setTimeout(() => finish(new Error(`timed out waiting for "${text}": ${handle.stderr}`)), timeoutMs)
-    handle.child.stdout.on('data', onData)
-    handle.child.on('exit', onExit)
-    onData()
-  })
-}
-function waitForExit(handle, timeoutMs = 15_000) {
-  if (handle.exited) return handle.exitPromise
-  return new Promise((resolveExit, rejectExit) => {
-    const timer = setTimeout(() => rejectExit(new Error(`timed out waiting for child exit: ${handle.stderr}`)), timeoutMs)
-    handle.exitPromise.then((result) => { clearTimeout(timer); resolveExit(result) })
-  })
-}
-async function cleanupChildren(handles) {
-  for (const handle of handles) if (!handle.exited) handle.child.kill('SIGKILL')
-  await Promise.all(handles.map((h) => (h.exited ? Promise.resolve() : waitForExit(h, 2000).catch(() => {}))))
 }
 test('plan lease lifecycle initializes plan.created, renews, releases idempotently, and fences generations', async () => {
   await withTempDir(async (directory) => {
@@ -540,21 +385,7 @@ test('two processes racing for the plan lease produce exactly one winner', async
     mkdirSync(dirname(dbPath), { recursive: true })
     const seed = openStore(dbPath)
     seed.close()
-    const cliUrl = pathToFileURL(join(ROOT, 'tools', 'plan', 'cli.mjs')).href
-    const script = `
-      import { readSync, writeSync } from 'node:fs'
-      import { runCli } from ${JSON.stringify(cliUrl)}
-      writeSync(1, 'ready\\n')
-      const buffer = Buffer.alloc(16)
-      readSync(0, buffer, 0, buffer.length, null)
-      let stdout = '', stderr = ''
-      const status = await runCli(['lease', 'acquire', 'PT', '--scope', 'plan', '--session', process.env.SESSION, '--json'], {
-        cwd: process.env.DIR, resolveCheckoutRoot: (root) => root,
-        clock: () => new Date(Number(process.env.NOW)),
-        stdout: { write: (text) => { stdout += text } }, stderr: { write: (text) => { stderr += text } },
-      })
-      writeSync(1, JSON.stringify({ status, stdout, stderr }) + '\\n')
-    `
+    const script = leaseRaceScript()
     const handles = [
       spawnNode(script, { DIR: directory, NOW: String(T0), SESSION: 'S1' }),
       spawnNode(script, { DIR: directory, NOW: String(T0), SESSION: 'S2' }),
@@ -588,24 +419,7 @@ test('SIGKILL before commit leaves data unchanged and the store writable', async
     assertStatus(await lease(directory, ['acquire', 'PT', '--scope', 'plan', '--session', 'S1', '--json'], clock.clock), 0)
     const dbPath = runtimeDb(directory)
     const before = stateOf(dbPath)
-    const storeUrl = pathToFileURL(join(ROOT, 'tools', 'plan', 'store.mjs')).href
-    const script = `
-      import { readSync, writeSync } from 'node:fs'
-      import { openStore, runWriteTransaction } from ${JSON.stringify(storeUrl)}
-      const db = openStore(process.env.DB_PATH)
-      try {
-        runWriteTransaction(db, () => {
-          const now = process.env.NOW
-          const later = new Date(Date.parse(now) + 60000).toISOString()
-          db.prepare('INSERT INTO leases (lease_key, holder_session, generation, acquired_at, heartbeat_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)').run('task:T1', 'KILL', 1, now, now, later)
-          db.prepare('INSERT INTO command_log (idempotency_key, command, request_hash, result_json, created_at) VALUES (?, ?, ?, ?, ?)').run('kill-key', 'lease.acquire', '${'0'.repeat(64)}', '{}', now)
-          writeSync(1, 'ready\\n')
-          readSync(0, Buffer.alloc(16), 0, 16, null)
-          return { ok: true }
-        })
-      } finally { db.close() }
-    `
-    const child = spawnNode(script, { DB_PATH: dbPath, NOW: clock.now() })
+    const child = spawnNode(interruptedLeaseScript(), { DB_PATH: dbPath, NOW: clock.now() })
     try {
       await waitForText(child, 'ready')
       child.child.kill('SIGKILL')
@@ -781,62 +595,14 @@ test('a lease renewal waiting behind another writer sees expiry that passed whil
     assertStatus(await lease(directory, ['acquire', 'PT', '--scope', 'plan', '--session', 'S1', '--ttl-minutes', '5', '--json'], clock.clock), 0)
     const dbPath = runtimeDb(directory)
     const beforeLease = stateOf(dbPath).leases
-    const storeUrl = pathToFileURL(join(ROOT, 'tools', 'plan', 'store.mjs')).href
-    const writerScript = `
-      import { readSync, writeSync } from 'node:fs'
-      import { openStore, runWriteTransaction } from ${JSON.stringify(storeUrl)}
-      const db = openStore(process.env.DB_PATH)
-      try {
-        runWriteTransaction(db, () => {
-          writeSync(1, 'locked\\n')
-          readSync(0, Buffer.alloc(16), 0, 16, null)
-          db.prepare('UPDATE meta SET value = value WHERE key = ?').run('events_head')
-        })
-      } finally { db.close() }
-    `
-    const writeUrl = pathToFileURL(join(ROOT, 'tools', 'plan', 'write.mjs')).href
     const snapshotPath = join(directory, 'snapshot.json')
     writeFileSync(snapshotPath, JSON.stringify(snapshotWith([snapshotTask('T1')])))
-    const renewScript = `
-      import { readFileSync, writeSync } from 'node:fs'
-      import Database from 'better-sqlite3'
-      const originalTransaction = Database.prototype.transaction
-      let atLockBoundary = false
-      Database.prototype.transaction = function patchedTransaction(...args) {
-        const transaction = originalTransaction.apply(this, args)
-        const wrapped = (...callArgs) => transaction(...callArgs)
-        wrapped.deferred = (...callArgs) => transaction.deferred(...callArgs)
-        wrapped.exclusive = (...callArgs) => transaction.exclusive(...callArgs)
-        wrapped.immediate = (...callArgs) => {
-          atLockBoundary = true
-          writeSync(1, 'ready\\n')
-          return transaction.immediate(...callArgs)
-        }
-        return wrapped
-      }
-      const { renewLease, PlanWriteError } = await import(${JSON.stringify(writeUrl)})
-      const snapshot = JSON.parse(readFileSync(process.env.SNAPSHOT_PATH, 'utf8'))
-      let status = 0, stdout = '', stderr = ''
-      try {
-        const clock = () => new Date(atLockBoundary ? Number(process.env.LATE) : Number(process.env.EARLY))
-        const result = renewLease(process.env.DB_PATH, {
-          planKey: 'PT', scopeInfo: { scope: 'plan', leaseKey: 'plan', taskId: null },
-          session: 'S1', generation: 1, clock, snapshot,
-        })
-        stdout = JSON.stringify(result)
-      } catch (error) {
-        status = error instanceof PlanWriteError ? 1 : 2
-        stderr = error.message
-        if (status === 1) stdout = JSON.stringify({ ok: false, command: 'lease.renew', code: error.code, message: error.message })
-      }
-      writeSync(1, JSON.stringify({ status, stdout, stderr }) + '\\n')
-    `
     const handles = []
     try {
-      const writer = spawnNode(writerScript, { DB_PATH: dbPath })
+      const writer = spawnNode(lockWriterScript(), { DB_PATH: dbPath })
       handles.push(writer)
       await waitForText(writer, 'locked')
-      const renewer = spawnNode(renewScript, {
+      const renewer = spawnNode(blockedRenewalScript(), {
         DB_PATH: dbPath, SNAPSHOT_PATH: snapshotPath, EARLY: String(T0 + 60_000), LATE: String(T0 + 6 * 60_000),
       })
       handles.push(renewer)

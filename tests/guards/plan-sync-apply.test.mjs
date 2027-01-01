@@ -1,4 +1,4 @@
-import { legacyStore } from './plan-merge-fixture.mjs'
+import { legacyStore, withTempDir, cli, fixedClock, acquirePlan, dispatchArgs, runtimeDb, assertStatus, indexOk } from './plan-merge-fixture.mjs'
 import test from 'node:test'
 import fs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
@@ -6,10 +6,11 @@ import { MAPPING_PATH } from '../../tools/itsaplan/mapping.mjs'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { finishChecksum } from '../../tools/plan/snapshot.mjs'
 import { createItsaPlanClient } from '../../tools/itsaplan/client.mjs'
-import { applySync, at, base, fakeKey, fixture, head, task, withStore } from '../support/fake-itsaplan.mjs'
+import { applySync, at, base, fakeKey, fixture, head, task, withStore, createFakeItsaPlan, issue, setup, snapshot } from '../support/fake-itsaplan.mjs'
 
 const pair = [task, { ...task, key: 'PT-2', scope: ['docs/'] }]
 const now = Date.parse(at)
@@ -78,10 +79,142 @@ test('real CLI migrates v4 only under a held lease and writes the mapped fields 
   assert.equal(state(ctx).confirmed_value, '9')
 })
 
+test('dispatch through a v7 upgrade syncs only the latest branch to a fake board', () => withTempDir(async root => {
+  fs.mkdirSync(join(root, '.plan'))
+  snapshot(root, [task])
+  const clock = fixedClock(now)
+  await acquirePlan(root, clock)
+  const path = runtimeDb(root)
+  withStore(path, db => legacyStore(db, 7))
+  const server = await createFakeItsaPlan({ setup: setup(), issues: [issue()], requireAuth: true })
+  const ctx = { root, path, server, env: { ITSAPLAN_URL: server.url, ITSAPLAN_API_KEY: fakeKey } }
+  const sync = () => applySync(ctx, { planSession: 'S1', force: true }, { clock: clock.clock })
+  try {
+    const branch = 'task/PT-1-work'
+    const args = dispatchArgs('PT-1', 'W1', ['--branch', branch, '--ttl-minutes', '5'])
+    assertStatus(await cli(root, args, clock), 0)
+    await indexOk(root, clock)
+    assert.equal((await sync()).exitCode, 0)
+    assert.equal(state(ctx, 'branch').confirmed_value, branch)
+    const field = first(ctx).fields.find(row => row.name === 'branch')
+    assert.equal(field.value, branch)
+    clock.advance(6)
+    assertStatus(await cli(root, dispatchArgs('PT-1', 'W2'), clock), 0)
+    field.value = 'manual'
+    const result = await sync()
+    assert.equal(result.fields.find(row => row.field === 'branch').reason, 'no_target')
+    assert.equal(field.value, 'manual')
+    assert.equal(writes(ctx).filter(row => row.path.endsWith('/fields/1')).length, 1)
+    await indexOk(root, clock)
+  } finally { await server.close() }
+}))
+
+function assignBranch(ctx, attempt, branch) {
+  withStore(ctx.path, db => db.prepare(
+    "INSERT INTO assignment_state (assignment_id,task_id,state,reserved_at,branch) VALUES (?,'PT-1','running',?,?)"
+  ).run('PT-1#' + attempt, at, branch))
+}
+
+for (const [cut, next, manual, history] of [
+  ['after_pending', null, null, false],
+  ['before_guard', 'task/PT-1-next', null, false],
+  ['after_guard', null, 'manual', true],
+  ['before_send', 'task/PT-1-next', 'manual', true],
+]) {
+  test(`reassignment at ${cut} cancels a stale branch write and restores sync history`, async (t) => {
+    const ctx = await fixture(t)
+    first(ctx).startDate = '2026-03-07'
+    const field = first(ctx).fields.find(row => row.name === 'branch')
+    field.value = manual
+    assignBranch(ctx, 1, 'task/PT-1-work')
+    if (history) {
+      withStore(ctx.path, db => db.prepare(`
+        INSERT INTO sync_state VALUES ('PT-1','branch','1','confirmed','pending',?,'superseded',1,'error',2)
+      `).run(now - 20_000))
+    }
+    const before = state(ctx, 'branch')
+    const checkpoint = point => {
+      if (point === cut) assignBranch(ctx, 2, next)
+    }
+    const result = await applySync(ctx, { force: true }, { checkpoint })
+    assert.equal(writes(ctx).length, 0)
+    assert.equal(field.value, manual)
+    assert.equal(result.exitCode, 0)
+    const row = result.fields.find(item => item.field === 'branch')
+    assert.deepEqual([row.action, row.reason], ['skip', 'target_changed'])
+    assert.deepEqual(state(ctx, 'branch'), before)
+    const retry = await applySync(ctx, { force: true })
+    assert.equal(retry.exitCode, 0)
+    assert.equal(field.value, next ?? manual)
+    assert.equal(writes(ctx).length, next === null ? 0 : 1)
+    if (next === null) assert.equal(retry.fields.find(item => item.field === 'branch').reason, 'no_target')
+  })
+}
+
+test('a new branch target at before_send prevents archiving on a stale field set', async (t) => {
+  const ctx = await fixture(t)
+  withStore(ctx.path, db => db.exec("UPDATE task_state SET status = 'cancelled'"))
+  const result = await applySync(ctx, { force: true }, {
+    checkpoint(point) {
+      if (point === 'before_send') assignBranch(ctx, 1, 'task/PT-1-work')
+    },
+  })
+  assert.equal(result.fields.find(row => row.field === 'column').reason, 'target_changed')
+  assert.equal(first(ctx).columnId, 6)
+  assert.equal(writes(ctx).length, 0)
+  assert.equal(state(ctx), undefined)
+})
+
+test('a generation change at before_send fences the sender without overwriting pending history', async (t) => {
+  const ctx = await fixture(t)
+  first(ctx).startDate = '2026-03-07'
+  assignBranch(ctx, 1, 'task/PT-1-work')
+  const result = await applySync(ctx, {}, { checkpoint(point) {
+    if (point === 'before_send') withStore(ctx.path, db => db.exec('UPDATE leases SET generation = generation + 1'))
+  } })
+  assert.equal(writes(ctx).length, 0)
+  assert.equal(result.error.code, 'lease_not_held')
+  assert.equal(state(ctx, 'branch').pending_value, 'task/PT-1-work')
+})
+
+test('branch sync reads back writes and preserves manual values without a target', async (t) => {
+  const ctx = await fixture(t)
+  const branch = 'task/PT-1-work'
+  first(ctx).startDate = '2026-03-07'
+  const field = first(ctx).fields.find(row => row.name === 'branch')
+  assignBranch(ctx, 1, branch)
+  assert.equal((await applySync(ctx)).exitCode, 0)
+  assert.equal(field.value, branch)
+  assert.equal(state(ctx, 'branch').confirmed_value, branch)
+  assert.equal((await applySync(ctx)).exitCode, 0)
+  assert.equal(writes(ctx).length, 1)
+  field.value = 'manual'
+  const drift = await applySync(ctx)
+  assert.equal(drift.fields.find(row => row.field === 'branch').action, 'drift')
+  assert.equal(writes(ctx).length, 1)
+  changeAfterPreview(ctx, () => { field.value = 'changed' })
+  const changed = await applySync(ctx, { force: true })
+  assert.equal(changed.fields.find(row => row.field === 'branch').reason, 'force_changed')
+  assert.equal(writes(ctx).length, 1)
+  assert.equal((await applySync(ctx, { force: true })).exitCode, 0)
+  assert.equal(field.value, branch)
+  assignBranch(ctx, 2, null)
+  field.value = 'manual'
+  const skipped = await applySync(ctx, { force: true })
+  assert.equal(skipped.fields.find(row => row.field === 'branch').reason, 'no_target')
+  assert.equal(field.value, 'manual')
+  assert.deepEqual(writes(ctx).map(row => row.path), ['/issues/1/fields/1', '/issues/1/fields/1'])
+  assignBranch(ctx, 3, 'task/PT-1-next')
+  first(ctx).columnId = 10
+  const archived = await applySync(ctx, { force: true })
+  assert.equal(archived.fields.find(row => row.field === 'branch').reason, 'archived')
+  assert.equal(writes(ctx).length, 2)
+})
+
 test('client rejects non-owned fields before fetch and refuses redirects', async (t) => {
   const ctx = await fixture(t)
   const client = createItsaPlanClient({ env: ctx.env })
-  for (const name of ['branch', 'worktree', 'paths', 'title', 'sensitivity', 'resources', 'description', 'constructor']) {
+  for (const name of ['worktree', 'paths', 'title', 'sensitivity', 'resources', 'description', 'constructor']) {
     assert.throws(() => client.writeSyncField(1, name, 'x'))
   }
   assert.equal(ctx.server.requestCount, 0)

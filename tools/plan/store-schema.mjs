@@ -209,11 +209,14 @@ CREATE TABLE merge_intents (
 ) STRICT;
 `
 
-export const SCHEMA_V5 = `
-CREATE TABLE sync_state (
+const SYNC_FIELDS_V5 = "'column','base_sha','head_sha','pr','exec_session','review','startDate','dueDate'"
+
+function syncStateSchema(table, fields) {
+  return `
+CREATE TABLE ${table} (
   task_id TEXT NOT NULL,
   field TEXT NOT NULL CHECK (field IN
-    ('column','base_sha','head_sha','pr','exec_session','review','startDate','dueDate')),
+    (${fields})),
   issue_id TEXT NOT NULL,
   confirmed_value TEXT,
   pending_value TEXT,
@@ -224,6 +227,10 @@ CREATE TABLE sync_state (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (task_id, field)
 ) STRICT;
+`
+}
+
+export const SCHEMA_V5 = `${syncStateSchema('sync_state', SYNC_FIELDS_V5)}
 CREATE TABLE sync_run (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   plan_session TEXT NOT NULL,
@@ -256,4 +263,15 @@ CREATE TABLE inbox_state (
   issued TEXT,
   acknowledged TEXT
 ) STRICT;
+`
+
+const SYNC_COLUMNS = `task_id, field, issue_id, confirmed_value, pending_value, sent_at,
+  superseded_value, superseded_sent_at, last_error, updated_at`
+
+export const SCHEMA_V8 = `
+ALTER TABLE assignment_state ADD COLUMN branch TEXT;
+${syncStateSchema('sync_state_v8', SYNC_FIELDS_V5 + ",'branch'")}
+INSERT INTO sync_state_v8 (${SYNC_COLUMNS}) SELECT ${SYNC_COLUMNS} FROM sync_state;
+DROP TABLE sync_state;
+ALTER TABLE sync_state_v8 RENAME TO sync_state;
 `

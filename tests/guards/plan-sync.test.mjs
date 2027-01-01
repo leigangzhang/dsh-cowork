@@ -1,5 +1,6 @@
 import { legacyStore } from './plan-merge-fixture.mjs'
 import test from 'node:test'
+import Database from 'better-sqlite3'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { execFile, spawnSync } from 'node:child_process'
@@ -38,13 +39,14 @@ test('sync rejects ambiguous write flags before contacting the board and force a
   assert.deepEqual(readFileSync(ctx.path), before)
 })
 
-test('sync previews v4 without migration or database writes and reads all project definitions', async (t) => {
+for (const version of [4, 5, 6, 7]) test(`sync previews v${version} without migration or database writes and reads all project definitions`, async (t) => {
   const ctx = await fixture(t)
-  withStore(ctx.path, (db) => legacyStore(db, 4))
+  withStore(ctx.path, (db) => legacyStore(db, version))
   const before = readFileSync(ctx.path)
   const result = await preview(ctx)
-  assert.equal(result.fields.length, 8)
-  assert.deepEqual(result.fields.map(({ action }) => action), ['confirm', ...Array(7).fill('skip')])
+  assert.equal(result.fields.length, 9)
+  assert.equal(result.fields.find(row => row.field === 'branch').reason, 'no_target')
+  assert.deepEqual(result.fields.map(({ action }) => action), ['confirm', ...Array(8).fill('skip')])
   assert.deepEqual(ctx.server.requests.map(({ path }) => path), ['/projects/DSHC', '/projects/DSHC/issues', '/issues/1'])
   assert.equal(ctx.server.requests[1].query.includeArchived, 'true')
   assert.deepEqual(readFileSync(ctx.path), before)
@@ -57,9 +59,54 @@ test('the executable sync entry reads only the fake server and produces JSON', a
   const { stdout, stderr } = await promisify(execFile)(process.execPath, [script, 'sync', 'PT', '--json'], {
     cwd: ctx.root, env: ctx.env, timeout: 30_000,
   })
-  assert.equal(JSON.parse(stdout).fields.length, 8)
+  assert.equal(JSON.parse(stdout).fields.length, 9)
   assert.ok(!stdout.includes(fakeKey) && !stderr.includes(fakeKey))
   assert.ok(ctx.server.requests.every(({ method, hasAuth }) => method === 'GET' && hasAuth))
+})
+
+test('v8 rolls back both tables on a name collision or interruption before commit', async (t) => {
+  for (const collision of [true, false]) {
+    const ctx = await fixture(t)
+    withStore(ctx.path, db => {
+      legacyStore(db, 7)
+      db.exec("INSERT INTO sync_state VALUES ('PT-1','pr','1','c','w',2,'old',1,'error',3)")
+      if (collision) db.exec('CREATE TABLE sync_state_v8 (id INTEGER)')
+    })
+    const inspect = () => {
+      const db = openCurrentReadOnlyStore(ctx.path)
+      try {
+        return [db.pragma('user_version', { simple: true }), db.pragma('foreign_key_check'),
+          db.prepare('SELECT name,sql FROM sqlite_schema ORDER BY name').all(),
+          db.prepare('SELECT * FROM sync_state').all(), db.prepare('SELECT * FROM assignment_state').all()]
+      } finally { db.close() }
+    }
+    const before = inspect()
+    if (collision) {
+      assert.throws(() => withStore(ctx.path, () => {}), /already exists/)
+    } else {
+      const url = new URL('../../tools/plan/store.mjs', import.meta.url).href
+      const code = `
+        import Database from 'better-sqlite3'
+        import { openStore } from ${JSON.stringify(url)}
+        const pragma = Database.prototype.pragma
+        Database.prototype.pragma = function (sql, options) {
+          const result = pragma.call(this, sql, options)
+          if (sql === 'user_version = 8') process.kill(process.pid, 'SIGKILL')
+          return result
+        }
+        openStore(process.argv[1]).close()
+      `
+      const child = spawnSync(process.execPath, ['--input-type=module', '-e', code, ctx.path], { timeout: 30_000 })
+      assert.equal(child.signal, 'SIGKILL', child.stderr.toString())
+    }
+    assert.deepEqual(inspect(), before)
+    if (collision) {
+      const db = new Database(ctx.path)
+      try { db.exec('DROP TABLE sync_state_v8') } finally { db.close() }
+    }
+    withStore(ctx.path, db => assert.equal(db.pragma('user_version', { simple: true }), 8))
+    assert.deepEqual(inspect()[3], before[3])
+  }
 })
 
 test('SIGKILL before v5 commits rolls back both new tables and preserves the v4 task', async (t) => {
@@ -86,7 +133,7 @@ test('SIGKILL before v5 commits rolls back both new tables and preserves the v4 
     assert.equal(db.prepare('SELECT task_id FROM task_state').get().task_id, task.key)
   } finally { db.close() }
   await preview(ctx)
-  withStore(ctx.path, (upgraded) => assert.equal(upgraded.pragma('user_version', { simple: true }), 7))
+  withStore(ctx.path, (upgraded) => assert.equal(upgraded.pragma('user_version', { simple: true }), 8))
 })
 
 test('sync checks the complete task set before reporting any actions', async (t) => {
@@ -201,8 +248,23 @@ test('sync uses submissions, intent-only PRs, review dates and the latest attemp
   const result = await preview(ctx)
   assert.deepEqual(Object.fromEntries(result.fields.map(({ field, target }) => [field, target])), {
     column: '8', base_sha: base, head_sha: head, pr: 'https://github.com/test/project/pull/27',
-    exec_session: '  UTF-8 会话 ', review: 'pass · test model · 2026-03-07', startDate: '2026-03-07', dueDate: null,
+    branch: null, exec_session: '  UTF-8 会话 ', review: 'pass · test model · 2026-03-07', startDate: '2026-03-07', dueDate: null,
   })
+})
+
+test('latest assignment supplies both session and branch, including a missing branch', async (t) => {
+  const ctx = await fixture(t)
+  const insert = (id, branch) => withStore(ctx.path, db => db.prepare(
+    "INSERT INTO assignment_state (assignment_id, task_id, state, session_id, reserved_at, branch) VALUES (?, 'PT-1','running',?,?,?)"
+  ).run('PT-1#' + id, 's' + id, at, branch))
+  insert(10, 'task/PT-1-new')
+  insert(9, 'task/PT-1-old')
+  const read = async () => Object.fromEntries((await preview(ctx)).fields.map(row => [row.field, row.target]))
+  const latest = await read()
+  assert.deepEqual([latest.exec_session, latest.branch], ['s10', 'task/PT-1-new'])
+  insert(11, null)
+  const missing = await read()
+  assert.deepEqual([missing.exec_session, missing.branch], ['s11', null])
 })
 
 test('sync compares only the current issue history and warns on archived values', async (t) => {
@@ -266,7 +328,7 @@ test('sync recognizes PT day boundaries, rejects invalid dates and accepts only 
   assert.equal(ptDate('2024-02-29T08:30:00.000Z'), '2024-02-29')
   assert.throws(() => ptDate('2026-02-29T09:00:00.000Z'))
   assert.throws(() => boardValueOf('dueDate', { dueDate: '2026-02-29' }, mapping))
-  assert.throws(() => boardValueOf('branch', issue(), mapping))
+  assert.equal(boardValueOf('branch', issue(), mapping), null)
   assert.throws(() => boardValueOf('worktree', issue(), mapping))
   assert.equal(repositorySlugFromPackage({ repository: 'https://github.com/test/repo' }), 'test/repo')
   for (const repository of ['git@github.com:test/repo.git', 'https://example.org/test/repo', 'https://github.com/test/repo?q=1']) {

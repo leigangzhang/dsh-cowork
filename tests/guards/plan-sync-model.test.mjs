@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { finishChecksum } from '../../tools/plan/snapshot.mjs'
 import { applySync, at, fixture, task, withStore } from '../support/fake-itsaplan.mjs'
 
-const ids = { base_sha: 3, head_sha: 4, pr: 5, exec_session: 6, review: 7 }
+const ids = { base_sha: 3, head_sha: 4, pr: 5, exec_session: 6, branch: 1, review: 7 }
 const columns = { pending: '6', ready: '7', running: '8', done: '9', cancelled: '10' }
 const fields = [...Object.keys(ids), 'startDate', 'dueDate', 'column']
 const faults = ['none', 'none', 'none', 'drop', 'late', 'server', 'conflict', 'invalid', 'auth', 'refused', 'mismatch']
@@ -32,7 +32,7 @@ function makeTasks(count) {
 
 function targets(id, status) {
   return {
-    column: columns[status], head_sha: head, base_sha: base, exec_session: 'session-' + id,
+    column: columns[status], head_sha: head, base_sha: base, exec_session: 'session-' + id, branch: 'task/PT-' + id + '-work',
     review: 'pass · test · ' + day, startDate: day, dueDate: status === 'done' ? day : null,
     pr: 'https://github.com/test/project/pull/' + id,
   }
@@ -315,6 +315,11 @@ async function group(random, stats) {
       id: i + 1, key, board: boardOf(ctx.issues[i]), history: {}, target: targets(i + 1, 'pending'),
     })) }
     withStore(ctx.path, (db) => tasks.forEach(({ key }, i) => install(db, key, i + 1)))
+    withStore(ctx.path, db => {
+      for (const item of model.tasks) {
+        db.prepare('UPDATE assignment_state SET branch = ? WHERE task_id = ?').run(item.target.branch, item.key)
+      }
+    })
     for (const step of events) {
       await stepRun(ctx, model, step)
       stats.steps++

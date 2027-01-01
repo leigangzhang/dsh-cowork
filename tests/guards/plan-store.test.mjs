@@ -345,7 +345,7 @@ async function cleanupChildren(handles) {
 
 // --- schema, migrations, pragmas --------------------------------------------
 
-test('openStore sets WAL, busy_timeout, foreign_keys and migrates user_version to 7', () => {
+test('openStore sets WAL, busy_timeout, foreign_keys and migrates user_version to 8', () => {
   withTempDir((directory) => {
     const dbPath = join(directory, 'schema.db')
     const db = openStore(dbPath)
@@ -383,13 +383,40 @@ test('openStore refuses a database whose user_version is newer than supported', 
   withTempDir((directory) => {
     const { dbPath } = createClosedStore(directory)
     withWritable(dbPath, (db) => {
-      db.pragma('user_version = 8')
+      db.pragma('user_version = 9')
     })
-    assert.throws(() => openStore(dbPath), /版本不支持: unsupported database schema version: 8/u)
+    assert.throws(() => openStore(dbPath), /版本不支持: unsupported database schema version: 9/u)
   })
 })
 
-test('v4 stores remain readable through read-only entries and openStore migrates them to v7 without data loss', () => {
+test('v7 migration preserves pending state and a recoverable backup', () => withTempDirAsync(async (dir) => {
+  const { dbPath, snapshot } = createClosedStore(dir, { events: assignmentEvents() })
+  const backup = join(dir, 'backup.db')
+  const db = openStore(dbPath)
+  try {
+    legacyStore(db, 7)
+    db.exec(`INSERT INTO sync_state VALUES ('T1','pr','1','c','w',2,'old',1,'error',3);
+      INSERT INTO sync_run VALUES (1,'S',1,'run',1,2,3)`)
+    await backupStore(db, backup)
+  } finally { db.close() }
+  const rows = db => ['sync_state', 'sync_run', 'events', 'meta'].map(name => db.prepare('SELECT * FROM ' + name).all())
+  const before = withReadOnly(backup, rows)
+  assertOk(verifyStore(snapshot, dbPath))
+  withReadOnly(dbPath, db => assert.equal(db.pragma('user_version', { simple: true }), 7))
+  withWritable(dbPath, db => {
+    assert.deepEqual(rows(db), before)
+    assert.equal(readStateRows(db).assignments[0].branch, null)
+    assert.equal(db.pragma('table_list').find(row => row.name === 'sync_state').strict, 1)
+    db.exec("INSERT INTO sync_state VALUES ('T1','branch','1',NULL,NULL,NULL,NULL,NULL,NULL,1)")
+    assert.throws(() => db.exec("UPDATE sync_state SET field='bad'"), /CHECK/)
+    assert.throws(() => db.exec("UPDATE sync_state SET field='pr'"), /UNIQUE/)
+  })
+  assertOk(verifyStore(snapshot, backup))
+  assert.deepEqual(withReadOnly(backup, rows), before)
+  withWritable(backup, db => assert.deepEqual(rows(db), before))
+}))
+
+test('v4 stores remain readable through read-only entries and openStore migrates them to v8 without data loss', () => {
   withTempDir((directory) => {
     const { dbPath, snapshot } = createClosedStore(directory, { events: [createdEvent(1)] })
     withWritable(dbPath, (db) => {
@@ -664,6 +691,7 @@ test('index rejects modified, missing and extra state table rows', () => {
       sql: `INSERT INTO plan_state (plan_id, project_id, rev, status, goal, autonomy, updated_at)
             VALUES ('P9', 'proj', 1, 'active', 'Extra', 'manual', '${at(1)}')`,
     },
+    { name: 'assignment branch', sql: "UPDATE assignment_state SET branch = 'task/PT-1-x'", assignment: true },
     { name: 'assignment field', sql: "UPDATE assignment_state SET state = 'released'", assignment: true },
     { name: 'assignment missing row', sql: 'DELETE FROM assignment_state', assignment: true },
     {
