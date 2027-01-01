@@ -61,7 +61,9 @@ import {
 } from '../../tests/acceptance/transcripts/snapshot.mjs'
 import { evaluateTranscriptClaims, TRANSCRIPT_SUITES } from '../../tests/acceptance/transcripts/suites.mjs'
 import { installSignalCleanup, startDshHost } from '../lib/dsh-host-session.mjs'
-import { commandRecord, hashInputs, writeLaneResult } from '../lib/lane-result.mjs'
+import { requiresTranscriptClaims } from '../lib/build-record.mjs'
+import { consumerBuild } from '../build/build-artifact.mjs'
+import { commandRecord, hashInputs, publishLaneResult } from '../lib/lane-result.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
@@ -97,6 +99,7 @@ function toolSchemas(definitions) {
  * @returns {Promise<{ presets: Record<string, object>, dshVersion: string, pluginVersion: string }>} Live capture.
  */
 async function captureLive(options = {}) {
+  const build = options.build ?? await consumerBuild(root)
   const runRoot = mkdtempSync(join(tmpdir(), 'cowork-transcripts-run-'))
   const fixture = await createDefaultFixture(runRoot)
   let host = null
@@ -107,6 +110,7 @@ async function captureLive(options = {}) {
   })
   try {
     host = await startDshHost({
+      build,
       patchRepoPath: fixture.path,
       profileName: 'cowork-transcripts',
       prefix: 'cowork-transcripts-host-',
@@ -314,6 +318,27 @@ function claimsOf(capture, faultId) {
   return evaluateTranscriptClaims(faultId === undefined ? capture : faultedTranscript(capture, faultId))
 }
 
+async function publishTranscriptClaims(build, claims, { cwd = root, runId } = {}) {
+  await publishLaneResult({
+    cwd, runId,
+    gateId: 'check-transcripts',
+    command: commandRecord({ cwd }),
+    results: { claims },
+    inputsSha256: hashInputs(cwd, [
+      'package.json',
+      SNAPSHOT_PATH,
+      ...CAPTURED_PRESETS.map((presetId) => transcriptTextPath(presetId)),
+    ]),
+  }, build)
+}
+
+export async function recordCheckedClaims(build, capture, { cwd = root, mode = process.env.DSH_GATE_MODE, runId } = {}) {
+  if (mode !== 'record') return
+  const catalog = JSON.parse(readFileSync(join(cwd, 'tests/acceptance/invariants.json'), 'utf8'))
+  if (!requiresTranscriptClaims(catalog)) return
+  await publishTranscriptClaims(build, claimsOf(capture), { cwd, runId })
+}
+
 /**
  * Run `--check`: capture and compare with the committed snapshot.
  *
@@ -325,7 +350,8 @@ async function checkMode(values) {
   const probes = repoProbes()
   const problems = [...snapshotProblems(stored, probes), ...transcriptTextProblems(stored, probes)]
   if (problems.length > 0) throw new Error(`the committed snapshot is invalid:\n${problems.join('\n')}`)
-  const capture = await captureLive({ keep: values.keep })
+  const build = await consumerBuild(root)
+  const capture = await captureLive({ keep: values.keep, build })
   const committedTexts = Object.fromEntries(CAPTURED_PRESETS.map((presetId) => [presetId, readFileSync(join(root, transcriptTextPath(presetId)), 'utf8')]))
   const textDrift = transcriptTextDrift(committedTexts, capture)
   if (textDrift.length > 0) {
@@ -335,6 +361,7 @@ async function checkMode(values) {
   if (drift.length > 0) {
     throw new Error(`transcript snapshot drifted; update it only with a decision record:\n${drift.join('\n')}`)
   }
+  await recordCheckedClaims(build, capture)
   console.log(`PASS transcripts:check: ${String(CAPTURED_PRESETS.length)} presets match the full text and ${SNAPSHOT_PATH}`)
 }
 
@@ -382,22 +409,13 @@ function repoProbes() {
  */
 async function jsonMode(values) {
   const destination = requiredOption(values, 'json', '--json needs a destination path')
-  const capture = await captureLive({ keep: values.keep })
+  const build = await consumerBuild(root)
+  const capture = await captureLive({ keep: values.keep, build })
   const claims = claimsOf(capture, values.fault)
   writeFileSync(resolve(destination), `${JSON.stringify(jsonReport(values, capture, claims), null, 2)}\n`, 'utf8')
   console.log(`PASS transcripts:json: ${String(claims.length)} claims written to ${destination}`)
   if (values.fault === undefined) {
-    writeLaneResult({
-      cwd: root,
-      gateId: 'check-transcripts',
-      command: commandRecord({ cwd: root }),
-      results: { claims },
-      inputsSha256: hashInputs(root, [
-        'package.json',
-        SNAPSHOT_PATH,
-        ...CAPTURED_PRESETS.map((presetId) => transcriptTextPath(presetId)),
-      ]),
-    })
+    await publishTranscriptClaims(build, claims)
   }
 }
 
@@ -432,7 +450,8 @@ function jsonReport(values, capture, claims) {
  */
 async function faultMode(faultId, values) {
   const fault = registeredFault(faultId)
-  const capture = await captureLive({ keep: values.keep })
+  const build = await consumerBuild(root)
+  const capture = await captureLive({ keep: values.keep, build })
   const claims = claimsOf(capture, faultId)
   if (typeof values.json === 'string') await jsonMode({ ...values, fault: faultId })
   const key = `${fault.suite}#${fault.claim}`

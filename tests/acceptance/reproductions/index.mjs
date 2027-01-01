@@ -35,7 +35,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseAcceptanceArgs, run, writeJsonFile } from '../support/cli.mjs'
-import { commandRecord, hashInputs, writeLaneResult } from '../../../scripts/lib/lane-result.mjs'
+import { consumerBuild } from '../../../scripts/build/build-artifact.mjs'
+import { commandRecord, hashInputs, publishLaneResult } from '../../../scripts/lib/lane-result.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
@@ -442,7 +443,7 @@ function selectedReproductions(all, requested) {
  * @param {string | undefined} jsonPath JSON destination.
  * @returns {void}
  */
-function reportReproductions(results, jsonPath) {
+async function reportReproductions(build, results, jsonPath) {
   for (const result of results) {
     if (result.matched) console.log(`PASS reproduce ${result.id} (${result.invariant}): ${result.detail}`)
     else {
@@ -454,7 +455,7 @@ function reportReproductions(results, jsonPath) {
   writeReproductionJson(jsonPath, results)
   const failed = results.filter((result) => !result.matched)
   if (failed.length > 0) throw new Error(`${String(failed.length)} of ${String(results.length)} reproduction(s) no longer reproduce: ${failed.map((result) => result.id).join(', ')}`)
-  writeReproductionLane(results)
+  await writeReproductionLane(build, results)
   console.log(`PASS reproduce: ${String(results.length)} active reproduction(s)`)
 }
 
@@ -464,14 +465,14 @@ function reportReproductions(results, jsonPath) {
  * @param {object[]} results Reproduction results.
  * @returns {void}
  */
-function writeReproductionLane(results) {
-  writeLaneResult({
+function writeReproductionLane(build, results) {
+  return publishLaneResult({
     cwd: root,
     gateId: 'test-reproductions',
     command: commandRecord({ cwd: root }),
     results: { reproductions: results },
     inputsSha256: hashInputs(root, ['package.json', 'tests/acceptance/invariants.json']),
-  })
+  }, build)
 }
 
 /**
@@ -502,11 +503,11 @@ function listReproductions(rows) {
   for (const row of rows) console.log(`${row.reproduction.lane} ${row.reproduction.id} (${row.invariant})`)
 }
 
-function main() {
+async function main() {
   const values = parseAcceptanceArgs()
   if (values.browserRun !== undefined) process.env.COWORK_BROWSER_RUN_JSON = values.browserRun
   if (usageOrList(values)) return
-  runSelected(values)
+  await runSelected(values)
 }
 
 /**
@@ -533,15 +534,17 @@ function usageOrList(values) {
  * @param {{ check?: string[], json?: string }} values Parsed CLI values.
  * @returns {void}
  */
-function runSelected(values) {
+async function runSelected(values) {
   const requested = values.check ?? []
   const selected = selectedReproductions(reproductions(), requested)
   if (selected.length === 0) throw new Error(`no reproduction matched ${JSON.stringify(requested)}`)
-  reportReproductions(selected.map((row) => runReproduction(row).result), values.json)
+  const build = await consumerBuild(root)
+  process.env.DSH_BUILD_GENERATION = build.record.generation
+  await reportReproductions(build, selected.map((row) => runReproduction(row).result), values.json)
 }
 
 try {
-  main()
+  await main()
 } catch (error) {
   console.error(`FAIL reproduce: ${error instanceof Error ? error.message : String(error)}`)
   process.exitCode = 1

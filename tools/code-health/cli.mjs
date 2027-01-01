@@ -15,6 +15,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { claimCoverage, withIstanbul, UNIT } from '../gates/coverage-bundle.mjs'
 import { parseArgs } from 'node:util'
 import { readJobFragments, writeJobSummary, writeSummaryFragment } from '../../scripts/lib/job-summary.mjs'
 import { renderUnitSummary } from '../../scripts/lib/gate-summary-fragments.mjs'
@@ -140,10 +141,13 @@ function runCodeHealth({
   cwd = REPOSITORY_ROOT,
   base,
   audit,
-  coverage = COVERAGE_PATH,
+  coverage,
+  missing = false,
+  unitRef,
   stderr = (line) => process.stderr.write(`${line}\n`),
 } = {}) {
-  if (!existsSync(resolve(cwd, coverage))) {
+  if (!coverage) return withIstanbul(cwd, path => runCodeHealth({ cwd, base, audit, coverage: path ?? COVERAGE_PATH, stderr, missing: !path }), unitRef)
+  if (missing || !existsSync(resolve(cwd, coverage))) {
     const reason = missingCoverageWarning(coverage)
     stderr(reason)
     return { exitCode: 0, degraded: true, reason }
@@ -197,13 +201,14 @@ function hasFallowGateFragment(environment = process.env) {
  * @param {(line: string) => void} stderr Error sink.
  * @returns {number} 0 passed or degraded, 1 failed.
  */
-function runCodeHealthCommand(parsed, cwd, stderr) {
+function runCodeHealthCommand(parsed, cwd, stderr, unitRef) {
   try {
     const result = runCodeHealth({
       cwd,
       base: parsed.base,
       audit: parsed.audit,
       coverage: parsed.coverage,
+      unitRef,
       stderr,
     })
     if (result.degraded) {
@@ -250,10 +255,16 @@ export function main(argv = process.argv.slice(2), options = {}) {
     stdout(USAGE)
     return 0
   }
-  return runCodeHealthCommand(parsed, cwd, stderr)
+  return runCodeHealthCommand(parsed, cwd, stderr, options.unitRef)
 }
 
 const invoked = process.argv[1]
 if (invoked !== undefined && resolve(invoked) === fileURLToPath(import.meta.url)) {
-  process.exitCode = main(process.argv.slice(2))
+  try {
+    const authorization = await claimCoverage(REPOSITORY_ROOT, 'check-code-health')
+    process.exitCode = main(process.argv.slice(2), { unitRef: authorization?.sources[UNIT] })
+  } catch (error) {
+    console.error(`gates: code-health: ${error.message}`)
+    process.exitCode = 1
+  }
 }

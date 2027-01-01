@@ -10,12 +10,14 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { linkSync, lstatSync, mkdirSync, mkdtempSync, renameSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { acceptCoverage, readCoverage, laneSnapshot, verifyLaneCoverage, UNIT, BROWSER } from './coverage-bundle.mjs'
 import { collectGateArtifact } from '../../scripts/review/gate-artifact.mjs'
-import { buildArtifactSha256 } from '../../scripts/lib/lane-result.mjs'
+import { artifactIdentity, buildDirectory, checkDeadline, outputPath, readBuildReceipt, readRegular, verifyBuildRecord, withBuildLock, writeBuildReceipt } from '../../scripts/lib/build-record.mjs'
+import { gitDiffSha256 } from '../../scripts/lib/identity.mjs'
+import { laneResultPath, readLaneResults } from '../../scripts/lib/lane-result.mjs'
 import { isObject } from './graph-validation.mjs'
-import { commandResultRow } from './host-floor.mjs'
 import {
   createReuseContext,
   findReusedGate,
@@ -26,7 +28,7 @@ import {
 } from './record-lanes.mjs'
 
 /** Skip reason recorded when a base-required gate has no change range. */
-export const BASE_EQUALS_HEAD_SKIP_REASON = 'no change scope (base equals HEAD)'
+export { BASE_EQUALS_HEAD_SKIP_REASON } from '../../scripts/lib/evidence-publication.mjs'
 /** Ledger directory relative to the repository root. */
 export const LEDGER_HOME = ['.dsh-cowork', 'gates']
 
@@ -88,8 +90,8 @@ export function readLedgers(ledgerDir) {
   const ledgers = []
   for (const name of names) {
     try {
-      const parsed = JSON.parse(readFileSync(join(ledgerDir, name), 'utf8'))
-      if (ledgerStructureProblems(parsed).length === 0) ledgers.push(parsed)
+      const parsed = JSON.parse(readRegular(join(ledgerDir, name), 64 * 1024 * 1024))
+      if (name === parsed.runId + '.json' && ledgerStructureProblems(parsed).length === 0) ledgers.push(parsed)
     } catch {
       // A half-written ledger is skipped; the run that owns it rewrites it.
     }
@@ -142,7 +144,7 @@ export function buildReuseContext(mode, selection, identity, run, graph, options
     cwd: run.cwd,
     headSha: identity.headSha,
     clean,
-    artifactSha256: buildArtifactSha256(run.cwd),
+    artifactSha256: null,
     versions: options.versions ?? reuseVersions({ env: run.env }),
     ledgers: readLedgers(run.ledgerDir),
     graph,
@@ -184,6 +186,7 @@ export function reuseKeyFor(ctx, gate) {
     gate,
     cwd: ctx.cwd,
     artifactSha256: artifactDependent ? ctx.reuseContext.artifactSha256 : null,
+    buildIdentity: artifactDependent ? ctx.reuseContext.buildIdentity : null,
     versions: ctx.reuseContext.versions,
     digestCache: ctx.reuseContext.digestCache,
     files: ctx.reuseContext.fileList,
@@ -197,28 +200,112 @@ export function reuseKeyFor(ctx, gate) {
  * gate run. The copied lane lands in this run's lane directory before the
  * ledger records the decision, so a lane-write failure reruns the gate.
  */
-export function tryReuseGate(ctx, gate) {
+export async function tryReuseGate(ctx, gate) {
+  if (!ctx.reuseEnabled || ctx.reuseContext === null || gate.reuse !== 'inputs') return false
+  if (ctx.reuseDeadlines.has(gate.id)) return false
+  const deadline = gate.timeoutMs == null ? Infinity : performance.now() + gate.timeoutMs
+  ctx.reuseDeadlines.set(gate.id, deadline)
+  if (!ctx.reuseContext.artifactDependent.has(gate.id)) return applyReuse(ctx, gate)
+  return withBuildLock(ctx.cwd, () => {
+    if (gate.id === 'build') {
+      let build
+      try {
+        build = verifyBuildRecord(ctx.cwd, 'measurement')
+      } catch (error) {
+        ctx.log(`REUSE build rejected: ${error.message}`)
+        return false
+      }
+      bindBuild(ctx, gate.id, build)
+    } else {
+      verifyGateBuild(ctx, gate)
+    }
+    checkDeadline(deadline, ctx.buildAbort.signal)
+    return applyReuse(ctx, gate)
+  }, { deadline, signal: ctx.buildAbort.signal })
+}
+
+function applyReuse(ctx, gate) {
   if (!ctx.reuseEnabled || ctx.reuseContext === null || gate.reuse !== 'inputs') return false
   const decision = findReusedGate({ gate, context: ctx.reuseContext, key: reuseKeyFor(ctx, gate) })
   if (!decision.reused) return false
-  const finishedAt = nowIso()
-  const artifactDependent = ctx.reuseContext.artifactDependent.has(gate.id)
-  let lane = null
+  const limits = { deadline: ctx.reuseDeadlines.get(gate.id), signal: ctx.buildAbort.signal }
+  checkDeadline(limits.deadline, limits.signal)
+  if (gate.id === 'build') writeBuildReceipt(ctx.cwd, ctx.runId, gate.id, ctx.builds.get('build'), limits)
+  const candidate = copyReuse(ctx, gate, decision, limits)
+  if (candidate === undefined) return false
+  checkDeadline(limits.deadline, limits.signal)
+  settleReuse(ctx, gate, decision, candidate, limits)
+  return true
+}
+
+function verifyRestoredCoverage(ctx, decision, candidate, limits, root) {
+  const ref = candidate.results.coverageRef
+  const actual = laneSnapshot(root, ref)
+  if (!actual.content.equals(Buffer.from(JSON.stringify(candidate, null, 2) + '\n'))) throw new Error('target lane changed before reuse')
+  const build = ref.gateId === BROWSER ? verifyBuildRecord(ctx.cwd, 'measurement', null, ctx.builds.get('build').record.generation) : null
+  const target = verifyLaneCoverage(ctx.cwd, actual.lane, ref, build)
+  readCoverage(ctx.cwd, target.manifest.origin, false)
+  const source = laneSnapshot(ctx.cwd, decision.coverageRef)
+  if (source.digest !== decision.coverageLaneSha256) throw new Error('source lane changed before reuse')
+  checkDeadline(limits.deadline, limits.signal)
+  return { lane: actual.lane, digest: actual.digest }
+}
+
+function sameFile(path, owner) {
+  const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false })
+  return stat && stat.isFile() && stat.dev === owner.dev && stat.ino === owner.ino
+}
+
+function publishReusedLane(ctx, decision, lane, staging, limits) {
+  const { gateId, runId } = lane
+  const staged = laneResultPath(staging, runId, gateId)
+  const target = join(buildDirectory(ctx.cwd, ['lanes', runId], true), gateId + '.json')
+  const owner = lstatSync(staged, { bigint: true })
+  verifyRestoredCoverage(ctx, decision, lane, limits, staging)
+  linkSync(staged, target)
   try {
-    lane = writeReusedLane({
+    if (!sameFile(target, owner) || !sameFile(staged, owner)) throw new Error('reused lane ownership changed')
+    unlinkSync(staged)
+    return verifyRestoredCoverage(ctx, decision, lane, limits, ctx.cwd)
+  } catch (error) {
+    if (sameFile(target, owner)) unlinkSync(target)
+    else if (lstatSync(target, { throwIfNoEntry: false })) throw new Error('unsafe reused lane replacement', { cause: error })
+    throw error
+  }
+}
+
+function copyReuse(ctx, gate, decision, limits) {
+  const coverage = gate.id === UNIT || gate.id === BROWSER
+  try {
+    const staging = coverage ? mkdtempSync(join(buildDirectory(ctx.cwd, ['gates', ctx.runId]), 'reuse-')) : undefined
+    const lane = writeReusedLane({
+      staging,
       cwd: ctx.cwd,
       runId: ctx.runId,
       gateId: gate.id,
       reusedFrom: decision.reusedFrom,
       key: decision.key,
       lane: decision.lane,
+      coverageRef: decision.coverageRef,
+      coverageLaneSha256: decision.coverageLaneSha256,
+      generation: ctx.builds.get('build')?.record.generation,
+      build: ctx.builds.get('build'),
       headSha: ctx.identity.headSha,
-      diffSha256: ctx.identity.diffSha256,
+      diffSha256: gitDiffSha256(ctx.cwd),
     })
+    if (!coverage) return { lane }
+    return publishReusedLane(ctx, decision, lane, staging, limits)
   } catch (error) {
+    checkDeadline(limits.deadline, limits.signal)
+    if (coverage && lstatSync(laneResultPath(ctx.cwd, ctx.runId, gate.id), { throwIfNoEntry: false })) throw error
     ctx.log(`WARN reuse ${gate.id} failed (${error.message}); rerunning`)
-    return false
+    return undefined
   }
+}
+
+function settleReuse(ctx, gate, decision, { lane, digest }, limits) {
+  const finishedAt = nowIso()
+  const artifactDependent = ctx.reuseContext.artifactDependent.has(gate.id)
   const record = ctx.records.get(gate.id)
   Object.assign(record, {
     state: 'reused',
@@ -228,17 +315,22 @@ export function tryReuseGate(ctx, gate) {
     durationMs: 0,
     queueMs: 0,
     reusedFrom: decision.reusedFrom,
+    coverageRef: lane?.results?.coverageRef,
+    coverageLaneSha256: digest,
     command: decision.command,
     reuseKey: decision.key.key,
     artifactSha256: artifactDependent ? ctx.reuseContext.artifactSha256 : null,
+    buildIdentity: artifactDependent ? ctx.reuseContext.buildIdentity : null,
   })
+  if (gate.id === 'check-transcripts') writeBuildReceipt(ctx.cwd, ctx.runId, gate.id, verifyGateBuild(ctx, gate), limits)
+  checkDeadline(limits.deadline, limits.signal)
   ctx.pending.splice(ctx.pending.indexOf(gate), 1)
   ctx.gateCommands.set(gate.id, { id: gate.id, ...decision.command, reusedFrom: decision.reusedFrom })
   ctx.commandResults.set(gate.id, 0)
   ctx.commandSignals.set(gate.id, null)
-  writeCommandResults(ctx)
+  writeCommandResults(ctx, limits)
+  checkDeadline(limits.deadline, limits.signal)
   ctx.log(`REUSE ${gate.id} (${decision.reusedFrom.runId} at ${decision.reusedFrom.headSha.slice(0, 8)})${lane === null ? '' : ` lane ${lane.gateId}`}`)
-  return true
 }
 
 function exitCodeOf(result) {
@@ -266,7 +358,6 @@ export function recordGateCommand(ctx, entry, record) {
     startedAt: record.startedAt,
     finishedAt: record.finishedAt,
   })
-  recordBuildArtifact(ctx, entry, record)
   if (!entry.interrupted) {
     ctx.commandResults.set(entry.gate.id, exitCodeOf(entry.result))
     ctx.commandSignals.set(entry.gate.id, entry.result.signal ?? null)
@@ -274,20 +365,74 @@ export function recordGateCommand(ctx, entry, record) {
   }
 }
 
+function bindBuild(ctx, gateId, build) {
+  ctx.builds.set(gateId, build)
+  const record = ctx.records.get(gateId)
+  record.artifactSha256 = build.record.artifactSha256
+  record.buildIdentity = artifactIdentity(build.record)
+  if (gateId !== 'build' || ctx.reuseContext === null) return
+  ctx.reuseContext.artifactSha256 = record.artifactSha256
+  ctx.reuseContext.buildIdentity = { ...record.buildIdentity, inputsSha256: build.record.inputsSha256 }
+  ctx.reuseKeys.clear()
+  record.reuseKey = reuseKeyFor(ctx, ctx.graph.gates.find(gate => gate.id === gateId))?.key ?? null
+}
+
+export function verifyGateBuild(ctx, gate) {
+  const producer = gate.needs.includes('release-build') && gate.hostRole ? 'release-build' : 'build'
+  const bound = ctx.builds.get(producer)
+  if (!bound) throw new Error(`missing build binding for ${gate.id}`)
+  return verifyBuildRecord(ctx.cwd, bound.record.mode, bound.runId, bound.record.generation)
+}
+
+function acceptProducer(ctx, gate) {
+  const build = readBuildReceipt(ctx.cwd, ctx.runId, gate.id)
+  const mode = gate.id === 'release-build' || ctx.mode === 'release' ? 'release' : 'measurement'
+  if (build.record.mode !== mode) throw new Error('unexpected build mode')
+  bindBuild(ctx, gate.id, build)
+}
+
+function acceptConsumer(ctx, gate) {
+  const build = verifyGateBuild(ctx, gate)
+  const lane = readLaneResults({ cwd: ctx.cwd, runId: ctx.runId }).get(gate.id)
+  if (lane && (lane.identity.generation !== build.record.generation || lane.identity.artifactSha256 !== build.record.artifactSha256)) {
+    throw new Error(`stale lane identity for ${gate.id}`)
+  }
+  const record = ctx.records.get(gate.id)
+  record.buildIdentity = artifactIdentity(build.record)
+  record.artifactSha256 = build.record.artifactSha256
+}
+
+export function acceptBuildResult(ctx, gate, deadline) {
+  if (gate.id === 'build' || gate.id === 'release-build') acceptProducer(ctx, gate)
+  else if (gate.requiresBuild && ctx.builds.size > 0) acceptConsumer(ctx, gate)
+  acceptCoverage(ctx, gate.id)
+  if (gate.id === 'check-transcripts' || gate.id === 'test-budget') {
+    writeBuildReceipt(ctx.cwd, ctx.runId, gate.id, verifyGateBuild(ctx, gate), { deadline, signal: ctx.buildAbort.signal })
+  }
+  checkDeadline(deadline, ctx.buildAbort.signal)
+}
+
 /**
- * After a passing `build` gate, record the new build artifact digest and re-key
- * the build itself with it, since every later lane's reuse key depends on it.
+ * One command-result row, keeping reuse state, reason, and provenance when the
+ * gate was reused.
+ *
+ * @param {{id: string, exitCode: number, signal: string|null, record: object|undefined}} input Row inputs.
+ * @returns {object} JSON-serializable row.
  */
-function recordBuildArtifact(ctx, entry, record) {
-  if (entry.result.code !== 0 || entry.gate.id !== 'build' || ctx.reuseContext === null) return
-  ctx.reuseContext.artifactSha256 = buildArtifactSha256(ctx.cwd)
-  ctx.reuseKeys.delete('build')
-  record.reuseKey = reuseKeyFor(ctx, entry.gate)?.key ?? null
-  record.artifactSha256 = ctx.reuseContext.artifactSha256
+function commandResultRow({ id, exitCode, signal, record }) {
+  const row = { name: id, exitCode, signal }
+  if (record?.state !== 'reused') return row
+  const reason = typeof record.skipReason === 'string' && record.skipReason !== '' ? record.skipReason : 'reused'
+  return {
+    ...row,
+    state: 'reused',
+    reason,
+    ...(record.reusedFrom == null ? {} : { reusedFrom: record.reusedFrom }),
+  }
 }
 
 /** Rewrite `--commands-file` from the completed gates, in aggregate order. */
-export function writeCommandResults(ctx) {
+export function writeCommandResults(ctx, limits = {}) {
   if (ctx.commandsPath === null) return
   mkdirSync(dirname(ctx.commandsPath), { recursive: true })
   const rows = ctx.modeGateIds
@@ -298,5 +443,9 @@ export function writeCommandResults(ctx) {
       signal: ctx.commandSignals.get(id) ?? null,
       record: ctx.records.get(id),
     })))
-  writeFileSync(ctx.commandsPath, rows.length === 0 ? '' : `${rows.join('\n')}\n`)
+  const temporary = ctx.commandsPath + '.' + ctx.runId
+  if (ctx.mode === 'record') outputPath(ctx.cwd, temporary)
+  writeFileSync(temporary, rows.length === 0 ? '' : `${rows.join('\n')}\n`, { flag: 'wx' })
+  checkDeadline(limits.deadline, limits.signal)
+  renameSync(temporary, ctx.commandsPath)
 }

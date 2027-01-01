@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { main, parseGatesArgs } from '../../tools/gates/cli.mjs'
+import { runGates } from '../../tools/gates/scheduler.mjs'
 import { GRAPH, MODES } from '../../tools/gates/modes.mjs'
 import { withoutLaneEnvironment } from '../../scripts/lib/lane-environment.mjs'
 
@@ -95,6 +96,61 @@ async function runCli(argv, options = {}) {
   return { code, out: stdout.lines.join('\n'), err: stderr.lines.join('\n') }
 }
 
+test('bare record refuses a missing remote tracking ref before writing or spawning', async t => {
+  const cwd = await mkdtemp(join(tmpdir(), 'record-base-'))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  const gitAt = (...args) => exec('git', args, { cwd })
+  await gitAt('init', '-q', '-b', 'main')
+  await gitAt('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '--allow-empty', '-qm', 'root')
+  const gateId = 'change'
+  const command = gate(gateId, { timeoutMs: 10_000, args: ['-e', 'require("node:fs").writeFileSync("started", "")'] })
+  const graph = graphOf([command], { record: [gateId] })
+  for (const ref of ['refs/heads/refs/remotes/origin/main', 'refs/tags/refs/remotes/origin/main']) {
+    await gitAt('update-ref', ref, 'HEAD')
+    const result = await runCli(['record'], { graph, cwd })
+    assert.equal(result.code, 2, result.err)
+    assert.match(result.err, /refs\/remotes\/origin\/main/u)
+    await assert.rejects(runGates({ mode: 'record', graph, cwd, env: cleanEnv() }), /refs\/remotes\/origin\/main/u)
+    assert.deepEqual(await readdir(cwd), ['.git'])
+  }
+})
+
+test('record pins the merge base of diverging histories and honors an explicit base', async t => {
+  const cwd = await mkdtemp(join(tmpdir(), 'record-history-'))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  const gitAt = async (...args) => (await exec('git', args, { cwd })).stdout.trim()
+  const commit = name => gitAt('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '--allow-empty', '-qm', name)
+  await gitAt('init', '-q', '-b', 'main')
+  await commit('root')
+  const base = await gitAt('rev-parse', 'HEAD')
+  await gitAt('switch', '-qc', 'remote')
+  await commit('remote change')
+  await gitAt('update-ref', 'refs/remotes/origin/main', 'HEAD')
+  await gitAt('switch', '-q', 'main')
+  await commit('local change')
+  await gitAt('update-ref', 'refs/heads/refs/remotes/origin/main', 'HEAD')
+  await gitAt('pack-refs', '--all')
+  const command = gate('change', {
+    timeoutMs: 10_000, base: 'required',
+    args: ['-e', 'require("node:fs").writeFileSync("base", process.argv[1])', '{base}'],
+  })
+  const graph = graphOf([command], { record: [command.id] })
+  assert.equal((await runCli(['record'], { cwd, graph })).code, 0)
+  assert.equal(await readFile(join(cwd, 'base'), 'utf8'), base)
+  const run = options => runGates({ cwd, graph, mode: 'record', env: cleanEnv(), log: () => {}, ...options })
+  const result = await run()
+  assert.equal(result.ledger.identity.baseSha, base)
+  assert.equal(result.ledger.gates[0].state, 'passed')
+  const explicit = await run({ base: 'HEAD' })
+  assert.equal(explicit.ledger.gates[0].state, 'skipped')
+  await gitAt('update-ref', 'refs/remotes/origin/main', 'HEAD')
+  const equal = await run()
+  assert.equal(equal.ledger.identity.baseSha, equal.ledger.identity.headSha)
+  assert.equal(equal.ledger.gates[0].state, 'skipped')
+  await gitAt('update-ref', 'refs/remotes/origin/main', 'HEAD^{tree}')
+  await assert.rejects(run(), /tree, expected commit/u)
+})
+
 test('parseGatesArgs defaults and options', () => {
   assert.deepEqual(parseGatesArgs(['quick']), {
     command: 'run',
@@ -178,10 +234,12 @@ test('--dry-run prints the selected gates and their layers for the real graph', 
   assert.equal(code, 0)
   assert.match(out, new RegExp(`gates pr \\(dry run\\): ${MODES.pr.length} selected, 0 not-selected, 0 skipped`, 'u'))
   assert.match(out, /failFast=on max=\d+/u)
-  const prLayerZero = MODES.pr.filter((id) => ['check-repo-rules', 'check-rules-self-test', 'check-invariant-delta', 'check-typescript', 'check-plan-check', 'check-code-health', 'build', 'test-mutation'].includes(id))
+  const prLayerZero = MODES.pr.filter((id) => ['check-repo-rules', 'check-rules-self-test', 'check-invariant-delta', 'check-typescript', 'check-plan-check', 'build', 'test-mutation'].includes(id))
   assert.match(out, new RegExp(`layer 0: ${prLayerZero.join(', ')}`, 'u'))
   assert.match(out, /layer 1: .*test-unit/u)
-  assert.match(out, /layer 2: coverage-layered/u)
+  assert.match(out, /layer 4: .*coverage-gaps/u)
+  assert.match(out, /layer 2: .*check-code-health/u)
+  assert.match(out, /layer 3: coverage-layered/u)
   assert.ok(!out.includes('evidence-compose'), 'record-only gates stay out of pr')
 })
 
@@ -209,6 +267,19 @@ test('gates run <gate> runs only that gate through the runner and writes a ledge
     assert.match(plan.out, /gates run \(dry run\): 1 selected/u)
   } finally {
     await rm(isolated, { recursive: true, force: true })
+  }
+})
+
+test('single gates select exactly the required build and consumer', async () => {
+  for (const [gate, producer] of [
+    ['test-host-smoke', 'release-build'], ['test-host-smoke-floor', 'release-build'],
+    ['test-browser', 'build'], ['test-e2e-bash', 'build'], ['test-e2e-live', 'build'],
+    ['test-unit', null], ['check-code-health', null], ['coverage-layered', null], ['release-verify', null],
+  ]) {
+    const plan = await runCli(['run', gate, '--dry-run'], { cwd: root })
+    assert.equal(plan.code, 0, gate)
+    const layers = plan.out.split('\n').filter(line => line.startsWith('layer '))
+    assert.deepEqual(layers, producer ? ['layer 0: ' + producer, 'layer 1: ' + gate] : ['layer 0: ' + gate])
   }
 })
 
@@ -248,8 +319,8 @@ test('--dry-run ends record at compose and keeps the standalone verify step out'
   const { code, out } = await runCli(['record', '--dry-run'], { cwd: root })
   assert.equal(code, 0)
   assert.match(out, new RegExp(`gates record \\(dry run\\): ${MODES.record.length} selected, 0 not-selected, 0 skipped`, 'u'))
-  assert.match(out, /layer 2: coverage-layered, test-host-smoke-floor, test-e2e-floor, release-build/u)
-  assert.match(out, /^layer 3: coverage-gaps, evidence-compose$/mu)
+  assert.match(out, /layer 3: coverage-layered, test-host-smoke-floor/u)
+  assert.match(out, /^layer 4: coverage-gaps, evidence-compose$/mu)
   assert.ok(!out.includes('evidence-verify'), 'verify runs after the evidence-only commit, not inside record')
 })
 
@@ -262,6 +333,7 @@ test('--dry-run schedules the heavy observation gates after their inputs', async
   }
   assert.equal(layers.get('build'), 0)
   assert.ok(layers.get('test-e2e-bash') > layers.get('build'), 'test-e2e-bash starts after build')
+  assert.equal(layers.has('test-unit'), false, 'heavy uses the externally supplied unit source')
   assert.ok(layers.get('coverage-gaps') > layers.get('test-browser'), 'coverage-gaps starts after browser')
   assert.ok(layers.get('coverage-gaps') > layers.get('coverage-layered'), 'coverage-gaps starts after layered coverage')
 })

@@ -29,6 +29,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { buildDeadline, checkDeadline, deadlineValue, remainingTime } from '../lib/build-record.mjs'
 import { checkoutPathProblems, sourceMapPathProblems } from './checkout-paths.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -199,10 +200,13 @@ ${problems.join('\n')}`)
 }
 
 /** Run esbuild for one bundle (file entry or stdin), checking the exit code and paths. */
-function runEsbuild({ root, outfile, args, input }) {
+function runEsbuild({ root, outfile, args, input, deadline, signal }) {
+  const timeout = remainingTime(deadline, signal)
+  const env = { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR }
   const result = spawnSync(ESBUILD_BIN, args, input === undefined
-    ? { cwd: root, stdio: 'inherit' }
-    : { cwd: root, input, stdio: ['pipe', 'inherit', 'inherit'] })
+    ? { cwd: root, env, stdio: 'inherit', timeout }
+    : { cwd: root, env, input, stdio: ['pipe', 'inherit', 'inherit'], timeout })
+  checkDeadline(deadline, signal)
   if (result.error !== undefined) throw new Error(`esbuild 启动失败：${result.error.message}`)
   if (result.status !== 0) throw new Error(`esbuild 退出码 ${result.status ?? 'null'}`)
   const output = readFileSync(outfile, 'utf8')
@@ -227,13 +231,14 @@ export function bundleClient({
   sourcemap = process.env.DSH_COWORK_SOURCEMAP === '1',
   minify = process.env.DSH_COWORK_COVERAGE !== '1',
   preserveSymlinks = true,
+  deadline = buildDeadline(), signal,
 } = {}) {
   if (!existsSync(ESBUILD_BIN)) throw new Error('找不到本地 esbuild；先运行 npm install')
   const entry = join(root, 'src', 'client', 'index.tsx')
   if (!existsSync(entry)) throw new Error(`找不到客户端入口 ${entry}`)
   mkdirSync(dirname(outfile), { recursive: true })
   console.log(`=== build-client: ${entry} → ${outfile} ===`)
-  const output = runEsbuild({ root, outfile, args: clientBuildArgs({ root, outfile, sourcemap, minify, preserveSymlinks }) })
+  const output = runEsbuild({ root, outfile, deadline, signal, args: clientBuildArgs({ root, outfile, sourcemap, minify, preserveSymlinks }) })
   return { output, outfile }
 }
 
@@ -250,18 +255,19 @@ export function bundleClient({
 export function bundleChunk({
   root = ROOT,
   chunk,
+  outfile = join(root, 'lib', `client.${chunk.name}.js`),
   sourcemap = process.env.DSH_COWORK_SOURCEMAP === '1',
   preserveSymlinks = true,
+  deadline = buildDeadline(), signal,
 } = {}) {
   if (!existsSync(ESBUILD_BIN)) throw new Error('找不到本地 esbuild；先运行 npm install')
-  const outfile = join(root, 'lib', `client.${chunk.name}.js`)
   mkdirSync(dirname(outfile), { recursive: true })
   console.log(`=== build-client: chunk ${chunk.name} → ${outfile} ===`)
   const output = runEsbuild({
     root,
     outfile,
-    args: chunkBuildArgs({ root, chunk, sourcemap, preserveSymlinks }),
-    input: chunk.source,
+    args: chunkBuildArgs({ root, chunk, outfile, sourcemap, preserveSymlinks }),
+    input: chunk.source, deadline, signal,
   })
   return { output, outfile }
 }
@@ -355,20 +361,22 @@ function chunkContractProblems(chunk, output) {
  */
 export function buildClient({
   root = ROOT,
+  outDir = join(root, 'lib'),
   sourcemap = process.env.DSH_COWORK_SOURCEMAP === '1',
   minify = process.env.DSH_COWORK_COVERAGE !== '1',
+  deadline = buildDeadline(), signal,
 } = {}) {
-  const outfile = join(root, 'lib', 'client.js')
-  const output = bundleClient({ root, outfile, sourcemap, minify }).output
+  const outfile = join(outDir, 'client.js')
+  const output = bundleClient({ root, outfile, sourcemap, minify, deadline, signal }).output
   const problems = loaderContractProblems(output)
   if (problems.length > 0) throw new Error(problems.join('\n'))
   const size = statSync(outfile).size
-  const sizeProblems = clientBundleSizeProblems(size)
+  const sizeProblems = minify ? clientBundleSizeProblems(size) : []
   if (sizeProblems.length > 0) throw new Error(sizeProblems.join('\n'))
   if (!sourcemap) rmSync(`${outfile}.map`, { force: true })
   console.log(`=== build-client: 完成 ${outfile} (${Math.round(size / 1024)} KB) ===`)
   for (const chunk of CLIENT_CHUNKS) {
-    const built = bundleChunk({ root, chunk, sourcemap })
+    const built = bundleChunk({ root, chunk, sourcemap, deadline, signal, outfile: join(outDir, `client.${chunk.name}.js`) })
     const chunkProblems = chunkContractProblems(chunk, built.output)
     if (chunkProblems.length > 0) throw new Error(chunkProblems.join('\n'))
     if (!sourcemap) rmSync(`${built.outfile}.map`, { force: true })
@@ -381,9 +389,16 @@ const invokedDirectly = entrypoint !== undefined
   && realpathSync(resolve(entrypoint)) === realpathSync(fileURLToPath(import.meta.url))
 if (invokedDirectly) {
   try {
-    buildClient()
+    const deadline = buildDeadline()
+    const timeout = remainingTime(deadline)
+    const result = spawnSync(process.execPath, ['scripts/build/build-artifact.mjs', '--client-only'], {
+      cwd: ROOT, stdio: 'inherit', timeout, env: { ...process.env, DSH_BUILD_DEADLINE_NS: deadlineValue(deadline) },
+    })
+    checkDeadline(deadline)
+    if (result.error) throw result.error
+    if (result.status !== 0) throw new Error('client build failed')
   } catch (error) {
-    console.error(`build-client: ${error instanceof Error ? error.message : String(error)}`)
+    console.error(`build-client: ${error.message}`)
     process.exitCode = 1
   }
 }

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { symlinkSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,7 +11,7 @@ import {
   profilePatch,
   readyUrlFrom,
 } from '../../scripts/lanes/host-smoke.mjs'
-import { hostEnvironment, hostLayout, startDshHost } from '../../scripts/lib/dsh-host-session.mjs'
+import { hostEnvironment, hostLayout, startDshHost, verifyInstalledPackage } from '../../scripts/lib/dsh-host-session.mjs'
 
 test('readyUrlFrom extracts only the printed dsh web URL', () => {
   const url = 'http://127.0.0.1:50978/?token=abc_DEF-123'
@@ -58,6 +58,47 @@ test('hostChecks accepts the expected health shape and rejects each mismatch', (
   assert.equal(hostChecks({ ...expected, healthStatus: 200, health: { ...health, repoPath: '/tmp/other' }, unauthApiStatus: 401, unauthPlanApiStatus: 401 })[3].passed, false)
   assert.equal(hostChecks({ ...expected, healthStatus: 200, health, unauthApiStatus: 200, unauthPlanApiStatus: 401 })[4].passed, false)
   assert.equal(hostChecks({ ...expected, healthStatus: 200, health, unauthApiStatus: 401, unauthPlanApiStatus: 200 })[5].passed, false)
+})
+
+test('health results contain no repository paths on success or failure', () => {
+  const sentinel = '/tmp/rr3-path-sentinel'
+  for (const repoPath of [sentinel, sentinel + '/other']) {
+    const result = hostChecks({ expectedRepoPath: sentinel, health: { repoPath } })
+    assert.equal(result[3].passed, repoPath === sentinel)
+    assert.equal(JSON.stringify(result).includes(sentinel), false)
+  }
+})
+
+test('installed packages reject added files, missing chunks, links, and changed bytes or modes', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cowork-installed-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const root = join(dir, 'root')
+  const installed = join(dir, 'installed')
+  const files = ['package.json', 'README.md', 'LICENSE', 'cordis.patch.yml', 'lib/client.js', 'lib/client.pele.js']
+  for (const tree of [root, installed]) {
+    mkdirSync(join(tree, 'lib'), { recursive: true })
+    for (const file of files) writeFileSync(join(tree, file), file)
+  }
+  const verify = () => verifyInstalledPackage(root, installed, files)
+  verify()
+  for (const file of ['extra.js', 'client.js.map']) {
+    const path = join(installed, 'lib', file)
+    writeFileSync(path, 'extra')
+    assert.throws(verify)
+    rmSync(path)
+  }
+  const chunk = join(installed, 'lib/client.pele.js')
+  rmSync(chunk)
+  assert.throws(verify)
+  writeFileSync(chunk, 'different')
+  assert.throws(verify)
+  writeFileSync(chunk, 'lib/client.pele.js')
+  chmodSync(chunk, 0o755)
+  assert.throws(verify)
+  chmodSync(chunk, 0o644)
+  rmSync(join(installed, 'lib'), { recursive: true })
+  symlinkSync(join(root, 'lib'), join(installed, 'lib'))
+  assert.throws(verify)
 })
 
 test('hostLayout places the profile, home, and cache under one temporary root', () => {

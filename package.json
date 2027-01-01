@@ -107,7 +107,7 @@
     "evidence:compose": "node scripts/evidence/evidence-compose.mjs",
     "evidence:verify": "node scripts/evidence/verification-report.mjs --verify",
     "release:verify": "node scripts/evidence/release-gate.mjs",
-    "release:build": "npm run build",
+    "release:build": "bash scripts/build/build.sh --release",
     "check:invariant-delta": "node tools/invariant-delta.mjs",
     "check:plan-check": "node tools/plan/check.mjs",
     "dev:plugin-status": "bash scripts/dev/plugin-profile.sh status",

@@ -1,3 +1,6 @@
+import { sha256 } from '../../scripts/lib/identity.mjs'
+import { istanbulCoverageFromRecords } from '../../scripts/lib/coverage-istanbul.mjs'
+import { parseLcov } from '../../scripts/lib/coverage-lcov.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -241,7 +244,7 @@ test('writeHeavyResult writes one stable JSON artifact', () => {
 })
 
 test('the heavy contract derives from the graph and keeps the plan-named gate ids', () => {
-  assert.deepEqual(HEAVY_GATE_IDS, ['build', 'test-host-smoke', 'test-e2e', 'check-transcripts', 'test-browser', 'test-visual', 'coverage-layered', 'test-mutation', 'coverage-gaps', 'test-e2e-bash'])
+  assert.deepEqual(HEAVY_GATE_IDS, ['build', 'release-build', 'test-host-smoke', 'test-e2e', 'check-transcripts', 'test-browser', 'test-visual', 'coverage-layered', 'test-mutation', 'coverage-gaps', 'test-e2e-bash'])
   assert.deepEqual(HEAVY_COMMANDS.map((command) => command.name), [...HEAVY_GATE_IDS])
   for (const command of HEAVY_COMMANDS) {
     const gate = GATES.find((entry) => entry.id === command.name)
@@ -286,12 +289,31 @@ test('the CI unit artifact is reused only for the same head, base, diff, and cle
   assert.match(ciUnitIdentityProblems({ ledger: null, artifact }).join('\n'), /not a JSON object/)
 })
 
+function unitArtifact(unitDir, headSha) {
+  const runId = 'unit-1'
+  const lcov = 'TN:\nSF:src/a.ts\nDA:1,1\nend_of_record\n'
+  const istanbul = JSON.stringify(istanbulCoverageFromRecords(parseLcov(lcov), { root: unitDir }))
+  const meta = JSON.stringify({
+    lane: 'unit', formatVersion: 1, gateRun: runId, exitCode: 0,
+    artifact: { head: headSha, gitStatus: [], dirty: false },
+    istanbul: { files: 1, functions: 0, sha256: sha256(istanbul) },
+  })
+  const files = {}
+  mkdirSync(join(unitDir, 'coverage/istanbul'), { recursive: true })
+  for (const [name, data] of Object.entries({ 'unit.json': meta, 'unit.lcov': lcov, 'istanbul/coverage-final.json': istanbul })) {
+    writeFileSync(join(unitDir, 'coverage', name), data)
+    files[name] = { size: Buffer.byteLength(data), sha256: sha256(data) }
+  }
+  const coverageExport = { githubRunId: '4242', source: { runId, headSha, diffSha256: sha256(''), inputs: sha256('[]\n'), porcelain: [] }, files }
+  return { runId, summary: { verdict: 'passed' }, gates: [{ id: 'test-unit', state: 'passed', exitCode: 0, coverageExport }] }
+}
+
 test('checkCiUnitArtifact turns a missing or mismatched artifact into a local-run decision', () => {
   const project = mkdtempSync(join(tmpdir(), 'cowork-heavy-reuse-'))
   try {
     const artifact = { resolved: { headSha: head, baseSha: base }, diff: { sha256: diff } }
     const artifactPath = join(project, 'before.json')
-    const ledgerPath = join(project, 'ledger.json')
+    const ledgerPath = join(project, 'unit-1.json')
     writeFileSync(artifactPath, `${JSON.stringify(artifact)}\n`)
     writeFileSync(ledgerPath, `${JSON.stringify({
       mode: 'unit',
@@ -299,10 +321,12 @@ test('checkCiUnitArtifact turns a missing or mismatched artifact into a local-ru
       gates: [{ id: 'test-unit', state: 'passed' }],
     })}\n`)
     const unitDir = join(project, 'unit')
-    mkdirSync(join(unitDir, 'coverage'), { recursive: true })
-    writeFileSync(join(unitDir, 'coverage', 'unit.lcov'), 'TN:\n')
-    writeFileSync(join(unitDir, 'coverage', 'unit.json'), '{}\n')
-    assert.deepEqual(checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir }), {
+    const proof = unitArtifact(unitDir, head)
+    const ledger = JSON.parse(readFileSync(ledgerPath))
+    writeFileSync(ledgerPath, JSON.stringify({ ...ledger, ...proof }))
+    assert.equal(checkCiUnitArtifact({ ledgerPath, artifactPath, githubRunId: '4242' }).reuse, false)
+    assert.equal(checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir, githubRunId: '4243' }).reuse, false)
+    assert.deepEqual(checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir, githubRunId: '4242' }), {
       reuse: true,
       reason: 'CI unit coverage identity matches this merge commit',
     })
@@ -310,9 +334,9 @@ test('checkCiUnitArtifact turns a missing or mismatched artifact into a local-ru
     assert.equal(mismatch.reuse, false)
     assert.match(mismatch.reason, /not readable JSON/)
     writeFileSync(ledgerPath, `${JSON.stringify({ mode: 'unit', identity: { headSha: 'f'.repeat(40), baseSha: base, diffSha256: diff, porcelain: [] }, gates: [{ id: 'test-unit', state: 'passed' }] })}\n`)
-    assert.equal(checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir }).reuse, false)
+    assert.equal(checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir, githubRunId: '4242' }).reuse, false)
     rmSync(join(unitDir, 'coverage', 'unit.lcov'), { force: true })
-    assert.match(checkCiUnitArtifact({ ledgerPath: ledgerPath.replace('ledger.json', 'no-such.json'), artifactPath, unitDir }).reason, /not readable JSON/)
+    assert.match(checkCiUnitArtifact({ ledgerPath: ledgerPath.replace('unit-1.json', 'no-such.json'), artifactPath, unitDir }).reason, /not readable JSON/)
   } finally {
     rmSync(project, { recursive: true, force: true })
   }
@@ -326,10 +350,13 @@ test('the merge-only layered gate binds a standalone lane pair and refuses a mov
     const writeLane = (rel, value) => writeFileSync(join(project, rel), `${JSON.stringify(value)}\n`)
     writeLane('coverage/unit.json', { artifact: { head, gitStatus: [] }, gateArtifact: null })
     writeLane('coverage/client.json', { artifact: { head, gitStatus: [], gateArtifact: null } })
-    bindStandaloneLane({ cwd: project, rel: 'coverage/unit.json', lane: 'unit', artifact: identity })
-    bindStandaloneLane({ cwd: project, rel: 'coverage/client.json', lane: 'test-browser', artifact: identity })
-    assert.deepEqual(JSON.parse(readFileSync(join(project, 'coverage/unit.json'), 'utf8')).gateArtifact, identity)
-    assert.deepEqual(JSON.parse(readFileSync(join(project, 'coverage/client.json'), 'utf8')).artifact.gateArtifact, identity)
+    const unit = bindStandaloneLane({ cwd: project, rel: 'coverage/unit.json', lane: 'unit', artifact: identity })
+    const browser = bindStandaloneLane({ cwd: project, rel: 'coverage/client.json', lane: 'browser', artifact: identity })
+    assert.deepEqual(unit.gateArtifact, identity)
+    assert.deepEqual(browser.artifact.gateArtifact, identity)
+    assert.deepEqual(JSON.parse(readFileSync(join(project, 'coverage/unit.json'), 'utf8')).gateArtifact, null)
+    assert.deepEqual(JSON.parse(readFileSync(join(project, 'coverage/client.json'), 'utf8')).artifact.gateArtifact, null)
+    writeLane('coverage/unit.json', unit)
     assert.throws(() => bindStandaloneLane({ cwd: project, rel: 'coverage/unit.json', lane: 'unit', artifact: identity }), /already carries a layered identity/)
     writeLane('coverage/other.json', { artifact: { head: 'f'.repeat(40), gitStatus: [] }, gateArtifact: null })
     assert.throws(
@@ -650,16 +677,13 @@ test('heavy reuses a unit ledger from a clone whose object abbreviation differs,
     assert.equal(unitIdentity.diff.sha256, heavyIdentity.diff.sha256)
 
     const unitDir = join(project, 'unit')
-    mkdirSync(join(unitDir, 'coverage'), { recursive: true })
-    writeFileSync(join(unitDir, 'coverage', 'unit.lcov'), 'TN:\n')
-    writeFileSync(join(unitDir, 'coverage', 'unit.json'), '{}\n')
-    const ledgerPath = join(unitDir, 'ledger.json')
+    const proof = unitArtifact(unitDir, headSha)
+    const ledgerPath = join(unitDir, 'unit-1.json')
     const artifactPath = join(project, 'heavy-before.json')
     writeFileSync(artifactPath, `${JSON.stringify(heavyIdentity)}\n`)
     const writeLedger = (identity) => writeFileSync(ledgerPath, `${JSON.stringify({
       mode: 'unit',
-      identity,
-      gates: [{ id: 'test-unit', state: 'passed' }],
+      identity, ...proof,
     })}\n`)
     const ledgerIdentity = {
       headSha: headSha,
@@ -668,18 +692,18 @@ test('heavy reuses a unit ledger from a clone whose object abbreviation differs,
       porcelain: unitIdentity.porcelain,
     }
     writeLedger(ledgerIdentity)
-    assert.deepEqual(checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir }), {
+    assert.deepEqual(checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir, githubRunId: '4242' }), {
       reuse: true,
       reason: 'CI unit coverage identity matches this merge commit',
     })
 
     writeLedger({ ...ledgerIdentity, headSha: 'f'.repeat(40) })
-    const wrongHead = checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir })
+    const wrongHead = checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir, githubRunId: '4242' })
     assert.equal(wrongHead.reuse, false)
     assert.match(wrongHead.reason, /does not match this job's head/)
 
     writeLedger({ ...ledgerIdentity, baseSha: 'f'.repeat(40) })
-    const wrongBase = checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir })
+    const wrongBase = checkCiUnitArtifact({ ledgerPath, artifactPath, unitDir, githubRunId: '4242' })
     assert.equal(wrongBase.reuse, false)
     assert.match(wrongBase.reason, /does not match this job's base/)
   } finally {

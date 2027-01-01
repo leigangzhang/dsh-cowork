@@ -16,6 +16,7 @@ import {
   hostRoleFrom,
 } from '../../scripts/lib/dsh-host-session.mjs'
 import { parseHostVersion } from '../../scripts/lib/versions.mjs'
+import { fixtureInputs } from './build-fixture.mjs'
 import { hostProblems, writeLaneResult } from '../../scripts/lib/lane-result.mjs'
 import { hostFloorReuse, writeHostFloorLane } from '../../tools/gates/host-floor.mjs'
 import { runGates } from '../../tools/gates/scheduler.mjs'
@@ -374,6 +375,7 @@ function runnerGate(id, spec = {}) {
     releaseLane: null,
     base: 'none',
     cleanupBudgetMs: 15_000,
+    timeoutMs: 60_000,
     summary: 'gate',
     prepare: null,
     hostRole: null,
@@ -413,6 +415,7 @@ async function runFloorScenario(fixture, {
   floorTimeoutMs = null,
   trailingFailure = false,
 } = {}) {
+  fixtureInputs(fixture.cwd)
   const time = '2026-01-01T00:00:00.000Z'
   const marker = join(fixture.cwd, '.dsh-cowork', 'floor-ran.txt')
   if (includeLatest) {
@@ -423,18 +426,26 @@ async function runFloorScenario(fixture, {
       identity: { headSha: fixture.headSha, diffSha256: 'c'.repeat(64), artifactSha256: null },
       command: { command: 'node scripts/lanes/host-smoke.mjs', exitCode: 0, startedAt: time, finishedAt: time },
       results: { marker: 'latest' },
-      host: { role: 'latest', version: latestLaneVersion, binarySha256: 'b'.repeat(64) },
+      host: { role: 'latest', version: latestLaneVersion, binarySha256: hostIdentityFor({role: 'latest', environment: {DSH_BIN_LATEST: fixture.latest}, packageJson}).binarySha256 },
     })
   }
   const floorScript = `require('node:fs').appendFileSync(${JSON.stringify(marker)}, 'ran\\n')`
-  const latestScript = latestExit === 0 ? '' : `process.exit(${String(latestExit)})`
+  const latestScript = latestExit === 0 ? `
+    import { readBuildReceipt } from '${new URL('../../scripts/lib/build-record.mjs', import.meta.url)}'
+    import { laneIdentity, readLaneResults, writeLaneResult } from '${new URL('../../scripts/lib/lane-result.mjs', import.meta.url)}'
+    const cwd = process.cwd()
+    const runId = process.env.DSH_GATE_RUN
+    const build = readBuildReceipt(cwd, runId, 'build')
+    const lane = readLaneResults({cwd, runId}).get('test-host-smoke')
+    writeLaneResult({ ...lane, cwd, identity: laneIdentity(cwd, build.record) })
+  ` : `process.exit(${String(latestExit)})`
   const latestGate = runnerGate('test-host-smoke', {
     hostRole: 'latest',
     resource: 'host',
     env: { DSH_HOST_ROLE: 'latest' },
     needs: ['build'],
     testGate: true,
-    args: ['-e', latestScript],
+    args: ['--input-type=module', '-e', latestScript],
   })
   const floorGate = runnerGate('test-host-smoke-floor', {
     hostRole: 'floor',
@@ -447,7 +458,10 @@ async function runFloorScenario(fixture, {
     ...(floorTimeoutMs === null ? {} : { timeoutMs: floorTimeoutMs }),
   })
   const boomGate = runnerGate('boom', { after: ['test-host-smoke-floor'], args: ['-e', 'process.exit(1)'] })
-  const gates = [runnerGate('build'), latestGate, floorGate, ...(trailingFailure ? [boomGate] : [])]
+  const build = runnerGate('build', {
+    args: ['--input-type=module', '-e', `import { fixtureBuild } from '${new URL('./build-fixture.mjs', import.meta.url)}'; await fixtureBuild(process.cwd(), process.env.DSH_GATE_RUN)`],
+  })
+  const gates = [build, latestGate, floorGate, ...(trailingFailure ? [boomGate] : [])]
   const selected = includeLatest ? gates.map((entry) => entry.id) : ['build', 'test-host-smoke-floor', ...(trailingFailure ? ['boom'] : [])]
   const graph = {
     gates,

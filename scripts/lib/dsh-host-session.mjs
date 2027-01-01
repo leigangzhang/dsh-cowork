@@ -20,12 +20,16 @@
  * satisfy the declared range. The release evidence records both roles, so a
  * record that skipped the floor host is visibly incomplete.
  */
+import { setImmediate as yieldToEvents } from 'node:timers/promises'
+import { createLiveOwnership } from './live-host-ownership.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { packArtifact } from './pack-artifact.mjs'
+import { HOST_CHECK_NAMES, recheckBuild } from './build-record.mjs'
 import { parseHostVersion } from './versions.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -43,6 +47,8 @@ const SIGNAL_EXIT_CODES = Object.freeze({ SIGHUP: 129, SIGINT: 130, SIGABRT: 134
 
 /** Host children currently owned by a session, so signal cleanup can reach them all. */
 const activeHostChildren = new Set()
+const hostStops = new WeakMap()
+const liveStops = new WeakMap()
 
 /** Wait without busy-spinning. */
 const delay = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms))
@@ -289,38 +295,15 @@ export function profilePatch(repoPath, options = {}) {
 
 /** Pure facts checked after the host answers; tests pin the failure shape. */
 export function hostChecks({ healthStatus, health, unauthApiStatus, unauthPlanApiStatus, expectedPlugin, expectedVersion, expectedRepoPath }) {
-  return [
-    {
-      name: 'health returns 200',
-      passed: healthStatus === 200,
-      detail: String(healthStatus),
-    },
-    {
-      name: 'health reports the installed plugin',
-      passed: health?.plugin === expectedPlugin,
-      detail: String(health?.plugin),
-    },
-    {
-      name: 'health reports the package version',
-      passed: health?.version === expectedVersion,
-      detail: String(health?.version),
-    },
-    {
-      name: 'health reports the canonical repoPath',
-      passed: health?.repoPath === expectedRepoPath,
-      detail: String(health?.repoPath),
-    },
-    {
-      name: 'unauthenticated panel API is refused',
-      passed: unauthApiStatus === 401 || unauthApiStatus === 403,
-      detail: String(unauthApiStatus),
-    },
-    {
-      name: 'unauthenticated plan API is refused',
-      passed: unauthPlanApiStatus === 401 || unauthPlanApiStatus === 403,
-      detail: String(unauthPlanApiStatus),
-    },
+  const passed = [
+    healthStatus === 200,
+    health?.plugin === expectedPlugin,
+    health?.version === expectedVersion,
+    health?.repoPath === expectedRepoPath,
+    unauthApiStatus === 401 || unauthApiStatus === 403,
+    unauthPlanApiStatus === 401 || unauthPlanApiStatus === 403,
   ]
+  return HOST_CHECK_NAMES.map((name, index) => ({ name, passed: passed[index] }))
 }
 
 function runCommand(command, args, options) {
@@ -428,7 +411,17 @@ function processGroupAlive(pid) {
  * @param {import('node:child_process').ChildProcess|null} child Host process.
  * @returns {Promise<void>}
  */
-async function stopChild(child, shutdownTimeoutMs = SHUTDOWN_TIMEOUT_MS) {
+function stopChild(child, shutdownTimeoutMs = SHUTDOWN_TIMEOUT_MS, forceDeadline) {
+  if (child === null) return Promise.resolve()
+  const existing = hostStops.get(child)
+  if (existing) return existing
+  const stopLive = liveStops.get(child)
+  const stopping = stopLive ? stopLive(shutdownTimeoutMs, forceDeadline) : stopProcess(child, shutdownTimeoutMs)
+  hostStops.set(child, stopping)
+  return stopping
+}
+
+async function stopProcess(child, shutdownTimeoutMs) {
   if (child === null) return
   const pid = child.pid
   const exited = () => child.exitCode !== null || child.signalCode !== null
@@ -447,8 +440,10 @@ async function stopChild(child, shutdownTimeoutMs = SHUTDOWN_TIMEOUT_MS) {
 }
 
 /** Stop every host process currently owned by a starting or running session. */
-async function terminateActiveHostChildren() {
-  await Promise.all([...activeHostChildren].map((child) => stopChild(child)))
+async function terminateActiveHostChildren(forceDeadline) {
+  const results = await Promise.allSettled([...activeHostChildren].map(child => stopChild(child, SHUTDOWN_TIMEOUT_MS, forceDeadline)))
+  const failed = results.find(result => result.status === 'rejected')
+  if (failed) throw failed.reason
 }
 
 /**
@@ -469,18 +464,18 @@ export function installSignalCleanup(cleanup, options = {}) {
   const onSignal = (signal) => {
     if (cleaning) return
     cleaning = true
+    options.onCancel?.()
     const code = SIGNAL_EXIT_CODES[signal] ?? 1
     process.exitCode = code
+    const deadline = performance.now() + forceExitMs
     const timer = setTimeout(() => process.exit(code), forceExitMs)
-    Promise.resolve()
-      .then(() => cleanup(signal))
-      .catch((error) => {
-        console.error(`cleanup after ${String(signal)} failed: ${error instanceof Error ? error.message : String(error)}`)
-      })
-      .then(() => terminateActiveHostChildren())
-      .catch((error) => {
-        console.error(`host cleanup after ${String(signal)} failed: ${error instanceof Error ? error.message : String(error)}`)
-      })
+    const report = (label, error) => {
+      if (options.canLog?.() !== false) console.error(`${label} after ${String(signal)} failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    const closeLane = Promise.resolve().then(() => cleanup(signal)).catch(error => report('cleanup', error))
+    const closeHosts = () => terminateActiveHostChildren(deadline).catch(error => report('host cleanup', error))
+    const stopping = options.signal ? Promise.allSettled([closeHosts(), closeLane]) : closeLane.then(closeHosts)
+    stopping
       .finally(() => {
         clearTimeout(timer)
         process.exit(code)
@@ -490,7 +485,9 @@ export function installSignalCleanup(cleanup, options = {}) {
     handlers.set(signal, onSignal)
     process.on(signal, onSignal)
   }
+  options.signal?.addEventListener('abort', onSignal, { once: true })
   return () => {
+    options.signal?.removeEventListener('abort', onSignal)
     for (const [signal, handler] of handlers) process.off(signal, handler)
   }
 }
@@ -553,8 +550,8 @@ function removeTempRoot(tempRoot, keep) {
 async function stopConnection(connection, shutdownTimeoutMs = SHUTDOWN_TIMEOUT_MS) {
   if (connection === null) return
   connection.output.detach()
-  await stopChild(connection.child, shutdownTimeoutMs)
-  activeHostChildren.delete(connection.child)
+  try { await stopChild(connection.child, shutdownTimeoutMs) }
+  finally { activeHostChildren.delete(connection.child) }
 }
 
 /** Pack one package into the temporary profile's staging directory. */
@@ -639,9 +636,60 @@ window.__ModuleLoader__.load({
 }
 
 /** Install the current package artifact into the temporary profile. */
-function installHostPackage({ layout, hostEnv, dsh, fixturePackageRoot }) {
+function installedFiles(root) {
+  const files = []
+  function visit(path) {
+    const target = join(root, path)
+    const stat = lstatSync(target)
+    if (stat.isDirectory()) {
+      for (const name of readdirSync(target)) visit(path ? join(path, name) : name)
+    } else if (stat.isFile() && stat.nlink === 1) files.push(path)
+    else throw new Error('unsupported installed package entry')
+  }
+  visit('')
+  return files.sort()
+}
+
+function packageManifest(tarball) {
+  const { stdout, status } = spawnSync('tar', ['-tzf', tarball], {
+    encoding: 'utf8', timeout: COMMAND_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024,
+  })
+  if (status !== 0) throw new Error('cannot read package manifest')
+  return stdout.trim().split('\n').map(entry => {
+    if (!entry.startsWith('package/') || entry.split('/').some(part => !part || part === '.' || part === '..')) {
+      throw new Error('invalid package manifest entry')
+    }
+    return entry.slice('package/'.length)
+  })
+}
+
+function assertInstalledFile(root, installed, path) {
+  const source = join(root, path)
+  const target = join(installed, path)
+  const sourceMode = lstatSync(source).mode & 0o111
+  const targetMode = lstatSync(target).mode & 0o111
+  if (sourceMode !== targetMode || !readFileSync(source).equals(readFileSync(target))) {
+    throw new Error('installed package mismatch')
+  }
+}
+
+export function verifyInstalledPackage(root, installed, manifest) {
+  if (JSON.stringify(installedFiles(installed)) !== JSON.stringify([...manifest].sort())) {
+    throw new Error('installed package file set mismatch')
+  }
+  for (const path of manifest) assertInstalledFile(root, installed, path)
+}
+
+function installHostPackage({ layout, hostEnv, dsh, fixturePackageRoot, build }) {
   const manifest = JSON.parse(readFileSync(resolve(layout.root, 'package.json'), 'utf8'))
-  const tarball = packHostPackage(layout, hostEnv, layout.root)
+  const tarball = build ? join(layout.tempRoot, 'package.tgz') : packHostPackage(layout, hostEnv, layout.root)
+  let tarballSha256 = null
+  if (build) {
+    if (build.record.mode === 'release') copyFileSync(build.tarball, tarball)
+    else packArtifact(build.cwd, { packageRoot: layout.root, destination: tarball })
+    tarballSha256 = createHash('sha256').update(readFileSync(tarball)).digest('hex')
+    if (build.record.tarballSha256 !== null && tarballSha256 !== build.record.tarballSha256) throw new Error('host tarball mismatch')
+  }
   runCommand(dsh, ['--profile', layout.profileName, '--from-default-profile', 'web', '--dump-config'], {
     cwd: layout.cwd,
     env: hostEnv,
@@ -667,12 +715,19 @@ function installHostPackage({ layout, hostEnv, dsh, fixturePackageRoot }) {
     'lib',
     'client.js.map',
   )
-  if (existsSync(localMap)) copyFileSync(localMap, installedMap)
-  return { manifest, tarball }
+  if (build) {
+    verifyInstalledPackage(layout.root, dirname(dirname(installedMap)), packageManifest(tarball))
+    recheckBuild(build.cwd, build)
+  }
+  if (existsSync(localMap)) {
+    copyFileSync(localMap, installedMap)
+    if (build) assertInstalledFile(layout.root, dirname(dirname(installedMap)), 'lib/client.js.map')
+  }
+  return { manifest, tarball, tarballSha256 }
 }
 
 /** Spawn the host process and attach its bounded output. */
-function spawnHostProcess({ layout, hostEnv, dsh }) {
+function spawnHostProcess({ layout, hostEnv, dsh, ownership }) {
   const child = spawn(dsh, ['--profile', layout.profileName, '--patch', layout.patchPath, '--port', '0', '--no-open'], {
     cwd: layout.cwd,
     env: hostEnv,
@@ -680,6 +735,11 @@ function spawnHostProcess({ layout, hostEnv, dsh }) {
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   activeHostChildren.add(child)
+  if (ownership) liveStops.set(child, ownership.stop)
+  else if (layout.live && child.pid) {
+    const stop = createLiveOwnership(child)
+    liveStops.set(child, stop)
+  }
   return { child, output: attachHostOutput(child) }
 }
 
@@ -724,10 +784,12 @@ async function authenticateHost({ output }) {
  * @returns {Promise<{packageJson: object, host: {role: string, version: string, binarySha256: string}, tarball: string, tempRoot: string, dshHome: string, npmCache: string, origin: string, authenticatedUrl: string, cookie: string, child: import('node:child_process').ChildProcess|null, logTail: () => string, restart: () => Promise<object>, stop: () => Promise<void>}>}
  */
 export async function startDshHost(options = {}) {
-  const root = options.packageRoot ?? packageRoot
+  const root = options.build?.packageRoot ?? options.packageRoot ?? packageRoot
+  if (options.build) recheckBuild(options.build.cwd, options.build)
   const role = options.role ?? 'latest'
   assertArtifact(root)
   const layout = hostLayout(options, root)
+  layout.live = options.signal !== undefined
   const hostEnv = hostEnvironment(layout, options)
   // Resolve the host before anything spawns, and remove the temporary tree the
   // layout already created when the preflight fails; the session's own stop()
@@ -753,9 +815,16 @@ export async function startDshHost(options = {}) {
 
   /** Spawn one host process and authenticate it, replacing the live fields. */
   const startHost = async () => {
-    connection = spawnHostProcess({ layout, hostEnv, dsh })
+    if (options.signal) await yieldToEvents()
+    options.signal?.throwIfAborted()
+    if (stopPromise !== null) throw new Error('host session already stopped')
+    if (options.ownership) await options.ownership.reserve()
+    options.signal?.throwIfAborted()
+    connection = spawnHostProcess({ layout, hostEnv, dsh, ownership: options.ownership })
     host.child = connection.child
+    if (options.ownership) await options.ownership.start(connection.child)
     const auth = await authenticateHost(connection)
+    options.signal?.throwIfAborted()
     host.origin = auth.origin
     host.authenticatedUrl = auth.authenticatedUrl
     host.cookie = auth.cookie
@@ -803,10 +872,12 @@ export async function startDshHost(options = {}) {
     stop,
   }
   try {
-    const installed = installHostPackage({ layout, hostEnv, dsh, fixturePackageRoot: options.fixturePackageRoot })
+    const installed = installHostPackage({ layout, hostEnv, dsh, fixturePackageRoot: options.fixturePackageRoot, build: options.build })
     writeFileSync(layout.patchPath, profilePatch(layout.patchRepoPath, options.patchOptions), 'utf8')
     host.packageJson = installed.manifest
     host.tarball = installed.tarball
+    host.tarballSha256 = installed.tarballSha256
+    host.build = options.build
     await startHost()
     return host
   } catch (error) {

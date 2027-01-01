@@ -1,6 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync } from 'node:fs'
+import fs, { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { buildArtifact } from '../../scripts/build/build-artifact.mjs'
+import { directoryDigest, readMeasurementClient } from '../../scripts/lib/build-record.mjs'
+import { fixtureCompile, fixtureInputs } from '../guards/build-fixture.mjs'
 import { fileURLToPath } from 'node:url'
 import {
   CLIENT_BROWSER_BLOCKED,
@@ -595,3 +601,290 @@ test('an entry with an empty function list needs no range list', () => {
   assert.equal(file.executedLines, 0)
   assert.ok(file.executableLines > 0)
 })
+
+const PLUGIN = 'dsh-project-cowork'
+const OTHER = '@scope/other'
+const REVISION = '0123456789ab'
+const CLIENT_FILE = 'src/client/demo.tsx'
+const CLIENT_JS = 'first();\nsecond();\n'
+const CLIENT_FRAGMENT = CLIENT_JS + ';\n'
+const COMBO_ORIGIN = 'http://127.0.0.1:9000'
+
+async function measuredClient(t, { file = CLIENT_FILE, extraSources = [], js = CLIENT_JS + '//# sourceMappingURL=client.js.map\n' } = {}) {
+  const repoRoot = realpathSync(mkdtempSync(join(tmpdir(), 'coverage-build-')))
+  t.after(() => rmSync(repoRoot, { recursive: true, force: true }))
+  fixtureInputs(repoRoot)
+  mkdirSync(dirname(join(repoRoot, file)), { recursive: true })
+  const map = syntheticMap('../'.repeat(6) + file, [0, 1])
+  map.sources.push(...extraSources)
+  map.sourcesContent.push(...extraSources.map(() => 'other'))
+  writeFileSync(join(repoRoot, file), map.sourcesContent[0])
+  const build = await buildArtifact({
+    cwd: repoRoot,
+    mode: 'measurement',
+    compile(options) {
+      fixtureCompile(options)
+      writeFileSync(join(options.lib, 'client.js'), js)
+      writeFileSync(join(options.lib, 'client.js.map'), JSON.stringify(map))
+    },
+  })
+  const served = {
+    ...map,
+    sources: map.sources.map(source => new URL(source, 'http://dsh.invalid/plugins/dsh-project-cowork/client.js.map').pathname),
+  }
+  return { repoRoot, mapDirectory: join(build.packageRoot, 'lib'), served }
+}
+
+function combo(build, ids, origin = COMBO_ORIGIN) {
+  const query = extension => '??' + ids.map(id => id + '/client.js' + extension).join(',') + '&rev=' + REVISION
+  const url = origin + '/plugins/' + query('')
+  const sections = []
+  let source = ''
+  for (const id of ids) {
+    const map = id === PLUGIN ? build.served : syntheticMap('/src/client/demo.tsx', [0])
+    sections.push({ offset: { line: source.split('\n').length - 1, column: 0 }, map })
+    source += id === PLUGIN ? CLIENT_FRAGMENT : 'neighbor();\n;\n'
+  }
+  source += '//# sourceMappingURL=' + query('.map') + '\n'
+  return { url, source, payload: { version: 3, file: 'client.js', sections }, index: ids.indexOf(PLUGIN) }
+}
+
+function measuredReport(build, combos, entries) {
+  const first = combos[0]
+  return clientCoverageFromEntries({
+    repoRoot: build.repoRoot,
+    mapDirectory: build.mapDirectory,
+    entries,
+    sourceMapPayload: first.payload,
+    sourceMaps: new Map(combos.map(({ url, payload }) => [url, payload])),
+    sectionIndex: first.index,
+  })
+}
+
+function coveredEntry({ url, source }, token) {
+  const start = source.indexOf(token)
+  assert.ok(start >= 0)
+  return { url, source, functions: [{ functionName: token, ranges: [{ start, end: start + token.length, count: 1 }] }] }
+}
+
+test('measured combos recover relocated paths and union only their own lines and functions', async (t) => {
+  const build = await measuredClient(t)
+  const first = combo(build, [OTHER, PLUGIN, 'last'])
+  const second = combo(build, [PLUGIN, OTHER], 'http://127.0.0.1:9001')
+  const entries = [
+    coveredEntry(first, 'neighbor()'),
+    coveredEntry(first, 'first()'),
+    coveredEntry(second, 'second()'),
+  ]
+  const report = measuredReport(build, [first, second], entries)
+  assert.deepEqual(coverageCompletenessFailures(report, [CLIENT_FILE]), [])
+  assert.deepEqual(report.files.map(file => file.file), [CLIENT_FILE])
+  assert.deepEqual(report.files[0].coveredLines, [1, 2])
+  assert.equal(report.files[0].totalFunctions, 2)
+  assert.equal(report.files[0].executedFunctions, 2)
+})
+
+test('measured combos reject equal-length script replacement under the same URL', async (t) => {
+  const build = await measuredClient(t)
+  const first = combo(build, [PLUGIN])
+  const changed = { ...first, source: first.source.replace('second()', 'change()') }
+  assert.equal(changed.source.length, first.source.length)
+  assert.throws(() => measuredReport(build, [first], [coveredEntry(first, 'first()'), coveredEntry(changed, 'change()')]))
+})
+
+test('measured combos exclude the trailer and reject unknown script boundaries', async (t) => {
+  const build = await measuredClient(t, { js: CLIENT_JS + '//# sourceMappingURL=old.map\r\n//# sourceURL=old.js\r\n' })
+  const last = combo(build, [OTHER, PLUGIN])
+  const report = measuredReport(build, [last], [coveredEntry(last, 'sourceMappingURL')])
+  assert.deepEqual(report.files[0].coveredLines, [])
+  assert.equal(report.files[0].totalFunctions, 0)
+  for (const source of [
+    last.source.trimEnd(),
+    last.source.replace(REVISION, 'fedcba987654'),
+    last.source.replace('client.js.map', 'client.js'),
+  ]) {
+    assert.throws(() => measuredReport(build, [last], [{ ...coveredEntry(last, 'first()'), source }]), /trailer|script/)
+  }
+  const duplicate = structuredClone(last)
+  duplicate.source = duplicate.source.replace('neighbor();\n;\n', CLIENT_FRAGMENT)
+  duplicate.payload.sections[1].offset.line += 1
+  assert.throws(() => measuredReport(build, [duplicate], [coveredEntry(duplicate, 'first()')]), /script/)
+  for (const position of [1, 2]) {
+    for (const delta of [-1, 1]) {
+      const changed = combo(build, [OTHER, PLUGIN, 'last'])
+      changed.payload.sections[position].offset.line += delta
+      assert.throws(() => measuredReport(build, [changed], [coveredEntry(changed, 'first()')]), /boundary|script/)
+    }
+  }
+})
+
+test('measured combos require a unique package, exact query and the matching full map', async (t) => {
+  const build = await measuredClient(t)
+  const first = combo(build, [OTHER, PLUGIN])
+  for (const url of [
+    first.url.replace(OTHER, PLUGIN),
+    first.url.replace('/client.js,', ','),
+    first.url.replace('/client.js,', '/client.js.map,'),
+    first.url.replace(OTHER, '@scope%2Fother'),
+    first.url.replace('/plugins/', '/other/'),
+    first.url + '&rev=' + REVISION,
+    first.url + '#fragment',
+  ]) {
+    const changed = { ...first, url }
+    assert.throws(() => measuredReport(build, [changed], [coveredEntry(changed, 'first()')]), /URL|resources/)
+  }
+  const missing = structuredClone(first)
+  missing.payload.sections.pop()
+  assert.throws(() => measuredReport(build, [missing], [coveredEntry(missing, 'first()')]), /source map/)
+  const incorrect = { ...first, index: 0 }
+  assert.throws(() => measuredReport(build, [incorrect], [coveredEntry(incorrect, 'first()')]), /reference/)
+  for (const change of [{ mappings: 'AAAA' }, { names: ['foreign'] }, { sourcesContent: ['different'] }]) {
+    const forged = { ...build, served: { ...build.served, ...change } }
+    const one = combo(forged, [PLUGIN])
+    const two = combo(forged, [OTHER, PLUGIN])
+    assert.throws(() => measuredReport(build, [one, two], [coveredEntry(one, 'first()'), coveredEntry(two, 'second()')]), /source map differs/)
+  }
+})
+
+test('measured combos never fall back to a qualified path on an invalid measurement directory', async (t) => {
+  const build = await measuredClient(t)
+  const qualified = '/plugins/' + PLUGIN + '/' + CLIENT_FILE
+  const first = combo({ ...build, served: { ...build.served, sources: [qualified] } }, [PLUGIN])
+  const input = {
+    repoRoot: build.repoRoot,
+    sourceMaps: new Map([[first.url, first.payload]]),
+    sourceMapPayload: first.payload,
+    entries: [coveredEntry(first, 'first()')],
+    sectionIndex: 0,
+  }
+  assert.equal(clientSourceFile(qualified, build.repoRoot), CLIENT_FILE)
+  assert.throws(() => clientCoverageFromEntries(input), /measurement directory/)
+  for (const mapDirectory of [join(build.repoRoot, 'lib'), build.mapDirectory + '/.', build.mapDirectory + '-stale']) {
+    assert.throws(() => clientCoverageFromEntries({ ...input, mapDirectory }), /wrong measurement/)
+  }
+  assert.throws(() => clientCoverageFromEntries({ ...input, mapDirectory: build.mapDirectory, sourceExists: () => true }), /synthetic probe/)
+  const pure = clientCoverageFromEntries({ ...input, sourceExists: () => true })
+  assert.equal(pure.files[0].file, CLIENT_FILE)
+})
+
+test('measured combos reject changes to either build file and stale client source content', async (t) => {
+  const build = await measuredClient(t)
+  const first = combo(build, [PLUGIN])
+  for (const name of ['client.js', 'client.js.map']) {
+    const path = join(build.mapDirectory, name)
+    const bytes = readFileSync(path)
+    writeFileSync(path, Buffer.alloc(bytes.length))
+    assert.throws(() => measuredReport(build, [first], [coveredEntry(first, 'first()')]), /artifact hash/)
+    writeFileSync(path, bytes)
+  }
+  writeFileSync(join(build.repoRoot, CLIENT_FILE), 'different')
+  assert.throws(() => measuredReport(build, [first], [coveredEntry(first, 'first()')]), /stale build/)
+})
+
+test('measured combos keep encoded client keys and ignore repeated independent dependencies', async (t) => {
+  const file = 'src/client/with space.tsx'
+  const external = '../'.repeat(6) + 'node_modules/other/' + file
+  const build = await measuredClient(t, { file, extraSources: [external, external], js: CLIENT_JS.trimEnd() })
+  assert.equal(build.served.sources[0], '/src/client/with%20space.tsx')
+  const first = combo(build, [PLUGIN])
+  const report = measuredReport(build, [first], [coveredEntry(first, 'second()')])
+  assert.deepEqual(report.files.map(item => item.file), [file])
+  assert.deepEqual(report.files[0].coveredLines, [2])
+})
+
+test('measured combos reject path collisions, traversal and untrusted source URLs', async (t) => {
+  const relativeRoot = '../'.repeat(6)
+  for (const [source, failure] of [
+    [relativeRoot + CLIENT_FILE, /ambiguous/],
+    ['../../' + CLIENT_FILE, /ambiguous/],
+    [relativeRoot + 'src/client/./demo.tsx', /ambiguous/],
+    ['../' + relativeRoot + CLIENT_FILE, /outside repository/],
+    [relativeRoot + 'src/client/%2e%2e/client/demo.tsx', /source path/],
+    ['https://other.invalid/' + CLIENT_FILE, /source path/],
+    [relativeRoot + CLIENT_FILE + '?rev=1', /source path/],
+  ]) {
+    const build = await measuredClient(t, { extraSources: [source] })
+    const first = combo(build, [PLUGIN])
+    assert.throws(() => measuredReport(build, [first], [coveredEntry(first, 'first()')]), failure)
+  }
+})
+
+test('measured combos reject a linked source ancestor or a directory alias', async (t) => {
+  const build = await measuredClient(t)
+  const first = combo(build, [PLUGIN])
+  const alias = join(build.repoRoot, 'alias')
+  symlinkSync(build.mapDirectory, alias)
+  assert.throws(() => measuredReport({ ...build, mapDirectory: alias }, [first], [coveredEntry(first, 'first()')]), /wrong measurement/)
+  const clientDir = join(build.repoRoot, 'src/client')
+  const moved = join(build.repoRoot, 'moved')
+  renameSync(clientDir, moved)
+  symlinkSync(moved, clientDir)
+  assert.throws(() => measuredReport(build, [first], [coveredEntry(first, 'first()')]), /unsupported build file/)
+})
+
+test('measured combos bind captured client bytes even when a replacement keeps the same generation', async (t) => {
+  const build = await measuredClient(t)
+  const first = combo(build, [PLUGIN])
+  const original = readMeasurementClient(build.repoRoot, build.mapDirectory)
+  const recordPath = join(build.repoRoot, '.dsh-cowork/build/measurement.json')
+  const record = JSON.parse(readFileSync(recordPath, 'utf8'))
+  const changed = original.script.toString('utf8').replace('second()', 'change()')
+  for (const directory of [build.mapDirectory, join(build.repoRoot, 'lib')]) {
+    writeFileSync(join(directory, 'client.js'), changed)
+  }
+  record.artifactSha256 = directoryDigest(build.mapDirectory).sha256
+  writeFileSync(recordPath, JSON.stringify(record) + '\n')
+  const replaced = readMeasurementClient(build.repoRoot, build.mapDirectory)
+  assert.equal(replaced.script.toString('utf8'), changed)
+  assert.notDeepEqual(original.script, replaced.script)
+  assert.throws(() => measuredReport(build, [first], [coveredEntry(first, 'first()')]), /script differs/)
+})
+
+for (const name of ['client.js', 'client.js.map']) {
+  test(`measured combos reject a transient replacement of ${name} during the same read`, async (t) => {
+    const build = await measuredClient(t)
+    const first = combo(build, [PLUGIN])
+    const path = join(build.mapDirectory, name)
+    const original = readFileSync(path)
+    const replacement = Buffer.from(original.toString().replace('first()', 'other()').replace('source line 1', 'source line 9'))
+    assert.equal(replacement.length, original.length)
+    assert.notDeepEqual(replacement, original)
+
+    // Swap only between closed reads of this fixture file. The first directory
+    // check sees the original, the capture sees the replacement, and a later
+    // path-based check would see the original again.
+    const { openSync, readSync, closeSync } = fs
+    const writer = openSync(path, 'r+')
+    const reads = []
+    let target
+    fs.openSync = (file, ...args) => {
+      const fd = openSync(file, ...args)
+      if (file === path) target = fd
+      return fd
+    }
+    fs.readSync = (fd, buffer, offset, ...args) => {
+      const count = readSync(fd, buffer, offset, ...args)
+      if (fd === target) reads.push(Buffer.from(buffer.subarray(offset, offset + count)))
+      return count
+    }
+    fs.closeSync = fd => {
+      closeSync(fd)
+      if (fd !== target) return
+      target = undefined
+      const next = reads.length === 1 ? replacement : original
+      assert.equal(fs.writeSync(writer, next, 0, next.length, 0), next.length)
+    }
+    syncBuiltinESMExports()
+    try {
+      assert.throws(() => measuredReport(build, [first], [coveredEntry(first, 'first()')]), /build artifact hash/)
+    } finally {
+      Object.assign(fs, { openSync, readSync, closeSync })
+      syncBuiltinESMExports()
+      closeSync(writer)
+    }
+    assert.deepEqual(reads, [original, replacement])
+    assert.deepEqual(readFileSync(path), original)
+    const report = measuredReport(build, [first], [coveredEntry(first, 'first()')])
+    assert.deepEqual(report.files[0].coveredLines, [1])
+  })
+}

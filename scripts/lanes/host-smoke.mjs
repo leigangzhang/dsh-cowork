@@ -24,7 +24,8 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runScript } from '../cli-entry.mjs'
-import { commandRecord, hashInputs, writeLaneResult } from '../lib/lane-result.mjs'
+import { consumerBuild } from '../build/build-artifact.mjs'
+import { commandRecord, hashInputs, publishLaneResult } from '../lib/lane-result.mjs'
 import {
   authCookieFrom,
   hostChecks,
@@ -66,14 +67,14 @@ function laneIdFor(role) {
 
 /** Record one passing smoke for the host matrix. */
 function recordSmoke({ role, host, checks, startedAt, finishedAt }) {
-  writeLaneResult({
+  return publishLaneResult({
     cwd: root,
     gateId: laneIdFor(role),
     command: commandRecord({ cwd: root, startedAt, finishedAt }),
-    results: { checks: checks.map(({ name, passed, detail }) => ({ name, passed, detail })) },
+    results: { tarballSha256: host.tarballSha256, installed: true, checks },
     inputsSha256: hashInputs(root, ['package.json']),
     host: host.host,
-  })
+  }, host.build)
 }
 
 async function main() {
@@ -94,7 +95,9 @@ async function main() {
   let host
   const uninstall = installSignalCleanup(async () => { if (host !== undefined) await host.stop() })
   try {
+    const build = await consumerBuild(root, 'release')
     host = await startDshHost({
+      build,
       role,
       patchRepoPath: repoPath,
       cwd: root,
@@ -122,9 +125,9 @@ async function main() {
     })
     const failures = checks.filter((check) => !check.passed)
     if (failures.length > 0) {
-      throw new Error(`test-host-smoke checks failed: ${failures.map((entry) => `${entry.name}=${entry.detail}`).join(', ')}`)
+      throw new Error(`test-host-smoke checks failed: ${failures.map((entry) => entry.name).join(', ')}`)
     }
-    recordSmoke({ role, host, checks, startedAt, finishedAt: new Date().toISOString() })
+    await recordSmoke({ role, host, checks, startedAt, finishedAt: new Date().toISOString() })
     const matrixNote = matrix === null ? '' : ` (matrix floor ${matrix.floor.version}, latest ${matrix.latest.version})`
     console.log(`PASS test-host-smoke (${role}): ${checks.length}/${checks.length} checks, plugin ${host.packageJson.name}@${host.packageJson.version}, DSH ${host.host.version}${matrixNote}`)
   } finally {

@@ -32,28 +32,27 @@
  */
 import { spawnSync } from 'node:child_process'
 import {
-  chmodSync,
-  copyFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join, resolve, sep } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { evidenceSummary, hostMatrixWarnings, releaseEvidenceProblems } from '../../tools/invariant-evidence.mjs'
 import { HOST_MATRIX_GATES, HOST_ROLES } from '../../tools/gates/graph.mjs'
 import { laneCoverage } from '../../tools/release-gate.mjs'
 import { catalogSha256 } from '../lib/catalog.mjs'
-import { checkoutPathProblems } from '../build/checkout-paths.mjs'
+import {
+  requiresTranscriptClaims, artifactIdentity, assertRunId, BUILD_CHECK_GATES,
+  durableWrite, evidenceFiles, evidenceSnapshot, EVIDENCE_PATH, MAX_EVIDENCE_BYTES,
+  outputPath, readBuildReceipt, readRegular, withBuildLock,
+} from '../lib/build-record.mjs'
+import { assertPublicationSources, readCompletedLedger, replayEvidence } from '../lib/evidence-publication.mjs'
+import { packArtifact } from '../lib/pack-artifact.mjs'
+export { packArtifact }
 import { runScript } from '../lib/cli-support.mjs'
-import { gitBaseSha, gitDiffSha256, gitHeadSha, gitPorcelain, sha256 } from '../lib/identity.mjs'
+import { ARTIFACT_DIFF_FLAGS, gitBaseSha, gitBytes, gitDiffSha256, gitHeadSha, gitPorcelain, sha256 } from '../lib/identity.mjs'
 import { laneResultProblems, readLaneResults, reusedFromProblems } from '../lib/lane-result.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -62,7 +61,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 export const REPO_ROOT = resolve(here, '../..')
 
 /** The committed release evidence the compose writes by default. */
-export const EVIDENCE_PATH = 'tests/acceptance/evidence/release.json'
+export { EVIDENCE_PATH }
 
 /** The command the recorded report names as its producer. */
 export const REPORT_COMMAND = 'npm run evidence:record'
@@ -72,9 +71,6 @@ export const REQUIRED_LANES = Object.freeze(['build', 'unit', 'test-e2e', 'test-
 
 /** The lane the transcript capture writes when the catalog has transcript checks. */
 const TRANSCRIPT_LANE = 'check-transcripts'
-
-/** Upper bound for `npm pack`. */
-const PACK_TIMEOUT_MS = 300_000
 
 /** Upper bound for one git or npm read; the diff can carry binary fixtures. */
 const MAX_BUFFER = 64 * 1024 * 1024
@@ -111,158 +107,8 @@ function passingChecks(catalog) {
  */
 export function requiredLanes(catalog) {
   const lanes = [...REQUIRED_LANES]
-  if (passingChecks(catalog).some(({ check }) => check.lane === 'transcript')) lanes.push(TRANSCRIPT_LANE)
+  if (requiresTranscriptClaims(catalog)) lanes.push(TRANSCRIPT_LANE)
   return lanes
-}
-
-/**
- * Fail before packing when the local build output is missing.
- *
- * @param {string} cwd Repository root.
- * @returns {void}
- */
-function assertBuilt(cwd) {
-  for (const path of ['lib/index.js', 'lib/client.js']) {
-    if (!existsSync(join(cwd, path))) throw new Error(`${path} is missing; run \`npm run build\` before recording evidence`)
-  }
-}
-
-/**
- * Pack the current tree into `directory` and return the tarball name.
- *
- * @param {string} cwd Repository root.
- * @param {string} directory Pack destination, also the private npm cache.
- * @returns {string} Tarball file name.
- */
-function packTarball(cwd, directory) {
-  const result = spawnSync('npm', [
-    'pack',
-    '--ignore-scripts',
-    '--cache',
-    join(directory, 'cache'),
-    '--pack-destination',
-    directory,
-  ], {
-    cwd,
-    encoding: 'utf8',
-    timeout: PACK_TIMEOUT_MS,
-    maxBuffer: MAX_BUFFER,
-  })
-  if (result.status !== 0) throw new Error(`npm pack failed: ${String(result.stderr).slice(-2000)}`)
-  const name = result.stdout.trim().split('\n').filter(Boolean).pop()
-  if (name === undefined) throw new Error('npm pack printed no tarball name')
-  return name
-}
-
-/**
- * The files `npm pack` would publish from `cwd`.
- *
- * Asking npm for its own manifest keeps this list identical to the tarball's,
- * so staging the files cannot silently add or drop a published path.
- *
- * @param {string} cwd Repository root.
- * @param {string} directory Pack destination, also the private npm cache.
- * @returns {string[]} Published paths relative to `cwd`.
- */
-function publishedFiles(cwd, directory) {
-  const result = spawnSync('npm', [
-    'pack',
-    '--dry-run',
-    '--json',
-    '--ignore-scripts',
-    '--cache',
-    join(directory, 'cache'),
-  ], {
-    cwd,
-    encoding: 'utf8',
-    timeout: PACK_TIMEOUT_MS,
-    maxBuffer: MAX_BUFFER,
-  })
-  if (result.status !== 0) throw new Error(`npm pack --dry-run failed: ${String(result.stderr).slice(-2000)}`)
-  let manifest
-  try {
-    manifest = JSON.parse(result.stdout)[0]
-  } catch {
-    throw new Error('npm pack --dry-run printed invalid JSON')
-  }
-  const files = Array.isArray(manifest?.files) ? manifest.files.map((file) => file.path) : []
-  if (files.length === 0) throw new Error('npm pack --dry-run printed no published files')
-  return files
-}
-
-/**
- * Copy the published files into `stageDir` with normalized permission bits.
- *
- * Git records only the executable bit; every other mode bit belongs to the
- * checkout's umask. npm copies the on-disk mode into each tar header, so packing
- * the checkout directly makes `artifactSha256` depend on which worktree built
- * it. Normalizing to 0644 (or 0755 when the file is executable) keeps the bit
- * git tracks and removes the worktree from the artifact identity.
- *
- * @param {string} cwd Repository root.
- * @param {string[]} files Published paths from {@link publishedFiles}.
- * @param {string} stageDir Empty directory that receives the files.
- * @returns {void}
- */
-function stagePublishedFiles(cwd, files, stageDir) {
-  for (const relative of files) {
-    const target = resolve(stageDir, relative)
-    if (target !== stageDir && !target.startsWith(stageDir + sep)) {
-      throw new Error(`npm pack reported a path outside the package: ${relative}`)
-    }
-    const source = resolve(cwd, relative)
-    mkdirSync(dirname(target), { recursive: true })
-    copyFileSync(source, target)
-    chmodSync(target, (statSync(source).mode & 0o111) === 0 ? 0o644 : 0o755)
-  }
-}
-
-/**
- * Refuse a staged published file that embeds its checkout path.
- *
- * Normalizing modes keeps the directory out of tar headers, but a bundle built
- * in a checkout with a symlinked `node_modules` can still carry a resolved
- * module path in its content. That makes `artifactSha256` depend on the path;
- * fail here with the path named instead of reporting an opaque digest mismatch
- * later (KI-96).
- *
- * @param {string[]} files Published paths from {@link publishedFiles}.
- * @param {string} cwd Repository root.
- * @param {string} stageDir Staged copy of the published files.
- * @returns {void}
- */
-function assertPathIndependent(files, cwd, stageDir) {
-  for (const relative of files) {
-    if (!relative.endsWith('.js') && !relative.endsWith('.d.ts')) continue
-    const problems = checkoutPathProblems(readFileSync(join(stageDir, relative), 'utf8'), cwd)
-    if (problems.length === 0) continue
-    throw new Error(`packed ${relative} depends on the checkout path, so artifactSha256 cannot be reproduced elsewhere:\n${problems.join('\n')}\nrebuild with \`npm run build\`; the client build keeps symlinked node_modules lexical`)
-  }
-}
-
-/**
- * Pack the current tree and return the tarball digest.
- *
- * The tarball is built from a staged copy of the published files so the digest
- * is stable across worktrees; see {@link stagePublishedFiles}.
- *
- * @param {string} cwd Repository root.
- * @returns {{ artifactSha256: string, tarball: string }} Packed artifact identity.
- */
-export function packArtifact(cwd) {
-  assertBuilt(cwd)
-  const directory = mkdtempSync(join(tmpdir(), 'cowork-pack-'))
-  try {
-    const stageDir = join(directory, 'publish')
-    mkdirSync(stageDir)
-    const files = publishedFiles(cwd, directory)
-    stagePublishedFiles(cwd, files, stageDir)
-    assertPathIndependent(files, cwd, stageDir)
-    const name = packTarball(stageDir, directory)
-    return { artifactSha256: sha256(readFileSync(join(directory, name))), tarball: name }
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
 }
 
 /**
@@ -357,7 +203,7 @@ function hostRowReuse(role, roleLanes) {
 }
 
 /** The `tests/e2e` catalog digest, as the release report records it. */
-async function catalogDigestOf(cwd) {
+export async function catalogDigestOf(cwd) {
   return catalogSha256(join(cwd, 'tests/e2e'))
 }
 
@@ -931,7 +777,7 @@ function commandsFromLanes(lanes, transcriptsRequired) {
     ...group('budget'),
     ...group('test-negative-controls'),
     ...group('test-reproductions'),
-    { gateId: 'build', command: build[1] },
+    { gateId: 'release-build', command: build[1] },
   ]
 }
 
@@ -945,12 +791,16 @@ function commandsFromLanes(lanes, transcriptsRequired) {
  *
  * @param {Array<{gateId: string, command: object}>} rows Rows and their lane ids.
  * @param {Map<string, object>} lanes Lane results by gate id.
+ * @param {boolean} versioned Whether the report records the actual gate of each command.
  * @returns {object[]} Command rows.
  */
-function commandsWithReuse(rows, lanes) {
+function commandsWithReuse(rows, lanes, versioned) {
   return rows.map(({ gateId, command }) => {
     const reusedFrom = command.reusedFrom ?? lanes.get(gateId)?.reusedFrom ?? null
-    return reusedFrom === null ? command : { ...command, reusedFrom }
+    const recorded = reusedFrom === null ? command : { ...command, reusedFrom }
+    if (!versioned) return recorded
+    const owner = gateId === 'unit' ? 'test-unit' : gateId === 'budget' ? 'test-budget' : gateId
+    return { ...recorded, gateId: owner }
   })
 }
 
@@ -1002,7 +852,13 @@ export function composeReport({ catalog, lanes, identity }) {
     }
   }))
   const draft = {
-    formatVersion: 1,
+    formatVersion: identity.buildChecks ? 2 : 1,
+    ...(identity.buildChecks ? {
+      runId: identity.runId,
+      measurementArtifact: identity.measurementArtifact,
+      buildArtifact: identity.buildArtifact,
+      buildChecks: identity.buildChecks,
+    } : {}),
     generatedAt: identity.generatedAt,
     command: REPORT_COMMAND,
     headSha: identity.headSha,
@@ -1015,7 +871,7 @@ export function composeReport({ catalog, lanes, identity }) {
     dshVersion: identity.dshVersion,
     hosts: hostRows(lanes),
     nodeVersion: identity.nodeVersion,
-    commands: commandsWithReuse(commandsFromLanes(lanes, transcriptsRequired), lanes),
+    commands: commandsWithReuse(commandsFromLanes(lanes, transcriptsRequired), lanes, Boolean(identity.buildChecks)),
     checks,
     reproductions: reproductionRows,
     live: lane('test-e2e-live').results.live,
@@ -1023,6 +879,179 @@ export function composeReport({ catalog, lanes, identity }) {
     notRun: [],
   }
   return { ...draft, summary: evidenceSummary(catalog, draft) }
+}
+
+function receiptCheck(cwd, runId, gateId, lane) {
+  const build = readBuildReceipt(cwd, runId, gateId)
+  const row = { runId, gateId, headSha: gitHeadSha(cwd), artifact: artifactIdentity(build.record) }
+  if (gateId === 'release-build') row.tarballSha256 = build.record.tarballSha256
+  const reusedFrom = gateId === 'build' ? lane?.results.commands[0]?.reusedFrom : lane?.reusedFrom
+  if (reusedFrom) row.reusedFrom = reusedFrom
+  return row
+}
+
+function assertConsumerLane(lane, gateId, runId) {
+  if (!lane || lane.runId !== runId || lane.gateId !== gateId || lane.command.exitCode !== 0) {
+    throw new Error(`missing or failed lane: ${gateId}`)
+  }
+}
+
+function buildCheck(cwd, runId, gateId, lanes) {
+  const lane = lanes.get(gateId)
+  if (['build', 'release-build', 'check-transcripts', 'test-budget'].includes(gateId)) {
+    return receiptCheck(cwd, runId, gateId, lane)
+  }
+  assertConsumerLane(lane, gateId, runId)
+  const identity = lane.identity
+  const build = readBuildReceipt(cwd, runId, gateId.startsWith('test-host-smoke') ? 'release-build' : 'build')
+  if (identity.generation !== build.record.generation) throw new Error(`stale build generation: ${gateId}`)
+  const artifact = { mode: identity.artifactMode, digestVersion: identity.artifactDigestVersion, sha256: identity.artifactSha256, fileCount: identity.artifactFileCount }
+  const row = { runId, gateId, headSha: identity.headSha, artifact }
+  if (lane.reusedFrom) row.reusedFrom = lane.reusedFrom
+  if (lane.host && HOST_ROLES.some(role => HOST_MATRIX_GATES[role].includes(gateId))) {
+    row.host = lane.host
+  }
+  if (gateId.startsWith('test-host-smoke')) {
+    row.tarballSha256 = lane.results.tarballSha256
+    row.installed = lane.results.installed
+    row.checks = lane.results.checks
+  }
+  return row
+}
+
+function buildEvidence(cwd, runId, lanes) {
+  const measurement = readBuildReceipt(cwd, runId, 'build')
+  const release = readBuildReceipt(cwd, runId, 'release-build')
+  return {
+    runId,
+    measurementArtifact: artifactIdentity(measurement.record),
+    buildArtifact: artifactIdentity(release.record),
+    buildChecks: BUILD_CHECK_GATES.map(gateId => buildCheck(cwd, runId, gateId, lanes)),
+  }
+}
+
+function evidenceTarget(cwd, runId, outPath) {
+  assertRunId(runId)
+  if (outPath.split('/').includes('..')) throw new Error('invalid evidence output')
+  const target = resolve(cwd, outPath)
+  const official = target === resolve(cwd, EVIDENCE_PATH)
+  const staging = composingCurrentRun(runId)
+  if (!official) {
+    if (staging) throw new Error('record composition cannot redirect evidence output')
+    return { target: outputPath(cwd, outPath), previous: fileDigest(target), official, staging }
+  }
+  const previous = evidenceSnapshot(cwd)?.sha256 ?? null
+  if (staging && (previous ?? 'absent') !== process.env.DSH_PREVIOUS_EVIDENCE) {
+    throw new Error('evidence target changed since the run started')
+  }
+  return { target, previous, official, staging }
+}
+
+function fileDigest(path) {
+  return existsSync(path) ? sha256(readRegular(path, MAX_EVIDENCE_BYTES)) : null
+}
+
+function stageEvidence(cwd, report, previous) {
+  const { stage, receipt } = evidenceFiles(cwd, report.runId)
+  if (existsSync(stage) || existsSync(receipt)) throw new Error('evidence already staged')
+  const bytes = JSON.stringify(report, null, 2) + '\n'
+  durableWrite(stage, bytes)
+  durableWrite(receipt, JSON.stringify({
+    runId: report.runId, headSha: report.headSha, sha256: sha256(bytes), previous,
+  }) + '\n')
+}
+
+function readStagedEvidence(cwd, runId, previous) {
+  const files = evidenceFiles(cwd, runId)
+  const bytes = readRegular(files.stage, MAX_EVIDENCE_BYTES)
+  const report = JSON.parse(bytes)
+  const receipt = JSON.parse(readRegular(files.receipt, 65_536))
+  if (report.runId !== runId || receipt.runId !== runId || receipt.headSha !== report.headSha
+      || receipt.sha256 !== sha256(bytes) || receipt.previous !== previous
+      || !bytes.equals(Buffer.from(JSON.stringify(report, null, 2) + '\n'))) {
+    throw new Error('invalid staged evidence or receipt')
+  }
+  return { files, bytes, report, receipt }
+}
+
+export function verifyStagedEvidence(cwd, runId, previous, catalogSha256, published = false, source = null) {
+  const staged = source ?? readStagedEvidence(cwd, runId, previous)
+  const { report } = staged
+  const catalog = readJson(cwd, 'tests/acceptance/invariants.json')
+  const lanes = loadRecordLanes(cwd, runId, catalog, published)
+  assertLaneIdentity(lanes, report)
+  const release = readBuildReceipt(cwd, runId, 'release-build')
+  const identity = {
+    ...buildEvidence(cwd, runId, lanes), headSha: gitHeadSha(cwd),
+    baseSha: report.baseSha, generatedAt: report.generatedAt,
+    ...worktreeIdentity(cwd, published), catalogSha256,
+    pluginVersion: readJson(cwd, 'package.json').version, nodeVersion: process.version,
+    dshVersion: latestVersion(lanes), artifactSha256: release.record.tarballSha256,
+  }
+  const fresh = composeReport({ catalog, lanes, identity })
+  validateComposedReport(report, catalog, identity.pluginVersion)
+  if (JSON.stringify(fresh) !== JSON.stringify(report)) {
+    throw new Error('record inputs changed before evidence publication')
+  }
+  return staged
+}
+
+function assertLaneIdentity(lanes, report) {
+  for (const lane of lanes.values()) {
+    if (lane.identity.headSha !== report.headSha || lane.identity.diffSha256 !== report.diffSha256) {
+      throw new Error('record lane identity mismatch')
+    }
+  }
+}
+
+function latestVersion(lanes) {
+  const latest = hostRows(lanes).find(row => row.role === 'latest')
+  if (!latest) throw new Error('missing latest host identity')
+  return latest.version
+}
+
+function worktreeIdentity(cwd, published) {
+  const status = gitPorcelain(cwd)
+  if (!published) return { porcelain: status, diffSha256: gitDiffSha256(cwd) }
+  const porcelain = status.filter(row => row !== ' M ' + EVIDENCE_PATH && row !== '?? ' + EVIDENCE_PATH)
+  const diff = gitBytes(cwd, [...ARTIFACT_DIFF_FLAGS, 'HEAD', '--', '.', ':(exclude)' + EVIDENCE_PATH])
+  if (porcelain.length) throw new Error('record inputs changed after evidence publication')
+  return { porcelain, diffSha256: sha256(diff) }
+}
+
+function loadRecordLanes(cwd, runId, parsedCatalog, published = false) {
+  const required = requiredLanes(parsedCatalog)
+  const lanes = readLaneResults({ cwd, runId })
+  const problems = laneRunProblems({ lanes, runId, required, cwd: published ? undefined : cwd })
+  if (problems.length > 0) throw new Error(`run ${runId} is not composable:\n${problems.join('\n')}`)
+  return lanes
+}
+
+function validateComposedReport(report, parsedCatalog, pluginVersion) {
+  const laneProblems = laneCoverage(report.commands).problems
+  if (laneProblems.length > 0) throw new Error(`the composed commands do not cover every blocking lane:\n${laneProblems.join('\n')}`)
+  const structure = releaseEvidenceProblems({
+    report,
+    catalog: parsedCatalog,
+    packageVersion: pluginVersion,
+    mode: 'structure',
+  })
+  if (structure.length > 0) throw new Error(`the composed report is not valid:\n${structure.join('\n')}`)
+}
+
+function exportEvidence(cwd, path, bytes) {
+  const target = outputPath(cwd, path)
+  mkdirSync(dirname(target), { recursive: true })
+  durableWrite(outputPath(cwd, path), bytes)
+}
+
+async function replay(cwd, runId, outPath, official, log, ledger) {
+  const digest = await catalogDigestOf(cwd)
+  return replayEvidence({
+    cwd, ledgerPath: join(cwd, '.dsh-cowork/gates', runId + '.json'), ledger, log,
+    verify: (published, source) => verifyStagedEvidence(cwd, runId, ledger.publication?.previous?.sha256 ?? null, digest, published, source),
+    output: official ? null : bytes => exportEvidence(cwd, outPath, bytes),
+  })
 }
 
 /**
@@ -1052,33 +1081,71 @@ export async function composeReleaseEvidence({
   hostVersion = dshVersion,
   catalogDigest = catalogDigestOf,
   log = (message) => console.log(message),
+  checkRun = false,
 } = {}) {
-  if (typeof runId !== 'string' || runId.trim() === '') throw new Error('evidence:compose needs --run <runId>')
+  const { previous, official, staging } = evidenceTarget(cwd, runId, outPath)
+  const ledger = publicationLedger(cwd, runId, catalog, checkRun, official, staging)
+  if (ledger && (ledger.publication || official)) return replay(cwd, runId, outPath, official, log, ledger)
   const parsedCatalog = catalog ?? readJson(cwd, 'tests/acceptance/invariants.json')
-  const required = requiredLanes(parsedCatalog)
-  const lanes = readLaneResults({ cwd, runId })
-  const problems = laneRunProblems({ lanes, runId, required, cwd })
-  if (problems.length > 0) throw new Error(`run ${runId} is not composable:\n${problems.join('\n')}`)
-  const identity = await releaseIdentity(cwd, { pack, hostVersion, catalogDigest })
-  const report = composeReport({ catalog: parsedCatalog, lanes, identity })
-  const laneProblems = laneCoverage(report.commands).problems
-  if (laneProblems.length > 0) throw new Error(`the composed commands do not cover every blocking lane:\n${laneProblems.join('\n')}`)
-  const structure = releaseEvidenceProblems({
-    report,
-    catalog: parsedCatalog,
-    packageVersion: identity.pluginVersion,
-    mode: 'structure',
+  const lanes = loadRecordLanes(cwd, runId, parsedCatalog)
+  const release = readBuildReceipt(cwd, runId, 'release-build')
+  const identity = await releaseIdentity(cwd, {
+    pack: () => pack(cwd, { packageRoot: release.packageRoot }), hostVersion, catalogDigest,
   })
-  if (structure.length > 0) throw new Error(`the composed report is not valid:\n${structure.join('\n')}`)
-  const target = resolve(cwd, outPath)
-  mkdirSync(dirname(target), { recursive: true })
-  const temporary = `${target}.tmp-${String(process.pid)}`
-  writeFileSync(temporary, `${JSON.stringify(report, null, 2)}\n`, 'utf8')
-  renameSync(temporary, target)
-  log(`RECORDED ${outPath}`)
+  if (identity.artifactSha256 !== release.record.tarballSha256) throw new Error('release tarball does not match its build record')
+  if (identity.dshVersion !== latestVersion(lanes)) throw new Error('latest host version mismatch')
+  Object.assign(identity, buildEvidence(cwd, runId, lanes))
+  const report = composeReport({ catalog: parsedCatalog, lanes, identity })
+  validateComposedReport(report, parsedCatalog, identity.pluginVersion)
+  await writeComposition({ cwd, runId, outPath, previous, staging, lanes, report, ledger })
+  log(staging ? `STAGED ${runId}` : `RECORDED ${outPath}`)
   log(`  head ${report.headSha}; ${String(report.checks.length)} checks, ${String(report.reproductions.length)} reproductions; summary ${JSON.stringify(report.summary.invariants)}`)
   for (const warning of hostMatrixWarnings(report.hosts)) log(`WARNING ${warning}`)
   return report
+}
+
+function publicationLedger(cwd, runId, catalog, checkRun, official, staging) {
+  if (staging) return null
+  if (!checkRun) {
+    if (official) throw new Error('official evidence requires a completed record run')
+    return null
+  }
+  if (!existsSync(join(cwd, '.dsh-cowork/gates', runId + '.json'))) {
+    loadRecordLanes(cwd, runId, catalog ?? readJson(cwd, 'tests/acceptance/invariants.json'))
+    throw new Error('evidence:compose needs a completed record run')
+  }
+  return readCompletedLedger(cwd, runId)
+}
+
+async function writeComposition({ cwd, runId, outPath, previous, staging, lanes, report, ledger }) {
+  await withBuildLock(cwd, () => {
+    const current = staging ? evidenceSnapshot(cwd)?.sha256 ?? null : fileDigest(outputPath(cwd, outPath))
+    if (current !== previous) throw new Error('evidence target changed')
+    assertCurrentInputs(cwd, runId, lanes, report)
+    if (staging) return stageEvidence(cwd, report, previous)
+    if (ledger) {
+      readCompletedLedger(cwd, runId, ledger)
+      assertPublicationSources(ledger, report)
+    }
+    exportEvidence(cwd, outPath, JSON.stringify(report, null, 2) + '\n')
+  })
+}
+
+function assertCurrentInputs(cwd, runId, lanes, report) {
+  const freshLanes = readLaneResults({ cwd, runId })
+  const fresh = buildEvidence(cwd, runId, freshLanes)
+  if (JSON.stringify(fresh.buildChecks) !== JSON.stringify(report.buildChecks)
+      || JSON.stringify([...freshLanes]) !== JSON.stringify([...lanes])
+      || gitHeadSha(cwd) !== report.headSha || gitDiffSha256(cwd) !== report.diffSha256 || gitPorcelain(cwd).length > 0) {
+    throw new Error('record inputs changed before evidence publication')
+  }
+}
+
+function composingCurrentRun(runId) {
+  const env = process.env
+  if (env.DSH_GATE_MODE !== 'record') return false
+  if (env.DSH_GATE_ID !== 'evidence-compose' || env.DSH_GATE_RUN !== runId) throw new Error('invalid record composition environment')
+  return true
 }
 
 async function main() {
@@ -1095,7 +1162,7 @@ async function main() {
     return
   }
   if (values.run === undefined || values.run.trim() === '') throw new Error('missing required --run <runId>')
-  await composeReleaseEvidence({ cwd: REPO_ROOT, runId: values.run, outPath: values.out })
+  await composeReleaseEvidence({ cwd: REPO_ROOT, runId: values.run, outPath: values.out, checkRun: true })
 }
 
 runScript(import.meta.url, main, 'evidence-compose')

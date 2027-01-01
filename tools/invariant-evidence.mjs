@@ -20,6 +20,7 @@
  * replacement for it.
  */
 
+import { buildEvidenceProblems, sameArtifact } from '../scripts/lib/build-record.mjs'
 import { reusedFromProblems } from '../scripts/lib/lane-result.mjs'
 import { patternMatches } from './doc-gate-engine.mjs'
 import { rule, ruleProblems } from './invariant-rules.mjs'
@@ -225,7 +226,7 @@ function reproductionRowProblems(reported, expected) {
  */
 function versionProblems(report, packageVersion) {
   const problems = ruleProblems('release.json', [
-    rule(report.formatVersion === 1, 'formatVersion must be 1'),
+    rule([1, 2].includes(report.formatVersion), 'formatVersion must be 1 or 2'),
     rule(report.pluginVersion === packageVersion, `pluginVersion must be ${packageVersion}`),
   ])
   for (const field of ['dshVersion', 'nodeVersion', 'generatedAt']) {
@@ -306,12 +307,13 @@ function commandProblems(report) {
  * @param {string} packageVersion Version from `package.json`.
  * @returns {string[]} Violations.
  */
-function identityProblems(report, packageVersion) {
+function identityProblems(report, packageVersion, catalog) {
   return [
     ...versionProblems(report, packageVersion),
     ...digestProblems(report),
     ...porcelainProblems(report),
     ...commandProblems(report),
+    ...(report.formatVersion === 2 ? buildEvidenceProblems(report, catalog) : []),
   ]
 }
 
@@ -787,7 +789,7 @@ function structureProblems({ report, catalog, packageVersion }) {
   if (report === null || typeof report !== 'object' || Array.isArray(report)) {
     return ['release.json is missing; run `npm run evidence:record` from a clean tested worktree']
   }
-  const problems = identityProblems(report, packageVersion)
+  const problems = identityProblems(report, packageVersion, catalog)
   if (!Array.isArray(catalog?.invariants)) return [...problems, 'cannot judge release evidence without tests/acceptance/invariants.json']
   problems.push(...liveProblems(report, catalog), ...budgetProblems(report, catalog), ...rowsProblems(report, catalog), ...notRunProblems(report), ...hostMatrixProblems(report.hosts))
   const expected = evidenceSummary(catalog, report)
@@ -1046,9 +1048,13 @@ export function releaseEvidenceProblems({
   catalogSha256 = '',
   currentDiffSha256 = '',
   currentArtifactSha256 = '',
+  currentBuildArtifact = null,
 }) {
   const problems = structureProblems({ report, catalog, packageVersion })
-  if (mode === 'structure' || problems.length > 0) return problems
+  if (mode === 'structure') return problems
+  if (problems.length > 0) return [...problems, ...hostMatrixProblems(report?.hosts, { required: true })]
+  if (report.formatVersion !== 2) return ['release.json: full verification requires formatVersion 2']
+  if (!sameArtifact(report.buildArtifact, currentBuildArtifact)) problems.push('release.json: buildArtifact does not match the release build')
   return [...problems, ...hostMatrixProblems(report.hosts, { required: true }), ...freshnessProblems({
     report,
     headSha,

@@ -2,7 +2,11 @@
  * Ledger finalization and verdict: write the run ledger, compute its summary,
  * and write the job summary through the summary module.
  */
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync } from 'node:fs'
+import { buildDirectory, durableWrite } from '../../scripts/lib/build-record.mjs'
+import { acceptedCoverage, publishIndex, verifyAccepted, publishHandoff, unitExport, UNIT } from './coverage-bundle.mjs'
+import { sha256 } from '../../scripts/lib/identity.mjs'
+import { assertRecordLedger, ledgerBytes, publishEvidence } from '../../scripts/lib/evidence-publication.mjs'
 import { join } from 'node:path'
 import { BASE_EQUALS_HEAD_SKIP_REASON, readLedgers } from './ledger.mjs'
 import { writeJobSummaryForRun } from './summary.mjs'
@@ -10,29 +14,11 @@ import { writeJobSummaryForRun } from './summary.mjs'
 /** Ledger format version; bump on an incompatible field change. */
 const FORMAT_VERSION = 1
 
-/**
- * Write one file through a temporary sibling and rename, so a failed ledger
- * write never leaves a truncated ledger behind.
- *
- * @param {string} path Destination path.
- * @param {string} text Complete contents.
- * @returns {void}
- */
-function atomicWriteFile(path, text) {
-  const temporary = `${path}.tmp-${String(process.pid)}-${String(Date.now())}`
-  try {
-    writeFileSync(temporary, text)
-    renameSync(temporary, path)
-  } catch (error) {
-    rmSync(temporary, { force: true })
-    throw error
-  }
-}
-
 /** Build the ledger record for the current scheduler context. */
 export function buildRunLedger(ctx) {
   const ledgerGates = ctx.modeGateIds.map((id) => {
     const record = ctx.records.get(id)
+    const coverageRef = acceptedCoverage(record)
     return {
       id,
       state: record.state,
@@ -47,7 +33,11 @@ export function buildRunLedger(ctx) {
       command: record.command,
       reuseKey: record.reuseKey,
       artifactSha256: record.artifactSha256,
+      buildIdentity: record.buildIdentity ?? null,
       attempts: record.attempts,
+      ...(coverageRef ? { coverageRef, coverageLaneSha256: record.coverageLaneSha256 } : {}),
+      ...(id === UNIT && ctx.mode === 'unit' && record.state === 'passed' && coverageRef && ctx.env.GITHUB_RUN_ID
+        ? { coverageExport: unitExport(ctx.cwd, coverageRef, ctx.env.GITHUB_RUN_ID) } : {}),
     }
   })
   const summary = summarizeRun(ctx, ledgerGates)
@@ -66,18 +56,63 @@ export function buildRunLedger(ctx) {
 }
 
 /** Build, write, and summarize the run ledger, then return it with the exit code. */
-export function writeRunLedger(ctx) {
-  const ledger = buildRunLedger(ctx)
+export function writeRunLedger(ctx, ledger = buildRunLedger(ctx)) {
   mkdirSync(ctx.ledgerDir, { recursive: true })
   const ledgerPath = join(ctx.ledgerDir, `${ctx.runId}.json`)
-  atomicWriteFile(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`)
+  const content = ledgerBytes(ledger)
+  durableWrite(ledgerPath, content)
+  if (ctx.coverageIndex && ctx.ledgerDir !== join(ctx.cwd, '.dsh-cowork', 'gates')) {
+    const dir = buildDirectory(ctx.cwd, ['gates', ctx.runId])
+    durableWrite(join(dir, 'coverage-ledger.json'), content)
+  }
   writeJobSummaryForRun(ctx, ledger)
-  return { ledger, ledgerPath, exitCode: ledger.summary.verdict === 'passed' ? 0 : 1 }
+  const signal = typeof ctx.signalReceived === 'string' && ctx.signalReceived !== ''
+  const result = {
+    ledger,
+    ledgerPath,
+    exitCode: ledger.summary.verdict === 'passed' && !signal ? 0 : 1,
+  }
+  return result
 }
 
 /** Build and write the run ledger, then return it with the verdict exit code. */
 export function finalizeRun(ctx) {
-  return writeRunLedger(ctx)
+  const result = writeRunLedger(ctx)
+  if (result.exitCode === 0 && ['unit', 'run'].includes(ctx.mode)) {
+    const refs = result.ledger.gates.filter(row => row.state === 'passed' && row.coverageRef).map(row => row.coverageRef)
+    if (ctx.env.DSH_COVERAGE_HANDOFF && ctx.mode === 'unit' && refs.length) {
+      const row = result.ledger.gates.find(gate => gate.id === UNIT)
+      const proof = { ledgerSha256: sha256(ledgerBytes(result.ledger)), laneSha256: row.coverageLaneSha256 }
+      const digest = publishHandoff(ctx.cwd, ctx.env.DSH_COVERAGE_HANDOFF, ctx.env.GITHUB_RUN_ID, refs[0], 'local', proof)
+      appendFileSync(ctx.env.GITHUB_ENV, `DSH_COVERAGE_HANDOFF_SHA256=${digest}\n`)
+    } else if (refs.length) publishIndex(ctx.cwd, refs, sha256(ledgerBytes(result.ledger)))
+  }
+  return result
+}
+
+export async function finalizeRecord(ctx, verifyEvidence) {
+  const ledger = buildRunLedger(ctx)
+  if (ledger.summary.verdict !== 'passed' || !ctx.selectedIds.has('evidence-compose')) {
+    return writeRunLedger(ctx, ledger)
+  }
+  if (ctx.selectedIds.size !== ctx.modeGateIds.length || ctx.pending.length || ctx.running.size || ctx.abortError) {
+    throw new Error('record needs a complete selection and settled gates')
+  }
+  assertRecordLedger(ctx.cwd, ledger)
+  const staged = verifyEvidence()
+  const ledgerPath = join(ctx.ledgerDir, ctx.runId + '.json')
+  await publishEvidence({
+    cwd: ctx.cwd, ledger, ledgerPath, staged, previous: ctx.evidenceSnapshot,
+    signal: ctx.buildAbort.signal, persist: value => writeRunLedger(ctx, value),
+    recheck: () => {
+      if (ctx.abortError || ctx.abortReason || ctx.signalReceived) throw new Error('record cancelled')
+      verifyAccepted(ctx)
+      if (!verifyEvidence().bytes.equals(staged.bytes)) throw new Error('staged evidence changed')
+    },
+    committed: () => { ctx.committed = { ledger, ledgerPath, exitCode: 0 } },
+  })
+  ctx.log(`RECORDED ${staged.files.target}`)
+  return ctx.committed
 }
 
 /**
@@ -109,7 +144,7 @@ export function reportPersistenceFailure(ctx, cause, persistError) {
  */
 function summarizeRun(ctx, ledgerGates) {
   const byId = new Map(ctx.graph.gates.map((gate) => [gate.id, gate]))
-  const verdict = runVerdict(byId, ledgerGates, ctx.abortReason)
+  const verdict = runVerdict(byId, ledgerGates, ctx.abortReason, ctx.signalReceived)
   const finishedMs = Date.now()
   const durations = new Map(ledgerGates.filter((gate) => gate.durationMs !== null).map((gate) => [gate.id, gate.durationMs]))
   const stateIds = ledgerStateIds(ledgerGates)
@@ -130,8 +165,9 @@ function summarizeRun(ctx, ledgerGates) {
 }
 
 /** The verdict: failed on a blocking failure or skip, else incomplete or passed. */
-function runVerdict(byId, ledgerGates, abortReason = null) {
+function runVerdict(byId, ledgerGates, abortReason = null, signalReceived = null) {
   if (typeof abortReason === 'string' && abortReason !== '') return 'failed'
+  if (typeof signalReceived === 'string' && signalReceived !== '') return 'failed'
   const blocking = (gate) => !byId.get(gate.id).allowFailure
   const failedBlocking = ledgerGates.filter((gate) => gate.state === 'failed' && blocking(gate))
   const skippedBlocking = ledgerGates.filter((gate) => gate.state === 'skipped' && blocking(gate)
