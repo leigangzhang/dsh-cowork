@@ -316,7 +316,7 @@ const CASES                  = [
       const a = p.assignments.get('X1')
       assert.equal(a?.state, 'running')
       assert.equal(a?.topicId, 'topic-a')
-      assert.equal(a?.branch, null)
+      assert.equal(a.branch, null)
       assert.equal(a?.sessionId, 'S1')
       assert.equal(a?.dispatchedAt, at(3))
       assert.equal(a?.startedAt, at(4))

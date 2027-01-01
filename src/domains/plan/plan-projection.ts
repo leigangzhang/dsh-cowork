@@ -138,7 +138,6 @@ type AssignmentEvent = Extract<
   DomainEvent,
   { type: 'assignment.reserved' | 'assignment.dispatched' | 'assignment.progress' | 'assignment.released' }
 >
-type AssignmentDispatchedEvent = Extract<DomainEvent, { type: 'assignment.dispatched' }>
 type AssignmentProgressEvent = Extract<DomainEvent, { type: 'assignment.progress' }>
 type InboxEvent = Extract<DomainEvent, { type: 'inbox.item_added' | 'inbox.item_resolved' }>
 type MiscEvent = Extract<DomainEvent, { type: 'host.suspended' | 'document.created' | 'project.run_params_changed' }>
@@ -424,7 +423,10 @@ function foldTaskAndFeatureEvent(state: FoldState, event: TaskAndFeatureEvent): 
   }
 }
 
-function foldAssignmentDispatchedEvent(state: FoldState, event: AssignmentDispatchedEvent): void {
+function foldAssignmentDispatchedEvent(
+  state: FoldState,
+  event: Extract<AssignmentEvent, { type: 'assignment.dispatched' }>,
+): void {
   const current = requireAssignment(state.assignments, event.seq, event.payload.assignmentId)
   if (current.state !== 'reserved') {
     throw new ProjectionError(event.seq, `指派状态是 ${current.state}，不是 reserved`)
